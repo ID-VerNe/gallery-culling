@@ -14,13 +14,18 @@ use super::{blocking, AppState};
 /// - 本路径：提权宿主下复制 explorer.exe 的 Medium 令牌，`CreateProcessWithTokenW` 启动 PS，
 ///   IL 与用户手动启动的 PS 一致；令牌路径任一步失败则显式回落直连（见
 ///   [`ExternalLaunch::PhotoshopDirectFallback`]），不伪装成降权成功。
+/// - #226：提权宿主 + Secondary Logon 禁用时，`CreateProcessWithTokenW` 返回 1058；
+///   **启动失败也属于「令牌路径失败」**，必须和取令牌失败一样回落直连，不能把 Err
+///   抛给前端 —— 否则前端只能走 `explorer.exe <ARW>`，对 RAW 等于「点了没反应」。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExternalLaunch {
     /// 非提权宿主直连 `Photoshop.exe <照片>`（继承 Medium，现有行为）。
     PhotoshopDirect,
     /// 提权宿主：复制 explorer Medium 令牌，经 `CreateProcessWithTokenW` 启动。
+    /// 启动失败（如 seclogon 禁用 → 1058）按 #226 回落直连，不把 Err 抛给前端。
     PhotoshopToken,
-    /// 提权宿主：令牌路径某步失败，显式回落直连（PS 将继承 High IL）。
+    /// 提权宿主：令牌路径某步失败（含 `CreateProcessWithTokenW` 启动失败），显式回落直连
+    /// （PS 将继承 High IL）。
     ///
     /// 与 [`ExternalLaunch::PhotoshopDirect`] 区分：这是「降权失败」的回落，调用方必须
     /// 留痕告警，不得当成功静默（issue #199 硬要求）。
@@ -61,6 +66,46 @@ pub fn plan_external_open(ps_path: &str, elevated: bool, token_available: bool) 
     decide_external_open(ps_exists, elevated, token_available)
 }
 
+/// 直连 `Photoshop.exe <照片>`（继承当前进程 IL）。
+///
+/// `PhotoshopDirect` / `PhotoshopDirectFallback` / 令牌启动失败的回落共用同一组
+/// spawn 参数，避免三处各写一份（#226 抽出来时顺带消除重复）。
+fn spawn_photoshop_direct(ps_path: &str, file_path: &str) -> Result<(), String> {
+    crate::proc::silent(ps_path)
+        .arg(file_path)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("启动 Photoshop 失败 ({}): {}", ps_path, e))
+}
+
+/// 令牌启动结果 → 命令结果：成功直接 `Ok(true)`；失败必须回落直连（#226）。
+///
+/// #199 的契约是「令牌路径任一步失败 → 回落直连，IPC 仍回 `Ok(true)`」。
+/// `CreateProcessWithTokenW` 失败（典型：Secondary Logon 被禁用 → Win32 1058）
+/// 也属于「令牌路径失败」；2.0.16 把它直接 `?` 出去，前端因此只能走
+/// `explorer.exe <ARW>` 的默认程序回落 —— 对 RAW 等于无反应。
+///
+/// 这里把「启动失败」与「取令牌失败」收敛到同一落点：先 `eprintln!` 留痕，再直连；
+/// 直连也失败才把直连错误抛给 IPC（前端仍有 toast 兜底）。
+fn finish_token_launch<F>(launch: Result<(), String>, fallback: F) -> Result<bool, String>
+where
+    F: FnOnce() -> Result<(), String>,
+{
+    match launch {
+        Ok(()) => Ok(true),
+        Err(reason) => {
+            eprintln!(
+                "[external-open] 令牌降权启动失败（{}），已回落直连：PS 将继承 High IL（issue #226）。",
+                reason
+            );
+            fallback()?;
+            Ok(true)
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn open_in_photoshop_cmd(
     file_path: String,
@@ -78,8 +123,8 @@ pub async fn open_in_photoshop_cmd(
 
     let elevated = win32::host_is_elevated();
     // 仅在「提权 + PS 在盘」时才取令牌：路径缺失走 Default 分支，取来的令牌无处消费，
-    // 会泄漏句柄。失败原因保留给 Fallback 分支留痕，不在此提前返回
-    // （issue #199：回落直连，不静默）。
+    // 会泄漏句柄。取令牌失败的原因保留给 Fallback 分支留痕；启动失败由
+    // `PhotoshopToken` 臂按 #226 回落直连，两者都不静默。
     let ps_exists = !ps_path.trim().is_empty() && Path::new(&ps_path).exists();
     let token_result = if elevated && ps_exists {
         win32::acquire_explorer_token()
@@ -91,18 +136,13 @@ pub async fn open_in_photoshop_cmd(
     match plan_external_open(&ps_path, elevated, token_available) {
         ExternalLaunch::PhotoshopToken => {
             let token = token_result.expect("token_available=true 时令牌必在");
-            win32::launch_with_token(token, &ps_path, &file_path)
-                .map_err(|e| format!("启动 Photoshop 失败 (令牌降权 {}): {}", ps_path, e))?;
-            Ok(true)
+            let launch =
+                win32::launch_with_token(token, &ps_path, &file_path).map_err(|e| e.to_string());
+            finish_token_launch(launch, || spawn_photoshop_direct(&ps_path, &file_path))
         }
         ExternalLaunch::PhotoshopDirect => {
             // 非提权宿主直连，继承 Medium —— 现有行为。
-            crate::proc::silent(&ps_path)
-                .arg(&file_path)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .map_err(|e| format!("启动 Photoshop 失败 ({}): {}", ps_path, e))?;
+            spawn_photoshop_direct(&ps_path, &file_path)?;
             Ok(true)
         }
         ExternalLaunch::PhotoshopDirectFallback => {
@@ -116,12 +156,7 @@ pub async fn open_in_photoshop_cmd(
                 "[external-open] 提权宿主下令牌降权失败（{}），已回落直连：PS 将继承 High IL。",
                 reason
             );
-            crate::proc::silent(&ps_path)
-                .arg(&file_path)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .map_err(|e| format!("启动 Photoshop 失败 ({}): {}", ps_path, e))?;
+            spawn_photoshop_direct(&ps_path, &file_path)?;
             Ok(true)
         }
         ExternalLaunch::Default => {
@@ -584,7 +619,10 @@ mod win32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{decide_external_open, plan_external_open, ExternalLaunch};
+    use super::{
+        decide_external_open, finish_token_launch, plan_external_open, spawn_photoshop_direct,
+        ExternalLaunch,
+    };
 
     /// 非提权宿主：PS 路径存在就直连（继承 Medium，现有行为不变）；令牌是否可用不参与决策。
     #[test]
@@ -644,6 +682,67 @@ mod tests {
         assert_eq!(
             plan_external_open("   ", false, false),
             ExternalLaunch::Default
+        );
+    }
+
+    /// #226 墓碑：令牌启动失败（典型：seclogon 禁用 → `CreateProcessWithTokenW` 1058）
+    /// 必须尝试直连，且 IPC 仍回 `Ok(true)`；2.0.16 直接 `Err` 出去，这条用例必须红。
+    #[test]
+    fn token_launch_failure_falls_back_to_direct_issue_226() {
+        use std::cell::Cell;
+
+        let fallback_called = Cell::new(false);
+        let result = finish_token_launch(
+            Err("CreateProcessWithTokenW 失败 (Win32 错误 1058)".to_string()),
+            || {
+                fallback_called.set(true);
+                Ok(())
+            },
+        );
+        assert_eq!(result, Ok(true), "令牌启动失败后 IPC 必须仍回 Ok(true)");
+        assert!(
+            fallback_called.get(),
+            "令牌启动失败后必须尝试直连（issue #226）"
+        );
+    }
+
+    /// 令牌启动成功时不得再起第二个 PS 进程（否则单实例转发/重复窗口都会变差）。
+    #[test]
+    fn token_launch_success_does_not_fall_back_to_direct() {
+        use std::cell::Cell;
+
+        let fallback_called = Cell::new(false);
+        let result = finish_token_launch(Ok(()), || {
+            fallback_called.set(true);
+            Ok(())
+        });
+        assert_eq!(result, Ok(true));
+        assert!(!fallback_called.get(), "令牌启动成功时不应再直连一次");
+    }
+
+    /// 直连也失败时，错误必须从回落里抛出来（前端才能继续走默认程序 + toast）。
+    #[test]
+    fn token_launch_failure_and_direct_failure_propagates_direct_error() {
+        let result = finish_token_launch(
+            Err("CreateProcessWithTokenW 失败 (Win32 错误 1058)".to_string()),
+            || Err("启动 Photoshop 失败 (C:/ps/Photoshop.exe): 系统找不到指定的文件。".to_string()),
+        );
+        let err = result.expect_err("直连也失败时必须把直连错误抛给 IPC");
+        assert!(
+            err.contains("启动 Photoshop 失败 (C:/ps/Photoshop.exe)"),
+            "错误应保留直连落点与路径，便于排障：{err}"
+        );
+    }
+
+    /// 直连落点对不存在的程序要返回带路径的 Err（避免只有一句泛化错误）。
+    #[test]
+    fn spawn_photoshop_direct_reports_program_path_on_failure() {
+        let missing = "C:/definitely-not-here/Photoshop-226.exe";
+        let err = spawn_photoshop_direct(missing, "C:/tmp/DSC05206.ARW")
+            .expect_err("不存在的程序必须返回 Err");
+        assert!(
+            err.contains(missing),
+            "错误要带被启动的路径，便于排障：{err}"
         );
     }
 
