@@ -68,21 +68,23 @@ pub fn find_luminar_executable() -> Option<PathBuf> {
     None
 }
 
-/// Luminar AI 插件模式的启动参数（issue #225）。
+/// Luminar AI 插件模式的启动参数（issue #225 / #229）。
 ///
-/// 原协议从 `LuminarAI.8bf` 逆向而来，`photoshop` 之后本来跟了一个**空串**：
-/// `"<exe>" "<target.tif>" photoshop "" origname "<orig_name>" ...`。
-/// Luminar AI 1.5.5（.NET Core 3.1.31）会把空串当图片路径，
-/// 在 `BaseMainContentModel.GetImagePathsFromArguments` 里构造 `FileInfo("")`，
-/// 抛出 `ArgumentException: The path is empty` 后 `Environment.FailFast`，
-/// 以 `0x80131623`（-2146232797）退出——往返必挂。
+/// `LuminarAI.8bf` 逆向出的协议模板是：
+/// `"<exe>" "<target.tif>" photoshop "<photoshop.exe>" origname "<orig_name>" document "<doc>" display_dialog true`
 ///
-/// 这里直接不生成空参数；除该空串外，其余参数顺序保持原协议不变。
-/// 任何参数变回空串都会让 `luminar_plugin_args_无空串且顺序固定` 变红。
-fn luminar_plugin_args(target_tif: &Path, orig_name: &str) -> Vec<OsString> {
+/// `photoshop` 后必须跟宿主 Photoshop 的 exe 路径。#225 曾把这里的空串直接删掉，
+/// 结果后续参数整体左移：Luminar 把 `origname` / 原文件名当路径，加载图片失败并弹
+/// `Something bad happened while processing image`；点「移至垃圾桶」还会在
+/// `SyncTrashAttribute` 空引用 FailFast（0x80131623）。#229 用真实宿主路径填回该槽。
+///
+/// 任何参数为空都会让 Luminar 1.5.5 把空串当图片路径 FailFast；
+/// `luminar_plugin_args_包含_photoshop_宿主且顺序固定` 锁住顺序与非空。
+fn luminar_plugin_args(target_tif: &Path, orig_name: &str, photoshop_exe: &Path) -> Vec<OsString> {
     vec![
         target_tif.as_os_str().to_os_string(),
         OsString::from("photoshop"),
+        photoshop_exe.as_os_str().to_os_string(),
         OsString::from("origname"),
         OsString::from(orig_name),
         OsString::from("document"),
@@ -90,6 +92,35 @@ fn luminar_plugin_args(target_tif: &Path, orig_name: &str) -> Vec<OsString> {
         OsString::from("display_dialog"),
         OsString::from("true"),
     ]
+}
+
+/// 校验 Luminar 插件协议里的宿主路径（issue #229）。
+///
+/// 该槽在协议里是 `photoshop "<path>"`，Luminar 需要的是一个可执行文件；
+/// 传 `.8bf` 插件 DLL 仍会弹 `Something bad happened while processing image`。
+/// 路径缺失时必须在启动前给「去设置里配 Photoshop」的可执行提示，而不是让
+/// Luminar 自己弹一个无法恢复的错误对话框。
+fn validate_photoshop_host(photoshop_exe: &Path) -> Result<(), String> {
+    if !photoshop_exe.is_file() {
+        return Err(format!(
+            "Luminar AI 插件模式需要 Photoshop 作为宿主，但 Photoshop 路径不存在: {}。请在「设置」中配置 Photoshop.exe 的完整路径。",
+            photoshop_exe.display()
+        ));
+    }
+
+    let is_exe = photoshop_exe
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("exe"))
+        .unwrap_or(false);
+    if !is_exe {
+        return Err(format!(
+            "Luminar AI 插件模式需要 Photoshop 可执行文件（.exe）作为宿主，当前路径不是 .exe: {}。请在「设置」中配置 Photoshop.exe。",
+            photoshop_exe.display()
+        ));
+    }
+
+    Ok(())
 }
 
 /// 把进程退出状态翻译成可诊断的错误（issue #225）。
@@ -111,8 +142,11 @@ fn describe_luminar_exit(code: Option<i32>) -> String {
     }
 }
 
-/// Launch Luminar AI in Photoshop Plugin mode, wait for user to click Apply, and return modified file path
-pub async fn edit_in_luminar(file_path: &Path) -> Result<PathBuf, String> {
+/// Launch Luminar AI in Photoshop Plugin mode, wait for user to click Apply, and return modified file path.
+/// `photoshop_exe` 是插件协议要求回传的宿主路径（issue #229），不能为空。
+pub async fn edit_in_luminar(file_path: &Path, photoshop_exe: &Path) -> Result<PathBuf, String> {
+    validate_photoshop_host(photoshop_exe)?;
+
     let luminar_exe = find_luminar_executable()
         .ok_or_else(|| "未检测到 Luminar AI，请确认计算机上已安装 Luminar AI。".to_string())?;
 
@@ -165,14 +199,14 @@ pub async fn edit_in_luminar(file_path: &Path) -> Result<PathBuf, String> {
     let orig_mtime = fs::metadata(&target_tif).and_then(|m| m.modified()).ok();
 
     // Photoshop plugin protocol arguments reverse-engineered from LuminarAI.8bf.
-    // 第 3 个参数在原协议里是空串，Luminar 1.5.5 会把它当路径 FailFast ——
-    // 参数表由 `luminar_plugin_args` 统一构造（issue #225）。
+    // `photoshop` 后必须跟宿主的 exe 路径；#225 删掉空串后漏补这个槽，导致
+    // 参数整体左移、加载必弹 "Something bad happened..."（issue #229）。
     let orig_name = file_path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or(stem);
     let mut cmd = crate::proc::silent(&luminar_exe);
-    cmd.args(luminar_plugin_args(&target_tif, orig_name));
+    cmd.args(luminar_plugin_args(&target_tif, orig_name, photoshop_exe));
 
     let target_path_clone = target_tif.clone();
 
@@ -208,16 +242,21 @@ pub async fn edit_in_luminar(file_path: &Path) -> Result<PathBuf, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{describe_luminar_exit, luminar_plugin_args};
+    use super::{describe_luminar_exit, luminar_plugin_args, validate_photoshop_host};
     use std::path::Path;
 
-    /// issue #225 墓碑：空串会被 Luminar AI 1.5.5 当成图片路径，
-    /// 触发 `FileInfo("")` → `Environment.FailFast`（Exit Code 0x80131623）。
-    /// 变异：把任一参数改回空串，本用例必须红。
+    /// issue #225/#229 墓碑：`photoshop` 后必须跟宿主 exe 路径。
+    /// #225 把空串删掉后参数整体左移，Luminar 把 `origname` 当路径，加载必弹
+    /// `Something bad happened...`；#229 用真实宿主路径填回该槽。
+    /// 变异：删掉宿主路径参数或改回空串，本用例必须红。
     #[test]
-    fn luminar_plugin_args_无空串且顺序固定() {
-        let args =
-            luminar_plugin_args(Path::new(r"C:\photos\DSC04337_Luminar.tif"), "DSC04337.NEF");
+    fn luminar_plugin_args_包含_photoshop_宿主且顺序固定() {
+        let photoshop = Path::new(r"C:\Program Files\Adobe\Adobe Photoshop 2026\Photoshop.exe");
+        let args = luminar_plugin_args(
+            Path::new(r"C:\photos\DSC04337_Luminar.tif"),
+            "DSC04337.NEF",
+            photoshop,
+        );
         let rendered: Vec<String> = args
             .iter()
             .map(|a| a.to_string_lossy().into_owned())
@@ -227,6 +266,7 @@ mod tests {
             vec![
                 r"C:\photos\DSC04337_Luminar.tif",
                 "photoshop",
+                r"C:\Program Files\Adobe\Adobe Photoshop 2026\Photoshop.exe",
                 "origname",
                 "DSC04337.NEF",
                 "document",
@@ -239,6 +279,32 @@ mod tests {
             args.iter().all(|a| !a.is_empty()),
             "任何空参数都会让 Luminar 1.5.5 FailFast（issue #225）"
         );
+    }
+
+    /// issue #229：宿主槽只接受存在且后缀为 `.exe` 的文件。
+    /// `.8bf` 插件 DLL 在 A/B 里仍会弹 `Something bad happened...`，缺失路径
+    /// 则会连启动都失败；两者都要在应用内给「去设置里配 Photoshop」的提示。
+    #[test]
+    fn luminar_宿主必须是存在且为_exe_的文件() {
+        let dir = std::env::temp_dir().join(format!("gallery_luminar_host_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let exe = dir.join("Photoshop.exe");
+        std::fs::write(&exe, b"stub").unwrap();
+        assert!(validate_photoshop_host(&exe).is_ok());
+
+        let dll = dir.join("LuminarAI.8bf");
+        std::fs::write(&dll, b"stub").unwrap();
+        let err = validate_photoshop_host(&dll).unwrap_err();
+        assert!(err.contains(".exe"), "错误要说明必须是 .exe: {err}");
+        assert!(err.contains("设置"), "错误要给出下一步: {err}");
+
+        let missing = dir.join("Photoshop-missing.exe");
+        let err = validate_photoshop_host(&missing).unwrap_err();
+        assert!(err.contains("不存在"), "错误要指出路径不存在: {err}");
+        assert!(err.contains("设置"), "错误要给出下一步: {err}");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// issue #225：CLR FailFast 退出码必须同时给十六进制与语义，
