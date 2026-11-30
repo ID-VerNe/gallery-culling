@@ -74,3 +74,27 @@ describe('useExternalApps —— 回落必须可见 (issue #106)', () => {
     expect(toastCalls.some((c) => c.message.includes('默认程序'))).toBe(false);
   });
 });
+
+/**
+ * issue #225：Luminar 进程能启动但自身 FailFast 崩溃时，toast 必须
+ * 保留退出码诊断（0x80131623），并给出可执行下一步；不能再甩锅
+ * 「未安装 / 未允许 Photoshop 插件」。
+ */
+describe('useExternalApps —— Luminar 失败诊断 (issue #225)', () => {
+  it('0x80131623 FailFast 透传到 toast，并给出事件查看器指引', async () => {
+    mockInvokeError(
+      'open_in_luminar_roundtrip_cmd',
+      new Error(
+        'Luminar AI 自身异常终止（.NET FailFast，Exit Code: -2146232797 / 0x80131623）',
+      ),
+    );
+    const { result } = setup();
+    await act(async () => {
+      await result.current.openLuminar();
+    });
+    const error = toastCalls.find((c) => c.kind === 'error');
+    expect(error?.message).toContain('0x80131623');
+    expect(error?.message).toContain('事件查看器');
+    expect(error?.message).not.toContain('请确认 Luminar AI 已安装');
+  });
+});

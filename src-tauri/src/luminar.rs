@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -67,6 +68,49 @@ pub fn find_luminar_executable() -> Option<PathBuf> {
     None
 }
 
+/// Luminar AI 插件模式的启动参数（issue #225）。
+///
+/// 原协议从 `LuminarAI.8bf` 逆向而来，`photoshop` 之后本来跟了一个**空串**：
+/// `"<exe>" "<target.tif>" photoshop "" origname "<orig_name>" ...`。
+/// Luminar AI 1.5.5（.NET Core 3.1.31）会把空串当图片路径，
+/// 在 `BaseMainContentModel.GetImagePathsFromArguments` 里构造 `FileInfo("")`，
+/// 抛出 `ArgumentException: The path is empty` 后 `Environment.FailFast`，
+/// 以 `0x80131623`（-2146232797）退出——往返必挂。
+///
+/// 这里直接不生成空参数；除该空串外，其余参数顺序保持原协议不变。
+/// 任何参数变回空串都会让 `luminar_plugin_args_无空串且顺序固定` 变红。
+fn luminar_plugin_args(target_tif: &Path, orig_name: &str) -> Vec<OsString> {
+    vec![
+        target_tif.as_os_str().to_os_string(),
+        OsString::from("photoshop"),
+        OsString::from("origname"),
+        OsString::from(orig_name),
+        OsString::from("document"),
+        OsString::from("Gallery Culling"),
+        OsString::from("display_dialog"),
+        OsString::from("true"),
+    ]
+}
+
+/// 把进程退出状态翻译成可诊断的错误（issue #225）。
+///
+/// `-2146232797` 是 CLR 的 FailFast HRESULT `0x80131623`：Luminar 自身
+/// 异常终止（例如把启动参数里的空串当路径）。只打十进制 `Option` 的
+/// `Debug` 会让用户无法据此搜索或反馈，所以这里同时给十六进制与语义。
+fn describe_luminar_exit(code: Option<i32>) -> String {
+    match code {
+        Some(code) => {
+            let hex = format!("0x{:08X}", code as u32);
+            if code as u32 == 0x8013_1623 {
+                format!("Luminar AI 自身异常终止（.NET FailFast，Exit Code: {code} / {hex}）")
+            } else {
+                format!("Luminar AI 进程非正常退出 (Exit Code: {code} / {hex})")
+            }
+        }
+        None => "Luminar AI 进程被终止，未返回退出码".to_string(),
+    }
+}
+
 /// Launch Luminar AI in Photoshop Plugin mode, wait for user to click Apply, and return modified file path
 pub async fn edit_in_luminar(file_path: &Path) -> Result<PathBuf, String> {
     let luminar_exe = find_luminar_executable()
@@ -120,23 +164,15 @@ pub async fn edit_in_luminar(file_path: &Path) -> Result<PathBuf, String> {
 
     let orig_mtime = fs::metadata(&target_tif).and_then(|m| m.modified()).ok();
 
-    // Photoshop plugin protocol arguments reverse-engineered from LuminarAI.8bf:
-    // "<exe>" "<target.tif>" photoshop "" origname "<orig_name>" document "Gallery Culling" display_dialog true
+    // Photoshop plugin protocol arguments reverse-engineered from LuminarAI.8bf.
+    // 第 3 个参数在原协议里是空串，Luminar 1.5.5 会把它当路径 FailFast ——
+    // 参数表由 `luminar_plugin_args` 统一构造（issue #225）。
+    let orig_name = file_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(stem);
     let mut cmd = crate::proc::silent(&luminar_exe);
-    cmd.arg(&target_tif)
-        .arg("photoshop")
-        .arg("")
-        .arg("origname")
-        .arg(
-            file_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or(stem),
-        )
-        .arg("document")
-        .arg("Gallery Culling")
-        .arg("display_dialog")
-        .arg("true");
+    cmd.args(luminar_plugin_args(&target_tif, orig_name));
 
     let target_path_clone = target_tif.clone();
 
@@ -146,10 +182,7 @@ pub async fn edit_in_luminar(file_path: &Path) -> Result<PathBuf, String> {
             .map_err(|e| format!("启动 Luminar AI 进程失败: {}", e))?;
 
         if !status.success() {
-            return Err(format!(
-                "Luminar AI 进程非正常退出 (Exit Code: {:?})",
-                status.code()
-            ));
+            return Err(describe_luminar_exit(status.code()));
         }
 
         // Verify that target_tif exists
@@ -171,4 +204,66 @@ pub async fn edit_in_luminar(file_path: &Path) -> Result<PathBuf, String> {
     })
     .await
     .map_err(|e| format!("Luminar 执行任务异常: {}", e))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{describe_luminar_exit, luminar_plugin_args};
+    use std::path::Path;
+
+    /// issue #225 墓碑：空串会被 Luminar AI 1.5.5 当成图片路径，
+    /// 触发 `FileInfo("")` → `Environment.FailFast`（Exit Code 0x80131623）。
+    /// 变异：把任一参数改回空串，本用例必须红。
+    #[test]
+    fn luminar_plugin_args_无空串且顺序固定() {
+        let args =
+            luminar_plugin_args(Path::new(r"C:\photos\DSC04337_Luminar.tif"), "DSC04337.NEF");
+        let rendered: Vec<String> = args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            rendered,
+            vec![
+                r"C:\photos\DSC04337_Luminar.tif",
+                "photoshop",
+                "origname",
+                "DSC04337.NEF",
+                "document",
+                "Gallery Culling",
+                "display_dialog",
+                "true",
+            ]
+        );
+        assert!(
+            args.iter().all(|a| !a.is_empty()),
+            "任何空参数都会让 Luminar 1.5.5 FailFast（issue #225）"
+        );
+    }
+
+    /// issue #225：CLR FailFast 退出码必须同时给十六进制与语义，
+    /// 只给 `Some(-2146232797)` 会让用户无从检索。
+    #[test]
+    fn luminar_exit_failfast_给出十六进制与语义() {
+        let message = describe_luminar_exit(Some(-2146232797));
+        assert!(message.contains("-2146232797"));
+        assert!(message.contains("0x80131623"));
+        assert!(message.contains("FailFast"));
+    }
+
+    #[test]
+    fn luminar_exit_普通退出码保留十六进制() {
+        assert_eq!(
+            describe_luminar_exit(Some(7)),
+            "Luminar AI 进程非正常退出 (Exit Code: 7 / 0x00000007)"
+        );
+    }
+
+    #[test]
+    fn luminar_exit_无退出码不伪装成功() {
+        assert_eq!(
+            describe_luminar_exit(None),
+            "Luminar AI 进程被终止，未返回退出码"
+        );
+    }
 }
