@@ -240,11 +240,23 @@ pub async fn trash_photos_cmd(file_paths: Vec<String>) -> Result<usize, String> 
     .await
 }
 
-/// 在 Luminar Neo 里打开照片并等用户编辑完回传路径（roundtrip）。
+/// 在 Luminar AI 里打开照片并等用户编辑完回传路径（roundtrip）。
+///
+/// 插件协议要求 `photoshop` 后跟宿主 exe 路径；这里从设置库读 `photoshop_path`，
+/// 由 `luminar::edit_in_luminar` 校验并填入参数（issue #229）。
 #[tauri::command]
-pub async fn open_in_luminar_roundtrip_cmd(file_path: String) -> Result<String, String> {
+pub async fn open_in_luminar_roundtrip_cmd(
+    file_path: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let settings = state.db.load_settings().unwrap_or_default();
+    let photoshop_path = settings
+        .photoshop_path
+        .trim_matches(|c| c == '"' || c == '\'' || c == ' ')
+        .to_string();
     let path = std::path::PathBuf::from(file_path);
-    let edited_path = crate::luminar::edit_in_luminar(&path).await?;
+    let edited_path =
+        crate::luminar::edit_in_luminar(&path, std::path::Path::new(&photoshop_path)).await?;
     Ok(edited_path.to_string_lossy().to_string())
 }
 
