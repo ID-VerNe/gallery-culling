@@ -68,7 +68,7 @@ pub fn find_luminar_executable() -> Option<PathBuf> {
     None
 }
 
-/// Luminar AI 插件模式的启动参数（issue #225 / #229）。
+/// Luminar AI 插件模式的启动参数（issue #225 / #229 / #231）。
 ///
 /// `LuminarAI.8bf` 逆向出的协议模板是：
 /// `"<exe>" "<target.tif>" photoshop "<photoshop.exe>" origname "<orig_name>" document "<doc>" display_dialog true`
@@ -78,9 +78,17 @@ pub fn find_luminar_executable() -> Option<PathBuf> {
 /// `Something bad happened while processing image`；点「移至垃圾桶」还会在
 /// `SyncTrashAttribute` 空引用 FailFast（0x80131623）。#229 用真实宿主路径填回该槽。
 ///
+/// `document` 不是展示用的标题，而是**原图的完整路径**（issue #231）。#229 后仍写死
+/// `"Gallery Culling"`，Luminar 会按这个值找原图失败，照样弹同一个错误框；换回
+/// `file_path` 后同一批文件 40 秒内不弹。`origname` 仍只传文件名。
+///
 /// 任何参数为空都会让 Luminar 1.5.5 把空串当图片路径 FailFast；
 /// `luminar_plugin_args_包含_photoshop_宿主且顺序固定` 锁住顺序与非空。
-fn luminar_plugin_args(target_tif: &Path, orig_name: &str, photoshop_exe: &Path) -> Vec<OsString> {
+fn luminar_plugin_args(target_tif: &Path, orig_path: &Path, photoshop_exe: &Path) -> Vec<OsString> {
+    let orig_name = orig_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("image");
     vec![
         target_tif.as_os_str().to_os_string(),
         OsString::from("photoshop"),
@@ -88,7 +96,7 @@ fn luminar_plugin_args(target_tif: &Path, orig_name: &str, photoshop_exe: &Path)
         OsString::from("origname"),
         OsString::from(orig_name),
         OsString::from("document"),
-        OsString::from("Gallery Culling"),
+        orig_path.as_os_str().to_os_string(),
         OsString::from("display_dialog"),
         OsString::from("true"),
     ]
@@ -201,12 +209,9 @@ pub async fn edit_in_luminar(file_path: &Path, photoshop_exe: &Path) -> Result<P
     // Photoshop plugin protocol arguments reverse-engineered from LuminarAI.8bf.
     // `photoshop` 后必须跟宿主的 exe 路径；#225 删掉空串后漏补这个槽，导致
     // 参数整体左移、加载必弹 "Something bad happened..."（issue #229）。
-    let orig_name = file_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(stem);
+    // `document` 必须是原图完整路径；写死标题会让 Luminar 找不到原图（issue #231）。
     let mut cmd = crate::proc::silent(&luminar_exe);
-    cmd.args(luminar_plugin_args(&target_tif, orig_name, photoshop_exe));
+    cmd.args(luminar_plugin_args(&target_tif, file_path, photoshop_exe));
 
     let target_path_clone = target_tif.clone();
 
@@ -245,16 +250,19 @@ mod tests {
     use super::{describe_luminar_exit, luminar_plugin_args, validate_photoshop_host};
     use std::path::Path;
 
-    /// issue #225/#229 墓碑：`photoshop` 后必须跟宿主 exe 路径。
+    /// issue #225/#229/#231 墓碑：`photoshop` 后必须跟宿主 exe 路径，
+    /// `document` 必须跟原图完整路径。
     /// #225 把空串删掉后参数整体左移，Luminar 把 `origname` 当路径，加载必弹
-    /// `Something bad happened...`；#229 用真实宿主路径填回该槽。
-    /// 变异：删掉宿主路径参数或改回空串，本用例必须红。
+    /// `Something bad happened...`；#229 用真实宿主路径填回该槽；#231 把写死的
+    /// `document "Gallery Culling"` 换成 `file_path`。
+    /// 变异：删掉宿主路径、改回空串、或把 `document` 写回固定标题，本用例必须红。
     #[test]
     fn luminar_plugin_args_包含_photoshop_宿主且顺序固定() {
         let photoshop = Path::new(r"C:\Program Files\Adobe\Adobe Photoshop 2026\Photoshop.exe");
+        let orig = Path::new(r"C:\photos\DSC04337.NEF");
         let args = luminar_plugin_args(
             Path::new(r"C:\photos\DSC04337_Luminar.tif"),
-            "DSC04337.NEF",
+            orig,
             photoshop,
         );
         let rendered: Vec<String> = args
@@ -270,7 +278,7 @@ mod tests {
                 "origname",
                 "DSC04337.NEF",
                 "document",
-                "Gallery Culling",
+                r"C:\photos\DSC04337.NEF",
                 "display_dialog",
                 "true",
             ]
@@ -278,6 +286,30 @@ mod tests {
         assert!(
             args.iter().all(|a| !a.is_empty()),
             "任何空参数都会让 Luminar 1.5.5 FailFast（issue #225）"
+        );
+    }
+
+    /// issue #231：`document` 槽必须是原图完整路径，不能是展示标题。
+    /// 变异：把第 7 个参数改回 `"Gallery Culling"` 或文件名，本用例必须红。
+    #[test]
+    fn luminar_plugin_args_document_必须是原图完整路径() {
+        let photoshop = Path::new(r"C:\Program Files\Adobe\Adobe Photoshop 2026\Photoshop.exe");
+        let orig = Path::new(r"C:\photos\DSC04337.NEF");
+        let args = luminar_plugin_args(
+            Path::new(r"C:\photos\DSC04337_Luminar.tif"),
+            orig,
+            photoshop,
+        );
+        assert_eq!(
+            args[6],
+            std::ffi::OsString::from(r"C:\photos\DSC04337.NEF"),
+            "document 必须传原图完整路径（issue #231）"
+        );
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.to_string_lossy() == "Gallery Culling"),
+            "document 不能写死展示标题（issue #231）"
         );
     }
 
