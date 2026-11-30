@@ -1,11 +1,11 @@
 {
-  "version": "v2.0.17",
-  "notes": "## v2.0.17\n\n本次修复两个「外部打开」相关问题：\n\n- 提权运行 + Windows Secondary Logon（seclogon）禁用时，按 `W` / 外部打开无法启动 Photoshop：令牌降权启动失败后现在会自动回落直连，PS 继承 High IL 正常打开（#226）。\n- Luminar 外部打开不再传入空串参数，避免插件 FailFast 崩溃（#225）。\n\nWindows x64 · NSIS 安装包。",
-  "pub_date": "2026-11-30T03:15:59.275Z",
+  "version": "v2.0.18",
+  "notes": "🦋 Luminar AI 修复（issue #229）：插件协议补回 Photoshop 宿主路径，编辑图片不再弹 “Something bad happened”。\n\n• 请先在设置里配置 Photoshop.exe；默认读取 Photoshop 2026 的安装路径。\n• 若 Luminar 提示「试用期已到」，属其授权状态，不是本次修复的残留。",
+  "pub_date": "2026-11-30T12:58:53.988Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSUk44QnMyVGNzNG1JVlhwMVZ5NmVWSzczWjFlaElPRm15KzFpZUxTcUQyajdQcmxCYUI1YWIxTDR2em85WWF5Y1ZEV0ppejhnZGxNVzE3T2NvQ0EwNFRDQy9uaVZuTEFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDA4NTU5CWZpbGU6Z2FsbGVyeS1jdWxsaW5nXzIuMC4xN194NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4wLjE3CjhhMnY1Q25NbHNOZ3F5ZnQydjJDdEcxelVGbDgxbnJmWjVUa1EvYS8zS0dQemNpL1JVNE51TUdHNVEvbEE2QXp6Tnpad2I5L2oveHZzZUt6c0NnV0RRPT0K",
-      "url": "https://github.com/ID-VerNe/gallery-culling/releases/download/v2.0.17/gallery-culling_2.0.17_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSUk44QnMyVGNzNGk3K0tmd0c4YkpjSGVoME1hTnh6RzVML2JkNHR4WVlrcE9pQWRBOFJQUGxERGdORGNSbWVoSUJNc1VKTHNJOUZRdDZNck1yTmJsdmppSHRWS0Rxc2cwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDQzNTMzCWZpbGU6Z2FsbGVyeS1jdWxsaW5nXzIuMC4xOF94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4wLjE4CkZzTjBMMW5Fa0I5cGdIaHZlWlgvMXBsMjNCZjYyU25uTUFwb2dCVEEwMlhibVh0SHVHTlBrK0hzbndUS1gzbXhHUVRCZS9PVGxWLzRpSDJiY01odUFnPT0K",
+      "url": "https://github.com/ID-VerNe/gallery-culling/releases/download/v2.0.18/gallery-culling_2.0.18_x64-setup.exe"
     }
   }
 }
