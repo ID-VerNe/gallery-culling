@@ -1,11 +1,11 @@
 {
-  "version": "v2.0.18",
-  "notes": "🦋 Luminar AI 修复（issue #229）：插件协议补回 Photoshop 宿主路径，编辑图片不再弹 “Something bad happened”。\n\n• 请先在设置里配置 Photoshop.exe；默认读取 Photoshop 2026 的安装路径。\n• 若 Luminar 提示「试用期已到」，属其授权状态，不是本次修复的残留。",
-  "pub_date": "2026-11-30T12:58:53.988Z",
+  "version": "v2.0.19",
+  "notes": "本次修复 Luminar AI「编辑」往返：插件 document 槽改为传入原图完整路径，不再弹 \"Something bad happened while processing image\"。\n- 已在真实 Luminar AI 环境 A/B 验证：旧参数 21.7s 复现错误框；新参数（JPG / ARW 两条路径）77.1s / 74.6s 均不再出现\n- 修复后 Luminar 能正常载入图像，取消 / 应用入口可用\n如更新后仍有异常，请把 Luminar 弹窗截图和原图路径发我。",
+  "pub_date": "2026-11-30T14:26:23.612Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSUk44QnMyVGNzNGk3K0tmd0c4YkpjSGVoME1hTnh6RzVML2JkNHR4WVlrcE9pQWRBOFJQUGxERGdORGNSbWVoSUJNc1VKTHNJOUZRdDZNck1yTmJsdmppSHRWS0Rxc2cwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDQzNTMzCWZpbGU6Z2FsbGVyeS1jdWxsaW5nXzIuMC4xOF94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4wLjE4CkZzTjBMMW5Fa0I5cGdIaHZlWlgvMXBsMjNCZjYyU25uTUFwb2dCVEEwMlhibVh0SHVHTlBrK0hzbndUS1gzbXhHUVRCZS9PVGxWLzRpSDJiY01odUFnPT0K",
-      "url": "https://github.com/ID-VerNe/gallery-culling/releases/download/v2.0.18/gallery-culling_2.0.18_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSUk44QnMyVGNzNHRXUUFXOSswaThLSmRJREJpc3lUc2gyUklGRWVETEJ1cEM3cGNhSFMzdjVEZ3FQYldVbU9rN0RteDZtTGRINXRWRFF3aUNadThhNlh5SFhyaWI1Q2dRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDQ4NzgzCWZpbGU6Z2FsbGVyeS1jdWxsaW5nXzIuMC4xOV94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4wLjE5ClFYZWZXbnVyVXBaemN3OFErbnFpVDl1NGNoNHZEdDJoY1VrRWZLNU9nak11M1RuTjFlRDVrZS83LzRpZk10ZlJreVhiZk1HRm5INC9VMGNmWlRoMUJnPT0K",
+      "url": "https://github.com/ID-VerNe/gallery-culling/releases/download/v2.0.19/gallery-culling_2.0.19_x64-setup.exe"
     }
   }
 }
