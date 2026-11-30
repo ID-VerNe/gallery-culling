@@ -101,8 +101,10 @@ export function useExternalApps({
       toast.success('Luminar AI 精修完成，已切换到前后对照视图查看效果。');
     } catch (err) {
       console.error('Luminar roundtrip failed:', err);
+      // issue #225：进程能启动却崩掉时，不能怪「未安装 / 插件设置」。
+      // 指引改为可执行下一步：重试 + 查 Windows 事件查看器里的 Luminar 记录。
       toast.error(
-        `调用 Luminar AI 失败或未完成：${String(err)}\n请确认 Luminar AI 已安装，并已在「设置」中允许作为 Photoshop 插件运行。`,
+        `调用 Luminar AI 失败或未完成：${String(err)}\n请重试；若持续失败，请查看 Windows「事件查看器 → Windows 日志 → 应用程序」中 Luminar AI 的错误记录并反馈。`,
       );
     } finally {
       setIsLuminarRunning(false);
