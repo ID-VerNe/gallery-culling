@@ -1,11 +1,11 @@
 {
-  "version": "v2.0.16",
-  "notes": "# v2.0.16\n\n## 本次更新\n\n- 修复 ACR 回写后评级、色标、镜头、焦距、光圈全部丢失：Photoshop Camera Raw 点「完成」会删掉应用独立写的那个设置块，这些字段此前只存在那一块里。现在改为并入 ACR 主设置块，ACR 存盘后字段仍在，Lightroom / Bridge 也能直接读到。\n- 让 Photoshop 以 Medium 权限启动：以管理员身份运行应用时，「外部打开」此前新起的 PS 是管理员权限，与你手动打开的那个 PS 不在同一权限级，点了也收不到照片。现在会借用桌面进程的权限降级启动 PS；降级失败时明确提示并回落直连，不再静默。\n- 导出时会一并复制同名的 `.acr` 编辑旁车文件：此前只复制 RAW 的 `.xmp`，用 Camera Raw 修过的 JPG / TIFF 生成物带不走。`.acr` 只跟非 RAW 宿主绑定，RAW 仍只走 `.xmp`，两者不会互相冒充；导出清单新增可省字段记录复制情况。\n- 统一 `.acr` / `.xmp` 的存在性判定口径：扫描、刷新、选片集、写盘后游标四处此前各算一套，配对 JPG 旁的 `.acr` 在部分路径下会被漏看。现在都走同一个判定函数。\n- 调色面板新增常驻说明：色温、色调只在本应用内生效，不会同步到 ACR。此前这两项滑杆旁边没有任何提示，用户去 ACR 查看时发现数值没变，容易误判为失效。\n\n## 内部改进\n\n- e2e 编排器改为按场景校验期望断言集合，少发一条断言即报红（此前只比对「解析数 == 出现数」，少发一条照样通过）。\n- 「已修」徽章的用真窗口 e2e 补齐：此前只有单测覆盖，现在宫格角标、筛选按钮与命中区域都有真窗口断言。\n- 修复缩略图缓存单测把盘符写死成 `C:`，`%TEMP%` 不在 C 盘时直接 panic。\n- pre-push 钩子对「纯删除远端引用」的推送跳过门禁，批量清理分支不再白跑。\n\n---\n\n下载附件 `gallery-culling_2.0.16_x64-setup.exe` 直接安装覆盖即可，无需卸载旧版。首次使用 LUMEN 相关功能时会自动下载引擎，请保持网络可用。",
-  "pub_date": "2026-11-18T03:36:44.669Z",
+  "version": "v2.0.17",
+  "notes": "## v2.0.17\n\n本次修复两个「外部打开」相关问题：\n\n- 提权运行 + Windows Secondary Logon（seclogon）禁用时，按 `W` / 外部打开无法启动 Photoshop：令牌降权启动失败后现在会自动回落直连，PS 继承 High IL 正常打开（#226）。\n- Luminar 外部打开不再传入空串参数，避免插件 FailFast 崩溃（#225）。\n\nWindows x64 · NSIS 安装包。",
+  "pub_date": "2026-11-30T03:15:59.275Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSUk44QnMyVGNzNHFuZU5OVnFtMTEweDcwbXhVSjFrU2Y2SENTYmhNQWZ5V05Kem9BQkloNDhFb3BmRW9tR2NacC9iYlloT3hQQ2FoZFRNWGYzandwUnRxMytQYW9YUlFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0OTczMDA0CWZpbGU6Z2FsbGVyeS1jdWxsaW5nXzIuMC4xNl94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4wLjE2CkhyTmkzb3VCa25Xa2tZR09LUStYMDdyRnM4cWNuKzNqMFplZlBLUVp3RUJkUlQxN2JxaDdVRHhRS2h3Y2pWdktVcEZiZHV6V3plRlFrdTdYOGdEbkNRPT0K",
-      "url": "https://github.com/ID-VerNe/gallery-culling/releases/download/v2.0.16/gallery-culling_2.0.16_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSUk44QnMyVGNzNG1JVlhwMVZ5NmVWSzczWjFlaElPRm15KzFpZUxTcUQyajdQcmxCYUI1YWIxTDR2em85WWF5Y1ZEV0ppejhnZGxNVzE3T2NvQ0EwNFRDQy9uaVZuTEFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDA4NTU5CWZpbGU6Z2FsbGVyeS1jdWxsaW5nXzIuMC4xN194NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4wLjE3CjhhMnY1Q25NbHNOZ3F5ZnQydjJDdEcxelVGbDgxbnJmWjVUa1EvYS8zS0dQemNpL1JVNE51TUdHNVEvbEE2QXp6Tnpad2I5L2oveHZzZUt6c0NnV0RRPT0K",
+      "url": "https://github.com/ID-VerNe/gallery-culling/releases/download/v2.0.17/gallery-culling_2.0.17_x64-setup.exe"
     }
   }
 }
