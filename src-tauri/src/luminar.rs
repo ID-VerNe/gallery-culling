@@ -193,6 +193,43 @@ fn luminar_result_path(parent_dir: &Path, stem: &str) -> PathBuf {
     parent_dir.join(format!("{}_LuminarAI-edit.tif", stem))
 }
 
+/// issue #235：`PhotoshopPlugin.GetResultPath` 只返回文件名，Luminar 用原图
+/// 目录落盘，所以成果通常已经在 `final_result`；只有旧版/异常路径才落在
+/// `temp_result`。只接受本次启动后新写出的文件，避免把上一次的成果当成这次
+/// 的成功（用户在本次编辑里取消时旧文件还在）。
+fn resolve_luminar_result(
+    final_result: &Path,
+    temp_result: &Path,
+    started_at: std::time::SystemTime,
+) -> Result<PathBuf, String> {
+    let is_fresh = |path: &Path| {
+        path.metadata()
+            .and_then(|m| m.modified())
+            .map(|m| m >= started_at)
+            .unwrap_or(false)
+    };
+
+    if is_fresh(final_result) {
+        return Ok(final_result.to_path_buf());
+    }
+    if is_fresh(temp_result) {
+        fs::copy(temp_result, final_result).map_err(|e| {
+            format!(
+                "Luminar 成果文件回传失败 {} -> {}: {}",
+                temp_result.display(),
+                final_result.display(),
+                e
+            )
+        })?;
+        return Ok(final_result.to_path_buf());
+    }
+    Err(format!(
+        "用户在 Luminar AI 中取消或未生成成果文件（原图目录 {}、临时目录 {} 均无本次新成果）",
+        final_result.display(),
+        temp_result.display()
+    ))
+}
+
 /// Luminar 的 Photoshop 插件协议要求 `target` 指向一张真实可解码的 TIFF
 /// （`ImageReader::getImageSize` 会直接打开它；传 JPG/ARW 改名会报
 /// `TIFF directory is missing required "ImageLength"`，画布空白或进程崩溃）。
@@ -417,6 +454,9 @@ pub async fn edit_in_luminar(file_path: &Path, photoshop_exe: &Path) -> Result<P
     let joined = tokio::task::spawn_blocking(move || {
         prepare_luminar_target(&source, &target_tif)?;
 
+        // issue #235：Luminar 的 `GetResultPath` 只给文件名，目录取原图目录；
+        // 必须在进程退出后检查实际落盘位置，而不是盲信临时 work_dir。
+        let started_at = std::time::SystemTime::now();
         let status = cmd
             .status()
             .map_err(|e| format!("启动 Luminar AI 进程失败: {}", e))?;
@@ -425,19 +465,9 @@ pub async fn edit_in_luminar(file_path: &Path, photoshop_exe: &Path) -> Result<P
             return Err(describe_luminar_exit(status.code()));
         }
 
-        if !temp_result_clone.exists() {
-            return Err("用户在 Luminar AI 中取消或未生成成果文件。".to_string());
-        }
-
-        fs::copy(&temp_result_clone, &final_result_clone).map_err(|e| {
-            format!(
-                "Luminar 成果文件回传失败 {} -> {}: {}",
-                temp_result_clone.display(),
-                final_result_clone.display(),
-                e
-            )
-        })?;
-        write_luminar_preview(&final_result_clone, &final_preview_clone)?;
+        let final_result =
+            resolve_luminar_result(&final_result_clone, &temp_result_clone, started_at)?;
+        write_luminar_preview(&final_result, &final_preview_clone)?;
 
         let _ = fs::remove_dir_all(&work_dir_clone);
         Ok(final_preview_clone)
@@ -453,10 +483,11 @@ mod tests {
     use super::{
         base64_utf7, describe_luminar_exit, luminar_plugin_args, luminar_preview_path,
         luminar_result_path, luminar_target_path, luminar_target_source, prepare_luminar_target,
-        validate_photoshop_host, write_luminar_preview,
+        resolve_luminar_result, validate_photoshop_host, write_luminar_preview,
     };
     use std::fs;
     use std::path::Path;
+    use std::time::{Duration, SystemTime};
 
     fn luminar_test_dir(tag: &str) -> std::path::PathBuf {
         let stamp = std::time::SystemTime::now()
@@ -552,6 +583,87 @@ mod tests {
             luminar_result_path(Path::new(r"C:\photos"), "DSC04337"),
             std::path::PathBuf::from(r"C:\photos\DSC04337_LuminarAI-edit.tif")
         );
+    }
+
+    fn set_fresh_mtime(path: &Path, modified: SystemTime) {
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(modified).unwrap();
+    }
+
+    /// issue #235：真机 Apply 后 Luminar 把成果写在原图目录，app 却只查
+    /// 临时 work_dir，导致结果存在仍报“取消或未生成”。最终目录的新成果优先，
+    /// 且不能被上一次留下的旧成果冒充本次成功。
+    /// 变异：删掉 final 优先分支 / 删掉 mtime 新鲜度判断，本用例红。
+    #[test]
+    fn luminar_结果优先原图目录的新成果() {
+        let dir = luminar_test_dir("result-final");
+        fs::create_dir_all(&dir).unwrap();
+        let final_result = luminar_result_path(&dir, "DSC05212");
+        let temp_result = dir.join("work").join("DSC05212_LuminarAI-edit.tif");
+        fs::create_dir_all(temp_result.parent().unwrap()).unwrap();
+        let started_at = SystemTime::now();
+
+        fs::write(&final_result, b"final").unwrap();
+        fs::write(&temp_result, b"temp").unwrap();
+        let fresh = started_at + Duration::from_secs(1);
+        set_fresh_mtime(&final_result, fresh);
+        set_fresh_mtime(&temp_result, fresh);
+
+        assert_eq!(
+            resolve_luminar_result(&final_result, &temp_result, started_at).unwrap(),
+            final_result,
+            "原图目录的成果必须优先，不能误用临时目录"
+        );
+        assert_eq!(fs::read(&final_result).unwrap(), b"final");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// issue #235：旧版/异常路径可能仍把成果落在临时 work_dir；此时回退复制到
+    /// 原图目录，确保 UI 拿到的路径稳定。
+    /// 变异：删掉 temp 回退分支，本用例红。
+    #[test]
+    fn luminar_结果缺失时回退临时目录并复制() {
+        let dir = luminar_test_dir("result-temp");
+        fs::create_dir_all(&dir).unwrap();
+        let final_result = luminar_result_path(&dir, "DSC05212");
+        let temp_result = dir.join("work").join("DSC05212_LuminarAI-edit.tif");
+        fs::create_dir_all(temp_result.parent().unwrap()).unwrap();
+        let started_at = SystemTime::now();
+
+        fs::write(&temp_result, b"temp").unwrap();
+        set_fresh_mtime(&temp_result, started_at + Duration::from_secs(1));
+
+        assert_eq!(
+            resolve_luminar_result(&final_result, &temp_result, started_at).unwrap(),
+            final_result
+        );
+        assert_eq!(fs::read(&final_result).unwrap(), b"temp");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// issue #235：本次启动前就存在的旧成果不能被当成这次 Apply 的成功。
+    /// 变异：把新鲜度判断改成 exists()，本用例红。
+    #[test]
+    fn luminar_旧成果不能冒充本次成功() {
+        let dir = luminar_test_dir("result-stale");
+        fs::create_dir_all(&dir).unwrap();
+        let final_result = luminar_result_path(&dir, "DSC05212");
+        let temp_result = dir.join("work").join("DSC05212_LuminarAI-edit.tif");
+        fs::create_dir_all(temp_result.parent().unwrap()).unwrap();
+        fs::write(&final_result, b"old").unwrap();
+        set_fresh_mtime(&final_result, SystemTime::now() - Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(20));
+        let started_at = SystemTime::now();
+
+        let err = resolve_luminar_result(&final_result, &temp_result, started_at).unwrap_err();
+        assert!(
+            err.contains("取消") || err.contains("未生成"),
+            "旧成果必须报未生成而不是成功: {err}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
