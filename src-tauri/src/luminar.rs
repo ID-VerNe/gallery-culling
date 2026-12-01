@@ -1,3 +1,4 @@
+use image::ImageEncoder;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -68,38 +69,256 @@ pub fn find_luminar_executable() -> Option<PathBuf> {
     None
 }
 
-/// Luminar AI 插件模式的启动参数（issue #225 / #229 / #231）。
+/// Luminar AI 插件模式的启动参数（issue #225 / #229 / #231 / #233）。
 ///
-/// `LuminarAI.8bf` 逆向出的协议模板是：
-/// `"<exe>" "<target.tif>" photoshop "<photoshop.exe>" origname "<orig_name>" document "<doc>" display_dialog true`
+/// `LuminarAI.8bf` 的协议模板是：
+/// `"<exe>" "<target>" photoshop "<original>" origname "<base64-utf7>" document "<doc>" display_dialog true`
 ///
-/// `photoshop` 后必须跟宿主 Photoshop 的 exe 路径。#225 曾把这里的空串直接删掉，
-/// 结果后续参数整体左移：Luminar 把 `origname` / 原文件名当路径，加载图片失败并弹
-/// `Something bad happened while processing image`；点「移至垃圾桶」还会在
-/// `SyncTrashAttribute` 空引用 FailFast（0x80131623）。#229 用真实宿主路径填回该槽。
+/// 三个槽位的真实语义（对 `Common.Plugin.dll` 的 `PluginManager.Initialize`
+/// 做 IL 反编译确认，issue #233）：
+/// - `photoshop` 的值是 **原图完整路径**，Luminar 把它存为 `OriginalImagePath`；
+///   传 `Photoshop.exe` 会让它拿 exe 当图片，画布空白且缩放 0%。
+/// - `origname` 的值会先 `EncodingHelper.Base64ToUtf7` 再取文件名；传裸文件名
+///   会解码失败，画布能出来但旁边仍弹 `Something bad happened while processing image`。
+/// - `document` 的值只要 `File.Exists` 为真就进入 Smart Object 模式；传原图会让
+///   画布空白。这里传一个启动前清理过的不存在临时 `.psd` 哨兵，退出后再删除。
 ///
-/// `document` 不是展示用的标题，而是**原图的完整路径**（issue #231）。#229 后仍写死
-/// `"Gallery Culling"`，Luminar 会按这个值找原图失败，照样弹同一个错误框；换回
-/// `file_path` 后同一批文件 40 秒内不弹。`origname` 仍只传文件名。
-///
-/// 任何参数为空都会让 Luminar 1.5.5 把空串当图片路径 FailFast；
-/// `luminar_plugin_args_包含_photoshop_宿主且顺序固定` 锁住顺序与非空。
-fn luminar_plugin_args(target_tif: &Path, orig_path: &Path, photoshop_exe: &Path) -> Vec<OsString> {
+/// `target` 是协议占位/输出基名，实际成果名是原图 stem + `_LuminarAI-edit.tif`；
+/// `document` 也被 Luminar 当作 Smart Object 落盘路径，所以哨兵必须放在临时目录。
+fn luminar_plugin_args(target: &Path, orig_path: &Path, document_sentinel: &Path) -> Vec<OsString> {
     let orig_name = orig_path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("image");
     vec![
-        target_tif.as_os_str().to_os_string(),
+        target.as_os_str().to_os_string(),
         OsString::from("photoshop"),
-        photoshop_exe.as_os_str().to_os_string(),
-        OsString::from("origname"),
-        OsString::from(orig_name),
-        OsString::from("document"),
         orig_path.as_os_str().to_os_string(),
+        OsString::from("origname"),
+        OsString::from(base64_utf7(orig_name)),
+        OsString::from("document"),
+        document_sentinel.as_os_str().to_os_string(),
         OsString::from("display_dialog"),
         OsString::from("true"),
     ]
+}
+
+/// Base64(UTF-7) —— Luminar 的 `origname` 槽要求的编码（issue #233）。
+///
+/// Luminar 用 .NET `Encoding.UTF7` 解码。Windows 只有 CP_UTF7 能生成标准
+/// UTF-7；不能拿 UTF-8 近似，否则中文文件名会解码成乱码。这里直接走
+/// `WideCharToMultiByte(65000)`，避免为一个编码引入额外依赖。
+fn base64_utf7(value: &str) -> String {
+    let bytes = utf7_bytes(value);
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = chunk.get(1).copied().unwrap_or(0);
+        let b2 = chunk.get(2).copied().unwrap_or(0);
+        out.push(B64[(b0 >> 2) as usize]);
+        out.push(B64[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize]);
+        out.push(if chunk.len() > 1 {
+            B64[(((b1 & 0x0F) << 2) | (b2 >> 6)) as usize]
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            B64[(b2 & 0x3F) as usize]
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+const B64: [char; 64] = [
+    'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S',
+    'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l',
+    'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', '0', '1', '2', '3', '4',
+    '5', '6', '7', '8', '9', '+', '/',
+];
+
+#[cfg(target_os = "windows")]
+fn utf7_bytes(value: &str) -> Vec<u8> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn WideCharToMultiByte(
+            code_page: u32,
+            flags: u32,
+            wide_char_str: *const u16,
+            wide_char_count: i32,
+            multi_byte_str: *mut u8,
+            multi_byte_count: i32,
+            default_char: *const u8,
+            used_default_char: *mut i32,
+        ) -> i32;
+    }
+
+    let wide: Vec<u16> = value.encode_utf16().collect();
+    let mut out = vec![0u8; wide.len() * 4 + 16];
+    let len = unsafe {
+        WideCharToMultiByte(
+            65000, // CP_UTF7
+            0,
+            wide.as_ptr(),
+            wide.len() as i32,
+            out.as_mut_ptr(),
+            out.len() as i32,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+        )
+    };
+    if len <= 0 {
+        // 理论上 CP_UTF7 不会失败；失败时退回 ASCII 字节，至少保留相机文件名。
+        return value.as_bytes().to_vec();
+    }
+    out.truncate(len as usize);
+    out
+}
+
+#[cfg(not(target_os = "windows"))]
+fn utf7_bytes(value: &str) -> Vec<u8> {
+    value.as_bytes().to_vec()
+}
+
+/// Luminar 的 `target` 占位路径：必须保留原图 stem、扩展名固定 `.tif`。
+/// `PhotoshopPlugin.GetResultPath` 用它推导 `<stem>_LuminarAI-edit.tif`
+/// （issue #233）；传原图 JPG/ARW 会把成果扩展名带偏。
+fn luminar_target_path(parent_dir: &Path, stem: &str) -> PathBuf {
+    parent_dir.join(format!("{}.tif", stem))
+}
+
+/// Luminar 实际落盘路径：原图 stem + `_LuminarAI-edit.tif`（issue #233）。
+fn luminar_result_path(parent_dir: &Path, stem: &str) -> PathBuf {
+    parent_dir.join(format!("{}_LuminarAI-edit.tif", stem))
+}
+
+/// Luminar 的 Photoshop 插件协议要求 `target` 指向一张真实可解码的 TIFF
+/// （`ImageReader::getImageSize` 会直接打开它；传 JPG/ARW 改名会报
+/// `TIFF directory is missing required "ImageLength"`，画布空白或进程崩溃）。
+/// RAW 没有配对 JPG 时无法在 Rust 侧解码，给出可执行的下一步而不是空画布。
+fn luminar_target_source(file_path: &Path) -> Result<PathBuf, String> {
+    let ext = file_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let is_raw = matches!(
+        ext.as_str(),
+        "arw"
+            | "cr2"
+            | "cr3"
+            | "nef"
+            | "dng"
+            | "orf"
+            | "rw2"
+            | "pef"
+            | "raf"
+            | "srw"
+            | "nrw"
+            | "kdc"
+            | "mrw"
+            | "x3f"
+    );
+    if !is_raw {
+        return Ok(file_path.to_path_buf());
+    }
+
+    let stem = file_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| format!("RAW 文件名无法识别: {}", file_path.display()))?;
+    let parent = file_path.parent().unwrap_or_else(|| Path::new("."));
+    let mut paired = fs::read_dir(parent)
+        .map_err(|e| format!("读取 RAW 所在目录失败: {}", e))?
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .find(|path| {
+            path.is_file()
+                && path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.eq_ignore_ascii_case(stem))
+                && path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                    e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg")
+                })
+        });
+
+    paired.take().ok_or_else(|| {
+        format!(
+            "Luminar 编辑 RAW 需要同名的 JPG 作为渲染底稿，但目录中没有找到 {}.jpg / {}.jpeg（{}）。请同时导入配对 JPG 后再试，或直接对 JPG 使用 Luminar。",
+            stem,
+            stem,
+            parent.display()
+        )
+    })
+}
+
+/// 把原图 / 配对 JPG 转成 Luminar 能打开的 TIFF 底稿（LZW 压缩，避免
+/// 24MP 未压缩 TIFF 写出 70MB+）。这一步只写临时目录，不碰用户照片目录。
+fn prepare_luminar_target(source: &Path, target: &Path) -> Result<(), String> {
+    let image = image::open(source)
+        .map_err(|e| format!("无法读取 Luminar 底稿源文件 {}: {}", source.display(), e))?;
+    let orientation = crate::thumbnail::read_orientation(source);
+    let oriented = crate::thumbnail::apply_orientation(image, orientation);
+    let rgb = oriented.to_rgb8();
+
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建 Luminar 临时目录失败: {}", e))?;
+    }
+    let file = fs::File::create(target)
+        .map_err(|e| format!("创建 Luminar 底稿失败 {}: {}", target.display(), e))?;
+    let mut encoder = tiff::encoder::TiffEncoder::new(file)
+        .map_err(|e| format!("初始化 TIFF 编码失败: {}", e))?
+        .with_compression(tiff::encoder::Compression::Lzw);
+    let image_encoder = encoder
+        .new_image::<tiff::encoder::colortype::RGB8>(rgb.width(), rgb.height())
+        .map_err(|e| format!("创建 TIFF 图像失败: {}", e))?;
+    image_encoder
+        .write_data(rgb.as_raw())
+        .map_err(|e| format!("写入 TIFF 底稿失败: {}", e))
+}
+
+fn luminar_work_dir() -> PathBuf {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!(
+        "gallery-culling-luminar-{}-{}",
+        std::process::id(),
+        stamp
+    ))
+}
+
+/// WebView2/Chromium 不能直接渲染 TIFF；Luminar 交回的是真 TIFF，必须再
+/// 生成一张同 stem 的 JPEG 预览给 `BeforeAfterViewport` 用（TIFF 保留）。
+fn luminar_preview_path(parent_dir: &Path, stem: &str) -> PathBuf {
+    parent_dir.join(format!("{}_LuminarAI-edit.jpg", stem))
+}
+
+fn write_luminar_preview(tiff_path: &Path, preview_path: &Path) -> Result<(), String> {
+    let rgb = image::open(tiff_path)
+        .map_err(|e| format!("读取 Luminar TIFF 成果失败 {}: {}", tiff_path.display(), e))?
+        .to_rgb8();
+    if let Some(parent) = preview_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建 Luminar 预览目录失败: {}", e))?;
+    }
+    let file = fs::File::create(preview_path).map_err(|e| {
+        format!(
+            "创建 Luminar JPEG 预览失败 {}: {}",
+            preview_path.display(),
+            e
+        )
+    })?;
+    let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(file, 95);
+    encoder
+        .write_image(
+            rgb.as_raw(),
+            rgb.width(),
+            rgb.height(),
+            image::ExtendedColorType::Rgb8,
+        )
+        .map_err(|e| format!("写入 Luminar JPEG 预览失败: {}", e))
 }
 
 /// 校验 Luminar 插件协议里的宿主路径（issue #229）。
@@ -151,7 +370,7 @@ fn describe_luminar_exit(code: Option<i32>) -> String {
 }
 
 /// Launch Luminar AI in Photoshop Plugin mode, wait for user to click Apply, and return modified file path.
-/// `photoshop_exe` 是插件协议要求回传的宿主路径（issue #229），不能为空。
+/// `photoshop_exe` 仍保留设置项校验（issue #229）；实际协议槽位已按 #233 修正。
 pub async fn edit_in_luminar(file_path: &Path, photoshop_exe: &Path) -> Result<PathBuf, String> {
     validate_photoshop_host(photoshop_exe)?;
 
@@ -168,54 +387,36 @@ pub async fn edit_in_luminar(file_path: &Path, photoshop_exe: &Path) -> Result<P
         .and_then(|s| s.to_str())
         .unwrap_or("image");
 
-    // Output target file name: e.g. "DSC04337_Luminar.tif"
-    let target_tif = parent_dir.join(format!("{}_Luminar.tif", stem));
+    // `target` 槽只用来推导成果路径：PhotoshopPlugin.GetResultPath 会取它的
+    // stem，拼成 `<stem>_LuminarAI-edit.tif`。target 必须是一张可解码的真 TIFF
+    // （Luminar 的 ImageReader 会直接打开它），放在临时工作目录，不污染照片目录。
+    let source = luminar_target_source(file_path)?;
+    let work_dir = luminar_work_dir();
+    let target_tif = luminar_target_path(&work_dir, stem);
+    let temp_result_tif = luminar_result_path(&work_dir, stem);
+    let final_result_tif = luminar_result_path(parent_dir, stem);
+    let final_preview = luminar_preview_path(parent_dir, stem);
 
-    let ext = file_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_lowercase();
-    let is_raw = matches!(
-        ext.as_str(),
-        "arw" | "cr2" | "cr3" | "nef" | "dng" | "orf" | "rw2" | "pef"
-    );
+    // `document` 槽必须不存在，否则 Luminar 进 Smart Object 模式且画布空白。
+    // 它还会在该路径落一个占位 .psd，所以哨兵放临时工作目录并随目录清理。
+    let document_sentinel = work_dir.join("no-smartobject.psd");
+    let _ = fs::remove_file(&document_sentinel);
 
-    // Prepare target TIFF for Luminar AI
-    if !target_tif.exists() {
-        if is_raw {
-            // Priority: check if a paired JPG exists
-            let paired_jpg = parent_dir.join(format!("{}.jpg", stem));
-            let paired_jpeg = parent_dir.join(format!("{}.jpeg", stem));
-            let paired_jpg_upper = parent_dir.join(format!("{}.JPG", stem));
-
-            if paired_jpg.exists() {
-                let _ = fs::copy(&paired_jpg, &target_tif);
-            } else if paired_jpeg.exists() {
-                let _ = fs::copy(&paired_jpeg, &target_tif);
-            } else if paired_jpg_upper.exists() {
-                let _ = fs::copy(&paired_jpg_upper, &target_tif);
-            } else {
-                // Fallback: copy file directly
-                let _ = fs::copy(file_path, &target_tif);
-            }
-        } else {
-            let _ = fs::copy(file_path, &target_tif);
-        }
-    }
-
-    let orig_mtime = fs::metadata(&target_tif).and_then(|m| m.modified()).ok();
-
-    // Photoshop plugin protocol arguments reverse-engineered from LuminarAI.8bf.
-    // `photoshop` 后必须跟宿主的 exe 路径；#225 删掉空串后漏补这个槽，导致
-    // 参数整体左移、加载必弹 "Something bad happened..."（issue #229）。
-    // `document` 必须是原图完整路径；写死标题会让 Luminar 找不到原图（issue #231）。
     let mut cmd = crate::proc::silent(&luminar_exe);
-    cmd.args(luminar_plugin_args(&target_tif, file_path, photoshop_exe));
+    cmd.args(luminar_plugin_args(
+        &target_tif,
+        file_path,
+        &document_sentinel,
+    ));
 
-    let target_path_clone = target_tif.clone();
+    let temp_result_clone = temp_result_tif.clone();
+    let final_result_clone = final_result_tif.clone();
+    let final_preview_clone = final_preview.clone();
+    let work_dir_clone = work_dir.clone();
 
-    tokio::task::spawn_blocking(move || {
+    let joined = tokio::task::spawn_blocking(move || {
+        prepare_luminar_target(&source, &target_tif)?;
+
         let status = cmd
             .status()
             .map_err(|e| format!("启动 Luminar AI 进程失败: {}", e))?;
@@ -224,47 +425,63 @@ pub async fn edit_in_luminar(file_path: &Path, photoshop_exe: &Path) -> Result<P
             return Err(describe_luminar_exit(status.code()));
         }
 
-        // Verify that target_tif exists
-        if !target_path_clone.exists() {
+        if !temp_result_clone.exists() {
             return Err("用户在 Luminar AI 中取消或未生成成果文件。".to_string());
         }
 
-        // Check if modified time has changed
-        if let Ok(meta) = fs::metadata(&target_path_clone) {
-            if let Ok(new_mtime) = meta.modified() {
-                if Some(new_mtime) != orig_mtime {
-                    return Ok(target_path_clone);
-                }
-            }
-        }
+        fs::copy(&temp_result_clone, &final_result_clone).map_err(|e| {
+            format!(
+                "Luminar 成果文件回传失败 {} -> {}: {}",
+                temp_result_clone.display(),
+                final_result_clone.display(),
+                e
+            )
+        })?;
+        write_luminar_preview(&final_result_clone, &final_preview_clone)?;
 
-        // Even if mtime hasn't noticeably changed, if target exists, return success
-        Ok(target_path_clone)
+        let _ = fs::remove_dir_all(&work_dir_clone);
+        Ok(final_preview_clone)
     })
-    .await
-    .map_err(|e| format!("Luminar 执行任务异常: {}", e))?
+    .await;
+
+    let _ = fs::remove_dir_all(&work_dir);
+    joined.map_err(|e| format!("Luminar 执行任务异常: {}", e))?
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{describe_luminar_exit, luminar_plugin_args, validate_photoshop_host};
+    use super::{
+        base64_utf7, describe_luminar_exit, luminar_plugin_args, luminar_preview_path,
+        luminar_result_path, luminar_target_path, luminar_target_source, prepare_luminar_target,
+        validate_photoshop_host, write_luminar_preview,
+    };
+    use std::fs;
     use std::path::Path;
 
-    /// issue #225/#229/#231 墓碑：`photoshop` 后必须跟宿主 exe 路径，
-    /// `document` 必须跟原图完整路径。
-    /// #225 把空串删掉后参数整体左移，Luminar 把 `origname` 当路径，加载必弹
-    /// `Something bad happened...`；#229 用真实宿主路径填回该槽；#231 把写死的
-    /// `document "Gallery Culling"` 换成 `file_path`。
-    /// 变异：删掉宿主路径、改回空串、或把 `document` 写回固定标题，本用例必须红。
+    fn luminar_test_dir(tag: &str) -> std::path::PathBuf {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!(
+            "gallery-culling-luminar-test-{}-{}-{}",
+            std::process::id(),
+            tag,
+            stamp
+        ))
+    }
+
+    /// issue #225/#229/#231/#233 墓碑：三个槽位的值必须分别是
+    /// `photoshop=<原图完整路径>`、`origname=<Base64 UTF-7 文件名>`、
+    /// `document=<不存在的哨兵>`，顺序与非空都不能变。
+    /// 变异：把 `photoshop` 改回宿主 exe、`origname` 改回裸文件名、`document`
+    /// 改回原图，本用例必须红。
     #[test]
-    fn luminar_plugin_args_包含_photoshop_宿主且顺序固定() {
-        let photoshop = Path::new(r"C:\Program Files\Adobe\Adobe Photoshop 2026\Photoshop.exe");
+    fn luminar_plugin_args_三个槽位与顺序固定() {
+        let target = Path::new(r"C:\photos\DSC04337_Luminar.tif");
         let orig = Path::new(r"C:\photos\DSC04337.NEF");
-        let args = luminar_plugin_args(
-            Path::new(r"C:\photos\DSC04337_Luminar.tif"),
-            orig,
-            photoshop,
-        );
+        let sentinel = Path::new(r"C:\Temp\gallery-culling-luminar-no-smartobject-1.psd");
+        let args = luminar_plugin_args(target, orig, sentinel);
         let rendered: Vec<String> = args
             .iter()
             .map(|a| a.to_string_lossy().into_owned())
@@ -274,11 +491,11 @@ mod tests {
             vec![
                 r"C:\photos\DSC04337_Luminar.tif",
                 "photoshop",
-                r"C:\Program Files\Adobe\Adobe Photoshop 2026\Photoshop.exe",
-                "origname",
-                "DSC04337.NEF",
-                "document",
                 r"C:\photos\DSC04337.NEF",
+                "origname",
+                "RFNDMDQzMzcuTkVG",
+                "document",
+                r"C:\Temp\gallery-culling-luminar-no-smartobject-1.psd",
                 "display_dialog",
                 "true",
             ]
@@ -289,28 +506,137 @@ mod tests {
         );
     }
 
-    /// issue #231：`document` 槽必须是原图完整路径，不能是展示标题。
-    /// 变异：把第 7 个参数改回 `"Gallery Culling"` 或文件名，本用例必须红。
+    /// issue #233：`photoshop` 槽不是宿主 exe，`document` 槽不是原图。
+    /// 前者传 exe 会让 Luminar 拿 exe 当图片（画布空白）；后者传原图会让
+    /// `File.Exists` 命中并进入 Smart Object 模式（画布同样空白）。
+    /// 变异：分别改回 `photoshop_exe` / `orig_path`，本用例必须红。
     #[test]
-    fn luminar_plugin_args_document_必须是原图完整路径() {
-        let photoshop = Path::new(r"C:\Program Files\Adobe\Adobe Photoshop 2026\Photoshop.exe");
+    fn luminar_plugin_args_photoshop槽是原图而document槽是哨兵() {
+        let target = Path::new(r"C:\photos\DSC04337_Luminar.tif");
         let orig = Path::new(r"C:\photos\DSC04337.NEF");
-        let args = luminar_plugin_args(
-            Path::new(r"C:\photos\DSC04337_Luminar.tif"),
-            orig,
-            photoshop,
+        let sentinel = Path::new(r"C:\Temp\gallery-culling-luminar-no-smartobject-1.psd");
+        let args = luminar_plugin_args(target, orig, sentinel);
+        assert_eq!(
+            args[2],
+            std::ffi::OsString::from(r"C:\photos\DSC04337.NEF"),
+            "photoshop 槽必须是原图完整路径（issue #233）"
         );
         assert_eq!(
             args[6],
+            std::ffi::OsString::from(r"C:\Temp\gallery-culling-luminar-no-smartobject-1.psd"),
+            "document 槽必须是不存在的哨兵（issue #233）"
+        );
+        assert_ne!(
+            args[6],
             std::ffi::OsString::from(r"C:\photos\DSC04337.NEF"),
-            "document 必须传原图完整路径（issue #231）"
+            "document 不能传原图，否则会进 Smart Object 模式（issue #233）"
         );
+    }
+
+    /// issue #233：`target` 必须是 `<stem>.tif`，不能直接拿原图当占位；
+    /// 否则 `GetResultPath` 推导出的成果会带 `.JPG` / `.ARW` 扩展名。
+    /// 变异：改回 `file_path`，本用例红。
+    #[test]
+    fn luminar_target_必须是原图stem加tif扩展名() {
+        assert_eq!(
+            luminar_target_path(Path::new(r"C:\photos"), "DSC04337"),
+            std::path::PathBuf::from(r"C:\photos\DSC04337.tif")
+        );
+    }
+
+    /// issue #233：Luminar 的成果名是 `_LuminarAI-edit.tif`，不是 `_Luminar.tif`。
+    /// 变异：改回 `_Luminar.tif`，本用例红。
+    #[test]
+    fn luminar_结果路径是_luminarai_edit_tif() {
+        assert_eq!(
+            luminar_result_path(Path::new(r"C:\photos"), "DSC04337"),
+            std::path::PathBuf::from(r"C:\photos\DSC04337_LuminarAI-edit.tif")
+        );
+    }
+
+    #[test]
+    fn luminar_origname_必须是_base64_utf7() {
+        assert_eq!(base64_utf7("DSC05212.JPG"), "RFNDMDUyMTIuSlBH");
+    }
+
+    /// issue #233：RAW 走 Luminar 时用同名配对 JPG 做可渲染底稿；没有配对
+    /// JPG 时 fail-closed 并给出下一步，而不是把 RAW 改名成 .tif 让画布空白。
+    /// 变异：不找配对 JPG / 找不到时返回原 RAW，本用例红。
+    #[test]
+    fn luminar_raw_底稿优先配对jpg() {
+        let dir = luminar_test_dir("raw-pair");
+        fs::create_dir_all(&dir).unwrap();
+        let raw = dir.join("IMG_0001.NEF");
+        let jpg = dir.join("IMG_0001.JPG");
+        fs::write(&raw, b"raw").unwrap();
+        fs::write(&jpg, b"jpg").unwrap();
+        assert_eq!(luminar_target_source(&raw).unwrap(), jpg);
+
+        let no_pair = luminar_test_dir("raw-no-pair");
+        fs::create_dir_all(&no_pair).unwrap();
+        let lonely = no_pair.join("IMG_0002.ARW");
+        fs::write(&lonely, b"raw").unwrap();
+        let err = luminar_target_source(&lonely).unwrap_err();
+        assert!(err.contains("同名"), "错误要告诉用户补配对 JPG: {err}");
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&no_pair);
+    }
+
+    /// issue #233：底稿必须是真 TIFF（Luminar 的 ImageReader 直接打开它）。
+    /// 变异：把 prepare 改成只复制源文件，TIFF magic 断言红。
+    #[test]
+    fn luminar_底稿生成可解码的tiff() {
+        let dir = luminar_test_dir("target");
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("src.jpg");
+        image::RgbImage::from_fn(4, 3, |x, y| {
+            image::Rgb([(x * 60) as u8, (y * 80) as u8, 128])
+        })
+        .save(&src)
+        .unwrap();
+
+        let target = dir.join("out.tif");
+        prepare_luminar_target(&src, &target).unwrap();
+        let bytes = fs::read(&target).unwrap();
         assert!(
-            !args
-                .iter()
-                .any(|a| a.to_string_lossy() == "Gallery Culling"),
-            "document 不能写死展示标题（issue #231）"
+            bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*"),
+            "Luminar 底稿必须是 TIFF magic，不能是改了扩展名的 JPEG"
         );
+        let decoded = image::open(&target).expect("Luminar 底稿必须是可解码 TIFF");
+        assert_eq!(decoded.to_rgb8().dimensions(), (4, 3));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// issue #233：WebView2 不能直接渲染 TIFF，回传前必须生成 JPEG 预览。
+    /// 变异：不生成预览 / 把 TIFF 直接当 jpg 返回，JPEG magic 断言红。
+    #[test]
+    fn luminar_预览必须是可解码jpeg() {
+        let dir = luminar_test_dir("preview");
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("src.jpg");
+        image::RgbImage::from_fn(4, 3, |x, y| {
+            image::Rgb([(x * 60) as u8, (y * 80) as u8, 128])
+        })
+        .save(&src)
+        .unwrap();
+        let tiff = dir.join("edited.tif");
+        prepare_luminar_target(&src, &tiff).unwrap();
+
+        let preview = luminar_preview_path(&dir, "edited");
+        write_luminar_preview(&tiff, &preview).unwrap();
+        let bytes = fs::read(&preview).unwrap();
+        assert!(
+            bytes.starts_with(&[0xFF, 0xD8]),
+            "预览必须是 JPEG，WebView2 才能显示"
+        );
+        assert_eq!(
+            image::open(&preview).unwrap().to_rgb8().dimensions(),
+            (4, 3)
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// issue #229：宿主槽只接受存在且后缀为 `.exe` 的文件。

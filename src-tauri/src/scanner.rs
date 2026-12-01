@@ -56,6 +56,12 @@ pub(crate) fn is_raw_extension(ext: &str) -> bool {
 
 fn find_edited_version(base_dir: &Path, stem: &str) -> Option<PhotoFileInfo> {
     let candidates = [
+        // Luminar 插件模式实际落盘：TIFF 成果 + 给 WebView2 的 JPEG 预览（issue #233）。
+        // 必须排在旧 `_Luminar.tif` 前面：2.0.19 之前的占位文件可能还在用户目录里。
+        format!("{}_LuminarAI-edit.jpg", stem),
+        format!("{}_LuminarAI-edit.jpeg", stem),
+        format!("{}_LuminarAI-edit.tif", stem),
+        format!("{}_LuminarAI-edit.tiff", stem),
         format!("{}_Luminar.tif", stem),
         format!("{}_Luminar.jpg", stem),
         format!("{}_Luminar.jpeg", stem),
@@ -162,6 +168,23 @@ fn secs_from_meta(metadata: Option<&std::fs::Metadata>) -> u64 {
         crate::clock::MtimeUnit::Secs,
         0,
     )
+}
+
+/// 丢弃「原图也在同一批扫描结果里」的 Luminar JPEG 预览组。
+///
+/// `luminar.rs` 回传时会在照片目录写 `<base>_LuminarAI-edit.jpg` 供 WebView2
+/// 显示（TIFF 无法直接渲染）。JPG 白名单按词干分组，若不拦，这个预览会变成
+/// 一张独立照片，宫格凭空多出一组（issue #233 评审 P1）。只删有 base 的预览：
+/// 孤儿预览仍保留，避免用户唯一能看到的成果被藏起来。
+fn drop_luminar_preview_groups(
+    jpg_files: &mut HashMap<String, PhotoFileInfo>,
+    raw_files: &HashMap<String, PhotoFileInfo>,
+) {
+    let all_stems: HashSet<String> = jpg_files.keys().chain(raw_files.keys()).cloned().collect();
+    jpg_files.retain(|stem, _| match stem.strip_suffix("_luminarai-edit") {
+        Some(base) => !all_stems.contains(base),
+        None => true,
+    });
 }
 
 /// 求 JPG / RAW 词干并集。
@@ -640,7 +663,7 @@ pub fn scan_folders(
         None => true,
         Some(p) => dirs_are_same(jpg_path, p),
     };
-    let (jpg_files, raw_files) = if scan_single_dir {
+    let (mut jpg_files, raw_files) = if scan_single_dir {
         scan_directory_dual(jpg_path, cancel)
     } else {
         let jpg_files = scan_directory(jpg_path, JPG_EXTENSIONS, cancel);
@@ -653,6 +676,8 @@ pub fn scan_folders(
     if cancel.load(Ordering::Relaxed) {
         return Err(TASK_CANCELLED.to_string());
     }
+    // issue #233：`<base>_LuminarAI-edit.jpg` 是给 WebView2 的预览，不是新照片。
+    drop_luminar_preview_groups(&mut jpg_files, &raw_files);
 
     // viewer 模式 = 没有配置独立 RAW 源，且目录里也确实没有 RAW。
     // 单目录里扫到 RAW 时自动进入配对分支，这是「选一个目录就够了」的核心。
@@ -1750,6 +1775,90 @@ mod tests {
             create, scan, res.total_count
         );
         assert_eq!(res.total_count, 5000);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// issue #233：Luminar 实际输出 `_LuminarAI-edit.tif`，扫描时必须识别为
+    /// 已编辑版本；否则应用回传后界面仍把原图当未编辑。
+    /// 变异：删掉 `_LuminarAI-edit.tif` 候选，本用例必须红。
+    #[test]
+    fn find_edited_version_识别_luminarai_edit() {
+        let dir = unique_dir("luminarai_edit");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("DSC05212_LuminarAI-edit.tif"), b"edited").unwrap();
+
+        let info = find_edited_version(&dir, "DSC05212").expect("必须识别 Luminar 成果");
+        assert_eq!(info.name, "DSC05212_LuminarAI-edit.tif");
+        assert_eq!(info.extension, "tif");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// issue #233：Luminar 同时留下 TIFF 成果和 JPEG 预览；界面必须取 JPEG，
+    /// 否则 WebView2 显示不了 TIFF。变异：候选顺序改回 TIFF 优先，本用例红。
+    #[test]
+    fn find_edited_version_优先_luminarai_jpeg_预览() {
+        let dir = unique_dir("luminarai_preview");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("DSC05212_LuminarAI-edit.tif"), b"tiff").unwrap();
+        fs::write(dir.join("DSC05212_LuminarAI-edit.jpg"), b"jpeg").unwrap();
+        // 2.0.19 之前的占位文件可能还躺在目录里，不能让旧名字抢在新成果前面。
+        fs::write(dir.join("DSC05212_Luminar.tif"), b"old").unwrap();
+
+        let info = find_edited_version(&dir, "DSC05212").expect("必须识别 Luminar 成果");
+        assert_eq!(
+            info.name, "DSC05212_LuminarAI-edit.jpg",
+            "界面应优先用 JPEG 预览，TIFF 留给外部使用"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// issue #233：写回照片目录的 JPEG 预览不能被当成一张独立照片。
+    ///
+    /// 预览词干是 `<base>_LuminarAI-edit`，而 JPG 白名单按词干分组；如果目录里
+    /// 同时有 `DSC05212.JPG`，不加过滤就会多出一个「DSC05212_LuminarAI-edit」
+    /// 组，宫格里看起来像多拍了一张。只在 base 存在时丢弃预览组；孤儿预览
+    /// 仍保留可见（它是用户唯一能看到的成果）。
+    ///
+    /// 变异：删掉 `drop_luminar_preview_groups` 调用，本用例必须红（会得到 2 组）。
+    #[test]
+    fn luminar_preview_jpeg_不形成独立照片组() {
+        let dir = unique_dir("luminar_preview_group");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("DSC05212.JPG"), b"original-jpeg").unwrap();
+        fs::write(dir.join("DSC05212_LuminarAI-edit.jpg"), b"preview-jpeg").unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let res = scan_folders(
+            dir.to_str().unwrap(),
+            None,
+            "filename",
+            &cancel,
+            |_, _, _| {},
+        )
+        .expect("扫描应成功");
+
+        assert_eq!(
+            res.groups.len(),
+            1,
+            "预览 JPEG 不能成为独立组；实际组: {:?}",
+            res.groups
+                .iter()
+                .map(|g| g.base_name.as_str())
+                .collect::<Vec<_>>()
+        );
+        let g = res
+            .groups
+            .iter()
+            .find(|g| g.base_name == "DSC05212")
+            .expect("原图组必须存在");
+        assert_eq!(
+            g.edited.as_ref().map(|e| e.name.as_str()),
+            Some("DSC05212_LuminarAI-edit.jpg"),
+            "原图组必须把预览 JPEG 认成 edited"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
