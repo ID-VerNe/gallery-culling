@@ -1,11 +1,11 @@
 {
-  "version": "v2.0.19",
-  "notes": "本次修复 Luminar AI「编辑」往返：插件 document 槽改为传入原图完整路径，不再弹 \"Something bad happened while processing image\"。\n- 已在真实 Luminar AI 环境 A/B 验证：旧参数 21.7s 复现错误框；新参数（JPG / ARW 两条路径）77.1s / 74.6s 均不再出现\n- 修复后 Luminar 能正常载入图像，取消 / 应用入口可用\n如更新后仍有异常，请把 Luminar 弹窗截图和原图路径发我。",
-  "pub_date": "2026-11-30T14:26:23.612Z",
+  "version": "v2.0.20",
+  "notes": "本次修复 Luminar AI 精修「应用」不回传：\n- Luminar 的成果实际写在原图目录；2.0.20 现在优先读取该 TIFF，再生成 JPEG 预览，Apply 后自动进入前后对照。\n- 同时修正插件参数槽与 TIFF 底稿，解决 2.0.19 画布空白、缩放 0% 的问题。\n- 已真机验证：Apply 生成 TIFF + JPG，宫格不新增预览组。\n如仍有异常，请把 Luminar 弹窗截图和原图路径发我。",
+  "pub_date": "2026-12-01T04:33:23.683Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSUk44QnMyVGNzNHRXUUFXOSswaThLSmRJREJpc3lUc2gyUklGRWVETEJ1cEM3cGNhSFMzdjVEZ3FQYldVbU9rN0RteDZtTGRINXRWRFF3aUNadThhNlh5SFhyaWI1Q2dRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDQ4NzgzCWZpbGU6Z2FsbGVyeS1jdWxsaW5nXzIuMC4xOV94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4wLjE5ClFYZWZXbnVyVXBaemN3OFErbnFpVDl1NGNoNHZEdDJoY1VrRWZLNU9nak11M1RuTjFlRDVrZS83LzRpZk10ZlJreVhiZk1HRm5INC9VMGNmWlRoMUJnPT0K",
-      "url": "https://github.com/ID-VerNe/gallery-culling/releases/download/v2.0.19/gallery-culling_2.0.19_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSUk44QnMyVGNzNGhaWG5zZ3pXdk1QOXlJV3N5QSszcXVzQldTaEdBRWNxMHVhTVBodENoTDJJZTZJbmJNbkozaEdTQkRtQzFkQmROQUhES2MwWitiYmo5ZmJ4NzFid1FvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDk5NjAzCWZpbGU6Z2FsbGVyeS1jdWxsaW5nXzIuMC4yMF94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4wLjIwCkQyQ0YwQ0F4S3pPeFBXSzVObkhobU1TRFhBUDNPZEZFd3pyTHVmcGEzeFdqOFZBRjR6SjMwODI2ckpmd0c0WGw0UVUxR3hnV0JYOVdZYS94Q2w5QUF3PT0K",
+      "url": "https://github.com/ID-VerNe/gallery-culling/releases/download/v2.0.20/gallery-culling_2.0.20_x64-setup.exe"
     }
   }
 }
