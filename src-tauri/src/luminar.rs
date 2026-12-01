@@ -310,7 +310,7 @@ fn write_luminar_preview(tiff_path: &Path, preview_path: &Path) -> Result<(), St
             e
         )
     })?;
-    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(file, 95);
+    let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(file, 95);
     encoder
         .write_image(
             rgb.as_raw(),
