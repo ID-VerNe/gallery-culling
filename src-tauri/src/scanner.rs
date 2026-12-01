@@ -56,6 +56,12 @@ pub(crate) fn is_raw_extension(ext: &str) -> bool {
 
 fn find_edited_version(base_dir: &Path, stem: &str) -> Option<PhotoFileInfo> {
     let candidates = [
+        // Luminar 插件模式实际落盘：TIFF 成果 + 给 WebView2 的 JPEG 预览（issue #233）。
+        // 必须排在旧 `_Luminar.tif` 前面：2.0.19 之前的占位文件可能还在用户目录里。
+        format!("{}_LuminarAI-edit.jpg", stem),
+        format!("{}_LuminarAI-edit.jpeg", stem),
+        format!("{}_LuminarAI-edit.tif", stem),
+        format!("{}_LuminarAI-edit.tiff", stem),
         format!("{}_Luminar.tif", stem),
         format!("{}_Luminar.jpg", stem),
         format!("{}_Luminar.jpeg", stem),
@@ -1750,6 +1756,42 @@ mod tests {
             create, scan, res.total_count
         );
         assert_eq!(res.total_count, 5000);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// issue #233：Luminar 实际输出 `_LuminarAI-edit.tif`，扫描时必须识别为
+    /// 已编辑版本；否则应用回传后界面仍把原图当未编辑。
+    /// 变异：删掉 `_LuminarAI-edit.tif` 候选，本用例必须红。
+    #[test]
+    fn find_edited_version_识别_luminarai_edit() {
+        let dir = unique_dir("luminarai_edit");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("DSC05212_LuminarAI-edit.tif"), b"edited").unwrap();
+
+        let info = find_edited_version(&dir, "DSC05212").expect("必须识别 Luminar 成果");
+        assert_eq!(info.name, "DSC05212_LuminarAI-edit.tif");
+        assert_eq!(info.extension, "tif");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// issue #233：Luminar 同时留下 TIFF 成果和 JPEG 预览；界面必须取 JPEG，
+    /// 否则 WebView2 显示不了 TIFF。变异：候选顺序改回 TIFF 优先，本用例红。
+    #[test]
+    fn find_edited_version_优先_luminarai_jpeg_预览() {
+        let dir = unique_dir("luminarai_preview");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("DSC05212_LuminarAI-edit.tif"), b"tiff").unwrap();
+        fs::write(dir.join("DSC05212_LuminarAI-edit.jpg"), b"jpeg").unwrap();
+        // 2.0.19 之前的占位文件可能还躺在目录里，不能让旧名字抢在新成果前面。
+        fs::write(dir.join("DSC05212_Luminar.tif"), b"old").unwrap();
+
+        let info = find_edited_version(&dir, "DSC05212").expect("必须识别 Luminar 成果");
+        assert_eq!(
+            info.name, "DSC05212_LuminarAI-edit.jpg",
+            "界面应优先用 JPEG 预览，TIFF 留给外部使用"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
