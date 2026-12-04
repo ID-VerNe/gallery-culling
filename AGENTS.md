@@ -223,3 +223,11 @@ npm run parity                             # CI 等价复跑：在被推送 sha 
 - 修 bug 前先确认测试网：没有能红的用例就先补，再修。
 - 新增行为同时更新四档测试里对应的那几档；Rust 侧新命令至少一条集成式单测（真文件系统 tmpdir，不用 mock fs）。
 - 语义化中文文案：错误提示要给「下一步怎么办」，不要只报状态码。
+
+<!-- pipeline:begin -->
+规范等级: L1
+PIPELINE_HOME: $env:PIPELINE_HOME
+检查命令: pwsh "$env:PIPELINE_HOME\scripts\pipeline-check.ps1" -Repo . -Level L1
+三条红线: 先开 issue 再动手（PIPE-ISSUE-001）；一个 PR 必须有一个不同会话的 Reviewer 书面 approve（PIPE-ROLE-003）；回签通过才能关单（PIPE-MERGE-005）。
+规则正文以 PIPELINE_HOME/PIPELINE.md 为唯一权威源（PIPE-GOV-001）；本仓库操作细则见 §0 与 doc/。
+<!-- pipeline:end -->

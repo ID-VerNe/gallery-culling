@@ -1,6 +1,6 @@
 # 怎么发 Issue（Issue 操作指引）
 
-> 本文件是仓库内所有 Agent 与协作者的 issue 规范，**必须遵照执行**。
+> 本文件是仓库内操作细则；管线规则见 [`docs/PIPELINE.md`](../docs/PIPELINE.md)，冲突时以 `PIPELINE_HOME/PIPELINE.md` 为准（PIPE-GOV-001）。
 > 配套：怎么开 PR 见 [PR_GUIDE.md](PR_GUIDE.md)；流程总览见 [AGENTS.md](../AGENTS.md) §「迭代流程」。
 
 ## 定位：issue 是最小执行单元
@@ -11,20 +11,23 @@
 
 ## 什么时候开
 
-| 场景 | type | 建议 label |
+| 场景 | type | 管线 label |
 |---|---|---|
-| 功能坏了、行为不符合预期 | `bug` | `bug` |
-| 门禁/测试自身有缺陷（误报、漏报、环境依赖） | `bug` 或 `fix` | `bug` |
-| 新功能 / 新能力需求 | `feat` | `enhancement` |
-| 清理死代码、构建配置等杂务 | `chore` | — |
-| 重构（不改外部行为） | `refactor` | — |
-| 测试体系增补 | `test` | — |
-| 文档新增/修订、实机验证回填 | `docs` | `documentation` |
-| 协作规范 / 流程约定 | `[规范]` | `documentation` |
-| 缺口总账（对照某份报告逐项盘点） | `[追踪]` | `enhancement` |
-| 合并态快照、落地汇总、实机验证结果 | `[记录]` | `documentation` |
-| 可行性 / 调研报告，作为后续 issue 的引用源头 | `[存档]` | `documentation` |
-| 审计发现（泄露、缺陷复核） | `Audit` | `bug` |
+| 功能坏了、行为不符合预期 | `bug` | `type/bug` |
+| 门禁/测试自身有缺陷（误报、漏报、环境依赖） | `bug` 或 `test` | `type/bug` 或 `type/test` |
+| 新功能 / 新能力需求 | `feature` | `type/feature` |
+| 清理死代码、构建配置等杂务 | `chore` | `type/chore` |
+| 重构（不改外部行为） | `refactor` | `type/refactor` |
+| 测试体系增补 | `test` | `type/test` |
+| 文档新增/修订、实机验证回填 | `docs` | `type/docs` |
+| 协作规范 / 流程约定 | `infra` | `type/infra` |
+| 缺口总账（对照某份报告逐项盘点） | `docs` | `type/docs` |
+| 合并态快照、落地汇总、实机验证结果 | `docs` | `type/docs` |
+| 可行性 / 调研报告，作为后续 issue 的引用源头 | `docs` | `type/docs` |
+| 审计发现（泄露、缺陷复核） | `bug` | `type/bug` |
+
+- 新开 issue 必须同时带 `type/*` 与 `st/intake`；影响面定级后再补 `sev/P0`–`sev/P2`。状态迁移用 `st/*`，同一时刻只保留一个状态标签（PIPE-LIFE-002）。
+- 历史 issue 的旧标签（`bug` / `enhancement` / `documentation` 等）与方括号类型保持原样，不回填、不删除（PIPE-ADOPT-003）。
 
 ## 标题规范
 
@@ -35,12 +38,13 @@ type(scope): 一句话摘要
 - 摘要说清「什么坏了 / 要什么」，扫列表就能读懂项目状态；不写「有个问题」。
 - `scope` 标子系统（`metadata` / `export` / `album` / `ci` / `agents` / `xmp`…），可省。
 - 同根因复发时标题带上一代编号（如「#4 的第二例」），并互相引用。
+- 新单的 `type` 取 `type/*` 的值（`feature` 而非 `feat`）；历史 issue 标题保持原样。
 - 真实示例：
 
 | 标题 | 要点 |
 |---|---|
-| `feat(metadata): 常用手动镜头快捷预设改为用户自定义`（#4） | 说清改哪块、改成什么 |
-| `[规范] 迭代流程对齐 IdleJot：issue → plan → worktree → PR → 对账回签`（#6） | 规范类用方括号类型，正文即规范 |
+| `feat(metadata): 常用手动镜头快捷预设改为用户自定义`（#4） | 说清改哪块、改成什么（历史示例，按当时 `feat` 写法保留） |
+| `[规范] 迭代流程对齐 IdleJot：issue → plan → worktree → PR → 对账回签`（#6） | 历史示例，规范类旧写法保留 |
 
 ## 正文四要素（缺一不可）
 

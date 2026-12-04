@@ -1,0 +1,60 @@
+name: 任务型需求
+description: 可独立验收的任务型需求，归类为 type/feature（PIPE-ISSUE-008）
+title: "feature(<scope>): "
+labels:
+  - type/feature
+  - st/intake
+body:
+  - type: markdown
+    attributes:
+      value: |
+        本模板按本仓库 manifest 声明的等级使用（等级见 `.pipeline/manifest.yaml`，PIPE-GOV-003）。
+        正文四要素来源见 PIPE-ISSUE-002；分诊标签见 PIPE-ISSUE-008；一事一验收见 PIPE-ISSUE-009。
+  - type: textarea
+    id: 现象
+    attributes:
+      label: 现象
+      description: 必须含一条可直接粘贴进 PowerShell 7 的复现命令；给不出请另打 needs-repro 标签（PIPE-ISSUE-003）。
+      placeholder: 一句话任务背景；另起一行贴可直接粘贴的验证命令
+    validations:
+      required: true
+  - type: textarea
+    id: 证据链
+    attributes:
+      label: 证据链
+      description: 每条都要落到 文件:行号 或命令原文加输出片段；无定位的判断视为虚构（PIPE-ISSUE-004）。
+      placeholder: 如 src/foo.ts:42 现状片段；或命令原文加输出关键行
+    validations:
+      required: true
+  - type: dropdown
+    id: 影响面
+    attributes:
+      label: 影响面
+      description: 选定级；同时按定级打 sev/P0～sev/P2 标签，并在下方写明受影响对象（PIPE-ISSUE-005）。
+      options:
+        - P0
+        - P1
+        - P2
+    validations:
+      required: true
+  - type: textarea
+    id: 受影响对象
+    attributes:
+      label: 受影响对象（模块/设备/用户路径）
+      description: 与上一档定级对应，说明受影响的模块、设备或用户路径（PIPE-ISSUE-005）。
+    validations:
+      required: true
+  - type: textarea
+    id: 修复候选
+    attributes:
+      label: 修复候选
+      description: 至少给一条方向，并写明「明确不做」的范围（PIPE-ISSUE-006）。
+      placeholder: 候选方向；明确不做：<...>
+    validations:
+      required: true
+  - type: checkboxes
+    id: 一事一验收
+    attributes:
+      options:
+        - label: 这是一件事，可独立验收
+          required: true
