@@ -48,6 +48,7 @@ import {
   ToneAdjustments,
 } from './types';
 import { DEFAULT_TONE } from './utils/autoTone';
+import { isAutoAdvanceEnabled } from './utils/autoAdvance';
 import { isToneAutoSaveEnabled } from './utils/toneAutoSave';
 import { sortAlbumGroups, toAlbumItems } from './utils/albumGroups';
 import { isSameDir } from './utils/pathNormalize';
@@ -70,7 +71,7 @@ function AppShell() {
   // 暂存 startupHistoryRef，扫描完成时作兜底（扫描时读回为空才用），
   // 与 userMovedDuringScan 的“用户优先”不冲突。经由回调异步触发，
   // 此时后面声明的 startupHistoryRef 已初始化（与 setJpgFolder 同模式）。
-  const { settings, applySettings, persistFolders, lumenRefreshToken } =
+  const { settings, applySettings, persistFolders, toggleAutoAdvance, lumenRefreshToken } =
     useAppSettings((s) => {
       if (s.defaultJpgFolder) {
         setJpgFolder(s.defaultJpgFolder);
@@ -175,6 +176,14 @@ function AppShell() {
   );
 
   /**
+   * 自动前进转发通道（与 `albumClearRef` / `oneToOneRef` 同模式）。
+   * `useRatingFlagSync` 在 `external.viewMode` 与 `guardedNext` 之前声明，
+   * 实际执行时通过 ref 读取最新的自动前进状态、上下文守卫与 `guardedNext`。
+   */
+  const autoAdvanceRef = useRef<() => void>(() => {});
+  const handleAutoAdvance = useCallback(() => autoAdvanceRef.current(), []);
+
+  /**
    * 扫描成功后的集合/对比状态更新。
    *
    * 独立成 useCallback：它是 useFolderScan 的入参，每次渲染新建函数会让
@@ -184,6 +193,7 @@ function AppShell() {
     currentGroup,
     onGroupPatched: patchGroup,
     selectedCount: selectedIds.size,
+    onAutoAdvance: handleAutoAdvance,
   });
   const {
     unsyncedIds,
@@ -578,6 +588,22 @@ function AppShell() {
     [guardToneLeave, handleSelectPhoto],
   );
 
+  // 自动前进：单图模式下启用，多选 / 双图对比时自动暂停，末张不推进。
+  // 推进必须经由 guardedNext，确保未保存的调色改动仍触发 guardToneLeave。
+  const autoAdvanceEnabled = isAutoAdvanceEnabled(settings);
+  const autoAdvancePaused = selectedIds.size > 1 || external.viewMode === 'split';
+  const canAutoAdvance =
+    autoAdvanceEnabled &&
+    !autoAdvancePaused &&
+    filteredGroups.length > 0 &&
+    selectedIndex < filteredGroups.length - 1;
+  autoAdvanceRef.current = () => {
+    if (canAutoAdvance) guardedNext();
+  };
+  const handleToggleAutoAdvance = useCallback(() => {
+    void toggleAutoAdvance();
+  }, [toggleAutoAdvance]);
+
   const handleFocusSearch = useCallback(() => {
     // The grid has to be mounted for the field to exist.
     setShowTonalPanel(false);
@@ -672,6 +698,7 @@ function AppShell() {
     onOpenExport: () => setIsExportOpen(true),
     onUndo: () => void handleUndo(),
     onRedo: () => void handleRedo(),
+    onToggleAutoAdvance: handleToggleAutoAdvance,
   });
 
   // Empty-state copy. "No folder loaded" and "filter matched nothing" are
@@ -953,6 +980,9 @@ function AppShell() {
           external.viewMode !== 'split' ? handleHoldOriginalStart : undefined
         }
         onHoldOriginalEnd={external.viewMode !== 'split' ? handleHoldOriginalEnd : undefined}
+        autoAdvanceEnabled={autoAdvanceEnabled}
+        autoAdvancePaused={autoAdvancePaused}
+        onToggleAutoAdvance={handleToggleAutoAdvance}
       />
 
       {/* Batch Export Modal */}

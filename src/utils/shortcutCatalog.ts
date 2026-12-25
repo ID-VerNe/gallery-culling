@@ -58,6 +58,11 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
         barLabel: '色标',
       },
       {
+        id: 'auto-advance',
+        keys: 'CapsLock',
+        label: '开关自动前进（评级、旗标或色标后自动切到下一张）',
+      },
+      {
         id: 'undo',
         keys: 'Ctrl/⌘ + Z',
         // issue #80（SH-08）：裸 `Z` 是 1:1 细节，不是撤销；帮助里必须互指。

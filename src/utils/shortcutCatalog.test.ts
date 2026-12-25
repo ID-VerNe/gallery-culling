@@ -130,4 +130,11 @@ describe('键位目录（issue #51 / #61）', () => {
     // SH-07：三键 chord 的鼠标兜底要写在协助文案里，否则窄窗用户没有出路。
     expect(findShortcut('redo')!.label).toContain('状态栏');
   });
+
+  it('自动前进快捷键 CapsLock 已登记到键位目录', () => {
+    const item = findShortcut('auto-advance');
+    expect(item).toBeDefined();
+    expect(item!.keys).toBe('CapsLock');
+    expect(item!.label).toContain('自动前进');
+  });
 });

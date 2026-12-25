@@ -1,6 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Settings, Save } from 'lucide-react';
-import { AboutSection, EditorPathSection, LumenSettingsSection, ThumbnailSection, ToneAutoSaveSection, type UpdateCheckState } from './SettingsSections';
+import {
+  AboutSection,
+  AutoAdvanceSection,
+  EditorPathSection,
+  LumenSettingsSection,
+  ThumbnailSection,
+  ToneAutoSaveSection,
+  type UpdateCheckState,
+} from './SettingsSections';
 import { AppSettings, LumenCapabilities, LumenStatus } from '../types';
 import { api } from '../services/api';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -217,6 +225,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             enabled={settings.toneAutoSave ?? true}
             onChange={(v) =>
               setSettings({ ...settings, toneAutoSave: v })
+            }
+          />
+
+          <AutoAdvanceSection
+            enabled={settings.autoAdvance ?? false}
+            onChange={(v) =>
+              setSettings({ ...settings, autoAdvance: v })
             }
           />
 

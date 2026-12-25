@@ -406,4 +406,45 @@ describe('issue #32 —— 状态栏里的鼠标入口与键位可达性', () =>
       'Control+Shift+Z',
     );
   });
+
+  it('自动前进开关展示关闭 / 开启 / 暂停三种状态并支持一键切换', () => {
+    const onToggleAutoAdvance = vi.fn();
+    renderBar({
+      panes: [makePane()],
+      autoAdvanceEnabled: false,
+      autoAdvancePaused: false,
+      onToggleAutoAdvance,
+    });
+
+    const inactiveBtn = screen.getByRole('button', { name: /自动前进：已关闭/ });
+    expect(inactiveBtn).toHaveAttribute('data-auto-advance-state', 'inactive');
+    expect(inactiveBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(inactiveBtn).toHaveAttribute('aria-keyshortcuts', 'CapsLock');
+    fireEvent.click(inactiveBtn);
+    expect(onToggleAutoAdvance).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    renderBar({
+      panes: [makePane()],
+      autoAdvanceEnabled: true,
+      autoAdvancePaused: false,
+      onToggleAutoAdvance,
+    });
+    const activeBtn = screen.getByRole('button', { name: /自动前进：已开启/ });
+    expect(activeBtn).toHaveAttribute('data-auto-advance-state', 'active');
+    expect(activeBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(activeBtn).toHaveTextContent('自动前进');
+
+    cleanup();
+    renderBar({
+      panes: [makePane({ slot: 'L' }), makePane({ slot: 'R' })],
+      autoAdvanceEnabled: true,
+      autoAdvancePaused: true,
+      onToggleAutoAdvance,
+    });
+    const pausedBtn = screen.getByRole('button', { name: /自动前进：已暂停/ });
+    expect(pausedBtn).toHaveAttribute('data-auto-advance-state', 'paused');
+    expect(pausedBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(pausedBtn).toHaveTextContent('自动前进·暂停');
+  });
 });

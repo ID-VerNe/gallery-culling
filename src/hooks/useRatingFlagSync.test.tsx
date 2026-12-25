@@ -97,3 +97,71 @@ describe('星级 toggle（issue #65）', () => {
     expect(lastArgs()).toMatchObject({ rating: 2, flag: 'none' });
   });
 });
+
+describe('自动前进回调（useRatingFlagSync）', () => {
+  it('单张 applyRating / applyFlag / applyLabel 在乐观更新后立即触发 onAutoAdvance，不等待 XMP 落盘', () => {
+    let resolveWrite: (() => void) | null = null;
+    mockInvokeCommand(
+      'update_rating_flag_cmd',
+      () => new Promise<boolean>((resolve) => {
+        resolveWrite = () => resolve(true);
+      }),
+    );
+    const onGroupPatched = vi.fn();
+    const onAutoAdvance = vi.fn();
+    const { result } = renderHook(() =>
+      useRatingFlagSync({
+        currentGroup: group({ rating: 0, flag: 'none', label: '' }),
+        onGroupPatched,
+        selectedCount: 1,
+        onAutoAdvance,
+      }),
+    );
+
+    act(() => {
+      result.current.applyRating(4);
+    });
+    expect(onGroupPatched).toHaveBeenCalledWith('A0001', { rating: 4, flag: 'none' });
+    expect(onAutoAdvance).toHaveBeenCalledTimes(1);
+    expect(resolveWrite).not.toBeNull();
+
+    act(() => {
+      result.current.applyFlag('pick');
+      result.current.applyLabel('Red');
+    });
+    expect(onAutoAdvance).toHaveBeenCalledTimes(3);
+  });
+
+  it('多选（selectedCount > 1）与 R 清除（clearRatingFlag）不触发 onAutoAdvance', async () => {
+    mockInvokeCommand('update_rating_flag_cmd', true);
+    const onAutoAdvance = vi.fn();
+    const { result: multi } = renderHook(() =>
+      useRatingFlagSync({
+        currentGroup: group(),
+        onGroupPatched: vi.fn(),
+        selectedCount: 2,
+        onAutoAdvance,
+      }),
+    );
+
+    act(() => {
+      multi.current.applyRating(5);
+      multi.current.applyFlag('pick');
+      multi.current.applyLabel('Green');
+    });
+    expect(onAutoAdvance).not.toHaveBeenCalled();
+
+    const { result: single } = renderHook(() =>
+      useRatingFlagSync({
+        currentGroup: group(),
+        onGroupPatched: vi.fn(),
+        selectedCount: 1,
+        onAutoAdvance,
+      }),
+    );
+    await act(async () => {
+      await single.current.clearRatingFlag();
+    });
+    expect(onAutoAdvance).not.toHaveBeenCalled();
+  });
+});

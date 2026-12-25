@@ -70,5 +70,25 @@ export function useAppSettings(onFoldersLoaded?: (s: AppSettings) => void) {
     [settings],
   );
 
-  return { settings, applySettings, persistFolders, lumenRefreshToken };
+  /**
+   * 切换并持久化「自动前进」偏好。
+   *
+   * 乐观更新本地设置，保证底栏状态立即反映，同时写入 SQLite 以便重启后保持；
+   * 写入失败时回滚本地状态并弹出错误提示，避免界面与磁盘长期漂移。
+   */
+  const toggleAutoAdvance = useCallback(async () => {
+    if (!settings) return;
+    const prev = settings;
+    const next: AppSettings = { ...settings, autoAdvance: !(settings.autoAdvance ?? false) };
+    setSettings(next);
+    try {
+      await api.saveSettings(next);
+    } catch (err) {
+      console.error('Failed to persist autoAdvance:', err);
+      setSettings(prev);
+      toast.error(`保存自动前进设置失败：${String(err)}`);
+    }
+  }, [settings, toast]);
+
+  return { settings, applySettings, persistFolders, toggleAutoAdvance, lumenRefreshToken };
 }

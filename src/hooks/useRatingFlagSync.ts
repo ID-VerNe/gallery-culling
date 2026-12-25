@@ -41,8 +41,14 @@ export function useRatingFlagSync(opts: {
   /** 乐观更新落回集合。 */
   onGroupPatched: (id: string, patch: Partial<PhotoGroupInfo>) => void;
   selectedCount: number;
+  /**
+   * 单图评级、旗标或色标完成乐观更新后的自动前进回调。
+   * 仅由 `applyRating` / `applyFlag` / `applyLabel` 的单选路径触发，不等待后台 XMP 落盘；
+   * 多选、`R` 清除、双图窗格直调（`rate`/`setFlag`/`setLabel`）均不触发。
+   */
+  onAutoAdvance?: () => void;
 }) {
-  const { currentGroup, onGroupPatched, selectedCount } = opts;
+  const { currentGroup, onGroupPatched, selectedCount, onAutoAdvance } = opts;
   const toast = useToast();
 
   /**
@@ -259,23 +265,29 @@ export function useRatingFlagSync(opts: {
 
   /**
    * B1：把"打分"入口按选区状态分流。多选 ≥2 张时先弹确认（批量写盘不可轻率），
-   * 否则保持原有的单张即时写入。
+   * 否则保持原有的单张即时写入，并在乐观更新后触发可选的自动前进。
    */
   const applyRating = useCallback(
     (rating: number) => {
       if (selectedCount > 1) setPendingBatch({ kind: 'rate', value: rating });
-      else void rate(rating);
+      else {
+        void rate(rating);
+        if (currentGroup && groupPath(currentGroup)) onAutoAdvance?.();
+      }
     },
-    [selectedCount, rate],
+    [selectedCount, rate, currentGroup, onAutoAdvance],
   );
 
   /** B1：旗标入口同样的分流。 */
   const applyFlag = useCallback(
     (flag: CullFlag) => {
       if (selectedCount > 1) setPendingBatch({ kind: 'flag', value: flag });
-      else void setFlag(flag);
+      else {
+        void setFlag(flag);
+        if (currentGroup && groupPath(currentGroup)) onAutoAdvance?.();
+      }
     },
-    [selectedCount, setFlag],
+    [selectedCount, setFlag, currentGroup, onAutoAdvance],
   );
 
   /**
@@ -284,9 +296,12 @@ export function useRatingFlagSync(opts: {
   const applyLabel = useCallback(
     (label: ColorLabel) => {
       if (selectedCount > 1) setPendingBatch({ kind: 'label', value: label });
-      else void setLabel(label);
+      else {
+        void setLabel(label);
+        if (currentGroup && groupPath(currentGroup)) onAutoAdvance?.();
+      }
     },
-    [selectedCount, setLabel],
+    [selectedCount, setLabel, currentGroup, onAutoAdvance],
   );
 
   /** B6：点击格子上"未同步"角标时，用该张当前值重写 XMP。 */

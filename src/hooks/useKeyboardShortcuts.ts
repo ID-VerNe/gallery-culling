@@ -90,6 +90,10 @@ interface KeyboardShortcutsProps {
    * issue #61 删除了 `Ctrl+Y`：`Y` 在键盘右半区，不属于左手可达入口。
    */
   onRedo?: () => void;
+  /**
+   * 开关自动前进，绑定左手 `CapsLock`（与 Lightroom Classic 自动前进习惯一致）。
+   */
+  onToggleAutoAdvance?: () => void;
 }
 
 export function useKeyboardShortcuts({
@@ -118,6 +122,7 @@ export function useKeyboardShortcuts({
   onOpenExport,
   onUndo,
   onRedo,
+  onToggleAutoAdvance,
 }: KeyboardShortcutsProps) {
   /** `V` 是否处于按住态 —— 供 blur / visibilitychange 复位兜底判断，避免误复位。 */
   const holdActiveRef = useRef(false);
@@ -305,6 +310,16 @@ export function useKeyboardShortcuts({
         if (onOpenShortcutHelp) {
           e.preventDefault();
           onOpenShortcutHelp();
+        }
+        return;
+      }
+
+      // 6.9 CapsLock 开关自动前进（切换语义：忽略长按 repeat）。
+      if (e.key === 'CapsLock' || e.code === 'CapsLock') {
+        if (e.repeat) return;
+        if (onToggleAutoAdvance) {
+          e.preventDefault();
+          onToggleAutoAdvance();
         }
         return;
       }
@@ -530,5 +545,6 @@ export function useKeyboardShortcuts({
     onOpenExport,
     onUndo,
     onRedo,
+    onToggleAutoAdvance,
   ]);
 }

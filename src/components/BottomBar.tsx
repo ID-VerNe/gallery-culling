@@ -4,8 +4,10 @@ import {
   Check,
   ExternalLink,
   Eye,
+  FastForward,
   HardDrive,
   Keyboard,
+  Pause,
   Pin,
   Redo2,
   Search,
@@ -63,6 +65,7 @@ export interface StatusZoom {
 /** 帮助 / 元数据入口的键帽也从目录派生（issue #61 起 `?` → `F1`、`M` → `G`）。 */
 const HELP_KEYS = findShortcut('help')?.keys ?? 'F1';
 const LENS_META_KEYS = findShortcut('lens-meta')?.keys ?? 'G';
+const AUTO_ADVANCE_KEYS = findShortcut('auto-advance')?.keys ?? 'CapsLock';
 
 interface BottomBarProps {
   /** 一个或多个窗格；空数组 = 未加载照片。 */
@@ -109,6 +112,12 @@ interface BottomBarProps {
    */
   onHoldOriginalStart?: () => void;
   onHoldOriginalEnd?: () => void;
+  /** 自动前进开关状态（持久化偏好）。 */
+  autoAdvanceEnabled?: boolean;
+  /** 多选或双图对比模式下自动前进临时暂停。 */
+  autoAdvancePaused?: boolean;
+  /** 点击切换自动前进持久化偏好。 */
+  onToggleAutoAdvance?: () => void;
 }
 
 /**
@@ -144,6 +153,9 @@ export const BottomBar: React.FC<BottomBarProps> = ({
   onTogglePinCurrent,
   onHoldOriginalStart,
   onHoldOriginalEnd,
+  autoAdvanceEnabled = false,
+  autoAdvancePaused = false,
+  onToggleAutoAdvance,
 }) => {
   const humanIndex = totalCount > 0 ? currentIndex + 1 : 0;
   const counterText = searchActive
@@ -239,6 +251,15 @@ export const BottomBar: React.FC<BottomBarProps> = ({
             <span>宫格筛选中</span>
           </span>
         )}
+
+        {onToggleAutoAdvance && (
+          <AutoAdvanceToggleButton
+            enabled={autoAdvanceEnabled}
+            paused={autoAdvancePaused}
+            onToggle={onToggleAutoAdvance}
+          />
+        )}
+
         <div
           className="flex items-center gap-1 font-mono text-white/80 tabular-nums shrink-0"
           role="status"
@@ -361,6 +382,59 @@ const STATUS_TEXT: React.FC<{ children: React.ReactNode; className?: string }> =
   children,
   className,
 }) => <span className={`${STATUS_HINT} ${className ?? ''}`}>{children}</span>;
+
+const AutoAdvanceToggleButton: React.FC<{
+  enabled: boolean;
+  paused: boolean;
+  onToggle: () => void;
+}> = ({ enabled, paused, onToggle }) => {
+  const state: 'active' | 'paused' | 'inactive' = !enabled
+    ? 'inactive'
+    : paused
+    ? 'paused'
+    : 'active';
+
+  const toneClass =
+    state === 'active'
+      ? 'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25 hover:text-amber-200'
+      : state === 'paused'
+      ? 'bg-amber-500/10 border-amber-400/30 text-amber-200/75 hover:bg-amber-500/20 hover:text-amber-200'
+      : 'border-white/10 text-white/60 hover:text-white hover:bg-white/10';
+
+  const title =
+    state === 'active'
+      ? `自动前进：已开启（评级/旗标/色标后自动切到下一张，快捷键 ${AUTO_ADVANCE_KEYS}）`
+      : state === 'paused'
+      ? `自动前进：已暂停（多选或双图对比模式下暂停；点击或按 ${AUTO_ADVANCE_KEYS} 关闭）`
+      : `自动前进：已关闭（点击或按 ${AUTO_ADVANCE_KEYS} 开启）`;
+
+  const ariaLabel =
+    state === 'active'
+      ? '自动前进：已开启，点击关闭'
+      : state === 'paused'
+      ? '自动前进：已暂停（多选或双图对比模式），点击关闭'
+      : '自动前进：已关闭，点击开启';
+
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      data-auto-advance-state={state}
+      className={`focus-ring flex items-center gap-1 h-6 px-2 rounded border text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${toneClass}`}
+      title={title}
+      aria-label={ariaLabel}
+      aria-pressed={enabled}
+      aria-keyshortcuts={AUTO_ADVANCE_KEYS}
+    >
+      {state === 'paused' ? (
+        <Pause className="w-3 h-3 shrink-0" aria-hidden="true" />
+      ) : (
+        <FastForward className="w-3 h-3 shrink-0" aria-hidden="true" />
+      )}
+      <span className="pb-[1px]">{state === 'paused' ? '自动前进·暂停' : '自动前进'}</span>
+    </button>
+  );
+};
 
 function statusText(status: PhotoGroupInfo['status']): string {
   // 状态栏是三视口唯一的状态出口，不能把枚举原文（JPG_ONLY）直接摆给用户。

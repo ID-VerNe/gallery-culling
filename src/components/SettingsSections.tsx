@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FolderOpen, Zap } from 'lucide-react';
+import { FastForward, FolderOpen, Zap } from 'lucide-react';
 import { probeLumen, pickLumenCliPath } from '../services/lumenApi';
 import { DEFAULT_THUMBNAIL_WIDTH } from '../types';
 import type { AppSettings, LumenCapabilities, LumenStatus } from '../types';
@@ -134,6 +134,45 @@ export const ToneAutoSaveSection: React.FC<{
         </span>
       </span>
     </label>
+  </div>
+);
+
+export const AutoAdvanceSection: React.FC<{
+  enabled: boolean;
+  onChange: (enabled: boolean) => void;
+}> = ({ enabled, onChange }) => (
+  <div
+    className={`rounded-lg border p-3 flex flex-col gap-1.5 transition-colors ${
+      enabled
+        ? 'bg-amber-500/10 border-amber-500/40'
+        : 'bg-white/[0.02] border-border-default'
+    }`}
+  >
+    <div className="flex items-center gap-1.5">
+      <FastForward
+        className={`w-3.5 h-3.5 shrink-0 ${enabled ? 'text-amber-400' : 'text-white/60'}`}
+        aria-hidden="true"
+      />
+      <span className={`text-xs font-semibold ${enabled ? 'text-amber-300' : 'text-white/80'}`}>
+        自动前进
+      </span>
+    </div>
+    <label
+      htmlFor="settings-auto-advance"
+      className="flex items-center gap-2.5 cursor-pointer select-none"
+    >
+      <input
+        id="settings-auto-advance"
+        type="checkbox"
+        checked={enabled}
+        onChange={(e) => onChange(e.target.checked)}
+        className="focus-ring h-3.5 w-3.5 accent-amber-400"
+      />
+      <span className="text-xs text-white/90">评级、旗标或色标后自动切到下一张</span>
+    </label>
+    <p className="text-[10px] leading-[1.5] text-white/60 pl-6">
+      多选批量操作或双图对比时自动暂停
+    </p>
   </div>
 );
 

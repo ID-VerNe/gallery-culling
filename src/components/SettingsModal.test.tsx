@@ -242,3 +242,32 @@ describe('SettingsModal —— 评级同步', () => {
     expect(onError).toHaveBeenCalledWith(expect.stringContaining('同步 7 张'));
   });
 });
+
+describe('SettingsModal —— 自动前进开关', () => {
+  it('默认未勾选，勾选后保存将 autoAdvance: true 透传给 onSettingsSaved', async () => {
+    const { user, onSettingsSaved } = setup({});
+
+    const toggle = await screen.findByLabelText('评级、旗标或色标后自动切到下一张');
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByText('多选批量操作或双图对比时自动暂停')).toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(toggle).toBeChecked();
+
+    await user.click(saveButton());
+    await waitFor(() => expect(onSettingsSaved).toHaveBeenCalled());
+    expect(onSettingsSaved.mock.calls[0][0]).toMatchObject({ autoAdvance: true });
+  });
+
+  it('已保存 autoAdvance: true 时打开即勾选，取消勾选保存为 false', async () => {
+    const { user, onSettingsSaved } = setup({ autoAdvance: true });
+
+    const toggle = await screen.findByLabelText('评级、旗标或色标后自动切到下一张');
+    expect(toggle).toBeChecked();
+
+    await user.click(toggle);
+    await user.click(saveButton());
+    await waitFor(() => expect(onSettingsSaved).toHaveBeenCalled());
+    expect(onSettingsSaved.mock.calls[0][0]).toMatchObject({ autoAdvance: false });
+  });
+});
