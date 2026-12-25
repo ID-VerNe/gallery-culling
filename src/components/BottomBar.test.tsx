@@ -270,6 +270,29 @@ describe('常驻状态栏（issue #62）', () => {
     expect(screen.getByText('未加载照片')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /外部程序/ })).toBeNull();
   });
+
+  it('宫格筛选激活时，底栏显示当前在筛选结果中的位置及工作集总数', () => {
+    renderBar({
+      panes: [makePane()],
+      currentIndex: 3,
+      totalCount: 5,
+      searchActive: true,
+      searchResultCount: 2,
+      searchCurrentIndex: 1,
+    });
+    expect(screen.getByText('宫格筛选 2/5 · 当前 2/2')).toBeInTheDocument();
+
+    cleanup();
+    renderBar({
+      panes: [makePane()],
+      currentIndex: 0,
+      totalCount: 5,
+      searchActive: true,
+      searchResultCount: 0,
+      searchCurrentIndex: -1,
+    });
+    expect(screen.getByText('宫格筛选 0/5 · 当前 0/0')).toBeInTheDocument();
+  });
 });
 
 /* -------------------------------------------------------------------------- */

@@ -201,4 +201,45 @@ describe('已精修筛选 —— 格头快捷入口（issue #200）', () => {
     fireEvent.click(screen.getByRole('button', { name: '只看未精修的照片' }));
     expect(onSearchOpenChange).toHaveBeenCalledWith(true);
   });
+
+  it('零命中但已加载照片或正在搜索时，两个精修按钮仍可见并可一键撤销', () => {
+    const onSearchQueryChange = vi.fn();
+    render(
+      <ThumbnailGrid
+        groups={[]}
+        totalLoaded={5}
+        selectedIndex={-1}
+        onSelect={() => {}}
+        searchQuery="rating>=3 retouched"
+        onSearchQueryChange={onSearchQueryChange}
+        onSearchOpenChange={() => {}}
+      />,
+    );
+
+    expect(screen.getByText('没有匹配的照片')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '清空搜索' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '只看未精修的照片' })).toBeInTheDocument();
+    const activeBtn = screen.getByRole('button', { name: '只看已精修的照片' });
+    expect(activeBtn).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(activeBtn);
+    expect(onSearchQueryChange).toHaveBeenCalledWith('rating>=3');
+  });
+
+  it('未加载任何照片且无搜索词时，不渲染精修筛选按钮', () => {
+    render(
+      <ThumbnailGrid
+        groups={[]}
+        totalLoaded={0}
+        selectedIndex={-1}
+        onSelect={() => {}}
+        searchQuery=""
+        onSearchQueryChange={() => {}}
+        onSearchOpenChange={() => {}}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: '只看未精修的照片' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '只看已精修的照片' })).toBeNull();
+  });
 });

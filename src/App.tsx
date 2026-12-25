@@ -935,6 +935,7 @@ function AppShell() {
         onOpenShortcutHelp={() => setIsShortcutHelpOpen(true)}
         searchActive={gridSearch.trim().length > 0}
         searchResultCount={visibleGroups.length}
+        searchCurrentIndex={selectedVisibleIndex}
         onUndo={() => void handleUndo()}
         canUndo={canUndo}
         undoSummary={undoSummary}

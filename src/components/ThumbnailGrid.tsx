@@ -319,8 +319,10 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
           )}
 
           {/* issue #200：精修状态快捷筛选。用户的原话是「想一眼知道哪张修过、
-              哪张没修」，所以入口必须常驻在格头，而不是藏在查询语法里。 */}
-          {onSearchQueryChange && !isEmpty && (
+              哪张没修」，所以入口必须常驻在格头，而不是藏在查询语法里。
+              零命中时也保留按钮（只要已加载照片或正在搜索），避免用户点进空结果后
+              失去一键撤销精修筛选的入口。 */}
+          {onSearchQueryChange && ((totalLoaded ?? groups.length) > 0 || isSearchFiltering) && (
             <div className="flex items-center bg-background-base p-0.5 rounded-md border border-border-default shrink-0">
               <button
                 onClick={() => toggleRetouchFilter('no')}

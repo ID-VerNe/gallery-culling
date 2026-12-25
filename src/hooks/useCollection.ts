@@ -156,26 +156,40 @@ export function useCollection() {
   // 「有基准且基准在左」的对比模式下，± 作用在**对比候选**上而不是当前照片 ——
   // 用户此时盯着的是右窗格。这三个 handler 因此需要 viewMode/pinnedId/
   // isPinnedOnLeft，故由调用方注入而非在本 hook 内判定。
+  // 索引仍保存在 `filteredGroups` 坐标系，但步进严格沿着 `filteredIndices` 进行，
+  // 避免宫格搜索激活时按 A / D 跳到被过滤隐藏的照片。
   const handlePrev = useCallback(
     (isCompareNav: boolean) => {
+      if (filteredIndices.length === 0) return;
+      const stepPrev = (prev: number) => {
+        const pos = filteredIndices.indexOf(prev);
+        if (pos === -1) return filteredIndices[filteredIndices.length - 1];
+        return pos > 0 ? filteredIndices[pos - 1] : prev;
+      };
       if (isCompareNav) {
-        setCompareIndex((prev) => (prev > 0 ? prev - 1 : prev));
+        setCompareIndex(stepPrev);
       } else {
-        setSelectedIndex((prev) => (prev > 0 ? prev - 1 : prev));
+        setSelectedIndex(stepPrev);
       }
     },
-    [],
+    [filteredIndices],
   );
 
   const handleNext = useCallback(
-    (isCompareNav: boolean, total: number) => {
+    (isCompareNav: boolean, _total?: number) => {
+      if (filteredIndices.length === 0) return;
+      const stepNext = (prev: number) => {
+        const pos = filteredIndices.indexOf(prev);
+        if (pos === -1) return filteredIndices[0];
+        return pos < filteredIndices.length - 1 ? filteredIndices[pos + 1] : prev;
+      };
       if (isCompareNav) {
-        setCompareIndex((prev) => (prev < total - 1 ? prev + 1 : prev));
+        setCompareIndex(stepNext);
       } else {
-        setSelectedIndex((prev) => (prev < total - 1 ? prev + 1 : prev));
+        setSelectedIndex(stepNext);
       }
     },
-    [],
+    [filteredIndices],
   );
 
   // Select photo from thumbnail list. `visibleIndex` is a position in the
@@ -192,7 +206,15 @@ export function useCollection() {
       } else {
         setSelectedIndex(idx);
         if (opts.hasPinned === false) {
-          setCompareIndex(Math.min(idx + 1, opts.total - 1));
+          if (filteredIndices.length > 0) {
+            const nextVisibleIndex = Math.min(
+              visibleIndex + 1,
+              filteredIndices.length - 1,
+            );
+            setCompareIndex(filteredIndices[nextVisibleIndex] ?? idx);
+          } else {
+            setCompareIndex(Math.min(idx + 1, Math.max(0, opts.total - 1)));
+          }
         }
       }
     },

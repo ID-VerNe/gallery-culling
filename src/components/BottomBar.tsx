@@ -74,13 +74,14 @@ interface BottomBarProps {
   onOpenMetadataModal?: () => void;
   onOpenShortcutHelp?: () => void;
   /**
-   * 宫格搜索是否正在收窄宫格列表。搜索只作用于宫格（给宫格做减法），
-   * 中心视口与底栏仍锚定工作集；为真时把两个口径都摆出来，避免
-   * `501/1200` 被误读成"搜索后的计数"。
+   * 宫格搜索是否正在收窄当前列表。为真时同时展示命中数与当前在筛选结果中的位置，
+   * 与工作集总数区分开。
    */
   searchActive?: boolean;
   /** 宫格搜索的命中数（用于「宫格筛选 X/Y」口径）。 */
   searchResultCount?: number;
+  /** 当前选中项在筛选结果中的 0-based 下标（不在结果内时为 -1）。 */
+  searchCurrentIndex?: number;
   /** 单图缩放读数与按钮（双图 / 前后对照各自顶部已有控制条，不传）。 */
   zoom?: StatusZoom;
   /**
@@ -133,6 +134,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
   onOpenShortcutHelp,
   searchActive = false,
   searchResultCount = 0,
+  searchCurrentIndex,
   zoom,
   onUndo,
   canUndo = false,
@@ -146,13 +148,21 @@ export const BottomBar: React.FC<BottomBarProps> = ({
   onHoldOriginalEnd,
 }) => {
   const humanIndex = totalCount > 0 ? currentIndex + 1 : 0;
+  const searchHumanIndex =
+    searchResultCount > 0
+      ? searchCurrentIndex !== undefined
+        ? searchCurrentIndex >= 0
+          ? searchCurrentIndex + 1
+          : 0
+        : Math.min(humanIndex, searchResultCount)
+      : 0;
   const counterText = searchActive
-    ? `宫格筛选 ${searchResultCount}/${totalCount} · 当前 ${humanIndex}/${totalCount}`
+    ? `宫格筛选 ${searchResultCount}/${totalCount} · 当前 ${searchHumanIndex}/${searchResultCount}`
     : totalCount > 0
     ? `${currentIndex + 1} / ${totalCount}`
     : '0 / 0';
   const counterLabel = searchActive
-    ? `宫格筛选 ${searchResultCount}/${totalCount} 张，当前第 ${humanIndex} 张，共 ${totalCount} 张`
+    ? `宫格筛选 ${searchResultCount}/${totalCount} 张，当前第 ${searchHumanIndex} 张，共 ${searchResultCount} 张匹配`
     : `当前第 ${humanIndex} 张，共 ${totalCount} 张`;
   const twoPane = panes.length > 1;
 
@@ -233,7 +243,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
         {searchActive && (
           <span
             className="hidden sm:flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/10 text-[10px] text-white/80 shrink-0"
-            title="宫格搜索只收窄宫格列表；中心视口与底栏仍按工作集计数"
+            title="宫格搜索已收窄当前列表，A / D 仅在筛选结果内切换"
           >
             <Search className="w-3 h-3" aria-hidden="true" />
             <span>宫格筛选中</span>
