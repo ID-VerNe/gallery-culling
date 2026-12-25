@@ -1,4 +1,5 @@
 mod album;
+mod atomicfs;
 mod cachekey;
 mod clock;
 mod commands;

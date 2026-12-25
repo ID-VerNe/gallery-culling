@@ -1,12 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 const XPACKET_UUID: &str = "W5M0MpCehiHzreSzNTczkc9d";
-
-/// 临时文件名的进程内自增序号：保证并发写同一图片时每个线程持有**各自**的
-/// 临时文件（避免互相 clobber），同时后缀仍不会匹配 `get_xmp_path` / sidecar 规则。
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct XmpMetadata {
@@ -984,16 +979,15 @@ fn write_meta_with_existing(
     // 临时名用 `.xmp.tmp<pid>_<seq>` 后缀：既不会被 `get_xmp_path`（`with_extension("xmp")`）
     // 或 `check_sidecar_exists`（查 `.xmp`/`.acr`）误认成照片 sidecar，也不会在多线程
     // 并发时互相覆盖。
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = xmp_path.with_extension(format!("xmp.tmp{}_{}", std::process::id(), seq));
-    if let Err(e) = fs::write(&tmp, &merged) {
-        let _ = fs::remove_file(&tmp); // 尽力清理残留
-        return Err(format!("写入 XMP 失败 ({}): {}", xmp_path.display(), e));
-    }
-    if let Err(e) = fs::rename(&tmp, &xmp_path) {
-        let _ = fs::remove_file(&tmp); // 尽力清理残留
-        return Err(format!("写入 XMP 失败 ({}): {}", xmp_path.display(), e));
-    }
+    crate::atomicfs::write_atomic(&xmp_path, merged.as_bytes()).map_err(|e| match e {
+        crate::atomicfs::AtomicWriteError::InvalidTarget => {
+            format!("写入 XMP 失败 ({}): 目标路径无效", xmp_path.display())
+        }
+        crate::atomicfs::AtomicWriteError::WriteTemp { source, .. }
+        | crate::atomicfs::AtomicWriteError::Rename { source, .. } => {
+            format!("写入 XMP 失败 ({}): {}", xmp_path.display(), source)
+        }
+    })?;
     Ok(xmp_path)
 }
 

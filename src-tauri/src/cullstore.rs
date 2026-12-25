@@ -16,7 +16,6 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -28,7 +27,6 @@ const STORE_VERSION: u32 = 1;
 /// 串行化「读-改-写」。旗标写入是单次按键级的低频操作，一把全局锁足够，
 /// 且不会与 XMP 的写锁嵌套（两者互不调用），不存在死锁面。
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// 单张照片的标记条目。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -178,23 +176,17 @@ fn now_secs() -> i64 {
 
 fn write_atomic(folder: &Path, text: &str) -> Result<(), String> {
     let path = store_path(folder);
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    // 临时名带 `.json.tmp`：不会被当成本应用的存储文件，也不会在多线程间互相覆盖。
-    let tmp = folder.join(format!(
-        "{}.tmp{}_{}",
-        STORE_FILENAME,
-        std::process::id(),
-        seq
-    ));
-    if let Err(e) = fs::write(&tmp, text) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("写入旗标文件失败（{}）: {}", tmp.display(), e));
-    }
-    if let Err(e) = fs::rename(&tmp, &path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("写入旗标文件失败（{}）: {}", path.display(), e));
-    }
-    Ok(())
+    crate::atomicfs::write_atomic(&path, text.as_bytes()).map_err(|e| match e {
+        crate::atomicfs::AtomicWriteError::InvalidTarget => {
+            format!("写入旗标文件失败（{}）: 目标路径无效", path.display())
+        }
+        crate::atomicfs::AtomicWriteError::WriteTemp { tmp_path, source } => {
+            format!("写入旗标文件失败（{}）: {}", tmp_path.display(), source)
+        }
+        crate::atomicfs::AtomicWriteError::Rename { source, .. } => {
+            format!("写入旗标文件失败（{}）: {}", path.display(), source)
+        }
+    })
 }
 
 #[cfg(test)]

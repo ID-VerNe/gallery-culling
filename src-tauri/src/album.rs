@@ -28,18 +28,12 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 pub const ALBUM_APPLICATION: &str = "Gallery Culling album";
 pub const ALBUM_VERSION: u32 = 1;
 pub const ALBUM_MAX_DOCUMENTS: usize = 2000;
 pub const ALBUM_MAX_BYTES: u64 = 128 * 1024 * 1024;
-
-/// 临时文件名的进程内自增序号：保证并发写同一选片集时每个线程持有**各自**的
-/// 临时文件（避免互相 clobber），与 `xmp.rs` / `cullstore.rs` 的 `TMP_SEQ` 同口径；
-/// 另带 pid，多进程同 target 亦不撞名（issue #135）。
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// 选片集里的一条：`source` 是相对（或绝对）路径，其余是当时记下的状态。
 ///
@@ -207,21 +201,16 @@ pub fn write_album(path: &Path, docs: &[AlbumDoc]) -> Result<(), String> {
     let json = serde_json::to_string_pretty(&payload).map_err(|e| format!("序列化失败: {e}"))?;
     check_file_size(json.len() as u64)?;
 
-    let file_name = path
-        .file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .ok_or_else(|| format!("选片集路径非法: {}", path.display()))?;
-    // 临时名带 `.tmp<pid>_<seq>` 后缀：既不会被选片集文件选择框误认，
-    // 也不会在同进程多线程/多进程并发保存同一 target 时互相覆盖（issue #135）。
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = path.with_file_name(format!("{file_name}.tmp{}_{}", std::process::id(), seq));
-    fs::write(&tmp, json.as_bytes()).map_err(|e| {
-        let _ = fs::remove_file(&tmp); // 尽力清理残留
-        format!("写入临时文件失败: {e}")
-    })?;
-    fs::rename(&tmp, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp); // 别把半成品留在用户目录里
-        format!("替换选片集失败: {e}")
+    crate::atomicfs::write_atomic(path, json.as_bytes()).map_err(|e| match e {
+        crate::atomicfs::AtomicWriteError::InvalidTarget => {
+            format!("选片集路径非法: {}", path.display())
+        }
+        crate::atomicfs::AtomicWriteError::WriteTemp { source, .. } => {
+            format!("写入临时文件失败: {source}")
+        }
+        crate::atomicfs::AtomicWriteError::Rename { source, .. } => {
+            format!("替换选片集失败: {source}")
+        }
     })?;
     Ok(())
 }
