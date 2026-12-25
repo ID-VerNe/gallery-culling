@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useRef } from 'react';
+import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import { TopBar } from './components/TopBar';
 import { ThumbnailGrid } from './components/ThumbnailGrid';
 import { PreviewViewport, type PreviewZoomApi } from './components/PreviewViewport';
@@ -53,6 +53,11 @@ import { sortAlbumGroups, toAlbumItems } from './utils/albumGroups';
 import { isSameDir } from './utils/pathNormalize';
 import { usesExifField } from './utils/queryMatch';
 import { fileNameOf } from './utils/pathNormalize';
+import {
+  readGridColumns,
+  writeGridColumns,
+  type GridColumns,
+} from './utils/gridColumns';
 
 
 function AppShell() {
@@ -375,6 +380,32 @@ function AppShell() {
    */
   const sidebarActive: SidebarPanel = tonalPanelVisible ? 'tonal' : 'grid';
   const sidebarFade = useSidebarCrossFade(sidebarActive);
+
+  // 宫格列数提升到 App 并持久化到 localStorage：切调色面板卸载宫格后不丢列数。
+  const [gridColumns, setGridColumns] = useState<GridColumns>(() => readGridColumns());
+  const handleGridColumnsChange = useCallback((cols: GridColumns) => {
+    setGridColumns(cols);
+    writeGridColumns(cols);
+  }, []);
+
+  // 宫格滚动偏移与离场前选中索引存 ref：切去调色面板再回来时，若未切图则精确恢复滚动位置，
+  // 若在调色面板期间切了图则交回 scrollToIndex 把新选中照片滚入视野。
+  const gridScrollOffsetRef = useRef(0);
+  const gridLastSelectedIndexRef = useRef<number | null>(null);
+  const handleGridScrollOffsetChange = useCallback((offset: number) => {
+    gridScrollOffsetRef.current = offset;
+  }, []);
+  const isGridMountedActive = sidebarFade.mounted.some(
+    (p) => p.key === 'grid' && !p.exiting,
+  );
+  useEffect(() => {
+    if (isGridMountedActive) {
+      gridLastSelectedIndexRef.current = selectedVisibleIndex;
+    }
+  }, [isGridMountedActive, selectedVisibleIndex]);
+  const shouldRestoreGridScroll =
+    gridLastSelectedIndexRef.current !== null &&
+    gridLastSelectedIndexRef.current === selectedVisibleIndex;
 
   /**
    * FR-07：把当前面板的 6 个调色参数套用到其余选中照片。
@@ -830,10 +861,10 @@ function AppShell() {
         >
           {sidebarFade.mounted.map((panel) => {
             const isExiting = panel.exiting;
-            // 进场的 opacity-100；退场的 opacity-0。两者都走 duration-200。
+            // 进场的 opacity-100；退场的 opacity-0 且禁指针事件，防 200ms 淡出窗口内误点旧面板。
             const layerClass =
               'absolute inset-0 transition-opacity duration-200 ease-out ' +
-              (isExiting ? 'opacity-0' : 'opacity-100');
+              (isExiting ? 'opacity-0 pointer-events-none' : 'opacity-100');
             const dataExiting = isExiting ? 'true' : null;
             if (panel.key === 'tonal') {
               return (
@@ -916,6 +947,14 @@ function AppShell() {
                   /* B6：写盘失败的照片显示持久"未同步"角标 + 点击重试 */
                   unsyncedIds={unsyncedIds}
                   onRetrySync={handleRetrySync}
+                  columns={gridColumns}
+                  onColumnsChange={handleGridColumnsChange}
+                  initialScrollOffset={
+                    shouldRestoreGridScroll ? gridScrollOffsetRef.current : undefined
+                  }
+                  onScrollOffsetChange={
+                    isExiting ? undefined : handleGridScrollOffsetChange
+                  }
                 />
               </div>
             );

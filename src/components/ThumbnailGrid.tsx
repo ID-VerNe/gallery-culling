@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   Check,
@@ -97,6 +97,14 @@ interface ThumbnailGridProps {
   unsyncedIds?: Set<string>;
   /** B6 点击"未同步"角标时的重试回调。 */
   onRetrySync?: (group: PhotoGroupInfo) => void;
+  /** 宫格列数（受控，缺省时回落到组件内部状态以兼容独立测试）。 */
+  columns?: 3 | 4;
+  /** 宫格列数切换回调。 */
+  onColumnsChange?: (columns: 3 | 4) => void;
+  /** 重挂时恢复的滚动偏移（px）；提供时跳过挂载首帧的 scrollToIndex。 */
+  initialScrollOffset?: number;
+  /** 虚拟滚动偏移变化时回调给宿主持久化到 ref。 */
+  onScrollOffsetChange?: (offset: number) => void;
 }
 
 export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
@@ -118,8 +126,19 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
   onSelectionChange,
   unsyncedIds,
   onRetrySync,
+  columns: controlledColumns,
+  onColumnsChange,
+  initialScrollOffset,
+  onScrollOffsetChange,
 }) => {
-  const [columns, setColumns] = useState<3 | 4>(3);
+  const [localColumns, setLocalColumns] = useState<3 | 4>(3);
+  const columns: 3 | 4 = controlledColumns ?? localColumns;
+  const setColumns = (next: 3 | 4) => {
+    if (controlledColumns === undefined) {
+      setLocalColumns(next);
+    }
+    onColumnsChange?.(next);
+  };
   const parentRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   // 多选受控：宿主提供了回调才启用；否则保持既有单选语义。
@@ -186,10 +205,55 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
     getScrollElement: () => parentRef.current,
     estimateSize: () => rowHeight,
     overscan: 4,
+    initialOffset: initialScrollOffset ?? 0,
+    onChange: (instance) => {
+      if (instance.scrollOffset != null) {
+        onScrollOffsetChange?.(instance.scrollOffset);
+      }
+    },
   });
 
-  // Scroll active item into view
+  // 重挂恢复滚动位置：initialOffset 让虚拟化器首帧就按旧偏移计算可见行，
+  // useLayoutEffect 在绘制前同步 DOM scrollTop，避免首帧闪回顶部或空白。
+  useLayoutEffect(() => {
+    if (
+      initialScrollOffset !== undefined &&
+      initialScrollOffset > 0 &&
+      parentRef.current
+    ) {
+      parentRef.current.scrollTop = initialScrollOffset;
+    }
+    // 仅在挂载时恢复一次；后续滚动由用户或 scrollToIndex 驱动。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Scroll active item into view.
+  // 当宿主提供 initialScrollOffset（说明离场期间 selectedIndex 未变化）时，
+  // 跳过挂载首帧的 scrollToIndex 以保住用户的精确滚动偏移；之后任意依赖变化照常滚动。
+  const prevScrollDepsRef = useRef<{
+    selectedIndex: number;
+    columns: 3 | 4;
+    groupCount: number;
+  } | null>(
+    initialScrollOffset !== undefined
+      ? { selectedIndex, columns, groupCount: groups.length }
+      : null,
+  );
   useEffect(() => {
+    const prev = prevScrollDepsRef.current;
+    prevScrollDepsRef.current = {
+      selectedIndex,
+      columns,
+      groupCount: groups.length,
+    };
+    if (
+      prev &&
+      prev.selectedIndex === selectedIndex &&
+      prev.columns === columns &&
+      prev.groupCount === groups.length
+    ) {
+      return;
+    }
     if (selectedIndex >= 0 && selectedIndex < groups.length) {
       const rowIndex = Math.floor(selectedIndex / columns);
       gridVirtualizer.scrollToIndex(rowIndex, {

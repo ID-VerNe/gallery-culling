@@ -161,7 +161,11 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
             无预览
           </div>
         ) : (
-          <div role="status" aria-label="缩略图加载中" className="text-[10px] text-white/60 font-mono">加载中</div>
+          <div
+            role="status"
+            aria-label="缩略图加载中"
+            className="w-full h-full rounded bg-white/5 animate-pulse"
+          />
         )}
 
         {/* Top-Right Index */}
