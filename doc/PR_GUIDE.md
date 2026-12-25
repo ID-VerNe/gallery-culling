@@ -57,7 +57,7 @@ type/<issue 号>-p<字母>-<slug>             # 多分节，如 feat/6-pb-gates-
 
 - `type` 与 issue 的 type 对齐（`fix` / `feat` / `docs` / `refactor` / `chore` / `test`）。
 - worktree 里没有 `node_modules` / `src-tauri/binaries`（都被 gitignore）：
-  - `npm ci` 装依赖；
+  - `npm ci` 装依赖（`prepare` 会自动把 `core.hooksPath` 配到 `.githooks`；未装依赖直接 push 会被 `pre-push` fail-closed 阻断）；
   - `src-tauri/binaries/` 是 184MB 的 sidecar，用**目录联接**共享，别复制：
     `New-Item -ItemType Junction -Path <wt>/src-tauri/binaries -Target <main>/src-tauri/binaries`；
   - **删 worktree 前先拆联接**（`(Get-Item <wt>/src-tauri/binaries -Force).Delete()`），否则有连带删除源目录的风险。
@@ -131,7 +131,7 @@ node scripts/check-pr-parity.mjs                  # 全量三片
 
 它把复跑挪到**被推送 sha 的临时 detached worktree**（只有已跟踪文件），用该 sha 自己的 `run-gates.mjs` + `gates.json` 执行；`node_modules` 链接进来（同一份 lockfile 的产物），`src-tauri/binaries` **不注入**（正是与 CI 分叉处，依赖它的用例就该在这里红）。退出码：`0` 绿 / `1` 有门禁红 / `2` 环境问题（ref 解析不了、worktree 建不起、未知分片）。
 
-`.githooks/pre-push` 对每个被推送的 sha 自动跑一次（static 片）；`SKIP_PARITY=1 git push` 跳过并留痕。本次推送只删除引用（stdin 里本地 sha 全为零）时，钩子跳过 static + parity 并打印一行理由，不跑门禁。
+`.githooks/pre-push` 默认 **fail-closed**：缺少 `node_modules` 时非 0 退出并阻断推送（需先运行 `npm ci`，或显式 `SKIP_GATES=1 git push` 留痕跳过）；`static` 通过后对每个被推送的 sha 自动跑一次 parity（static 片），若 `git rev-list origin/master..HEAD` 失败则以退出码 `2` 阻断并提示先执行 `git fetch origin master`（或 `SKIP_PARITY=1 git push` 跳过并留痕）。本次推送只删除引用（stdin 里本地 sha 全为零）时，钩子跳过 static + parity 并打印一行理由，不跑门禁。
 
 ## 开 PR 前自查
 

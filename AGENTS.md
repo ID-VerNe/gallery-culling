@@ -30,7 +30,7 @@ npm run parity                             # CI 等价复跑：在被推送 sha 
 - 片内**串行**执行：并发跑会让 App 级集成用例在 5s 超时上假红（见 §0.2）。
 - 真窗口 e2e（`npm run e2e:render` / `e2e:preset`）在 `manual` 档，CI 跑不了（WebView2 CDP 只服务第一个请求）。
 - `check-pr-parity.mjs` 在 `support` 档**不进 CI**：它要在仓库里再开一个临时 worktree，在 CI job 里属于嵌套 worktree，风险大于收益——CI 本身就是那个干净环境。
-- 钩子靠本地配置生效：`git config core.hooksPath .githooks`（换机器后重设一次）。`commit-msg` 拦文案格式与 `Co-Authored-By:`，`pre-push` 跑 static 分片再跑 parity（`SKIP_GATES=1` / `SKIP_PARITY=1` 可分别跳过并留痕）。
+- 钩子通过 `package.json` 的 `prepare` 脚本（`scripts/setup-githooks.mjs`）在本地 `npm install` / `npm ci` 时自动设置 `core.hooksPath=.githooks`（CI 或非 git 工作区自动跳过；也可手动执行 `git config core.hooksPath .githooks`）。`commit-msg` 拦文案格式与 `Co-Authored-By:`（CI 侧 `check-commit-msg.mjs` 在 `static` 分片复验 PR 提交区间），`pre-push` 跑 static 分片再跑 parity 且默认 fail-closed：缺 `node_modules` 非 0 阻断，`git rev-list origin/master..HEAD` 失败退出 2（纯删除引用继续跳过；`SKIP_GATES=1` / `SKIP_PARITY=1` 可分别跳过并留痕）。
 
 <!-- gates:ci:begin -->
 > 本节由 `node scripts/check-gates-manifest.mjs --write` 从 `scripts/gates.json` 生成，**不要手改**；顺序即本机全量执行顺序，`分片` 列即 CI matrix 分片（同片串行、片间并行）。
@@ -39,19 +39,20 @@ npm run parity                             # CI 等价复跑：在被推送 sha 
 |---|---|---|---|
 | 1 | `static` | `check-gates-manifest.mjs` | 元门禁：磁盘 check-*.mjs、本清单、AGENTS.md 生成段、ci.yml 分片矩阵四者零漂移 |
 | 2 | `static` | `check-gate-change-review.mjs` | PR 改动触及门禁链时，正文必须有 `## 门禁改动` 段逐个交代 + 段末独立复核结论（issue #8）；无 PR 上下文 SKIP，显式声明改动却无 base 时 fail-closed |
-| 3 | `static` | `check-fmt-baseline.mjs` | `cargo fmt --check` 差异处数不得超过 gates.json 的 fmtBaseline（防裸跑 fmt 重排整个 crate） |
-| 4 | `static` | `tsc --noEmit` | TypeScript 类型检查（tsconfig 只覆盖 src，scripts 是纯 JS 不参与）。直指包内入口而非 `npx tsc`：本地缺席时 npx 会装同名包 `tsc@2.0.4`，它打印提示后 exit 0，门禁假绿（issue #24） |
-| 5 | `static` | `check-theme-alpha.mjs` | 扫 src 里实际用到的「主题色+透明度」组合，逐个去 Tailwind 产物里核对有没有规则（issue #15）。配色写成 var(--color-*) 时 /NN 会被**静默丢弃**，不报错不警告，只有这条能盯住 |
-| 6 | `static` | `check-version-sync.mjs` | `package.json`、`src-tauri/tauri.conf.json`、`package-lock.json` 的两处根版本必须一致（issue #23）。2.0.4 那次 bump 漏了 lock，`npm ci` 不报错、也没有门禁拦，不一致躺了一个版本 |
-| 7 | `static` | `check-borders-emitted.mjs` | 扫 src 里所有描边颜色类，逐个去 Tailwind 产物里核对有没有规则（issue #18 · PD-1）。`border.default` 生成的是 `border-border-default`，写成 `border-default` 时一条规则都不产出、回落 currentColor（body 为 text-white，看起来是 100% 白线），只有这条能盯住 |
-| 8 | `static` | `check-sidecar-lock.mjs` | sidecar 锁文件与磁盘产物一致（issue #73）：锁文件字段齐全、`version` 与 `PINNED_LUMEN_VERSION` 一致；产物在盘时再核 exe 哈希、目录文件数与 contentSha256。锁文件入库而 181.6MB 产物不入库，换产物没人报警只能靠这条。干净检出恒无产物，此时打印「未取回」并放行——CI 上固定红就失去意义 |
-| 9 | `static` | `check-export-names.mjs` | 三处手写导出名一致性（issue #124）：解析 Rust 的 EXPORT_MANIFEST_NAME/EXPORT_TMP_PREFIX，与 TS exportMessages.ts 及 e2e 字面量逐个比对；改任一处后只有这条能变红 |
-| 10 | `static` | `check-lens-parity.mjs` | 出厂镜头预设前后端一致（issue #125）：解析 TS 的 BUILTIN_LENS_PRESETS 与 Rust 的 builtin_lens_presets() 渲染成有序三元组逐条比对；改后端默认值而前端未同步时兜底/恢复默认会把旧表写回 DB，只有这条能变红 |
-| 11 | `static` | `check-watermark.mjs` | 水印预设名四份一致 + 尺寸 8/35/14（issue #126）：解析 Rust 的 PRESET_NAMES/parse 臂/SIZE_MIN·MAX，与 TS 的 WATERMARK_PRESETS/WatermarkPresetName/三尺寸常量逐字比对；前端多加一名后端未改即整批拒绝，只有这条能提前变红 |
-| 12 | `unit` | `vitest` | 前端全量用例；--pool=vmForks 见 vitest.config.ts 的 pool 说明（Windows 上的既定跑法）。直指包内入口而非 `npx vitest`：本地缺席时 npx 会去 registry 装 vitest@5（另一个大版本，可能真报绿），绕过了 package-lock（issue #24） |
-| 13 | `rust` | `cargo test --lib` | 后端全量单测（真 tmpdir，不 mock fs）；7 例真机冒烟默认 ignored |
+| 3 | `static` | `check-commit-msg.mjs` | CI 复验 PR 提交区间内每条提交的首行格式与禁止 `Co-Authored-By:`（与 `.githooks/commit-msg` 同口径，豁免 `Merge ` / `Revert ` / `fixup! ` / `squash! `），防本地跳过钩子后混入不合规提交 |
+| 4 | `static` | `check-fmt-baseline.mjs` | `cargo fmt --check` 差异处数不得超过 gates.json 的 fmtBaseline（防裸跑 fmt 重排整个 crate） |
+| 5 | `static` | `tsc --noEmit` | TypeScript 类型检查（tsconfig 只覆盖 src，scripts 是纯 JS 不参与）。直指包内入口而非 `npx tsc`：本地缺席时 npx 会装同名包 `tsc@2.0.4`，它打印提示后 exit 0，门禁假绿（issue #24） |
+| 6 | `static` | `check-theme-alpha.mjs` | 扫 src 里实际用到的「主题色+透明度」组合，逐个去 Tailwind 产物里核对有没有规则（issue #15）。配色写成 var(--color-*) 时 /NN 会被**静默丢弃**，不报错不警告，只有这条能盯住 |
+| 7 | `static` | `check-version-sync.mjs` | `package.json`、`src-tauri/tauri.conf.json`、`package-lock.json` 的两处根版本必须一致（issue #23）。2.0.4 那次 bump 漏了 lock，`npm ci` 不报错、也没有门禁拦，不一致躺了一个版本 |
+| 8 | `static` | `check-borders-emitted.mjs` | 扫 src 里所有描边颜色类，逐个去 Tailwind 产物里核对有没有规则（issue #18 · PD-1）。`border.default` 生成的是 `border-border-default`，写成 `border-default` 时一条规则都不产出、回落 currentColor（body 为 text-white，看起来是 100% 白线），只有这条能盯住 |
+| 9 | `static` | `check-sidecar-lock.mjs` | sidecar 锁文件与磁盘产物一致（issue #73）：锁文件字段齐全、`version` 与 `PINNED_LUMEN_VERSION` 一致；产物在盘时再核 exe 哈希、目录文件数与 contentSha256。锁文件入库而 181.6MB 产物不入库，换产物没人报警只能靠这条。干净检出恒无产物，此时打印「未取回」并放行——CI 上固定红就失去意义 |
+| 10 | `static` | `check-export-names.mjs` | 三处手写导出名一致性（issue #124）：解析 Rust 的 EXPORT_MANIFEST_NAME/EXPORT_TMP_PREFIX，与 TS exportMessages.ts 及 e2e 字面量逐个比对；改任一处后只有这条能变红 |
+| 11 | `static` | `check-lens-parity.mjs` | 出厂镜头预设前后端一致（issue #125）：解析 TS 的 BUILTIN_LENS_PRESETS 与 Rust 的 builtin_lens_presets() 渲染成有序三元组逐条比对；改后端默认值而前端未同步时兜底/恢复默认会把旧表写回 DB，只有这条能变红 |
+| 12 | `static` | `check-watermark.mjs` | 水印预设名四份一致 + 尺寸 8/35/14（issue #126）：解析 Rust 的 PRESET_NAMES/parse 臂/SIZE_MIN·MAX，与 TS 的 WATERMARK_PRESETS/WatermarkPresetName/三尺寸常量逐字比对；前端多加一名后端未改即整批拒绝，只有这条能提前变红 |
+| 13 | `unit` | `vitest` | 前端全量用例；--pool=vmForks 见 vitest.config.ts 的 pool 说明（Windows 上的既定跑法）。直指包内入口而非 `npx vitest`：本地缺席时 npx 会去 registry 装 vitest@5（另一个大版本，可能真报绿），绕过了 package-lock（issue #24） |
+| 14 | `rust` | `cargo test --lib` | 后端全量单测（真 tmpdir，不 mock fs）；7 例真机冒烟默认 ignored |
 
-共 13 个 CI 门禁，分 3 个分片（static 11、unit 1、rust 1）；manual 2、support 1 见 `scripts/gates.json`。
+共 14 个 CI 门禁，分 3 个分片（static 12、unit 1、rust 1）；manual 2、support 1 见 `scripts/gates.json`。
 <!-- gates:ci:end -->
 
 ### 0.2 证据与验证纪律
@@ -162,7 +163,7 @@ npm run parity                             # CI 等价复跑：在被推送 sha 
 
 - 格式 `type(scope): 中文摘要（issue #NN）` + 正文。**三处带 issue 号**：分支名、PR 标题、commit。正文实际沿用仓库习惯：中文要点列表（`- ` 起头），说清**为什么这么改**与实测数字，不要只列改了哪些文件；参考 `git log` 里 `feat(album)` / `docs(album)` 那几篇。
 - **逐个 `git add <file>`**，禁止 `git add .` / `-A` / 目录批量；提交前跑 `npm run gates`（见红线 1），push 前确认 `git status` 干净。
-- Commit message 里**禁止** `Co-Authored-By:` 行——`.githooks/commit-msg` 会直接拦下；同一钩子也校验首行格式。
+- Commit message 里**禁止** `Co-Authored-By:` 行——本地 `.githooks/commit-msg` 与 CI `static` 分片的 `scripts/check-commit-msg.mjs` 均会拦下；两者也按同口径校验首行格式。
 
 ### 发布流程（v2.0.1/v2.0.3 实证）
 

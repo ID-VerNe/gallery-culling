@@ -5,7 +5,7 @@
 # static 是「最便宜、最先红」的一档，挡得住绝大多数低级错误。全量留给 `npm run gates`
 # 与 CI。
 #
-# 逃生口：SKIP_GATES=1 git push（会留痕），或 worktree 里没装依赖时自动跳过（会警告）。
+# 逃生口：SKIP_GATES=1 git push（会留痕）。缺 node_modules 时 fail-closed 阻断推送，不再静默放行。
 # 此外每个被推送的 sha 还会做一次 parity（issue #8）：在被推送 sha 的干净检出里复跑同一份清单，
 # SKIP_PARITY=1 可跳过并留痕。
 # 纯删除引用（issue #191）：本次推送所有本地 sha 都是全零时，没有新对象需要验，直接跳过
@@ -35,15 +35,15 @@ if [ "$ref_count" -gt 0 ] && [ "$delete_count" -eq "$ref_count" ]; then
   exit 0
 fi
 
-# worktree 里没有 node_modules（被 gitignore），tsc 跑不起来。与其红得莫名其妙，
-# 不如说清「这一档被跳过了」——静默跳过才是真危险。
+# worktree 里没有 node_modules（被 gitignore），tsc 等前端门禁跑不起来。
+# 必须 fail-closed（非 0 退出）阻断推送，不再静默放行；确需跳过必须显式 SKIP_GATES=1 留痕。
 if [ ! -x node_modules/.bin/tsc ] && [ ! -f node_modules/.bin/tsc ]; then
   {
-    echo "pre-push: 警告——当前目录没有 node_modules，static 门禁被跳过。"
-    echo "  修法：在本 worktree 里 npm ci，或到主工作区推送。"
-    echo "  这不是绿：tsc 与清单校验都没有跑过。"
+    echo "pre-push: 错误——当前目录缺少 node_modules（找不到 node_modules/.bin/tsc），已阻断推送。"
+    echo "  修法：先在当前工作区运行 npm ci 安装依赖；或显式执行 SKIP_GATES=1 git push 跳过（会留痕）。"
+    echo "  这不是绿：tsc 与 static 门禁尚未执行。"
   } >&2
-  exit 0
+  exit 1
 fi
 
 node scripts/run-gates.mjs ci --shard static --fail-fast
@@ -65,10 +65,18 @@ parity_rc=0
 # 逐 sha 复跑：`origin/master..HEAD` 覆盖本分支上所有尚未进 master 的提交。
 # 注意别写 `git rev-list --remotes=origin..HEAD`——`--remotes` 的值是按**引用名**做 glob 的，
 # 后面再跟 `..` 会被当成引用名的一部分，静默返回空集，整个循环一次都不跑（等于 parity 从未生效）。
-for sha in $(git rev-list origin/master..HEAD); do
-  node scripts/check-pr-parity.mjs --ref "$sha" --shard static || parity_rc=$?
-  [ "$parity_rc" -ne 0 ] && break
-done
+# 先单独捕获 rev-list 退出码：在 `for sha in $(...)` 里 command substitution 的非 0 退出码会被
+# sh 吞掉，导致循环 0 次、parity_rc 保持 0 静默放行。
+rev_list=$(git rev-list origin/master..HEAD)
+rev_list_rc=$?
+if [ "$rev_list_rc" -ne 0 ]; then
+  parity_rc=2
+else
+  for sha in $rev_list; do
+    node scripts/check-pr-parity.mjs --ref "$sha" --shard static || parity_rc=$?
+    [ "$parity_rc" -ne 0 ] && break
+  done
+fi
 
 if [ "$parity_rc" -eq 2 ]; then
   {

@@ -3,7 +3,8 @@
 #   1. 首行必须是 `type(scope): 摘要`；merge / revert 提交豁免。
 #   2. 禁止 `Co-Authored-By:` 行。
 #
-# 钩子靠本地配置生效：`git config core.hooksPath .githooks`（换机器后重设一次）。
+# 钩子由 `npm install` / `npm ci`（package.json `prepare`）自动配置 `core.hooksPath=.githooks`；
+# 也可手动执行 `git config core.hooksPath .githooks`。CI 侧 `scripts/check-commit-msg.mjs` 复验相同规则。
 msg_file="$1"
 [ -n "$msg_file" ] || exit 0
 first=$(head -n 1 "$msg_file")

@@ -31,6 +31,12 @@
       "why": "PR 改动触及门禁链时，正文必须有 `## 门禁改动` 段逐个交代 + 段末独立复核结论（issue #8）；无 PR 上下文 SKIP，显式声明改动却无 base 时 fail-closed"
     },
     {
+      "name": "check-commit-msg.mjs",
+      "cmd": ["node", "scripts/check-commit-msg.mjs"],
+      "shard": "static",
+      "why": "CI 复验 PR 提交区间内每条提交的首行格式与禁止 `Co-Authored-By:`（与 `.githooks/commit-msg` 同口径，豁免 `Merge ` / `Revert ` / `fixup! ` / `squash! `），防本地跳过钩子后混入不合规提交"
+    },
+    {
       "name": "check-fmt-baseline.mjs",
       "cmd": ["node", "scripts/check-fmt-baseline.mjs"],
       "shard": "static",
