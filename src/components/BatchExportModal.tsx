@@ -68,7 +68,14 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
 
   // 探测中按「可用」放行（乐观）：用户此刻多半还在填目录，真不可用时后端会逐项计入 failed。
   const lumenAvailable = lumenStatus !== 'unavailable';
-  const form = useExportForm({ groups, lumenAvailable, lumenDetail, filterMode, queryParse });
+  const form = useExportForm({
+    groups,
+    lumenAvailable,
+    lumenDetail,
+    filterMode,
+    queryParse,
+    enabled: isOpen,
+  });
   const run = useExportRun({
     mode: form.mode,
     resetSignal: form.resetSignal,
