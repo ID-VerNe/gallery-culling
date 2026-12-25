@@ -44,12 +44,14 @@ import { selectStatusPanes, selectStatusZoom } from './utils/statusViewModel';
 import { selectViewportEmptyState } from './utils/viewportEmptyState';
 import {
   PhotoGroupInfo,
+  SortDirection,
   SortOrder,
   ToneAdjustments,
 } from './types';
 import { DEFAULT_TONE } from './utils/autoTone';
 import { isToneAutoSaveEnabled } from './utils/toneAutoSave';
-import { sortAlbumGroups, toAlbumItems } from './utils/albumGroups';
+import { toAlbumItems } from './utils/albumGroups';
+import { defaultSortDirection, sortPhotoGroups } from './utils/sortPhotoGroups';
 import { isSameDir } from './utils/pathNormalize';
 import { usesExifField } from './utils/queryMatch';
 import { fileNameOf } from './utils/pathNormalize';
@@ -83,7 +85,11 @@ function AppShell() {
           .catch(() => {});
       }
       if (s.defaultRawFolder) setRawFolder(s.defaultRawFolder);
-      if (s.sortOrder) setSortOrder(s.sortOrder as SortOrder);
+      if (s.sortOrder) {
+        const restoredOrder = s.sortOrder as SortOrder;
+        setSortOrder(restoredOrder);
+        setSortDirection(s.sortDirection ?? defaultSortDirection(restoredOrder));
+      }
     });
   const {
     dialog: updateDialog,
@@ -117,6 +123,7 @@ function AppShell() {
     gridSearchOpen,
     gridSearchFocusToken,
     handleFilterChange,
+    reorderGroups,
     handlePrev: selectPrev,
     handleNext: selectNext,
     handleSelectPhoto: selectPhoto,
@@ -283,6 +290,7 @@ function AppShell() {
     jpgFolder,
     rawFolder,
     sortOrder,
+    sortDirection,
     isLoading,
     scanError,
     scanTask,
@@ -297,7 +305,7 @@ function AppShell() {
     setJpgFolder,
     setRawFolder,
     setSortOrder,
-    handleSortOrderChange,
+    setSortDirection,
     dismissScanError,
   } = scan;
   const [isHoldOriginal, setIsHoldOriginal] = useState(false);
@@ -471,22 +479,26 @@ function AppShell() {
     : undefined;
 
   /**
-   * 改排序：选片集视图里**本地排序**。
-   *
-   * 不能走 `handleSortOrderChange` —— 那条会按当前目录重扫，在选片集视图里
-   * 重扫等于把整本选片集冲掉，而用户只是想换个顺序。
+   * 改排序（文件夹视图与选片集视图共用内存排序）：
+   * 不触发磁盘重扫、不清空撤销栈，并按当前照片 id 保持选中不跳走。
+   * 切换到新排序键时自动落到该键的自然方向（星级降序、其余升序）。
    */
   const handleSortChange = useCallback(
     (order: SortOrder) => {
-      if (album.path) {
-        setGroups((prev) => sortAlbumGroups(prev, order));
-        setSortOrder(order);
-        return;
-      }
-      handleSortOrderChange(order);
+      const nextDirection = defaultSortDirection(order);
+      setSortOrder(order);
+      setSortDirection(nextDirection);
+      reorderGroups((prev) => sortPhotoGroups(prev, order, nextDirection));
     },
-    [album.path, handleSortOrderChange, setSortOrder],
+    [reorderGroups, setSortOrder, setSortDirection],
   );
+
+  /** 切换当前排序键的升序 / 降序方向（内存重排，保持选中与撤销栈）。 */
+  const handleSortDirectionToggle = useCallback(() => {
+    const nextDirection: SortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
+    setSortDirection(nextDirection);
+    reorderGroups((prev) => sortPhotoGroups(prev, sortOrder, nextDirection));
+  }, [reorderGroups, sortDirection, sortOrder, setSortDirection]);
 
   // 「有基准且基准在左」的对比模式下，± 与宫格点击作用在**对比候选**而非当前
   // 照片 —— 用户此时盯着右窗格。判定留在 AppShell（它是唯一同时持有
@@ -712,7 +724,9 @@ function AppShell() {
         onFilterChange={handleFilterChange}
         filterCounts={filterCounts}
         sortOrder={sortOrder}
+        sortDirection={sortDirection}
         onSortChange={handleSortChange}
+        onToggleSortDirection={handleSortDirectionToggle}
         viewMode={external.viewMode}
         onViewModeChange={external.setViewMode}
         onOpenExportModal={() => setIsExportOpen(true)}

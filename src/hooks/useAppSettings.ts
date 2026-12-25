@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../services/api';
 import { useToast } from '../components/Toast';
-import type { AppSettings, SortOrder } from '../types';
+import type { AppSettings, SortDirection, SortOrder } from '../types';
 
 /**
  * 全局设置：启动时读回一次并回填默认目录，设置弹窗保存后原地更新。
@@ -56,7 +56,7 @@ export function useAppSettings(onFoldersLoaded?: (s: AppSettings) => void) {
    * 就把它报成失败。
    */
   const persistFolders = useCallback(
-    (jpg: string, raw: string, sortOrder: SortOrder) => {
+    (jpg: string, raw: string, sortOrder: SortOrder, sortDirection?: SortDirection) => {
       if (!settings) return;
       api
         .saveSettings({
@@ -64,6 +64,7 @@ export function useAppSettings(onFoldersLoaded?: (s: AppSettings) => void) {
           defaultJpgFolder: jpg,
           defaultRawFolder: raw,
           sortOrder,
+          ...(sortDirection ? { sortDirection } : {}),
         })
         .catch((err) => console.error('Failed to persist settings:', err));
     },

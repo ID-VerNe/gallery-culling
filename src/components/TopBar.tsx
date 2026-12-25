@@ -37,7 +37,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   onFilterChange,
   filterCounts,
   sortOrder,
+  sortDirection,
   onSortChange,
+  onToggleSortDirection,
   viewMode,
   onViewModeChange,
   onOpenExportModal,
@@ -91,7 +93,9 @@ export const TopBar: React.FC<TopBarProps> = ({
       onFilterChange={onFilterChange}
       filterCounts={filterCounts}
       sortOrder={sortOrder}
+      sortDirection={sortDirection}
       onSortChange={onSortChange}
+      onToggleSortDirection={onToggleSortDirection}
       viewMode={viewMode}
       onViewModeChange={onViewModeChange}
       onOpenExportModal={onOpenExportModal}

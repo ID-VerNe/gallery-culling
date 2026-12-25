@@ -20,11 +20,13 @@ import type {
   AlbumResolvedDoc,
   PhotoFileInfo,
   PhotoGroupInfo,
+  SortDirection,
   SortOrder,
   ToneAdjustments,
 } from '../types';
 import { normalizeFilePath } from './pathNormalize';
 import { toCullFlag } from './cullFlag';
+import { sortPhotoGroups } from './sortPhotoGroups';
 
 export interface AlbumLoad {
   /** 可以直接进集合的分组。 */
@@ -128,28 +130,13 @@ export function toAlbumItems(groups: PhotoGroupInfo[]): AlbumItemInput[] {
   return items;
 }
 
-/** 分组的时间键：RAW 优先，其次 JPG（选片集没有 EXIF，用文件 mtime 近似拍摄时间）。 */
-function timeOf(g: PhotoGroupInfo): number {
-  return g.raw?.mtime ?? g.jpg?.mtime ?? 0;
-}
-
 /**
- * 选片集视图里的本地排序。
- *
- * 为什么不复用 `handleSortOrderChange`：那条会**按当前目录重扫**，在选片集
- * 视图里重扫等于把整本选片集冲掉 —— 用户只是想换个顺序。
- *
- * 与后端排序键对齐（`scanner` 的 `sort_order` 分支）：时间升序 / 星级降序 /
- * 文件名升序，同分一律按文件名兜底，避免不稳定的顺序。
+ * 选片集视图里的本地排序：直接委托给共享的 `sortPhotoGroups`。
  */
 export function sortAlbumGroups(
   groups: PhotoGroupInfo[],
   order: SortOrder,
+  direction?: SortDirection,
 ): PhotoGroupInfo[] {
-  const byName = (a: PhotoGroupInfo, b: PhotoGroupInfo) =>
-    a.baseName.toLowerCase().localeCompare(b.baseName.toLowerCase());
-  const copy = [...groups];
-  if (order === 'filename') return copy.sort(byName);
-  if (order === 'rating') return copy.sort((a, b) => b.rating - a.rating || byName(a, b));
-  return copy.sort((a, b) => timeOf(a) - timeOf(b) || byName(a, b));
+  return sortPhotoGroups(groups, order, direction);
 }

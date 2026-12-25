@@ -10,8 +10,10 @@ import {
   Library,
   BookMarked,
   Database,
+  ArrowUpNarrowWide,
+  ArrowDownWideNarrow,
 } from 'lucide-react';
-import type { FilterMode, SortOrder, ViewMode } from '../types';
+import type { FilterMode, SortDirection, SortOrder, ViewMode } from '../types';
 import { FILTER_OPTIONS } from '../utils/filterMatch';
 
 interface ViewModeOption {
@@ -57,7 +59,9 @@ export interface ToolbarRowProps {
    */
   filterCounts?: Record<FilterMode, number>;
   sortOrder: SortOrder;
+  sortDirection?: SortDirection;
   onSortChange: (val: SortOrder) => void;
+  onToggleSortDirection?: () => void;
   viewMode: ViewMode;
   onViewModeChange: (val: ViewMode) => void;
   onOpenExportModal: () => void;
@@ -116,7 +120,9 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
   onFilterChange,
   filterCounts,
   sortOrder,
+  sortDirection = 'asc',
   onSortChange,
+  onToggleSortDirection,
   viewMode,
   onViewModeChange,
   onOpenExportModal,
@@ -162,12 +168,12 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
       </div>
 
       {/* Sort */}
-      <div className="bg-background-base border border-border-default rounded-md px-2 py-1 text-white/80">
+      <div className="flex items-center bg-background-base border border-border-default rounded-md text-white/80 overflow-hidden">
         <select
           value={sortOrder}
           onChange={(e) => onSortChange(e.target.value as SortOrder)}
           aria-label="照片排序方式"
-          className="focus-ring bg-transparent border-none outline-none text-white cursor-pointer text-xs max-w-[8rem]"
+          className="focus-ring bg-transparent border-none outline-none text-white cursor-pointer text-xs max-w-[8rem] pl-2 pr-1 py-1"
         >
           <option value="time_filename" className="bg-background-base">
             拍摄时间排序
@@ -178,7 +184,38 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
           <option value="rating" className="bg-background-base">
             星级最高优先
           </option>
+          <option value="flag" className="bg-background-base">
+            标记状态
+          </option>
+          <option value="color_label" className="bg-background-base">
+            色标
+          </option>
+          <option value="camera_model" className="bg-background-base">
+            相机型号
+          </option>
         </select>
+        <button
+          type="button"
+          onClick={onToggleSortDirection}
+          className="focus-ring flex items-center justify-center px-1.5 py-1 border-l border-border-default text-white/80 hover:text-white hover:bg-white/10 active:scale-[0.96] press"
+          aria-label={
+            sortDirection === 'asc'
+              ? '切换排序方向（当前升序）'
+              : '切换排序方向（当前降序）'
+          }
+          aria-pressed={sortDirection === 'desc'}
+          title={
+            sortDirection === 'asc'
+              ? '当前升序，点击切换降序'
+              : '当前降序，点击切换升序'
+          }
+        >
+          {sortDirection === 'asc' ? (
+            <ArrowUpNarrowWide className="w-3.5 h-3.5" aria-hidden="true" />
+          ) : (
+            <ArrowDownWideNarrow className="w-3.5 h-3.5" aria-hidden="true" />
+          )}
+        </button>
       </div>
 
       {/* FR-10：当前列表来自选片集时常驻标出来 —— 它跨目录，上面两个目录框
