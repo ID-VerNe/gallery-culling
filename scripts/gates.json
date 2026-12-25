@@ -43,6 +43,12 @@
       "why": "TypeScript 类型检查（tsconfig 只覆盖 src，scripts 是纯 JS 不参与）。直指包内入口而非 `npx tsc`：本地缺席时 npx 会装同名包 `tsc@2.0.4`，它打印提示后 exit 0，门禁假绿（issue #24）"
     },
     {
+      "name": "tsc -p tsconfig.node.json --noEmit",
+      "cmd": ["node", "node_modules/typescript/bin/tsc", "-p", "tsconfig.node.json", "--noEmit"],
+      "shard": "static",
+      "why": "Node 构建配置类型检查（覆盖 vite.config.ts 与 vitest.config.ts），防构建配置类型错误带病合入；直指包内入口而非 `npx tsc`（issue #24）"
+    },
+    {
       "name": "check-theme-alpha.mjs",
       "cmd": ["node", "scripts/check-theme-alpha.mjs"],
       "shard": "static",
@@ -89,6 +95,12 @@
       "cmd": ["node", "node_modules/vitest/vitest.mjs", "run", "--pool=vmForks"],
       "shard": "unit",
       "why": "前端全量用例；--pool=vmForks 见 vitest.config.ts 的 pool 说明（Windows 上的既定跑法）。直指包内入口而非 `npx vitest`：本地缺席时 npx 会去 registry 装 vitest@5（另一个大版本，可能真报绿），绕过了 package-lock（issue #24）"
+    },
+    {
+      "name": "vite build",
+      "cmd": ["node", "node_modules/vite/bin/vite.js", "build"],
+      "shard": "unit",
+      "why": "前端生产构建验证（覆盖 Rollup 打包、资源解析与 CSS 编译），放 unit 分片而不进 static，避免拖慢 pre-push 与 parity；直指包内入口而非 `npx vite`（issue #24）"
     },
     {
       "name": "cargo test --lib",
