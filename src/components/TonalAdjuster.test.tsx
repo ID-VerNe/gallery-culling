@@ -129,9 +129,7 @@ describe('TonalAdjuster —— ACR 互操作提示（issue #211）', () => {
     renderAdjuster({ divergent: true });
 
     expect(screen.getByText(ACR_HINT)).toBeInTheDocument();
-    expect(
-      screen.getByText(/XMP 与 LUMEN RAW 的调色不一致/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/XMP 与 LUMEN RAW 的调色不一致/)).toBeInTheDocument();
   });
 
   it('自动保存失败态下提示仍在，不被 alert 块顶替', () => {
@@ -327,7 +325,9 @@ describe('TonalAdjuster —— 间距层级（issue #18 · PA-4）', () => {
     const sliders = container.querySelectorAll('.flex.flex-col.gap-1\\.5');
     expect(sliders.length).toBeGreaterThan(0);
     const firstSlider = sliders[0];
-    const iconLabelSpan = firstSlider.querySelector('.flex.items-center.min-w-0') as HTMLElement | null;
+    const iconLabelSpan = firstSlider.querySelector(
+      '.flex.items-center.min-w-0',
+    ) as HTMLElement | null;
     expect(iconLabelSpan).not.toBeNull();
     expect(iconLabelSpan!.className).toContain('gap-1');
     expect(iconLabelSpan!.className).not.toContain('gap-1.5');
@@ -367,9 +367,7 @@ describe('TonalAdjuster —— 滑杆与工具按钮', () => {
     fireEvent.change(exposure, { target: { value: '0.65' } });
 
     expect(onChange).toHaveBeenCalledTimes(1);
-    expect(onChange).toHaveBeenCalledWith(
-      expect.objectContaining({ exposure: 0.65, shadows: 12 }),
-    );
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ exposure: 0.65, shadows: 12 }));
   });
 
   it('重置按钮先弹二次确认，确认后才回落到 DEFAULT_TONE（T-03）', async () => {

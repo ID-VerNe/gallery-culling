@@ -51,7 +51,8 @@ function group(id: string): PhotoGroupInfo {
     status: 'PAIRED',
     rating: 0,
     flag: 'none',
-    label: '', hasXmp: false,
+    label: '',
+    hasXmp: false,
     exif: {
       cameraModel: 'Canon EOS R5',
       lensModel: 'RF 24-70',
@@ -77,11 +78,7 @@ describe('视口缩放读数一致性', () => {
   });
 
   it('UX-05：BeforeAfter fit 态读数为「适应」，与 Preview/Split 措辞一致', () => {
-    render(
-      <BeforeAfterViewport
-        group={group('a')}
-      />,
-    );
+    render(<BeforeAfterViewport group={group('a')} />);
     // scale=1 实为「适应窗口」，原先硬编码显示 100%
     expect(screen.getByLabelText('当前缩放 适应')).toBeTruthy();
   });
@@ -119,7 +116,9 @@ describe('issue #22：收尾不改变缩放读数', () => {
 
   it('Split：250% 甩动收尾后仍是「当前缩放 250%」', () => {
     const { container } = renderSplit();
-    const imgs = Array.from(container.querySelectorAll('img[style*="translate"]')) as HTMLImageElement[];
+    const imgs = Array.from(
+      container.querySelectorAll('img[style*="translate"]'),
+    ) as HTMLImageElement[];
     const host = imgs[0].parentElement as HTMLElement;
 
     fireEvent.doubleClick(host);
@@ -155,11 +154,7 @@ describe('V-07：EXIF 在三视口都要可见', () => {
   });
 
   it('BeforeAfter 也呈现 EXIF（原先该视口完全没有）', () => {
-    render(
-      <BeforeAfterViewport
-        group={group('a')}
-      />,
-    );
+    render(<BeforeAfterViewport group={group('a')} />);
     expect(screen.getAllByText('Canon EOS R5').length).toBeGreaterThan(0);
   });
 });

@@ -41,7 +41,8 @@ export { ROOT, buildCss, collectSourceFiles };
  * 这些 Tailwind 内置色 —— 内置色本来就是字面量，天然支持 `/NN`，把它们纳入
  * 会让门禁对着已知能工作的东西空转。
  */
-const THEME_ALPHA_RE = /\b(bg|border|text|ring|from|to|via)-((?:background|border|button)(?:-[a-z][a-z-]*)?)\/(\d{1,3})\b/g;
+const THEME_ALPHA_RE =
+  /\b(bg|border|text|ring|from|to|via)-((?:background|border|button)(?:-[a-z][a-z-]*)?)\/(\d{1,3})\b/g;
 
 /**
  * 从一段源码文本里抽出所有「主题色 + 透明度」组合。
@@ -83,7 +84,9 @@ export function judgeThemeAlpha(groups, css) {
     };
   }
 
-  const list = missing.map(({ utility, color, alpha }) => `  ${utility}-${color}/${alpha}`).join('\n');
+  const list = missing
+    .map(({ utility, color, alpha }) => `  ${utility}-${color}/${alpha}`)
+    .join('\n');
   return {
     ok: false,
     message:

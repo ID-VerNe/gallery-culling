@@ -25,12 +25,7 @@ import { jpgFile, makeGroup } from '../test/factories';
 const withJpg = (id: string) => makeGroup(id, { jpg: jpgFile(id, 'D:/shoot') });
 
 function renderBA(props: Partial<ComponentProps<typeof BeforeAfterViewport>> = {}) {
-  const { container } = render(
-    <BeforeAfterViewport
-      group={withJpg('IMG_0001')}
-      {...props}
-    />,
-  );
+  const { container } = render(<BeforeAfterViewport group={withJpg('IMG_0001')} {...props} />);
   // DOM 顺序即 [before, after]：两个窗格各一张 <img>。
   return { imgs: container.querySelectorAll('img'), container };
 }
@@ -83,15 +78,11 @@ describe('BeforeAfterViewport —— 联动/独立缩放', () => {
     // V-01：fit 态读数走 scaleLabel，显示「适应」而非「100%」——原先这里
     // 硬编码 Math.round(scale*100)+'%'，与 Preview/Split 的「适应」措辞不一致，
     // 且同一组件内重置 tooltip 用的却是 scaleLabel，自相矛盾。
-    expect(
-      screen.getByLabelText('当前缩放：前 适应，后 适应（聚焦后图）'),
-    ).toBeInTheDocument();
+    expect(screen.getByLabelText('当前缩放：前 适应，后 适应（聚焦后图）')).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText('放大'));
     // 只有 after 变，before 保持 —— 这正是「独立读数分列两侧」的证据。
-    expect(
-      screen.getByLabelText('当前缩放：前 适应，后 125%（聚焦后图）'),
-    ).toBeInTheDocument();
+    expect(screen.getByLabelText('当前缩放：前 适应，后 125%（聚焦后图）')).toBeInTheDocument();
   });
 });
 

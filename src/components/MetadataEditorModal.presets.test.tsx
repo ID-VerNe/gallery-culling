@@ -51,8 +51,7 @@ function setup(presets: LensPreset[] = CUSTOM_PRESETS) {
   return { user, onError };
 }
 
-const chip = (name: string) =>
-  screen.getByRole('button', { name: new RegExp(`套用预设 ${name}`) });
+const chip = (name: string) => screen.getByRole('button', { name: new RegExp(`套用预设 ${name}`) });
 
 describe('MetadataEditorModal —— 预设桥接集成（ADR-013）', () => {
   it('点预设把型号 / 焦段 / 光圈一起填进表单', async () => {

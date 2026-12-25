@@ -68,8 +68,7 @@ export function sanitizeLensPresets(input: unknown): LensPreset[] {
 
 /** 校验结果：失败时给的是「下一步怎么办」，不是「校验失败」。 */
 export type LensPresetValidation =
-  | { ok: true; preset: LensPreset }
-  | { ok: false; message: string };
+  { ok: true; preset: LensPreset } | { ok: false; message: string };
 
 /** 重名判定用的小写 key：`NOKTON 35mm` 与 `nokton 35mm ` 是同一条。 */
 function nameKey(name: string): string {

@@ -83,9 +83,7 @@ describe('MetadataEditorModal —— 批量同步范围（H-03）', () => {
 
     // 关键断言：二次确认之前，磁盘写操作一次都不能发生。
     expect(invokeCount(BATCH_CMD)).toBe(0);
-    expect(
-      screen.getByText(`将覆盖 ${ALL_GROUPS.length} 张照片的镜头信息`),
-    ).toBeInTheDocument();
+    expect(screen.getByText(`将覆盖 ${ALL_GROUPS.length} 张照片的镜头信息`)).toBeInTheDocument();
   });
 
   it('二次确认通过后才调用 batchUpdateMetadata，且 filePaths 数 == 全部照片数', async () => {

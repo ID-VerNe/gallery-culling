@@ -49,10 +49,7 @@ function groupPaths(group: PhotoGroupInfo): string[] {
   return out;
 }
 
-export function planLrcatImport(
-  groups: PhotoGroupInfo[],
-  photos: LrcatPhoto[],
-): LrcatPlan {
+export function planLrcatImport(groups: PhotoGroupInfo[], photos: LrcatPhoto[]): LrcatPlan {
   const byPath = new Map<string, PhotoGroupInfo>();
   const byName = new Map<string, PhotoGroupInfo>();
   for (const g of groups) {
@@ -128,10 +125,7 @@ export interface LrcatWritePlan {
  * **只写有意义的条目**：LR 里那一张也是 0 星 / 无旗标 / 无色标时，写它等于
  * 无意义写盘（还会把 `pending_xmp` 弄脏），直接跳过。
  */
-export function selectLrcatWrites(
-  items: LrcatMatchItem[],
-  overwrite: boolean,
-): LrcatWritePlan {
+export function selectLrcatWrites(items: LrcatMatchItem[], overwrite: boolean): LrcatWritePlan {
   const writes: LrcatWrite[] = [];
   let skipped = 0;
   for (const item of items) {
@@ -146,11 +140,7 @@ export function selectLrcatWrites(
       continue;
     }
     // 已经一模一样：不写。
-    if (
-      group.rating === photo.rating &&
-      group.flag === photo.flag &&
-      group.label === photo.label
-    ) {
+    if (group.rating === photo.rating && group.flag === photo.flag && group.label === photo.label) {
       skipped += 1;
       continue;
     }

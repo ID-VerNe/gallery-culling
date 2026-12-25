@@ -187,7 +187,6 @@ export function stabilizePubDate({ previous, next }) {
   return { ...next, pub_date: previous.pub_date };
 }
 
-
 /**
  * 资产决策：同名资产按 digest 判定。
  *
@@ -210,7 +209,8 @@ export function decideAssetUpload({ existingAssets = [], assetName, localDigest 
 
 /** `releases/latest` 必须指向本次版本；否则「用户能下载，但更新弹窗永远不出现」。 */
 export function evaluateLatest({ latestTag, tag }) {
-  if (latestTag === tag) return { ok: true, match: true, message: `✅ releases/latest 已指向 ${tag}。` };
+  if (latestTag === tag)
+    return { ok: true, match: true, message: `✅ releases/latest 已指向 ${tag}。` };
   return {
     ok: false,
     match: false,
@@ -382,7 +382,10 @@ export function publishRelease({
       console.log(`ℹ️ Release ${tag} 已存在（id=${releaseId}），复用。`);
     } else {
       const releaseNotes = (notes || '').trim() || updater.notes || tag;
-      const notesPath = path.join(os.tmpdir(), `gallery-culling-release-notes-${version}-${process.pid}.md`);
+      const notesPath = path.join(
+        os.tmpdir(),
+        `gallery-culling-release-notes-${version}-${process.pid}.md`,
+      );
       fs.writeFileSync(notesPath, releaseNotes, 'utf8');
       let created;
       try {
@@ -440,7 +443,7 @@ export function publishRelease({
     const finalRelease = runJson(`gh api repos/${repo}/releases/tags/${tag}`);
     facts.releaseUrl = finalRelease.html_url || facts.releaseUrl;
     const remoteAsset = (finalRelease.assets || []).find((item) => item.name === facts.assetName);
-    facts.remoteDigest = remoteAsset ? remoteAsset.digest ?? null : null;
+    facts.remoteDigest = remoteAsset ? (remoteAsset.digest ?? null) : null;
     facts.latestTag = run(`gh api repos/${repo}/releases/latest --jq .tag_name`);
 
     const latest = evaluateLatest({ latestTag: facts.latestTag, tag });
@@ -513,7 +516,9 @@ export async function main({
   const sigPath = path.join(nsisDir, sigName);
 
   if (!fs.existsSync(sigPath)) {
-    throw new Error(`❌ 签名文件未找到: ${sigPath}\n请确认构建时 Tauri 是否成功读取了私钥并生成了签名。`);
+    throw new Error(
+      `❌ 签名文件未找到: ${sigPath}\n请确认构建时 Tauri 是否成功读取了私钥并生成了签名。`,
+    );
   }
 
   const signature = fs.readFileSync(sigPath, 'utf8').trim();
@@ -581,7 +586,9 @@ export async function main({
   }
   console.log(`老客户端检测到 updater.json 发生变动后，就会自动弹窗提示用户更新了！`);
   console.log(`=========================================`);
-  console.log(`💡 想省掉上面这些手工步骤：下次用 \`node scripts/release.mjs ${PUBLISH_FLAG}\` 一条命令跑完全链。`);
+  console.log(
+    `💡 想省掉上面这些手工步骤：下次用 \`node scripts/release.mjs ${PUBLISH_FLAG}\` 一条命令跑完全链。`,
+  );
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;

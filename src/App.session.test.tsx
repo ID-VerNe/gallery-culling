@@ -28,7 +28,9 @@ import { makeSettings } from './test/settingsFactory';
 import type { FolderScanResult, ToneState } from './types';
 import { DEFAULT_TONE } from './utils/autoTone';
 
-const allGroups = ['DSC_1001', 'DSC_1002', 'DSC_1003', 'DSC_1004', 'DSC_1005'].map((b) => makeGroup(b.toLowerCase(), { baseName: b }));
+const allGroups = ['DSC_1001', 'DSC_1002', 'DSC_1003', 'DSC_1004', 'DSC_1005'].map((b) =>
+  makeGroup(b.toLowerCase(), { baseName: b }),
+);
 
 const scanResult: FolderScanResult = {
   groups: allGroups,
@@ -169,9 +171,7 @@ describe('App —— 扫描会话防抖保存 (N-14b)', () => {
     fireEvent.click(screen.getByLabelText('将 DSC_1001 锁定为对比基准（Q）'));
     await flush(1);
     // 基准态：按钮文案翻转为「取消将 … 锁定为对比基准」
-    expect(
-      screen.getByLabelText('取消将 DSC_1001 锁定为对比基准'),
-    ).toBeInTheDocument();
+    expect(screen.getByLabelText('取消将 DSC_1001 锁定为对比基准')).toBeInTheDocument();
 
     // 重新扫描 → handleScan 里 setPinnedId(null) 静默清基准
     fireEvent.click(scanBtn);
@@ -180,8 +180,6 @@ describe('App —— 扫描会话防抖保存 (N-14b)', () => {
     await flush(1);
 
     // 基准已清：不再存在「取消将 … 锁定为对比基准」的按钮。
-    expect(
-      screen.queryByLabelText('取消将 DSC_1001 锁定为对比基准'),
-    ).toBeNull();
+    expect(screen.queryByLabelText('取消将 DSC_1001 锁定为对比基准')).toBeNull();
   });
 });

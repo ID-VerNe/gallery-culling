@@ -34,9 +34,7 @@ export function deriveCompareGroups(
 ): CompareGroups {
   const leftBase = filteredGroups[selectedIndex];
 
-  const pinnedGroup = pinnedId
-    ? filteredGroups.find((g) => g.id === pinnedId)
-    : undefined;
+  const pinnedGroup = pinnedId ? filteredGroups.find((g) => g.id === pinnedId) : undefined;
   const hasBenchmark = !!pinnedGroup;
 
   let left: PhotoGroupInfo | undefined;
@@ -65,8 +63,7 @@ export function deriveCompareGroups(
   if (!right || (left && right.id === left.id)) {
     if (filteredGroups.length > 1) {
       const pickAlternative = (excludeId: string | undefined) => {
-        const primary =
-          filteredGroups[selectedIndex + 1] ?? filteredGroups[selectedIndex - 1];
+        const primary = filteredGroups[selectedIndex + 1] ?? filteredGroups[selectedIndex - 1];
         if (primary && primary.id !== excludeId) return primary;
         return filteredGroups.find((x) => x.id !== excludeId);
       };

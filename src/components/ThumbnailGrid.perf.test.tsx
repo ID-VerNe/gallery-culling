@@ -14,17 +14,17 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { gridRowHeight, resetThumbnailLoaderForTest, ThumbnailGrid } from './ThumbnailGrid';
-import {
-  invokeCount,
-  mockInvokeCommand,
-  mockInvokeError,
-  setInvokeHandler,
-} from '../test/setup';
+import { invokeCount, mockInvokeCommand, mockInvokeError, setInvokeHandler } from '../test/setup';
 import { makeGroup, rawFile } from '../test/factories';
 import type { PhotoGroupInfo } from '../types';
 
 const group = (id: string, overrides: Partial<PhotoGroupInfo> = {}) =>
-  makeGroup(id, { status: 'RAW_ONLY', raw: rawFile(id, 'CR3', 'D:/shoot'), jpg: undefined, ...overrides });
+  makeGroup(id, {
+    status: 'RAW_ONLY',
+    raw: rawFile(id, 'CR3', 'D:/shoot'),
+    jpg: undefined,
+    ...overrides,
+  });
 
 // issue #107：loader 模块级跨用例存活 — 每用例从空缓存起测，避免互踩计数。
 beforeEach(() => {
@@ -32,11 +32,7 @@ beforeEach(() => {
 });
 
 const grid = (groups: PhotoGroupInfo[]) => (
-  <ThumbnailGrid
-    groups={groups}
-    selectedIndex={0}
-    onSelect={() => {}}
-  />
+  <ThumbnailGrid groups={groups} selectedIndex={0} onSelect={() => {}} />
 );
 
 const sizerOf = (list: HTMLElement) => list.firstElementChild as HTMLElement;

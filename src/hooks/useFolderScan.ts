@@ -3,13 +3,7 @@ import { api } from '../services/api';
 import { useToast } from '../components/Toast';
 import { useTaskProgress } from './useTaskProgress';
 import { isTaskCancelled } from '../services/taskApi';
-import type {
-  FolderMode,
-  FolderProbe,
-  PhotoGroupInfo,
-  SortOrder,
-  ToneAdjustments,
-} from '../types';
+import type { FolderMode, FolderProbe, PhotoGroupInfo, SortOrder, ToneAdjustments } from '../types';
 import { folderDisplayName, folderProbeSummary } from '../utils/folderDetection';
 
 interface ScanResult {
@@ -153,8 +147,8 @@ export function useFolderScan(opts: {
             sortOrder === 'time_filename'
               ? '拍摄时间'
               : sortOrder === 'filename'
-              ? '文件名'
-              : '星级'
+                ? '文件名'
+                : '星级'
           }排序。`,
         );
       }
@@ -169,9 +163,7 @@ export function useFolderScan(opts: {
         console.error('Scan failed:', err);
         // UX-15：常驻顶栏，不只靠一次 toast。
         setScanError(String(err));
-        toast.error(
-          `扫描失败：${String(err)}\n请确认文件夹路径存在且有读取权限，然后重试。`,
-        );
+        toast.error(`扫描失败：${String(err)}\n请确认文件夹路径存在且有读取权限，然后重试。`);
       }
     } finally {
       scanFinish();

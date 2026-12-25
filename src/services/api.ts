@@ -135,19 +135,14 @@ export const api = {
    * `use-external` 时把弹窗里显示的外部值一并带回：后端据此推进游标，
    * 不重读磁盘 —— 用户裁决的是他**看到的**那个值。
    */
-  resolveXmpConflicts: async (
-    choices: XmpConflictChoice[],
-  ): Promise<XmpResolveReport> => {
+  resolveXmpConflicts: async (choices: XmpConflictChoice[]): Promise<XmpResolveReport> => {
     return await invoke<XmpResolveReport>('resolve_xmp_conflicts_cmd', { choices });
   },
 
   /**
    * Open file in Photoshop
    */
-  openInPhotoshop: async (
-    filePath: string,
-    customPsPath?: string,
-  ): Promise<boolean> => {
+  openInPhotoshop: async (filePath: string, customPsPath?: string): Promise<boolean> => {
     return await invoke<boolean>('open_in_photoshop_cmd', {
       filePath,
       customPsPath: customPsPath || null,
@@ -319,9 +314,7 @@ export const api = {
   /**
    * Load session browsing history
    */
-  loadSession: async (
-    jpgFolder: string,
-  ): Promise<[number, string] | null> => {
+  loadSession: async (jpgFolder: string): Promise<[number, string] | null> => {
     return await invoke<[number, string] | null>('load_session_cmd', {
       jpgFolder,
     });
@@ -455,10 +448,7 @@ export const api = {
    * 引擎不可用返回 `detailPath: null`（静默降级为 1600 预览）；
    * 全局并发上限 1 —— 第二个请求会拿到 E_BUSY，前端队列自己排队。
    */
-  getLumenDetail: async (
-    filePath: string,
-    recipe?: unknown,
-  ): Promise<LumenDetailResult> => {
+  getLumenDetail: async (filePath: string, recipe?: unknown): Promise<LumenDetailResult> => {
     return await invoke<LumenDetailResult>('lumen_detail_cmd', {
       filePath,
       recipe: recipe ? JSON.stringify(recipe) : null,

@@ -54,10 +54,7 @@ export interface SelectStatusPanesInput {
 
 export function selectStatusPanes(input: SelectStatusPanesInput): StatusPane[] {
   if (input.viewMode === 'split') {
-    const pane = (
-      slot: 'L' | 'R',
-      group: PhotoGroupInfo | undefined,
-    ): StatusPane => ({
+    const pane = (slot: 'L' | 'R', group: PhotoGroupInfo | undefined): StatusPane => ({
       slot,
       group,
       tone: group ? input.toneMap[group.id] || group.tone : undefined,
@@ -67,11 +64,13 @@ export function selectStatusPanes(input: SelectStatusPanesInput): StatusPane[] {
     });
     return [pane('L', input.leftCompareGroup), pane('R', input.rightCompareGroup)];
   }
-  return [{
-    group: input.currentGroup,
-    tone: input.currentTone,
-    onRate: input.applyRating,
-    onFlag: input.applyFlag,
-    onLabel: input.applyLabel,
-  }];
+  return [
+    {
+      group: input.currentGroup,
+      tone: input.currentTone,
+      onRate: input.applyRating,
+      onFlag: input.applyFlag,
+      onLabel: input.applyLabel,
+    },
+  ];
 }

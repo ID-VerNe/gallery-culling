@@ -195,10 +195,7 @@ export const Modal: React.FC<ModalProps> = ({
         (el) => !el.hasAttribute('data-modal-close'),
       );
     const target =
-      initialFocusRef?.current ??
-      focusableIn(bodyRef.current)[0] ??
-      focusableIn(panel)[0] ??
-      panel;
+      initialFocusRef?.current ?? focusableIn(bodyRef.current)[0] ?? focusableIn(panel)[0] ?? panel;
     target?.focus();
 
     return () => {
@@ -230,9 +227,9 @@ export const Modal: React.FC<ModalProps> = ({
       const panel = panelRef.current;
       if (!panel) return;
 
-      const focusable = Array.from(
-        panel.querySelectorAll<HTMLElement>(FOCUSABLE),
-      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+      const focusable = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+        (el) => el.offsetParent !== null || el === document.activeElement,
+      );
       if (focusable.length === 0) return;
 
       const first = focusable[0];
@@ -261,10 +258,7 @@ export const Modal: React.FC<ModalProps> = ({
     >
       {/* Scrim. Non-interactive: dismissal is Escape / Cancel / X only, so a
           stray click never discards a half-filled form. */}
-      <div
-        className="absolute inset-0 bg-black/70 backdrop-blur-sm"
-        aria-hidden="true"
-      />
+      <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" aria-hidden="true" />
 
       <div
         ref={panelRef}
@@ -309,11 +303,7 @@ export const Modal: React.FC<ModalProps> = ({
           </button>
         </div>
 
-        {subtitle && (
-          <p className="px-4 pt-3 text-[11px] leading-snug text-white/60">
-            {subtitle}
-          </p>
-        )}
+        {subtitle && <p className="px-4 pt-3 text-[11px] leading-snug text-white/60">{subtitle}</p>}
 
         {/* Body：min-h-0 让面板触顶 max-h 后内部滚动生效（D4）。 */}
         <div ref={bodyRef} className="p-4 flex flex-col gap-4 overflow-y-auto min-h-0">

@@ -67,9 +67,7 @@ export function useExternalApps({
       console.warn('Photoshop failed, falling back to default:', e);
       try {
         await api.openInDefaultApp(targetPath);
-        toast.info(
-          'Photoshop 打开失败，已改用默认程序打开。\n请在「设置」中确认 Photoshop 路径。',
-        );
+        toast.info('Photoshop 打开失败，已改用默认程序打开。\n请在「设置」中确认 Photoshop 路径。');
       } catch (fallbackErr) {
         toast.error(
           `无法打开该照片：${String(fallbackErr)}\n请在「设置」中确认 Photoshop 路径，或安装一个能打开此格式的程序。`,

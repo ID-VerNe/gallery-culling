@@ -24,9 +24,7 @@ describe('T3 读数解析（issue #190 缺陷 B）', () => {
   });
 
   it('读数带空格：alt 路径含空格不截断（变异：改回 \\S+ 必须红）', () => {
-    const r = parseT3Reading(
-      line('读数 T3 alt=C:\\Users\\A B\\IMG_001.jpg ret=abc_def.webp'),
-    );
+    const r = parseT3Reading(line('读数 T3 alt=C:\\Users\\A B\\IMG_001.jpg ret=abc_def.webp'));
     expect(r).toEqual({ alt: 'C:\\Users\\A B\\IMG_001.jpg', ret: 'abc_def.webp' });
   });
 
@@ -41,9 +39,7 @@ describe('T3 读数解析（issue #190 缺陷 B）', () => {
   });
 
   it('读数含中文标点：ret 带中文与空格整段保留，不被截断', () => {
-    const r = parseT3Reading(
-      line('读数 T3 alt=D:\\照片 库\\IMG_001.jpg ret=照片 001，副.webp'),
-    );
+    const r = parseT3Reading(line('读数 T3 alt=D:\\照片 库\\IMG_001.jpg ret=照片 001，副.webp'));
     expect(r).toEqual({ alt: 'D:\\照片 库\\IMG_001.jpg', ret: '照片 001，副.webp' });
   });
 

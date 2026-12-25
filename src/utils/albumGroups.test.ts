@@ -92,9 +92,7 @@ describe('toAlbumGroups —— 分组重建', () => {
 
     // 后端把「记着但不在」的路径吞掉了，这里再兜一层：哪怕传了路径，
     // jpgExists=false 也不能当成有 JPG（否则视口拿不存在的文件去渲染）。
-    const load2 = toAlbumGroups(
-      result([doc({ jpgPath: 'D:/shoot/jpg/a.JPG', jpgExists: false })]),
-    );
+    const load2 = toAlbumGroups(result([doc({ jpgPath: 'D:/shoot/jpg/a.JPG', jpgExists: false })]));
     expect(load2.groups[0].status).toBe('RAW_ONLY');
     expect(load2.groups[0].jpg).toBeUndefined();
   });

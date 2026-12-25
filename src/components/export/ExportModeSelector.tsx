@@ -51,9 +51,7 @@ export const ExportModeSelector: React.FC<ExportModeSelectorProps> = ({
             />
             <span className="flex flex-col gap-0.5">
               <span className="text-white/80">{spec.label}</span>
-              <span className="text-white/50 text-[11px] leading-tight">
-                {spec.description}
-              </span>
+              <span className="text-white/50 text-[11px] leading-tight">{spec.description}</span>
             </span>
           </label>
         );

@@ -54,19 +54,12 @@ export interface ExportRun {
    * 返回统一的 `ExportOutcome`。抛错时按「是否已请求取消」分流：
    * 取消 → 中性陈述；其他 → 错误提示，绝不伪装成成功。
    */
-  run: (args: {
-    invoke: () => Promise<ExportOutcome>;
-    targetFolder: string;
-  }) => Promise<void>;
+  run: (args: { invoke: () => Promise<ExportOutcome>; targetFolder: string }) => Promise<void>;
   /** 请求取消。命令失败会提示但不抛给调用方。 */
   cancel: () => Promise<void>;
 }
 
-export function useExportRun({
-  mode,
-  resetSignal,
-  onError,
-}: UseExportRunOptions): ExportRun {
+export function useExportRun({ mode, resetSignal, onError }: UseExportRunOptions): ExportRun {
   const [result, setResult] = useState<ExportResultView | null>(null);
   const {
     progress,
@@ -90,7 +83,13 @@ export function useExportRun({
   }, [resetSignal]);
 
   const run = useCallback(
-    async ({ invoke, targetFolder }: { invoke: () => Promise<ExportOutcome>; targetFolder: string }) => {
+    async ({
+      invoke,
+      targetFolder,
+    }: {
+      invoke: () => Promise<ExportOutcome>;
+      targetFolder: string;
+    }) => {
       start();
       setResult(null);
       try {

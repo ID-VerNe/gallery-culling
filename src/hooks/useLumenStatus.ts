@@ -37,9 +37,7 @@ const probingStatus = (): LumenStatus => ({
  * 而导出弹窗只关心「能不能渲」。让弹窗自己从五个字段里推断状态，会把这份
  * 判断复制到每个消费方 —— 这里折叠一次，弹窗只读一个字符串。
  */
-export function toLumenGateStatus(
-  status: LumenStatus,
-): 'probing' | 'unavailable' | 'available' {
+export function toLumenGateStatus(status: LumenStatus): 'probing' | 'unavailable' | 'available' {
   if (status.available) return 'available';
   // 开关已启用但握手未返回 → 仍在探测（唯一可靠判据，见 LUMEN_PROBING_DETAIL 注释）
   if (status.enabled && status.detail === LUMEN_PROBING_DETAIL) return 'probing';

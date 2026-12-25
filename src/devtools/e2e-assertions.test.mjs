@@ -39,7 +39,10 @@ describe('期望断言集合校验（issue #188）', () => {
   it('掐掉一条必备断言 → missing 命中且 ok=false（变异网必须抓得到）', () => {
     const tokens = EXPECTED_ASSERTIONS['ui-contract'].required;
     const victim = 'G105-8';
-    const log = tokens.filter((t) => t !== victim).map((t) => line(t)).join('\n');
+    const log = tokens
+      .filter((t) => t !== victim)
+      .map((t) => line(t))
+      .join('\n');
     const r = evaluateExpectedAssertions(log, 'ui-contract');
     expect(r.missing).toContain(victim);
     expect(r.ok).toBe(false);
@@ -47,7 +50,9 @@ describe('期望断言集合校验（issue #188）', () => {
 
   it('条件项：断言行与显式跳过行二选一；两者皆无 → missingConditional 红', () => {
     const withSkip = evaluateExpectedAssertions(
-      [line('T1'), line('T3'), line('T4'), skipLine('T7', '未注入 expectThumb'), line('T5')].join('\n'),
+      [line('T1'), line('T3'), line('T4'), skipLine('T7', '未注入 expectThumb'), line('T5')].join(
+        '\n',
+      ),
       'thumb-cache',
     );
     expect(withSkip.missingConditional).toEqual([]);

@@ -50,13 +50,7 @@ function setup(props: SetupProps = {}) {
   const onClose = vi.fn();
   const user = userEvent.setup();
   render(
-    <BatchExportModal
-      isOpen
-      onClose={onClose}
-      groups={[group]}
-      onError={onError}
-      {...props}
-    />,
+    <BatchExportModal isOpen onClose={onClose} groups={[group]} onError={onError} {...props} />,
     { wrapper: TaskMutexProvider },
   );
   return { user, onError, onClose };
@@ -204,17 +198,13 @@ describe('F6–F7 成片参数', () => {
 
 describe('F8 进度', () => {
   it('进度事件驱动 aria-valuenow 与当前文件名', async () => {
-    setInvokeHandler((cmd) =>
-      cmd === 'batch_render_export_cmd' ? new Promise(() => {}) : null,
-    );
+    setInvokeHandler((cmd) => (cmd === 'batch_render_export_cmd' ? new Promise(() => {}) : null));
     const { user } = setup();
     await switchToRender(user);
     await fillTarget(user);
     await user.click(screen.getByRole('button', { name: '开始生成成片' }));
 
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: '成片生成中…' })).toBeDisabled(),
-    );
+    await waitFor(() => expect(screen.getByRole('button', { name: '成片生成中…' })).toBeDisabled());
     expect(screen.getByRole('progressbar')).toBeInTheDocument();
 
     act(() => {
@@ -244,9 +234,7 @@ describe('F9 取消', () => {
     await fillTarget(user);
     await user.click(screen.getByRole('button', { name: '开始生成成片' }));
 
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: '成片生成中…' })).toBeDisabled(),
-    );
+    await waitFor(() => expect(screen.getByRole('button', { name: '成片生成中…' })).toBeDisabled());
     await user.click(screen.getByRole('button', { name: '取消' }));
     await waitFor(() => expect(invokeCount('cancel_export_cmd')).toBe(1));
 
@@ -276,17 +264,13 @@ describe('F9 取消', () => {
 
 describe('F10 运行中锁定', () => {
   it('模式与全部输入禁用，关闭按钮也不可用', async () => {
-    setInvokeHandler((cmd) =>
-      cmd === 'batch_render_export_cmd' ? new Promise(() => {}) : null,
-    );
+    setInvokeHandler((cmd) => (cmd === 'batch_render_export_cmd' ? new Promise(() => {}) : null));
     const { user } = setup();
     await switchToRender(user);
     await fillTarget(user);
     await user.click(screen.getByRole('button', { name: '开始生成成片' }));
 
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: '成片生成中…' })).toBeDisabled(),
-    );
+    await waitFor(() => expect(screen.getByRole('button', { name: '成片生成中…' })).toBeDisabled());
 
     expect(screen.getByLabelText(/原片复制/)).toBeDisabled();
     expect(screen.getByLabelText(/调色成片/)).toBeDisabled();
@@ -301,18 +285,13 @@ describe('F10 运行中锁定', () => {
 describe('导出范围：含 RAW', () => {
   it('只收带 RAW 的组，JPG-only 不计入（也不影响「全部」）', async () => {
     const user = userEvent.setup();
-    render(
-      <BatchExportModal isOpen onClose={vi.fn()} groups={[group, groupWithRaw]} />,
-      { wrapper: TaskMutexProvider },
-    );
+    render(<BatchExportModal isOpen onClose={vi.fn()} groups={[group, groupWithRaw]} />, {
+      wrapper: TaskMutexProvider,
+    });
 
     // 两组都是 pick：全部 = 2，含 RAW = 1
-    expect(screen.getByLabelText(/全部非淘汰照片/).closest('label')).toHaveTextContent(
-      '(2)',
-    );
-    expect(screen.getByLabelText(/含 RAW 的组/).closest('label')).toHaveTextContent(
-      '(1)',
-    );
+    expect(screen.getByLabelText(/全部非淘汰照片/).closest('label')).toHaveTextContent('(2)');
+    expect(screen.getByLabelText(/含 RAW 的组/).closest('label')).toHaveTextContent('(1)');
 
     await user.click(screen.getByLabelText(/含 RAW 的组/));
     await user.type(screen.getByLabelText('目标导出目录'), 'D:/out');
@@ -373,9 +352,7 @@ describe('成片水印（FR-12）', () => {
     await user.click(screen.getByRole('button', { name: '开始生成成片' }));
 
     await waitFor(() => expect(invokeCount('batch_render_export_cmd')).toBe(1));
-    const args = lastInvokeArgs('batch_render_export_cmd') as
-      | Record<string, unknown>
-      | undefined;
+    const args = lastInvokeArgs('batch_render_export_cmd') as Record<string, unknown> | undefined;
     expect(args).toBeDefined();
     // 键不存在 ≠ enabled:false —— 后端清单只给「要求过水印」的批次记字段
     expect(Object.keys(args ?? {})).not.toContain('watermark');
@@ -414,18 +391,14 @@ describe('成片水印（FR-12）', () => {
   });
 
   it('运行中：勾选框与两个控件全部禁用', async () => {
-    setInvokeHandler((cmd) =>
-      cmd === 'batch_render_export_cmd' ? new Promise(() => {}) : null,
-    );
+    setInvokeHandler((cmd) => (cmd === 'batch_render_export_cmd' ? new Promise(() => {}) : null));
     const { user } = setup();
     await switchToRender(user);
     await enableWatermark(user);
     await fillTarget(user);
     await user.click(screen.getByRole('button', { name: '开始生成成片' }));
 
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: '成片生成中…' })).toBeDisabled(),
-    );
+    await waitFor(() => expect(screen.getByRole('button', { name: '成片生成中…' })).toBeDisabled());
     expect(screen.getByLabelText('给成片加底边水印')).toBeDisabled();
     expect(screen.getByLabelText('配色')).toBeDisabled();
     expect(screen.getByLabelText(/底边高度/)).toBeDisabled();

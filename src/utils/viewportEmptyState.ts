@@ -13,9 +13,7 @@ export interface SelectViewportEmptyStateInput {
   onShowAll: () => void;
 }
 
-export function selectViewportEmptyState(
-  input: SelectViewportEmptyStateInput,
-): ViewportEmptyState {
+export function selectViewportEmptyState(input: SelectViewportEmptyStateInput): ViewportEmptyState {
   if (input.totalCount === 0) {
     return {
       title: '未加载照片',
@@ -30,8 +28,7 @@ export function selectViewportEmptyState(
   if (input.filteredCount === 0) {
     return {
       title: '当前筛选下没有照片',
-      description:
-        '还没有照片匹配这个筛选条件。先给照片打星或标记保留，或者切换到「全部照片」。',
+      description: '还没有照片匹配这个筛选条件。先给照片打星或标记保留，或者切换到「全部照片」。',
       actionLabel: '显示全部照片',
       onAction: input.onShowAll,
     };

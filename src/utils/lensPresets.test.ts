@@ -102,8 +102,7 @@ describe('validateLensPresetDraft', () => {
 
   it('焦段 / 光圈可以留空（有些手动头只在型号里写焦段）', () => {
     expect(
-      validateLensPresetDraft({ name: 'Lensbaby Composer', focal: '', aperture: '' }, [])
-        .ok,
+      validateLensPresetDraft({ name: 'Lensbaby Composer', focal: '', aperture: '' }, []).ok,
     ).toBe(true);
   });
 });

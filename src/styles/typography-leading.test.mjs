@@ -74,28 +74,26 @@ function allSourceFiles() {
 
 /** 同一条 className 串里同时出现某字号与 `leading-relaxed` 的违规位。 */
 function relaxedViolations(relPaths, sizeToken) {
-  return scan(relPaths)
-    .flatMap(({ rel, entries }) =>
-      entries
-        .filter((e) => e.value.includes(sizeToken) && e.value.includes('leading-relaxed'))
-        .map((e) => `${rel}:${e.line} ${sizeToken} + leading-relaxed`),
-    );
+  return scan(relPaths).flatMap(({ rel, entries }) =>
+    entries
+      .filter((e) => e.value.includes(sizeToken) && e.value.includes('leading-relaxed'))
+      .map((e) => `${rel}:${e.line} ${sizeToken} + leading-relaxed`),
+  );
 }
 
 /** 小字若带 leading-*，只能落在允许集合里（省略 leading 不判违规）。 */
 function leadingViolations(relPaths, sizeToken, allowed) {
-  return scan(relPaths)
-    .flatMap(({ rel, entries }) =>
-      entries
-        .filter((e) => e.value.includes(sizeToken) && /leading-/.test(e.value))
-        .map((e) => {
-          const tokens = e.value.match(/leading-[^\s'"`]*/g) ?? [];
-          return tokens
-            .filter((t) => !allowed.includes(t))
-            .map((t) => `${rel}:${e.line} ${sizeToken} + ${t}`);
-        })
-        .flat(),
-    );
+  return scan(relPaths).flatMap(({ rel, entries }) =>
+    entries
+      .filter((e) => e.value.includes(sizeToken) && /leading-/.test(e.value))
+      .map((e) => {
+        const tokens = e.value.match(/leading-[^\s'"`]*/g) ?? [];
+        return tokens
+          .filter((t) => !allowed.includes(t))
+          .map((t) => `${rel}:${e.line} ${sizeToken} + ${t}`);
+      })
+      .flat(),
+  );
 }
 
 function countPairs(relPaths, sizeToken, leadingToken) {
@@ -117,9 +115,7 @@ describe('小字行高口径（issue #39 · PC-8）', () => {
   });
 
   it('9 个面板文件：10px 只配 leading-[1.5] / leading-[15px] / leading-tight 或省略', () => {
-    expect(
-      leadingViolations(PANEL_FILES, 'text-[10px]', LEADING_10PX_ALLOWED),
-    ).toEqual([]);
+    expect(leadingViolations(PANEL_FILES, 'text-[10px]', LEADING_10PX_ALLOWED)).toEqual([]);
   });
 
   it('9 个面板文件：11px 只配 leading-snug 或省略（不许 relaxed / tight / none）', () => {

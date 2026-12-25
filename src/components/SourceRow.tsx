@@ -206,11 +206,7 @@ export const SourceRow: React.FC<SourceRowProps> = ({
         />
         {/* UX-14：扫描中给出实时的「已发现 N 张」，而不是一个不动的转圈。 */}
         <span className="pb-[1px]">
-          {isLoading
-            ? total > 0
-              ? `已发现 ${scanned} 张…`
-              : '扫描中…'
-            : '扫描照片'}
+          {isLoading ? (total > 0 ? `已发现 ${scanned} 张…` : '扫描中…') : '扫描照片'}
         </span>
       </button>
 

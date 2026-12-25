@@ -86,7 +86,12 @@ export function missingInputs(pristine, { exists = existsSync } = {}) {
  * `probeContents()` 从清单推出来。探针不写死包名：只判 `postcss` 目录在不在时，换成
  * tsc 或 vitest 缺席照样接上去，干净检出会在门禁里崩。
  */
-export function linkModules(pristine, source, platform = process.platform, contents = probeContents()) {
+export function linkModules(
+  pristine,
+  source,
+  platform = process.platform,
+  contents = probeContents(),
+) {
   const target = join(pristine, 'node_modules');
   // 干净检出是 `git worktree add` 刚造出来的：已跟踪文件里没有 `node_modules`（它被 gitignore）。
   // 这里真有东西，只能是调用方自己灌进去的 —— 那种环境不是 CI 的形态，复跑结果不能拿来
@@ -97,11 +102,17 @@ export function linkModules(pristine, source, platform = process.platform, conte
   if (contents.length === 0) {
     // 清单里一条 `node node_modules/…` 门禁都没有时，没有可判的依据。说不出来就别说，
     // 但也不能假装验过 —— 照跑一个「不知道装没装齐」的环境，绿了同样说明不了问题。
-    return { linked: false, reason: '推不出任何要探的包内文件（清单里没有 node 跑 node_modules 的门禁）' };
+    return {
+      linked: false,
+      reason: '推不出任何要探的包内文件（清单里没有 node 跑 node_modules 的门禁）',
+    };
   }
   const missing = contents.filter((rel) => !existsSync(join(source, rel)));
   if (missing.length > 0) {
-    return { linked: false, reason: `调用方的 node_modules 里找不到 ${missing.join('、')}（依赖没装齐）` };
+    return {
+      linked: false,
+      reason: `调用方的 node_modules 里找不到 ${missing.join('、')}（依赖没装齐）`,
+    };
   }
   try {
     if (platform === 'win32') symlinkSync(source, target, 'junction');
@@ -217,14 +228,18 @@ export function main(argv, env = process.env) {
     git(['worktree', 'add', '--detach', pristine, sha]);
   } catch (error) {
     rmSync(scratch, { recursive: true, force: true });
-    console.error(`FAIL: 建不起 pristine worktree（${String(error.stderr ?? error.message).trim()}）`);
+    console.error(
+      `FAIL: 建不起 pristine worktree（${String(error.stderr ?? error.message).trim()}）`,
+    );
     return 2;
   }
 
   try {
     const missing = missingInputs(pristine);
     if (missing.length > 0) {
-      console.error(`FAIL: ${sha.slice(0, 7)} 缺少 ${missing.join('、')}（清单与执行器是 parity 的入口）`);
+      console.error(
+        `FAIL: ${sha.slice(0, 7)} 缺少 ${missing.join('、')}（清单与执行器是 parity 的入口）`,
+      );
       return 2;
     }
     const manifest = JSON.parse(readFileSync(join(pristine, 'scripts', 'gates.json'), 'utf8'));
@@ -250,18 +265,24 @@ export function main(argv, env = process.env) {
     );
 
     const command = ['ci', ...(shard ? ['--shard', shard] : [])];
-    const result = spawnSync(process.execPath, [join(pristine, 'scripts', 'run-gates.mjs'), ...command], {
-      cwd: pristine,
-      stdio: 'inherit',
-      env,
-    });
+    const result = spawnSync(
+      process.execPath,
+      [join(pristine, 'scripts', 'run-gates.mjs'), ...command],
+      {
+        cwd: pristine,
+        stdio: 'inherit',
+        env,
+      },
+    );
     if (result.error) {
       console.error(`FAIL: 起不了 gates 执行器（${result.error.message}）`);
       return 2;
     }
     const status = result.status ?? 2;
     if (status === 0) {
-      console.log(`PASS: parity 通过（${shard ? `分片 ${shard}` : '全部分片'}，干净检出 + 同一份清单）`);
+      console.log(
+        `PASS: parity 通过（${shard ? `分片 ${shard}` : '全部分片'}，干净检出 + 同一份清单）`,
+      );
       return 0;
     }
     console.error(`FAIL: parity 未通过（干净检出里 run-gates.mjs 退出 ${status}）`);

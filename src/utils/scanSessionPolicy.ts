@@ -64,9 +64,7 @@ export interface DecideScanIndexRestoreInput {
 }
 
 export function decideScanIndexRestore(input: DecideScanIndexRestoreInput): ScanIndexDecision {
-  if (
-    userMovedDuringScan(input.selectedIndexAtStart, input.currentSelectedIndex)
-  ) {
+  if (userMovedDuringScan(input.selectedIndexAtStart, input.currentSelectedIndex)) {
     return { kind: 'clamp' };
   }
   const effectiveHistory = effectiveHistoryIndex(

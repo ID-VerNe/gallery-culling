@@ -63,8 +63,7 @@ async function scanPhotos() {
   await screen.findByText(/扫描完成/);
 }
 
-const togglePanel = () =>
-  fireEvent.click(screen.getAllByRole('button', { name: '调色面板' })[0]);
+const togglePanel = () => fireEvent.click(screen.getAllByRole('button', { name: '调色面板' })[0]);
 
 describe('App 右侧栏交叉淡入（PB-13）', () => {
   it('右侧栏容器带 transition-opacity + duration 类', async () => {
@@ -117,9 +116,7 @@ describe('App 右侧栏交叉淡入（PB-13）', () => {
     });
     // 等宫格缩略图落定后再读数：若重发，这里会先爬升。
     await waitFor(() =>
-      expect(
-        document.querySelector('[data-testid="sidebar-grid"] img'),
-      ).not.toBeNull(),
+      expect(document.querySelector('[data-testid="sidebar-grid"] img')).not.toBeNull(),
     );
     expect(invokeCount('get_thumbnail_cmd')).toBe(1);
   });

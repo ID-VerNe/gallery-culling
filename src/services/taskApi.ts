@@ -12,11 +12,7 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type {
-  ExportProgressPayload,
-  ScanProgressPayload,
-  TaskKind,
-} from '../types';
+import type { ExportProgressPayload, ScanProgressPayload, TaskKind } from '../types';
 
 /** 取消命令名（TaskKind → 命令）。 */
 export const TASK_CANCEL_COMMAND: Record<TaskKind, string> = {
@@ -65,8 +61,7 @@ export function subscribeTaskProgress(
   kind: TaskKind,
   handler: (payload: ScanProgressPayload | ExportProgressPayload) => void,
 ): Promise<UnlistenFn> {
-  return listen<ScanProgressPayload | ExportProgressPayload>(
-    TASK_PROGRESS_EVENT[kind],
-    (event) => handler(event.payload),
+  return listen<ScanProgressPayload | ExportProgressPayload>(TASK_PROGRESS_EVENT[kind], (event) =>
+    handler(event.payload),
   );
 }

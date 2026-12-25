@@ -184,9 +184,7 @@ describe('issue #79：宫格连选（Shift 扩展）', () => {
     const { onSelect, onSelectionChange } = renderGrid({ selectedIndex: GROUPS.length - 1 });
     key('ArrowDown', { shiftKey: true });
     expect(onSelect).toHaveBeenCalledWith(GROUPS.length - 1);
-    expect(onSelectionChange).toHaveBeenCalledWith(
-      new Set([GROUPS[GROUPS.length - 1].id]),
-    );
+    expect(onSelectionChange).toHaveBeenCalledWith(new Set([GROUPS[GROUPS.length - 1].id]));
   });
 
   it('Shift+D / Shift+A 逐张扩展，并阻断全局上一张/下一张', () => {
@@ -233,13 +231,7 @@ describe('issue #79：宫格连选（Shift 扩展）', () => {
 
   it('未启用多选时 Shift+A/D 不拦截，保持全局导航语义', () => {
     const onSelect = vi.fn();
-    render(
-      <ThumbnailGrid
-        groups={GROUPS}
-        selectedIndex={2}
-        onSelect={onSelect}
-      />,
-    );
+    render(<ThumbnailGrid groups={GROUPS} selectedIndex={2} onSelect={onSelect} />);
 
     const notPrevented = key('D', { shiftKey: true });
     expect(notPrevented).toBe(true); // 不吞键，留给全局上一张/下一张

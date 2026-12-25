@@ -25,7 +25,9 @@ describe('extractThemeAlphaClasses', () => {
   });
 
   it('同一组合在一段源码里出现多次只算一次', () => {
-    const groups = extractThemeAlphaClasses('bg-background-base/90 bg-background-base/90 bg-background-panel/85');
+    const groups = extractThemeAlphaClasses(
+      'bg-background-base/90 bg-background-base/90 bg-background-panel/85',
+    );
 
     expect(groups).toHaveLength(2);
     expect(groups.map((g) => `${g.color}/${g.alpha}`)).toEqual([
@@ -41,15 +43,21 @@ describe('extractThemeAlphaClasses', () => {
 
   it('认得 border / button 两族（将来开了 alpha 就该被覆盖）', () => {
     // button 的 DEFAULT 键在类名里就是 `bg-button`，不带重复的 `button-` 前缀。
-    const groups = extractThemeAlphaClasses('border-border-default/40 bg-button/30 bg-button-hover/20');
+    const groups = extractThemeAlphaClasses(
+      'border-border-default/40 bg-button/30 bg-button-hover/20',
+    );
 
     expect(groups.map((g) => g.color)).toEqual(['border-default', 'button', 'button-hover']);
   });
 
   it('中间带空格的写法也能认', () => {
-    const groups = extractThemeAlphaClasses('className="bg-white/10  bg-background-base/70  text-xs"');
+    const groups = extractThemeAlphaClasses(
+      'className="bg-white/10  bg-background-base/70  text-xs"',
+    );
 
-    expect(groups.map((g) => `${g.utility}-${g.color}/${g.alpha}`)).toEqual(['bg-background-base/70']);
+    expect(groups.map((g) => `${g.utility}-${g.color}/${g.alpha}`)).toEqual([
+      'bg-background-base/70',
+    ]);
   });
 });
 
@@ -150,7 +158,9 @@ describe('令牌与配置的一致性', () => {
     for (const [, name, value] of found) {
       const trimmed = value.trim();
       // `rgb(var(--x) / <alpha-value>)` 要求 x 是「10 10 10」这种裸通道值。
-      expect(trimmed, `${name} 必须是通道三元组，实际是 ${trimmed}`).toMatch(/^\d{1,3}\s+\d{1,3}\s+\d{1,3}$/);
+      expect(trimmed, `${name} 必须是通道三元组，实际是 ${trimmed}`).toMatch(
+        /^\d{1,3}\s+\d{1,3}\s+\d{1,3}$/,
+      );
     }
   });
 });

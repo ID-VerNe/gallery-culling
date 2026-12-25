@@ -35,14 +35,22 @@ const argv = process.argv.slice(2);
 const arg = (k) => argv.find((a) => a.startsWith('--' + k + '='))?.split('=')[1];
 const has = (k) => argv.includes('--' + k);
 
-const only = arg('only')?.split(',').map((s) => s.trim()).filter(Boolean);
+const only = arg('only')
+  ?.split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
 const attach = has('attach');
 
 let selected = SUITES;
 if (only) {
   selected = SUITES.filter((s) => only.some((o) => s.name.includes(o)));
   if (!selected.length) {
-    console.error('没有匹配 --only=' + only.join(',') + ' 的套件。可用：' + SUITES.map((s) => s.name).join(', '));
+    console.error(
+      '没有匹配 --only=' +
+        only.join(',') +
+        ' 的套件。可用：' +
+        SUITES.map((s) => s.name).join(', '),
+    );
     process.exit(2);
   }
 }
@@ -88,10 +96,16 @@ try {
     } catch (err) {
       console.error('  ERROR  ' + (err && err.message));
       summaries.push({
-        name: suite.name, total: 1, failed: 1,
+        name: suite.name,
+        total: 1,
+        failed: 1,
         failures: [{ name: '套件异常', detail: String(err && err.message) }],
       });
-      try { await browser.close(); } catch { /* noop */ }
+      try {
+        await browser.close();
+      } catch {
+        /* noop */
+      }
     }
   }
 } catch (err) {
@@ -111,14 +125,26 @@ console.log('='.repeat(56));
 let tot = 0;
 let bad = 0;
 for (const s of summaries) {
-  console.log('  ' + s.name.padEnd(14) + ' ' + (s.total - s.failed) + '/' + s.total + (s.failed ? '  <-- ' + s.failed + ' 失败' : ''));
+  console.log(
+    '  ' +
+      s.name.padEnd(14) +
+      ' ' +
+      (s.total - s.failed) +
+      '/' +
+      s.total +
+      (s.failed ? '  <-- ' + s.failed + ' 失败' : ''),
+  );
   tot += s.total;
   bad += s.failed;
 }
-console.log('\n合计 ' + (tot - bad) + '/' + tot + ' 通过，用时 ' + Math.round((Date.now() - t0) / 1000) + 's');
+console.log(
+  '\n合计 ' + (tot - bad) + '/' + tot + ' 通过，用时 ' + Math.round((Date.now() - t0) / 1000) + 's',
+);
 if (bad) {
   console.log('\n失败明细：');
-  for (const s of summaries) for (const f of s.failures || []) console.log('  - [' + s.name + '] ' + f.name + (f.detail ? ' :: ' + f.detail : ''));
+  for (const s of summaries)
+    for (const f of s.failures || [])
+      console.log('  - [' + s.name + '] ' + f.name + (f.detail ? ' :: ' + f.detail : ''));
   process.exit(1);
 }
 process.exit(0);

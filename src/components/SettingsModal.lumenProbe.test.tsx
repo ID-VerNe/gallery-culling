@@ -24,14 +24,7 @@ const baseSettings: AppSettings = makeSettings({
 function setup(overrides: Partial<AppSettings> = {}, user = userEvent.setup()) {
   mockInvokeCommand('get_settings_cmd', { ...baseSettings, ...overrides });
   mockInvokeCommand('save_settings_cmd', true);
-  render(
-    <SettingsModal
-      isOpen
-      onClose={vi.fn()}
-      onSettingsSaved={vi.fn()}
-      onError={vi.fn()}
-    />,
-  );
+  render(<SettingsModal isOpen onClose={vi.fn()} onSettingsSaved={vi.fn()} onError={vi.fn()} />);
   return { user };
 }
 
@@ -45,9 +38,7 @@ describe('SettingsModal —— lumen-cli 路径浏览（M-15）', () => {
 
     await user.click(await screen.findByRole('button', { name: '选择 lumen-cli 路径' }));
 
-    await waitFor(async () =>
-      expect(await lumenPathInput()).toHaveValue('C:/tools/lumen-cli.exe'),
-    );
+    await waitFor(async () => expect(await lumenPathInput()).toHaveValue('C:/tools/lumen-cli.exe'));
   });
 
   it('取消对话框时不改动输入框', async () => {
@@ -67,9 +58,7 @@ describe('SettingsModal —— 测试连接（M-15）', () => {
 
     await user.click(await testButton());
 
-    await waitFor(() =>
-      expect(screen.getByText('连接成功：LUMEN RAW 1.6.0')).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.getByText('连接成功：LUMEN RAW 1.6.0')).toBeInTheDocument());
   });
 
   it('探测失败时如实展示后端错误（不静默）', async () => {

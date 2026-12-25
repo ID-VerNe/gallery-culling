@@ -31,7 +31,9 @@ describe('externalImports', () => {
 
   it('一个包多处引用只报一次，结果稳定排序', () => {
     expect(
-      externalImports("import a from 'vitest';\nimport b from 'postcss';\nimport c from 'postcss';"),
+      externalImports(
+        "import a from 'vitest';\nimport b from 'postcss';\nimport c from 'postcss';",
+      ),
     ).toEqual(['postcss', 'vitest']);
   });
 
@@ -102,7 +104,10 @@ describe('depProblems —— 每个 check-*.mjs 的外部依赖都要有人加�
       support: [{ name: 'check-a.mjs' }],
     };
     expect(
-      depProblems([{ name: 'check-a.mjs', source: "import postcss from 'postcss';" }], withSupportOnly),
+      depProblems(
+        [{ name: 'check-a.mjs', source: "import postcss from 'postcss';" }],
+        withSupportOnly,
+      ),
     ).toHaveLength(1);
   });
 
@@ -112,7 +117,10 @@ describe('depProblems —— 每个 check-*.mjs 的外部依赖都要有人加�
       manual: [{ name: 'check-a.mjs' }],
     };
     expect(
-      depProblems([{ name: 'check-a.mjs', source: "import postcss from 'postcss';" }], withManualOnly),
+      depProblems(
+        [{ name: 'check-a.mjs', source: "import postcss from 'postcss';" }],
+        withManualOnly,
+      ),
     ).toHaveLength(1);
   });
 
@@ -142,7 +150,10 @@ describe('depProblems —— 每个 check-*.mjs 的外部依赖都要有人加�
   });
 
   it('副作用 import 的包没人加载时同样报红', () => {
-    const problems = depProblems([{ name: 'check-a.mjs', source: "import 'postcss';" }], manifest([]));
+    const problems = depProblems(
+      [{ name: 'check-a.mjs', source: "import 'postcss';" }],
+      manifest([]),
+    );
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain('postcss');
   });

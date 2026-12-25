@@ -71,9 +71,7 @@ describe('parseTsLensPresets', () => {
   });
 
   it('数组里没有条目时判红', () => {
-    const { presets, problems } = parseTsLensPresets(
-      'export const BUILTIN_LENS_PRESETS = [];\n',
-    );
+    const { presets, problems } = parseTsLensPresets('export const BUILTIN_LENS_PRESETS = [];\n');
     expect(presets).toEqual([]);
     expect(problems).toHaveLength(1);
   });
@@ -161,9 +159,12 @@ describe('judgeLensParity —— 两处比对', () => {
   });
 
   it('多一条 → 红，并点名 TS 独有', () => {
-    const longer = `${TS_OK.replace('\n];', `
+    const longer = `${TS_OK.replace(
+      '\n];',
+      `
   { name: 'Extra 50mm', focal: '50mm', aperture: 'f/2.0' },
-];`)}`;
+];`,
+    )}`;
     const drifted = { ts: parseTsLensPresets(longer), rust: parseRustLensPresets(RUST_OK) };
     const verdict = judgeLensParity(drifted);
     expect(verdict.ok).toBe(false);
@@ -211,9 +212,9 @@ describe('findRustLensPresetsPaths —— issue #145 拆分后不再硬编码 mo
   });
 
   it('任何文件都没有定义 → 空数组，交由调用方判红', () => {
-    expect(
-      findRustLensPresetsPaths({ root: '/x', read: () => 'fn main() {}\n', list }),
-    ).toEqual([]);
+    expect(findRustLensPresetsPaths({ root: '/x', read: () => 'fn main() {}\n', list })).toEqual(
+      [],
+    );
   });
 
   it('checkLensParity 层：Rust 侧 0 命中判红，不拿半份数据判绿', () => {

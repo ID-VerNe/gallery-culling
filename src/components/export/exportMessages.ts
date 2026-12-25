@@ -166,9 +166,7 @@ export function buildValidationMessage(input: ExportValidationInput): string | n
     return '请至少勾选一种要复制的文件类型。';
   }
   if (input.mode === 'render' && !input.lumenAvailable) {
-    return `LUMEN RAW 引擎不可用：${
-      input.lumenDetail?.trim() || '未检测到可用的 lumen-cli'
-    }`;
+    return `LUMEN RAW 引擎不可用：${input.lumenDetail?.trim() || '未检测到可用的 lumen-cli'}`;
   }
   return null;
 }

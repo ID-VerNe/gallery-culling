@@ -11,7 +11,10 @@
 
 /** 统一分隔符为正斜杠、去掉尾部分隔符、统一小写。 */
 export const normalizeDir = (p: string): string =>
-  p.replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
+  p
+    .replace(/[\\/]+$/, '')
+    .replace(/\\/g, '/')
+    .toLowerCase();
 
 /**
  * 取文件的父目录（**未归一化**，调用方按需再 `normalizeDir`）。
@@ -26,8 +29,7 @@ export const parentDirOf = (filePath: string): string => {
 };
 
 /** 两个路径是否指向同一目录（两侧都归一化后比较）。 */
-export const isSameDir = (a: string, b: string): boolean =>
-  normalizeDir(a) === normalizeDir(b);
+export const isSameDir = (a: string, b: string): boolean => normalizeDir(a) === normalizeDir(b);
 
 /**
  * 文件路径归一化：统一分隔符 + 小写。
@@ -36,8 +38,7 @@ export const isSameDir = (a: string, b: string): boolean =>
  * 说明它不是文件（`D:/a/` 是目录），保留它可以让「文件 vs 目录」不会被误判
  * 成同一个东西。
  */
-export const normalizeFilePath = (p: string): string =>
-  p.replace(/\\/g, '/').toLowerCase();
+export const normalizeFilePath = (p: string): string => p.replace(/\\/g, '/').toLowerCase();
 
 /**
  * 两个路径是否指向同一个文件（FR-07 判断「源照片是否也在选中里」）。
@@ -59,10 +60,7 @@ export const isSameFile = (a: string, b: string): boolean =>
  * （`D:\shoot\album.galleryalbum`），只切 `/` 会把整串路径当文件名（#122）。
  * 空串回空串；剥扩展名时 `dot > 0` 才剥，隐藏文件名（`.gallery`）保留。
  */
-export function fileNameOf(
-  path: string,
-  options?: { stripExtension?: boolean },
-): string {
+export function fileNameOf(path: string, options?: { stripExtension?: boolean }): string {
   const file = path.split(/[\\/]/).pop() ?? path;
   if (!options?.stripExtension) return file;
   const dot = file.lastIndexOf('.');

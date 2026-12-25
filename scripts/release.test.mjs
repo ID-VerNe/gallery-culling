@@ -53,9 +53,7 @@ describe('通过放行', () => {
     const env = { PATH: 'x' };
     const verdict = runE2eUiGate({ exec, rootDir: 'C:/repo', env });
     expect(verdict.ok).toBe(true);
-    expect(calls).toEqual([
-      [E2E_UI_CMD, { stdio: 'inherit', cwd: 'C:/repo', env }],
-    ]);
+    expect(calls).toEqual([[E2E_UI_CMD, { stdio: 'inherit', cwd: 'C:/repo', env }]]);
   });
 });
 
@@ -147,7 +145,11 @@ describe('main —— e2e 失败即中止，updater.json 不落盘', () => {
  */
 
 /** 造一次发版的最小磁盘现场：tauri.conf.json + 假 setup.exe + 假 .sig + 假私钥。 */
-function makeReleaseFixture({ version = '9.9.9', productName = 'gallery-culling', existingUpdater = null } = {}) {
+function makeReleaseFixture({
+  version = '9.9.9',
+  productName = 'gallery-culling',
+  existingUpdater = null,
+} = {}) {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-publish-'));
   fs.mkdirSync(path.join(rootDir, 'src-tauri'), { recursive: true });
   fs.writeFileSync(
@@ -157,7 +159,11 @@ function makeReleaseFixture({ version = '9.9.9', productName = 'gallery-culling'
   );
   fs.writeFileSync(path.join(rootDir, 'updater.key'), 'FAKE-KEY', 'utf8');
   if (existingUpdater) {
-    fs.writeFileSync(path.join(rootDir, 'updater.json'), JSON.stringify(existingUpdater, null, 2), 'utf8');
+    fs.writeFileSync(
+      path.join(rootDir, 'updater.json'),
+      JSON.stringify(existingUpdater, null, 2),
+      'utf8',
+    );
   }
   const nsisDir = path.join(rootDir, 'src-tauri', 'target', 'release', 'bundle', 'nsis');
   fs.mkdirSync(nsisDir, { recursive: true });
@@ -268,9 +274,9 @@ describe('decideUpdaterVersion —— 拒绝把旧清单发进新 Release', () =
   });
 
   it('不一致即中止，文案指明下一步', () => {
-    expect(() =>
-      decideUpdaterVersion({ confVersion: '2.0.10', updaterVersion: 'v2.0.9' }),
-    ).toThrow(/不一致/);
+    expect(() => decideUpdaterVersion({ confVersion: '2.0.10', updaterVersion: 'v2.0.9' })).toThrow(
+      /不一致/,
+    );
   });
 });
 
@@ -397,13 +403,23 @@ describe('stabilizePubDate —— 重跑不再造新提交', () => {
   const platforms = { 'windows-x86_64': { signature: 'SIG', url: 'https://x/y.exe' } };
 
   it('除 pub_date 外完全一致 → 沿用旧 pub_date（否则每次重跑都会新提交、tag 对不上 HEAD）', () => {
-    const previous = { version: 'v9.9.9', notes: 'n', pub_date: '2026-01-01T00:00:00.000Z', platforms };
+    const previous = {
+      version: 'v9.9.9',
+      notes: 'n',
+      pub_date: '2026-01-01T00:00:00.000Z',
+      platforms,
+    };
     const next = { version: 'v9.9.9', notes: 'n', pub_date: '2026-02-02T00:00:00.000Z', platforms };
     expect(stabilizePubDate({ previous, next }).pub_date).toBe('2026-01-01T00:00:00.000Z');
   });
 
   it('签名或版本变了 → 用新的 pub_date', () => {
-    const previous = { version: 'v9.9.9', notes: 'n', pub_date: '2026-01-01T00:00:00.000Z', platforms };
+    const previous = {
+      version: 'v9.9.9',
+      notes: 'n',
+      pub_date: '2026-01-01T00:00:00.000Z',
+      platforms,
+    };
     const changed = {
       ...previous,
       platforms: { 'windows-x86_64': { ...platforms['windows-x86_64'], signature: 'NEW' } },
@@ -427,17 +443,23 @@ describe('main —— --publish 全链', () => {
       await main({ rootDir, exec, env: { RELEASE_NOTES: '本次发版说明' }, argv: ['--publish'] });
 
       expect(calls).toContain('git add updater.json');
-      expect(calls).toContain('git commit -m "chore(release): 更新 updater.json 至 v9.9.9" -- updater.json');
+      expect(calls).toContain(
+        'git commit -m "chore(release): 更新 updater.json 至 v9.9.9" -- updater.json',
+      );
       expect(calls).toContain('git push origin master');
       expect(calls).toContain('git rev-parse origin/master');
       expect(calls).toContain('git tag -a v9.9.9 -m "v9.9.9" abc1234567');
       expect(calls).toContain('git push origin v9.9.9');
-      expect(calls.some((cmd) => cmd.startsWith('gh api -X POST ') && cmd.includes('/releases '))).toBe(
-        true,
-      );
+      expect(
+        calls.some((cmd) => cmd.startsWith('gh api -X POST ') && cmd.includes('/releases ')),
+      ).toBe(true);
       expect(calls.some((cmd) => cmd.startsWith('gh release upload v9.9.9 '))).toBe(true);
-      expect(calls).toContain('gh api -X PATCH repos/ID-VerNe/gallery-culling/releases/7 -F draft=false');
-      expect(calls).toContain('gh api repos/ID-VerNe/gallery-culling/releases/latest --jq .tag_name');
+      expect(calls).toContain(
+        'gh api -X PATCH repos/ID-VerNe/gallery-culling/releases/7 -F draft=false',
+      );
+      expect(calls).toContain(
+        'gh api repos/ID-VerNe/gallery-culling/releases/latest --jq .tag_name',
+      );
 
       const text = log.mock.calls.map((args) => args.join(' ')).join('\n');
       expect(text).toContain('status=PUBLISHED');
@@ -466,9 +488,9 @@ describe('main —— --publish 全链', () => {
       expect(calls.some((cmd) => cmd.startsWith('git commit '))).toBe(false);
       expect(calls.some((cmd) => cmd.startsWith('git tag -a '))).toBe(false);
       expect(calls.some((cmd) => cmd.startsWith('gh release upload '))).toBe(false);
-      expect(calls.some((cmd) => cmd.startsWith('gh api -X POST ') && cmd.includes('/releases '))).toBe(
-        false,
-      );
+      expect(
+        calls.some((cmd) => cmd.startsWith('gh api -X POST ') && cmd.includes('/releases ')),
+      ).toBe(false);
       expect(calls.some((cmd) => cmd.startsWith('gh api -X PATCH '))).toBe(false);
 
       const text = log.mock.calls.map((args) => args.join(' ')).join('\n');

@@ -11,10 +11,7 @@
 import { useCallback } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import type { PhotoGroupInfo, ToneAdjustments } from '../types';
-import {
-  decideScanIndexRestore,
-  type StartupHistory,
-} from '../utils/scanSessionPolicy';
+import { decideScanIndexRestore, type StartupHistory } from '../utils/scanSessionPolicy';
 
 export interface UseScanSessionPolicyDeps {
   setGroups: (groups: PhotoGroupInfo[]) => void;
@@ -63,8 +60,7 @@ export function useScanSessionPolicy(deps: UseScanSessionPolicyDeps) {
       });
       if (decision.kind === 'clamp') {
         // 尊重用户选择：只把旧索引钳制到新集合范围内，不做会话恢复。
-        const clamp = (prev: number) =>
-          Math.max(0, Math.min(prev, scanned.length - 1));
+        const clamp = (prev: number) => Math.max(0, Math.min(prev, scanned.length - 1));
         setSelectedIndex(clamp);
         setCompareIndex(clamp);
       } else {

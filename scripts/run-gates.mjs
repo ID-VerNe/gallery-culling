@@ -193,7 +193,9 @@ export function summaryText(results, shard, elapsed) {
   }
   lines.push('| # | 门禁 | 结果 | 耗时 |', '|---|---|---|---|');
   results.forEach((item, index) => {
-    lines.push(`| ${index + 1} | \`${item.row.name}\` | ${item.status} | ${item.seconds.toFixed(1)}s |`);
+    lines.push(
+      `| ${index + 1} | \`${item.row.name}\` | ${item.status} | ${item.seconds.toFixed(1)}s |`,
+    );
   });
   return `${lines.join('\n')}\n`;
 }
@@ -241,7 +243,9 @@ function main(argv) {
 
   const manifest = loadManifest();
   if (shard !== null && !shardNames(manifest).includes(shard)) {
-    console.error(`FAIL: 未知分片 ${JSON.stringify(shard)}；合法值：${shardNames(manifest).join('、')}`);
+    console.error(
+      `FAIL: 未知分片 ${JSON.stringify(shard)}；合法值：${shardNames(manifest).join('、')}`,
+    );
     return 2;
   }
   return runCi(manifest, shard, failFast);

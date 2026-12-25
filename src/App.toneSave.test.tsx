@@ -54,9 +54,7 @@ async function openTonalPanelWithPhoto() {
 
   // 扫描完成 → 当前照片就位，调色面板可打开
   await screen.findByText(/扫描完成/);
-  fireEvent.click(
-    screen.getAllByRole('button', { name: '调色面板' })[0],
-  );
+  fireEvent.click(screen.getAllByRole('button', { name: '调色面板' })[0]);
 
   await screen.findByRole('button', { name: '保存调色' });
 }

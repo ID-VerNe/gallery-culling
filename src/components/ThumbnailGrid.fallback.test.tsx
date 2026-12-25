@@ -18,7 +18,17 @@ function renderGrid() {
   // @tanstack/react-virtual 在全 0 尺寸下渲染 0 行 —— 断言会假通过
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
     () =>
-      ({ width: 800, height: 600, top: 0, left: 0, bottom: 600, right: 800, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect,
+      ({
+        width: 800,
+        height: 600,
+        top: 0,
+        left: 0,
+        bottom: 600,
+        right: 800,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect,
   );
   return render(
     <ThumbnailGrid groups={[group('g1')]} selectedIndex={0} onSelect={() => undefined} />,
@@ -34,12 +44,14 @@ describe('ThumbnailGrid —— 取图失败', () => {
     const unhandled = vi.fn();
     // tsconfig 只配了 DOM lib，不引 node 类型
     const proc = () =>
-      (globalThis as unknown as {
-        process: {
-          on: (e: string, f: (r: unknown) => void) => void;
-          off: (e: string, f: (r: unknown) => void) => void;
-        };
-      }).process;
+      (
+        globalThis as unknown as {
+          process: {
+            on: (e: string, f: (r: unknown) => void) => void;
+            off: (e: string, f: (r: unknown) => void) => void;
+          };
+        }
+      ).process;
     proc().on('unhandledRejection', unhandled);
 
     mockInvokeError('get_thumbnail_cmd', new Error('磁盘只读'));

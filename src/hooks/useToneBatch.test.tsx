@@ -24,11 +24,7 @@ const TONE: ToneAdjustments = {
   contrast: 12,
 };
 
-const group = (
-  id: string,
-  path = `D:/shoot/RAW/${id}.ARW`,
-  extra: Partial<PhotoGroupInfo> = {},
-) =>
+const group = (id: string, path = `D:/shoot/RAW/${id}.ARW`, extra: Partial<PhotoGroupInfo> = {}) =>
   makeGroup(id, {
     status: 'RAW_ONLY',
     raw: { ...rawFile(id), path },

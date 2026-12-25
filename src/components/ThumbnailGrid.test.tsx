@@ -13,14 +13,18 @@ import { makeGroup, rawFile } from '../test/factories';
 import type { PhotoGroupInfo } from '../types';
 
 const group = (id: string, overrides: Partial<PhotoGroupInfo> = {}) =>
-  makeGroup(id, { status: 'RAW_ONLY', raw: rawFile(id, 'CR3', 'D:/shoot'), jpg: undefined, ...overrides });
+  makeGroup(id, {
+    status: 'RAW_ONLY',
+    raw: rawFile(id, 'CR3', 'D:/shoot'),
+    jpg: undefined,
+    ...overrides,
+  });
 
 function renderGrid(groups: PhotoGroupInfo[]) {
   return render(<ThumbnailGrid groups={groups} selectedIndex={0} onSelect={() => {}} />);
 }
 
-const cellFor = (name: string) =>
-  screen.getByRole('option', { name: new RegExp(name) });
+const cellFor = (name: string) => screen.getByRole('option', { name: new RegExp(name) });
 
 // issue #107：loader 提到模块级后跨用例存活 — 每个用例从空缓存起测，
 // 否则共用路径（D:/shoot/a.*）会在测试间串扰计数。
@@ -88,16 +92,15 @@ describe('ThumbnailGrid —— 缩略图来源（issue #192：恒走内嵌图）
 describe('ThumbnailGrid —— 无障碍与选择', () => {
   it('每格的 aria-label 把徽标信息说全', async () => {
     mockInvokeCommand('get_thumbnail_cmd', 'thumb.jpg');
-    renderGrid(
-      [
-        group('a', {
-          rating: 3,
-          flag: 'pick',
-          label: '', hasXmp: true,
-          tone: { exposure: 1, highlights: 0, shadows: 0, temperature: 0, tint: 0, contrast: 0 },
-        }),
-      ],
-    );
+    renderGrid([
+      group('a', {
+        rating: 3,
+        flag: 'pick',
+        label: '',
+        hasXmp: true,
+        tone: { exposure: 1, highlights: 0, shadows: 0, temperature: 0, tint: 0, contrast: 0 },
+      }),
+    ]);
 
     await waitFor(() => expect(screen.getByRole('option')).toBeInTheDocument());
     const label = screen.getByRole('option').getAttribute('aria-label') ?? '';
@@ -140,11 +143,7 @@ describe('ThumbnailGrid —— 无障碍与选择', () => {
     mockInvokeCommand('get_thumbnail_cmd', 'thumb.jpg');
     const onSelect = vi.fn();
     render(
-      <ThumbnailGrid
-        groups={[group('a'), group('b')]}
-        selectedIndex={0}
-        onSelect={onSelect}
-      />,
+      <ThumbnailGrid groups={[group('a'), group('b')]} selectedIndex={0} onSelect={onSelect} />,
     );
 
     const list = await screen.findByRole('listbox');

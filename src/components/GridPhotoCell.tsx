@@ -84,8 +84,8 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
     group.flag === 'pick'
       ? 'border-emerald-500/40'
       : group.flag === 'reject'
-      ? 'border-rose-500/40'
-      : 'border-border-default';
+        ? 'border-rose-500/40'
+        : 'border-border-default';
 
   // One sentence that tells a screen-reader user everything the cell shows.
   const description = [
@@ -128,14 +128,14 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
         isPinned
           ? 'border-white/90 ring-1 ring-inset ring-white/90'
           : isSelected
-          ? 'border-white/60 ring-1 ring-inset ring-white/60'
-          : isCandidate
-          ? 'border-sky-400/60 ring-1 ring-inset ring-sky-400/40'
-          : // 已精修（#200）用琥珀色内描边叠在旗标边框上：旗标是「留/淘」，
-            // 精修是「是否进过 PS」，两件事必须能同时看见，不能互相顶掉。
-            `hover:border-white/30 ${flagBorder}${
-              group.retouched ? ' ring-1 ring-inset ring-amber-400/60' : ''
-            }`
+            ? 'border-white/60 ring-1 ring-inset ring-white/60'
+            : isCandidate
+              ? 'border-sky-400/60 ring-1 ring-inset ring-sky-400/40'
+              : // 已精修（#200）用琥珀色内描边叠在旗标边框上：旗标是「留/淘」，
+                // 精修是「是否进过 PS」，两件事必须能同时看见，不能互相顶掉。
+                `hover:border-white/30 ${flagBorder}${
+                  group.retouched ? ' ring-1 ring-inset ring-amber-400/60' : ''
+                }`
       }`}
       style={{ height: `${cellHeight}px` }}
     >
@@ -161,7 +161,13 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
             无预览
           </div>
         ) : (
-          <div role="status" aria-label="缩略图加载中" className="text-[10px] text-white/60 font-mono">加载中</div>
+          <div
+            role="status"
+            aria-label="缩略图加载中"
+            className="text-[10px] text-white/60 font-mono"
+          >
+            加载中
+          </div>
         )}
 
         {/* Top-Right Index */}
@@ -239,10 +245,7 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
         {/* Bottom-Right Rating */}
         {group.rating > 0 && (
           <div className="absolute bottom-1 right-1 bg-background-base/85 backdrop-blur px-1 py-[2px] rounded flex items-center text-[10px] text-amber-300 font-medium gap-0.5 tabular-nums border border-border-default">
-            <Star
-              className="w-2.5 h-2.5 fill-amber-400 text-amber-400"
-              aria-hidden="true"
-            />
+            <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" aria-hidden="true" />
             <span>{group.rating}</span>
           </div>
         )}
@@ -262,10 +265,7 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
 
       {/* Bottom Minimal File Stem & Badges */}
       <div className="px-1.5 py-1 bg-background-base border-t border-border-default flex items-center justify-between text-[10px] font-mono shrink-0 gap-1">
-        <span
-          className="text-white/80 truncate min-w-0"
-          title={group.baseName}
-        >
+        <span className="text-white/80 truncate min-w-0" title={group.baseName}>
           {group.baseName}
         </span>
         <div className="flex items-center gap-0.5 shrink-0">

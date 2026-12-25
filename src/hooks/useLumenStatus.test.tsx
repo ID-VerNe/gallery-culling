@@ -82,7 +82,8 @@ describe('useLumenStatus', () => {
 
     const { result } = renderHook(() => useLumenStatus(true));
 
-    await advance(HANDSHAKE_DELAY); expect(result.current.enabled).toBe(true);
+    await advance(HANDSHAKE_DELAY);
+    expect(result.current.enabled).toBe(true);
     expect(result.current.available).toBe(false);
     expect(result.current.detail).toBe(detail);
   });
@@ -99,7 +100,8 @@ describe('useLumenStatus', () => {
 
     const { result } = renderHook(() => useLumenStatus(true));
 
-    await advance(HANDSHAKE_DELAY); expect(result.current.detail).toBe(detail);
+    await advance(HANDSHAKE_DELAY);
+    expect(result.current.detail).toBe(detail);
     // 版本信息也要留着，UI 才能显示"实际找到 X"
     expect(result.current.foundVersion).toBe('0.4.8');
     expect(result.current.pinnedVersion).toBe('0.5.2');
@@ -116,7 +118,8 @@ describe('useLumenStatus', () => {
 
     const { result } = renderHook(() => useLumenStatus(true));
 
-    await advance(HANDSHAKE_DELAY); expect(result.current.available).toBe(true);
+    await advance(HANDSHAKE_DELAY);
+    expect(result.current.available).toBe(true);
     expect(result.current.foundVersion).toBe('0.5.2');
   });
 
@@ -125,7 +128,8 @@ describe('useLumenStatus', () => {
 
     const { result } = renderHook(() => useLumenStatus(true));
 
-    await advance(HANDSHAKE_DELAY); expect(result.current.detail).toContain('无法连接 LUMEN RAW');
+    await advance(HANDSHAKE_DELAY);
+    expect(result.current.detail).toContain('无法连接 LUMEN RAW');
     expect(result.current.available).toBe(false);
     // 请求发出过 = 开关确实是开的，只是连不上
     expect(result.current.enabled).toBe(true);
@@ -140,9 +144,12 @@ describe('useLumenStatus', () => {
       detail: 'ok',
     });
 
-    const { result, rerender } = renderHook(({ enabled }: { enabled: boolean }) => useLumenStatus(enabled), {
-      initialProps: { enabled: true },
-    });
+    const { result, rerender } = renderHook(
+      ({ enabled }: { enabled: boolean }) => useLumenStatus(enabled),
+      {
+        initialProps: { enabled: true },
+      },
+    );
 
     rerender({ enabled: false });
 
@@ -170,10 +177,9 @@ describe('useLumenStatus —— 重探（N-12）', () => {
   it('cliPath 变化会重新探测引擎', async () => {
     mockInvokeCommand('lumen_status_cmd', OK_STATUS);
 
-    const { rerender } = renderHook(
-      ({ path }: { path: string }) => useLumenStatus(true, path),
-      { initialProps: { path: 'C:/a/lumen-cli.exe' } },
-    );
+    const { rerender } = renderHook(({ path }: { path: string }) => useLumenStatus(true, path), {
+      initialProps: { path: 'C:/a/lumen-cli.exe' },
+    });
 
     await advance(HANDSHAKE_DELAY);
     expect(invokeCount('lumen_status_cmd')).toBe(1);
@@ -218,9 +224,7 @@ describe('useLumenStatus —— 重探（N-12）', () => {
 
 describe('toLumenGateStatus —— 折叠成导出弹窗的三态', () => {
   it('available=true → available', () => {
-    expect(toLumenGateStatus({ ...LUMEN_UNAVAILABLE, available: true })).toBe(
-      'available',
-    );
+    expect(toLumenGateStatus({ ...LUMEN_UNAVAILABLE, available: true })).toBe('available');
   });
 
   it('开关关闭 → unavailable，不能误判成 probing', () => {

@@ -194,26 +194,29 @@ export function useAutoUpdate() {
       // （updater.rs:890-903 只有 true 才追加 `/R`）。重启改由
       // `src-tauri/nsis/update-hooks.nsh` 显式接管，它检查 RunAsUser 返回值
       // 并有 explorer / MessageBox 两层兜底；两边都开会各拉起一次。
-      await update.downloadAndInstall((event) => {
-        if (event.event === 'Started') {
-          total = event.data.contentLength ?? null;
-          setStatus('正在下载…');
-        } else if (event.event === 'Progress') {
-          downloaded += event.data.chunkLength;
-          if (total) {
-            const next = Math.min(100, Math.round((downloaded / total) * 100));
-            setPercent(next);
-            setStatus(`正在下载 ${next}%`);
-          } else {
+      await update.downloadAndInstall(
+        (event) => {
+          if (event.event === 'Started') {
+            total = event.data.contentLength ?? null;
             setStatus('正在下载…');
+          } else if (event.event === 'Progress') {
+            downloaded += event.data.chunkLength;
+            if (total) {
+              const next = Math.min(100, Math.round((downloaded / total) * 100));
+              setPercent(next);
+              setStatus(`正在下载 ${next}%`);
+            } else {
+              setStatus('正在下载…');
+            }
+          } else if (event.event === 'Finished') {
+            // 终态：Windows 上安装器接管后进程会被 exit(0)，Promise 不会 resolve。
+            setPercent(null);
+            setPhase('installing');
+            setStatus(INSTALLING_STATUS);
           }
-        } else if (event.event === 'Finished') {
-          // 终态：Windows 上安装器接管后进程会被 exit(0)，Promise 不会 resolve。
-          setPercent(null);
-          setPhase('installing');
-          setStatus(INSTALLING_STATUS);
-        }
-      }, { restartAfterInstall: false });
+        },
+        { restartAfterInstall: false },
+      );
       // 只有非 Windows（Promise 会 resolve）才可能走到这里；保持同一终态文案。
       setPercent(null);
       setPhase('installing');

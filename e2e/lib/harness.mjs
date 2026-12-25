@@ -70,19 +70,28 @@ export async function readBaseName(page) {
 
 /** 宫格单元格的 aria-label 列表。 */
 export async function readCells(page) {
-  return page.$$eval('[role="option"]', (els) => els.map((e) => e.getAttribute('aria-label') || ''));
+  return page.$$eval('[role="option"]', (els) =>
+    els.map((e) => e.getAttribute('aria-label') || ''),
+  );
 }
 
 /** 筛选下拉每一档的 {mode, 文案, 计数}。 */
 export async function readFilterOptions(page) {
   return page.getByLabel('照片筛选过滤').evaluate((s) =>
-    [...s.options].map((o) => ({ mode: o.value, label: o.text, count: Number((o.text.match(/\((\d+)\)/) || [])[1]) })),
+    [...s.options].map((o) => ({
+      mode: o.value,
+      label: o.text,
+      count: Number((o.text.match(/\((\d+)\)/) || [])[1]),
+    })),
   );
 }
 
 /** 把焦点交给主视口（全局单键快捷键在 input/dialog 内会被让位）。 */
 export async function focusViewport(page) {
-  await page.locator('body').click({ position: { x: 700, y: 520 } }).catch(() => {});
+  await page
+    .locator('body')
+    .click({ position: { x: 700, y: 520 } })
+    .catch(() => {});
   await sleep(180);
 }
 
@@ -95,7 +104,9 @@ export async function scanAndWait(page, { jpgFolder, rawFolder = '' } = {}) {
   await page.getByLabel('RAW 原片文件夹路径（可选）').fill(toPosix(rawFolder));
   await sleep(150);
   await page.getByRole('button', { name: '扫描照片目录' }).click();
-  await page.waitForFunction(() => /\d+\s*\/\s*\d+/.test(document.body.innerText), { timeout: 120_000 });
+  await page.waitForFunction(() => /\d+\s*\/\s*\d+/.test(document.body.innerText), {
+    timeout: 120_000,
+  });
   await sleep(700);
 }
 

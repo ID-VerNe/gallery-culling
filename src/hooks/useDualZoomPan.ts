@@ -125,7 +125,12 @@ export function useDualZoomPan<P extends string>(
               second.scale,
               p,
             )
-          : clampToPane(paneEls.current[activePane], imgEls.current[activePane], p, get(activePane).scale),
+          : clampToPane(
+              paneEls.current[activePane],
+              imgEls.current[activePane],
+              p,
+              get(activePane).scale,
+            ),
       writePos: (p) => {
         if (sync) {
           setFirst((prev) => ({ ...prev, pos: p }));
@@ -144,7 +149,11 @@ export function useDualZoomPan<P extends string>(
               imgEls.current[panes[1]],
               second.scale,
             )
-          : paneMaxPan(paneEls.current[activePane], imgEls.current[activePane], get(activePane).scale),
+          : paneMaxPan(
+              paneEls.current[activePane],
+              imgEls.current[activePane],
+              get(activePane).scale,
+            ),
       setTransition,
     });
 
@@ -238,7 +247,12 @@ export function useDualZoomPan<P extends string>(
     } else {
       setPane(activePane, (prev) => ({
         ...prev,
-        pos: dampToPane(paneEls.current[activePane], imgEls.current[activePane], target, prev.scale),
+        pos: dampToPane(
+          paneEls.current[activePane],
+          imgEls.current[activePane],
+          target,
+          prev.scale,
+        ),
       }));
     }
   };

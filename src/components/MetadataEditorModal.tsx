@@ -67,16 +67,12 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
         ? [currentGroup]
         : []
       : syncScope === 'filtered'
-      ? filteredGroups
-      : allGroups;
+        ? filteredGroups
+        : allGroups;
 
   const scopeLabel = SCOPE_LABELS[syncScope];
 
-  const handleApplyPreset = (preset: {
-    name: string;
-    focal: string;
-    aperture: string;
-  }) => {
+  const handleApplyPreset = (preset: { name: string; focal: string; aperture: string }) => {
     setLensModel(preset.name);
     setFocalLength(preset.focal);
     setAperture(preset.aperture);
@@ -132,199 +128,186 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
 
   return (
     <>
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      title="镜头元数据批量编辑"
-      maxWidth="max-w-lg"
-      // D6：写盘进行中禁用 X / Esc，避免误关后失去写入反馈。
-      disableClose={isSaving}
-      icon={<Sliders className="w-4 h-4" aria-hidden="true" />}
-      footer={
-        <>
-          <span className="mr-auto text-white/70 text-[11px]">
-            将更新 <strong className="text-white">「{scopeLabel}」</strong> 的{' '}
-            <strong className="text-white font-mono tabular-nums">
-              {targetGroups.length}
-            </strong>{' '}
-            张照片
-          </span>
-          <button
-            onClick={onClose}
-            disabled={isSaving}
-            className="focus-ring px-4 py-2 text-xs font-medium text-white/80 hover:text-white bg-white/10 hover:bg-white/20 rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white/10 disabled:hover:text-white/80"
-          >
-            {saveResult ? '关闭' : '取消'}
-          </button>
-          <button
-            onClick={handleSave}
-            disabled={isSaving || targetGroups.length === 0}
-            className="focus-ring px-5 py-2 text-xs font-medium bg-white hover:bg-white/90 text-black active:scale-95 disabled:opacity-40 disabled:pointer-events-none rounded-md transition-transform shadow-md"
-          >
-            {/* D7：批量写 XMP 可能上千张，至少给出待写张数。 */}
-            {isSaving
-              ? `正在写入 ${targetGroups.length} 张…`
-              : `确认并同步「${scopeLabel}」`}
-          </button>
-        </>
-      }
-    >
-      {/* 镜头快捷预设：由用户自己维护（ADR-013），存在 settings.lens_presets */}
-      <LensPresetPanel isOpen={isOpen} onError={onError} onApply={handleApplyPreset} />
-
-      {/* Form fields */}
-      <fieldset className="space-y-3.5 bg-background-header p-4 rounded-xl border border-border-default">
-        <legend className="sr-only">镜头元数据</legend>
-        <div>
-          <label htmlFor={lensId} className="block text-white/80 font-medium mb-1">
-            镜头型号
-          </label>
-          <input
-            id={lensId}
-            type="text"
-            value={lensModel}
-            onChange={(e) => setLensModel(e.target.value)}
-            placeholder="例如: Voigtlander APO-LANTHAR 50mm F2"
-            className="focus-ring w-full bg-background-input border border-white/15 rounded-lg px-3 py-2 text-white font-mono placeholder-gray-500 focus:border-white/40 text-xs"
-          />
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label
-              htmlFor={focalId}
-              className="block text-white/80 font-medium mb-1"
+      <Modal
+        isOpen={isOpen}
+        onClose={onClose}
+        title="镜头元数据批量编辑"
+        maxWidth="max-w-lg"
+        // D6：写盘进行中禁用 X / Esc，避免误关后失去写入反馈。
+        disableClose={isSaving}
+        icon={<Sliders className="w-4 h-4" aria-hidden="true" />}
+        footer={
+          <>
+            <span className="mr-auto text-white/70 text-[11px]">
+              将更新 <strong className="text-white">「{scopeLabel}」</strong> 的{' '}
+              <strong className="text-white font-mono tabular-nums">{targetGroups.length}</strong>{' '}
+              张照片
+            </span>
+            <button
+              onClick={onClose}
+              disabled={isSaving}
+              className="focus-ring px-4 py-2 text-xs font-medium text-white/80 hover:text-white bg-white/10 hover:bg-white/20 rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white/10 disabled:hover:text-white/80"
             >
-              焦段 / 焦距
+              {saveResult ? '关闭' : '取消'}
+            </button>
+            <button
+              onClick={handleSave}
+              disabled={isSaving || targetGroups.length === 0}
+              className="focus-ring px-5 py-2 text-xs font-medium bg-white hover:bg-white/90 text-black active:scale-95 disabled:opacity-40 disabled:pointer-events-none rounded-md transition-transform shadow-md"
+            >
+              {/* D7：批量写 XMP 可能上千张，至少给出待写张数。 */}
+              {isSaving ? `正在写入 ${targetGroups.length} 张…` : `确认并同步「${scopeLabel}」`}
+            </button>
+          </>
+        }
+      >
+        {/* 镜头快捷预设：由用户自己维护（ADR-013），存在 settings.lens_presets */}
+        <LensPresetPanel isOpen={isOpen} onError={onError} onApply={handleApplyPreset} />
+
+        {/* Form fields */}
+        <fieldset className="space-y-3.5 bg-background-header p-4 rounded-xl border border-border-default">
+          <legend className="sr-only">镜头元数据</legend>
+          <div>
+            <label htmlFor={lensId} className="block text-white/80 font-medium mb-1">
+              镜头型号
             </label>
             <input
-              id={focalId}
+              id={lensId}
               type="text"
-              inputMode="text"
-              value={focalLength}
-              onChange={(e) => setFocalLength(e.target.value)}
-              placeholder="例如: 50mm 或 35mm"
+              value={lensModel}
+              onChange={(e) => setLensModel(e.target.value)}
+              placeholder="例如: Voigtlander APO-LANTHAR 50mm F2"
               className="focus-ring w-full bg-background-input border border-white/15 rounded-lg px-3 py-2 text-white font-mono placeholder-gray-500 focus:border-white/40 text-xs"
             />
           </div>
-          <div>
-            <label
-              htmlFor={apertureId}
-              className="block text-white/80 font-medium mb-1"
-            >
-              光圈值
-            </label>
-            <input
-              id={apertureId}
-              type="text"
-              inputMode="text"
-              value={aperture}
-              onChange={(e) => setAperture(e.target.value)}
-              placeholder="例如: f/2.0 或 f/1.4"
-              className="focus-ring w-full bg-background-input border border-white/15 rounded-lg px-3 py-2 text-white font-mono placeholder-gray-500 focus:border-white/40 text-xs"
-            />
-          </div>
-        </div>
-      </fieldset>
 
-      {/* Sync Scope Selection */}
-      <fieldset>
-        <legend className="block text-white/80 font-medium mb-2">
-          批量同步目标范围
-        </legend>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-          {(
-            [
-              {
-                value: 'current' as const,
-                label: '仅当前选中照片',
-                count: currentGroup ? 1 : 0,
-              },
-              {
-                value: 'filtered' as const,
-                label: '当前筛选集',
-                count: filteredGroups.length,
-              },
-              {
-                value: 'all' as const,
-                label: '全部扫描照片',
-                count: allGroups.length,
-                hint: '含未被筛选显示的照片',
-              },
-            ] satisfies Array<{
-              value: 'current' | 'filtered' | 'all';
-              label: string;
-              count: number;
-              hint?: string;
-            }>
-          ).map((option) => {
-            const checked = syncScope === option.value;
-            return (
-              <label
-                key={option.value}
-                className={`focus-ring flex flex-col items-center justify-center gap-1 p-2.5 rounded-xl border text-center cursor-pointer transition-colors ${
-                  checked
-                    ? 'border-white/60 bg-white/15 text-white font-medium'
-                    : 'border-border-default bg-background-surface-hover text-white/70 hover:text-white hover:bg-white/10'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="metadata-sync-scope"
-                  value={option.value}
-                  checked={checked}
-                  onChange={() => setSyncScope(option.value)}
-                  className="sr-only"
-                />
-                <span>{option.label}</span>
-                <span className="text-[10px] text-white/60 font-mono tabular-nums">
-                  ({option.count} 张)
-                </span>
-                {option.hint && (
-                  <span className="text-[10px] text-amber-300/80 leading-tight">
-                    {option.hint}
-                  </span>
-                )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor={focalId} className="block text-white/80 font-medium mb-1">
+                焦段 / 焦距
               </label>
-            );
-          })}
+              <input
+                id={focalId}
+                type="text"
+                inputMode="text"
+                value={focalLength}
+                onChange={(e) => setFocalLength(e.target.value)}
+                placeholder="例如: 50mm 或 35mm"
+                className="focus-ring w-full bg-background-input border border-white/15 rounded-lg px-3 py-2 text-white font-mono placeholder-gray-500 focus:border-white/40 text-xs"
+              />
+            </div>
+            <div>
+              <label htmlFor={apertureId} className="block text-white/80 font-medium mb-1">
+                光圈值
+              </label>
+              <input
+                id={apertureId}
+                type="text"
+                inputMode="text"
+                value={aperture}
+                onChange={(e) => setAperture(e.target.value)}
+                placeholder="例如: f/2.0 或 f/1.4"
+                className="focus-ring w-full bg-background-input border border-white/15 rounded-lg px-3 py-2 text-white font-mono placeholder-gray-500 focus:border-white/40 text-xs"
+              />
+            </div>
+          </div>
+        </fieldset>
+
+        {/* Sync Scope Selection */}
+        <fieldset>
+          <legend className="block text-white/80 font-medium mb-2">批量同步目标范围</legend>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {(
+              [
+                {
+                  value: 'current' as const,
+                  label: '仅当前选中照片',
+                  count: currentGroup ? 1 : 0,
+                },
+                {
+                  value: 'filtered' as const,
+                  label: '当前筛选集',
+                  count: filteredGroups.length,
+                },
+                {
+                  value: 'all' as const,
+                  label: '全部扫描照片',
+                  count: allGroups.length,
+                  hint: '含未被筛选显示的照片',
+                },
+              ] satisfies Array<{
+                value: 'current' | 'filtered' | 'all';
+                label: string;
+                count: number;
+                hint?: string;
+              }>
+            ).map((option) => {
+              const checked = syncScope === option.value;
+              return (
+                <label
+                  key={option.value}
+                  className={`focus-ring flex flex-col items-center justify-center gap-1 p-2.5 rounded-xl border text-center cursor-pointer transition-colors ${
+                    checked
+                      ? 'border-white/60 bg-white/15 text-white font-medium'
+                      : 'border-border-default bg-background-surface-hover text-white/70 hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="metadata-sync-scope"
+                    value={option.value}
+                    checked={checked}
+                    onChange={() => setSyncScope(option.value)}
+                    className="sr-only"
+                  />
+                  <span>{option.label}</span>
+                  <span className="text-[10px] text-white/60 font-mono tabular-nums">
+                    ({option.count} 张)
+                  </span>
+                  {option.hint && (
+                    <span className="text-[10px] text-amber-300/80 leading-tight">
+                      {option.hint}
+                    </span>
+                  )}
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
+
+        {/* Info note */}
+        <div className="p-3 bg-blue-950/30 border border-blue-800/40 rounded-xl text-blue-100 text-[11px] leading-snug">
+          保存后将自动为所选照片写入符合 Adobe 标准的 aux:Lens 和 exif:FocalLength
+          侧边栏，保留现有星标与标记，导入 Lightroom Classic 或 Photoshop ACR 即刻识别。
         </div>
-      </fieldset>
 
-      {/* Info note */}
-      <div className="p-3 bg-blue-950/30 border border-blue-800/40 rounded-xl text-blue-100 text-[11px] leading-snug">
-        保存后将自动为所选照片写入符合 Adobe 标准的 aux:Lens 和 exif:FocalLength
-        侧边栏，保留现有星标与标记，导入 Lightroom Classic 或 Photoshop ACR
-        即刻识别。
-      </div>
+        {/* Success Message */}
+        {saveResult && (
+          <div
+            className="flex items-center gap-2 text-emerald-300 bg-emerald-950/40 border border-emerald-800/50 p-3 rounded-xl"
+            role="status"
+          >
+            <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span className="text-xs">{saveResult}</span>
+          </div>
+        )}
+      </Modal>
 
-      {/* Success Message */}
-      {saveResult && (
-        <div
-          className="flex items-center gap-2 text-emerald-300 bg-emerald-950/40 border border-emerald-800/50 p-3 rounded-xl"
-          role="status"
-        >
-          <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-          <span className="text-xs">{saveResult}</span>
-        </div>
-      )}
-    </Modal>
-
-    {/* 批量范围二次确认：只有单张才允许直接写盘。作为兄弟节点渲染，
+      {/* 批量范围二次确认：只有单张才允许直接写盘。作为兄弟节点渲染，
         避免嵌进上一层的 dialog 面板（焦点陷阱 / Escape 语义互相污染）。 */}
-    <ConfirmDialog
-      isOpen={isConfirmOpen}
-      onClose={() => setIsConfirmOpen(false)}
-      onConfirm={() => {
-        void performSave();
-      }}
-      destructive
-      icon={<Sliders className="w-4 h-4" aria-hidden="true" />}
-      title={`将覆盖 ${targetGroups.length} 张照片的镜头信息`}
-      message={`这会重写 ${targetGroups.length} 个 XMP 侧边栏里的镜头型号 / 焦段 / 光圈，且无法撤销。建议改用「仅当前照片」或「当前筛选集」缩小范围。`}
-      confirmLabel={`仍然覆盖 ${targetGroups.length} 张`}
-      cancelLabel="返回"
-    />
+      <ConfirmDialog
+        isOpen={isConfirmOpen}
+        onClose={() => setIsConfirmOpen(false)}
+        onConfirm={() => {
+          void performSave();
+        }}
+        destructive
+        icon={<Sliders className="w-4 h-4" aria-hidden="true" />}
+        title={`将覆盖 ${targetGroups.length} 张照片的镜头信息`}
+        message={`这会重写 ${targetGroups.length} 个 XMP 侧边栏里的镜头型号 / 焦段 / 光圈，且无法撤销。建议改用「仅当前照片」或「当前筛选集」缩小范围。`}
+        confirmLabel={`仍然覆盖 ${targetGroups.length} 张`}
+        cancelLabel="返回"
+      />
     </>
   );
 };

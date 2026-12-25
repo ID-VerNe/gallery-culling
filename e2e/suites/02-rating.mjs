@@ -5,7 +5,14 @@
  */
 import path from 'node:path';
 import fs from 'node:fs';
-import { createReporter, readXmpTag, waitForXmp, scanAndWait, sleep, focusViewport } from '../lib/harness.mjs';
+import {
+  createReporter,
+  readXmpTag,
+  waitForXmp,
+  scanAndWait,
+  sleep,
+  focusViewport,
+} from '../lib/harness.mjs';
 import { JPG } from '../fixtures/generate.mjs';
 
 export const name = '02-rating';
@@ -26,14 +33,20 @@ export async function run({ page }) {
   R.section('星级');
   await page.keyboard.press('3');
   waitForXmp(xp(TARGET), (s) => s.includes('<xmp:Rating>3</xmp:Rating>'));
-  R.check('按 3 → XMP Rating=3', readXmpTag(xp(TARGET), 'xmp:Rating') === '3',
-    `rating=${readXmpTag(xp(TARGET), 'xmp:Rating')}`);
+  R.check(
+    '按 3 → XMP Rating=3',
+    readXmpTag(xp(TARGET), 'xmp:Rating') === '3',
+    `rating=${readXmpTag(xp(TARGET), 'xmp:Rating')}`,
+  );
 
   R.section('旗标');
   await page.keyboard.press('x');
   waitForXmp(xp(TARGET), (s) => s.includes('<xmp:Rating>-1</xmp:Rating>'));
-  R.check('按 X → XMP Rating=-1（reject）', readXmpTag(xp(TARGET), 'xmp:Rating') === '-1',
-    `rating=${readXmpTag(xp(TARGET), 'xmp:Rating')}`);
+  R.check(
+    '按 X → XMP Rating=-1（reject）',
+    readXmpTag(xp(TARGET), 'xmp:Rating') === '-1',
+    `rating=${readXmpTag(xp(TARGET), 'xmp:Rating')}`,
+  );
 
   R.section('P0-1：打分解除淘汰');
   await page.keyboard.press('4');
@@ -46,23 +59,36 @@ export async function run({ page }) {
   R.section('保留旗标与星级共存');
   await page.keyboard.press('p');
   waitForXmp(xp(TARGET), (s) => s.includes('<xmp:Label>Green</xmp:Label>'));
-  R.check('按 P → Label=Green（pick）', readXmpTag(xp(TARGET), 'xmp:Label') === 'Green',
-    `label=${readXmpTag(xp(TARGET), 'xmp:Label')}`);
-  R.check('pick 时星级保留 4', readXmpTag(xp(TARGET), 'xmp:Rating') === '4',
-    `rating=${readXmpTag(xp(TARGET), 'xmp:Rating')}`);
+  R.check(
+    '按 P → Label=Green（pick）',
+    readXmpTag(xp(TARGET), 'xmp:Label') === 'Green',
+    `label=${readXmpTag(xp(TARGET), 'xmp:Label')}`,
+  );
+  R.check(
+    'pick 时星级保留 4',
+    readXmpTag(xp(TARGET), 'xmp:Rating') === '4',
+    `rating=${readXmpTag(xp(TARGET), 'xmp:Rating')}`,
+  );
 
   R.section('撤销');
   await page.keyboard.press('Control+z');
   waitForXmp(xp(TARGET), (s) => !s.includes('<xmp:Label>Green</xmp:Label>'));
-  R.check('Ctrl+Z 撤销 pick → Label 不再 Green', readXmpTag(xp(TARGET), 'xmp:Label') !== 'Green',
-    `label=${readXmpTag(xp(TARGET), 'xmp:Label')}`);
+  R.check(
+    'Ctrl+Z 撤销 pick → Label 不再 Green',
+    readXmpTag(xp(TARGET), 'xmp:Label') !== 'Green',
+    `label=${readXmpTag(xp(TARGET), 'xmp:Label')}`,
+  );
 
   R.section('清空');
   await page.keyboard.press('0');
   waitForXmp(xp(TARGET), (s) => s.includes('<xmp:Rating>0</xmp:Rating>'));
   const r0 = readXmpTag(xp(TARGET), 'xmp:Rating');
   const l0 = readXmpTag(xp(TARGET), 'xmp:Label');
-  R.check('按 0 → Rating=0 且 flag none', r0 === '0' && (!l0 || l0 === 'None'), `rating=${r0} label=${l0}`);
+  R.check(
+    '按 0 → Rating=0 且 flag none',
+    r0 === '0' && (!l0 || l0 === 'None'),
+    `rating=${r0} label=${l0}`,
+  );
 
   await page.keyboard.press('0').catch(() => {});
   await sleep(700);
@@ -72,7 +98,10 @@ export async function run({ page }) {
   const final = fs.existsSync(xp(TARGET)) ? fs.readFileSync(xp(TARGET), 'utf8') : '';
   R.check('无字面量 \\n（必须是真换行）', !final.includes('\\n'));
   R.check('<rdf:Description> 开标签已闭合', /xmlns:crs="[^"]+">\n/.test(final));
-  R.check('Rating 标签恰好 1 个（不得重复追加）', (final.match(/<xmp:Rating>/g) || []).length === 1);
+  R.check(
+    'Rating 标签恰好 1 个（不得重复追加）',
+    (final.match(/<xmp:Rating>/g) || []).length === 1,
+  );
   R.check('sidecar 非空', final.length > 100, `${final.length} 字节`);
 
   return R.summary();

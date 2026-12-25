@@ -151,7 +151,12 @@ describe('useCullUndo —— 命令栈', () => {
 
     act(() =>
       result.current.push(
-        cmd('淘汰 3 张', item('a', {}, { flag: 'reject' }), item('b', {}, { flag: 'reject' }), item('c', {}, { flag: 'reject' })),
+        cmd(
+          '淘汰 3 张',
+          item('a', {}, { flag: 'reject' }),
+          item('b', {}, { flag: 'reject' }),
+          item('c', {}, { flag: 'reject' }),
+        ),
       ),
     );
     // 紧跟着再对其中一张做单张操作：不应与批量合并。

@@ -56,7 +56,10 @@ export function collectVersions({ pkg, lock, tauri }) {
 /** 一致性判定：返回 `{ ok, message }`。纯函数，便于单测与变异。 */
 export function judgeVersions({ versions, problems }) {
   if (problems.length > 0) {
-    return { ok: false, message: `FAIL: 版本号取不全\n${problems.map((p) => `  - ${p}`).join('\n')}` };
+    return {
+      ok: false,
+      message: `FAIL: 版本号取不全\n${problems.map((p) => `  - ${p}`).join('\n')}`,
+    };
   }
   const distinct = [...new Set(versions.map((item) => item.version))];
   if (distinct.length === 1) {

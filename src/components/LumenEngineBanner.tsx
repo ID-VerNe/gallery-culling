@@ -49,9 +49,7 @@ export const LumenEngineBanner: React.FC<LumenEngineBannerProps> = ({
                 <span>{retrying ? '正在重试…' : '重试'}</span>
               </button>
             )}
-            <span className="text-amber-200/70">
-              也可以在「设置」里手动指定 lumen-cli.exe 路径
-            </span>
+            <span className="text-amber-200/70">也可以在「设置」里手动指定 lumen-cli.exe 路径</span>
           </div>
         </div>
       </div>

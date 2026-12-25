@@ -178,13 +178,17 @@ describe('常驻状态栏（issue #62）', () => {
     expect(leftRate).toHaveBeenCalledTimes(1);
 
     // 色标也必须按窗格分流：给左图点红标不能误改右图。
-    fireEvent.click(screen.getByRole('button', { name: '左窗格 DSC_0001：蓝色标（快捷 Shift+4）' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: '左窗格 DSC_0001：蓝色标（快捷 Shift+4）' }),
+    );
     expect(leftLabel).toHaveBeenCalledWith('Blue');
     expect(rightLabel).not.toHaveBeenCalled();
   });
 
   it('宽度预算：单图参数组 lg 起出现；双图不渲染参数组（窗格胶囊已显示同一串）', () => {
-    const { unmount } = render(<BottomBar currentIndex={0} totalCount={1} onOpenExternal={vi.fn()} panes={[makePane()]} />);
+    const { unmount } = render(
+      <BottomBar currentIndex={0} totalCount={1} onOpenExternal={vi.fn()} panes={[makePane()]} />,
+    );
     const singleParams = document.querySelector('[data-status-group="params"]') as HTMLElement;
     expect(singleParams.className).toContain('hidden');
     expect(singleParams.className).toContain('lg:flex');
@@ -249,11 +253,22 @@ describe('常驻状态栏（issue #62）', () => {
       panes: [makePane()],
       canUndo: false,
       canRedo: false,
-      zoom: { label: '400%', atMin: false, atMax: true, onZoomOut: vi.fn(), onZoomIn: vi.fn(), onReset: vi.fn() },
+      zoom: {
+        label: '400%',
+        atMin: false,
+        atMax: true,
+        onZoomOut: vi.fn(),
+        onZoomIn: vi.fn(),
+        onReset: vi.fn(),
+      },
     });
 
-    expect(screen.getByRole('button', { name: '撤销（没有可撤销的改动）' }).textContent).toContain('：无');
-    expect(screen.getByRole('button', { name: '重做（没有可重做的改动）' }).textContent).toContain('：无');
+    expect(screen.getByRole('button', { name: '撤销（没有可撤销的改动）' }).textContent).toContain(
+      '：无',
+    );
+    expect(screen.getByRole('button', { name: '重做（没有可重做的改动）' }).textContent).toContain(
+      '：无',
+    );
     expect(screen.getByText('400%·最大')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '放大' })).toBeDisabled();
   });

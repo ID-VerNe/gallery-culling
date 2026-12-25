@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { checkVersions, collectVersions, judgeVersions } from './check-version-sync.mjs';
 
 const pkgAt = (version) => JSON.stringify({ name: 'gallery-culling', version });
-const lockAt = (version) => JSON.stringify({ name: 'gallery-culling', version, packages: { '': { version } } });
+const lockAt = (version) =>
+  JSON.stringify({ name: 'gallery-culling', version, packages: { '': { version } } });
 const tauriAt = (version) => JSON.stringify({ productName: 'gallery-culling', version });
 
 describe('collectVersions —— 四处版本都得取到', () => {
@@ -27,7 +28,11 @@ describe('collectVersions —— 四处版本都得取到', () => {
   });
 
   it('文件不是合法 JSON 时收进 problems，而不是抛出去', () => {
-    const { problems } = collectVersions({ pkg: '{', lock: lockAt('2.0.4'), tauri: tauriAt('2.0.4') });
+    const { problems } = collectVersions({
+      pkg: '{',
+      lock: lockAt('2.0.4'),
+      tauri: tauriAt('2.0.4'),
+    });
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain('package.json');
   });

@@ -36,7 +36,13 @@ async function openSettings(props: Partial<React.ComponentProps<typeof SettingsM
       isOpen
       onClose={() => undefined}
       onSettingsSaved={(s) => saved.push(s)}
-      lumenStatus={{ available: true, enabled: true, foundVersion: '1.6.0', pinnedVersion: '1.6.0', detail: '' }}
+      lumenStatus={{
+        available: true,
+        enabled: true,
+        foundVersion: '1.6.0',
+        pinnedVersion: '1.6.0',
+        detail: '',
+      }}
       {...props}
     />,
   );
@@ -77,7 +83,13 @@ describe('SettingsModal —— GPU/AI 版期望与实际构建', () => {
         isOpen
         onClose={() => undefined}
         onSettingsSaved={() => undefined}
-        lumenStatus={{ available: false, enabled: false, foundVersion: null, pinnedVersion: '1.6.0', detail: '未启用' }}
+        lumenStatus={{
+          available: false,
+          enabled: false,
+          foundVersion: null,
+          pinnedVersion: '1.6.0',
+          detail: '未启用',
+        }}
         capabilities={caps(true)}
       />,
     );
@@ -102,8 +114,6 @@ describe('SettingsModal —— GPU/AI 版期望与实际构建', () => {
     // capabilities 未就绪 → 无法判定，宁可不说，也不要误报
     expect(screen.queryByText(/探测不到 AI 模型与 onnxruntime/)).toBeNull();
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).queryByRole('status')?.textContent ?? '').not.toContain(
-      '探测不到',
-    );
+    expect(within(dialog).queryByRole('status')?.textContent ?? '').not.toContain('探测不到');
   });
 });

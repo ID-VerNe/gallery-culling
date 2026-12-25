@@ -195,9 +195,7 @@ function readSliders() {
  */
 function readSelectedCells(): string {
   return (
-    Array.from(
-      document.querySelectorAll<HTMLElement>('[role="option"][aria-selected="true"]'),
-    )
+    Array.from(document.querySelectorAll<HTMLElement>('[role="option"][aria-selected="true"]'))
       .map((o) => (o.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 16))
       .join(' | ') || '(无)'
   );
@@ -213,12 +211,7 @@ const sameSliders = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.strin
  * `e.code === 'KeyQ'`），而合成事件不会自带 `code`。此前本函数只给 `key`，
  * 等于让真窗口 e2e 永远测不到这些物理键位分支（issue #53）。
  */
-function keyEvent(
-  type: 'keydown' | 'keyup',
-  key: string,
-  code = '',
-  shiftKey = false,
-) {
+function keyEvent(type: 'keydown' | 'keyup', key: string, code = '', shiftKey = false) {
   window.dispatchEvent(new KeyboardEvent(type, { key, code, shiftKey, bubbles: true }));
 }
 
@@ -256,8 +249,8 @@ function readSelectedCount(): number | null {
 
 /** 读宫格格头状态里的「宫格列表 (N)」或筛选中的「(命中/总数)」；读不到返回 null。 */
 function readGridListCount(): number | null {
-  const span = Array.from(document.querySelectorAll<HTMLElement>('span[role="status"]')).find(
-    (s) => /宫格列表/.test(s.textContent || ''),
+  const span = Array.from(document.querySelectorAll<HTMLElement>('span[role="status"]')).find((s) =>
+    /宫格列表/.test(s.textContent || ''),
   );
   const m = /宫格列表\s*\((\d+)(?:\s*\/\s*\d+)?\)/.exec(span?.textContent || '');
   return m ? Number(m[1]) : null;
@@ -274,10 +267,12 @@ async function clickCell(baseName: string, el: () => string): Promise<boolean> {
     400,
   );
   if (!cell) {
-    const names = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).map(
-      (o) => (o.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 24),
+    const names = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).map((o) =>
+      (o.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 24),
     );
-    raw(`[${el()}] FATAL: 宫格中找不到 ${baseName}；可见单元格(${names.length}): ${JSON.stringify(names)}`);
+    raw(
+      `[${el()}] FATAL: 宫格中找不到 ${baseName}；可见单元格(${names.length}): ${JSON.stringify(names)}`,
+    );
     return false;
   }
   cell.click();
@@ -389,9 +384,7 @@ async function scanFolders(
     120_000,
     400,
   );
-  raw(
-    `[${el()}] 扫描完成（单元格齐 ${counted ?? 0} / 下限 ${minCells} + 按钮恢复）= ${!!counted}`,
-  );
+  raw(`[${el()}] 扫描完成（单元格齐 ${counted ?? 0} / 下限 ${minCells} + 按钮恢复）= ${!!counted}`);
   if (!counted) {
     raw(`[${el()}] body 快照: ${document.body.innerText.replace(/\s+/g, ' ').slice(0, 500)}`);
   }
@@ -548,9 +541,7 @@ async function scenarioRenderExport(
     180_000,
     500,
   );
-  raw(
-    `[${el()}] 结果条出现 = ${!!resultEl}（耗时 ${((Date.now() - tStart) / 1000).toFixed(1)}s）`,
-  );
+  raw(`[${el()}] 结果条出现 = ${!!resultEl}（耗时 ${((Date.now() - tStart) / 1000).toFixed(1)}s）`);
   await sleep(1500); // 等 Toast 与进度条收尾，避免读到中途状态
 
   // ── 结果呈现（关键：失败不得伪装成成功）────────────────
@@ -567,9 +558,7 @@ async function scenarioRenderExport(
   const saysComplete = /成片生成完成：/.test(finalText);
   const saysPartial = /成片生成未完全成功/.test(finalText);
   raw(`[${el()}] >>> 断言R8 有失败时以 alert 呈现 = ${!saysPartial || alertCount > 0}`);
-  raw(
-    `[${el()}] >>> 断言R9 未把失败说成「成片生成完成」= ${!(alertCount > 0 && saysComplete)}`,
-  );
+  raw(`[${el()}] >>> 断言R9 未把失败说成「成片生成完成」= ${!(alertCount > 0 && saysComplete)}`);
   raw(`[${el()}] >>> 断言R10 结果用「张」为单位 = ${/已生成\s*\d+\s*张/.test(resultText)}`);
 
   // 交出读数供外部对账（浏览器读不到目录，账实比对在 run-inapp.mjs 里做）
@@ -663,9 +652,7 @@ async function scenarioUiContract(
       1,
     )} innerHeight=${window.innerHeight}`,
   );
-  raw(
-    `[${el()}] >>> 断言U1 状态栏在照片区下方且不遮挡 = ${barRect.top >= photoRect.bottom - 1}`,
-  );
+  raw(`[${el()}] >>> 断言U1 状态栏在照片区下方且不遮挡 = ${barRect.top >= photoRect.bottom - 1}`);
 
   const barOpacity = Number(getComputedStyle(barEl).opacity);
   raw(
@@ -678,11 +665,7 @@ async function scenarioUiContract(
   const probeY = photoRect.bottom - 18;
   const probe = document.elementFromPoint(window.innerWidth / 2, probeY);
   const probeHitsBar = !!(probe && barEl.contains(probe));
-  raw(
-    `[${el()}] 照片区底部探针 y=${probeY.toFixed(1)} 命中=${
-      probe ? probe.tagName : 'null'
-    }`,
-  );
+  raw(`[${el()}] 照片区底部探针 y=${probeY.toFixed(1)} 命中=${probe ? probe.tagName : 'null'}`);
   raw(`[${el()}] >>> 断言U2b 状态栏不拦截照片区点击 = ${!probeHitsBar}`);
 
   // #47 的 4px 手柄已随悬浮方案一起删除（issue #62）。这里断言它**不存在**，
@@ -691,9 +674,7 @@ async function scenarioUiContract(
   raw(`[${el()}] >>> 断言U3 旧悬浮手柄已移除 = ${!handle}`);
 
   // 键盘可达：状态栏的星级按钮（旧底栏的等价入口）必须能被 Tab/焦点触达。
-  const firstStar = document.querySelector<HTMLButtonElement>(
-    '[aria-label="照片星级打分"] button',
-  );
+  const firstStar = document.querySelector<HTMLButtonElement>('[aria-label="照片星级打分"] button');
   firstStar?.focus();
   raw(
     `[${el()}] >>> 断言U4 状态栏按钮可键盘聚焦 = ${
@@ -714,12 +695,8 @@ async function scenarioUiContract(
   firstStar?.focus();
   await sleep(300);
   const focusedRect = barEl.getBoundingClientRect();
-  raw(
-    `[${el()}] 聚焦前后 top=${restTop.toFixed(1)}→${focusedRect.top.toFixed(1)}`,
-  );
-  raw(
-    `[${el()}] >>> 断言U6 聚焦不改变状态栏几何 = ${Math.abs(focusedRect.top - restTop) <= 1}`,
-  );
+  raw(`[${el()}] 聚焦前后 top=${restTop.toFixed(1)}→${focusedRect.top.toFixed(1)}`);
+  raw(`[${el()}] >>> 断言U6 聚焦不改变状态栏几何 = ${Math.abs(focusedRect.top - restTop) <= 1}`);
 
   // ── 命中：每个按钮中心必须命中按钮自身（#46）─────────
   const bar = document.querySelector<HTMLElement>('[data-status-bar]');
@@ -802,9 +779,7 @@ async function scenarioUiContract(
   await sleep(500);
   const clearCount = readSelectedCount();
   const clearPressed = allBtn?.getAttribute('aria-pressed') === 'true';
-  raw(
-    `[${el()}] 格头清除：按钮=${!!clearBtn} 剩余已选=${clearCount} 全选态=${clearPressed}`,
-  );
+  raw(`[${el()}] 格头清除：按钮=${!!clearBtn} 剩余已选=${clearCount} 全选态=${clearPressed}`);
   raw(
     `[${el()}] >>> 断言U19 格头清除入口清空选区并复位全选态 = ${
       !!clearBtn && clearCount === null && !clearPressed
@@ -887,11 +862,7 @@ async function scenarioUiContract(
       ratingAfterOne === '10000' && ratingAfterSameOne === '00000'
     }`,
   );
-  raw(
-    `[${el()}] >>> 断言U12c 不同键仍改分（1→2 为 2 星）= ${
-      ratingAfterOneTwo === '11000'
-    }`,
-  );
+  raw(`[${el()}] >>> 断言U12c 不同键仍改分（1→2 为 2 星）= ${ratingAfterOneTwo === '11000'}`);
   pressKey('r', 'KeyR'); // 回到无星级/无旗标，避免影响后续色标用例
   await sleep(400);
 
@@ -984,8 +955,7 @@ async function scenarioUiContract(
     const heights = dotSpans.map((s) => s!.getBoundingClientRect().height);
     const topSpread = Math.max(...tops) - Math.min(...tops);
     const sizeOk =
-      widths.every((w) => Math.abs(w - 12) <= 0.5) &&
-      heights.every((h) => Math.abs(h - 12) <= 0.5);
+      widths.every((w) => Math.abs(w - 12) <= 0.5) && heights.every((h) => Math.abs(h - 12) <= 0.5);
     raw(
       `[${el()}] 读数 五 dot top 极差=${topSpread.toFixed(2)}px ` +
         `宽=${widths.map((w) => w.toFixed(1)).join('/')} 高=${heights.map((h) => h.toFixed(1)).join('/')}`,
@@ -1014,9 +984,7 @@ async function scenarioUiContract(
   const aria010 = cell010?.getAttribute('aria-label') || '';
   const aria011 = cell011?.getAttribute('aria-label') || '';
   const aria012 = cell012?.getAttribute('aria-label') || '';
-  raw(
-    `[${el()}] 读数 已修单元格：IMG_010=${!!cell010} IMG_011=${!!cell011} IMG_012=${!!cell012}`,
-  );
+  raw(`[${el()}] 读数 已修单元格：IMG_010=${!!cell010} IMG_011=${!!cell011} IMG_012=${!!cell012}`);
   raw(
     `[${el()}] >>> 断言R1 两条判定路径都进格头 aria-label（IMG_010 .acr / IMG_011 HasSettings / IMG_012 未修） = ${
       aria010.includes('已 PS 精修') &&
@@ -1030,9 +998,7 @@ async function scenarioUiContract(
     }`,
   );
 
-  const onlyNo = document.querySelector<HTMLButtonElement>(
-    'button[aria-label="只看未精修的照片"]',
-  );
+  const onlyNo = document.querySelector<HTMLButtonElement>('button[aria-label="只看未精修的照片"]');
   const onlyYes = document.querySelector<HTMLButtonElement>(
     'button[aria-label="只看已精修的照片"]',
   );
@@ -1111,8 +1077,7 @@ async function scenarioUiContract(
   // ── 左手键：T 前后对照；Y 已删除（#61）──────────────────
   // 放在最后：切前后对照会卸载单图视口，先做完底栏相关断言再动视图模式。
   const beforeAfterPressed = () =>
-    document.querySelector<HTMLElement>(BEFORE_AFTER_BTN)?.getAttribute('aria-pressed') ===
-    'true';
+    document.querySelector<HTMLElement>(BEFORE_AFTER_BTN)?.getAttribute('aria-pressed') === 'true';
 
   pressKey('y', 'KeyY');
   await sleep(600);
@@ -1144,7 +1109,9 @@ async function scenarioUiContract(
     raw(`[${el()}] >>> 断言G99-0 状态栏与 ≥4 分组挂载 = false`);
   } else {
     const iw = window.innerWidth;
-    raw(`[${el()}] >>> 断言G99-1 窄窗落带（1024≤innerWidth<1300，1280 启动）= ${iw >= 1024 && iw < 1300}`);
+    raw(
+      `[${el()}] >>> 断言G99-1 窄窗落带（1024≤innerWidth<1300，1280 启动）= ${iw >= 1024 && iw < 1300}`,
+    );
 
     // 组两两不相交（容差 0.5px 浮点噪声）
     let overlap = '';
@@ -1174,9 +1141,7 @@ async function scenarioUiContract(
     const paneRect99 = paneEl99.getBoundingClientRect();
     const escaped = groups99
       .map((g, i) => ({ name: names99[i], r: g.getBoundingClientRect() }))
-      .filter(
-        ({ r }) => r.left < paneRect99.left - 0.5 || r.right > paneRect99.right + 0.5,
-      )
+      .filter(({ r }) => r.left < paneRect99.left - 0.5 || r.right > paneRect99.right + 0.5)
       .map(({ name }) => name);
     raw(`[${el()}] 读数 逃出 pane 的组=${escaped.length ? escaped.join(',') : '(无)'}`);
     raw(`[${el()}] >>> 断言G99-4 每个组盒子都在 pane 内 = ${escaped.length === 0}`);
@@ -1260,14 +1225,18 @@ async function scenarioUiContract(
     const wideScanBtn = await fillPathsAndScan(wideFolder, '', el);
     const wideReady =
       wideScanBtn &&
-      (await waitFor(() => {
-        const span = Array.from(document.querySelectorAll<HTMLElement>('span[role="status"]')).find(
-          (s) => /宫格列表/.test(s.textContent || ''),
-        );
-        const m = /宫格列表\s*\((\d+)\)/.exec(span?.textContent || '');
-        const n = m ? Number(m[1]) : 0;
-        return n >= 100 && !wideScanBtn.disabled ? n : null;
-      }, 120_000, 400));
+      (await waitFor(
+        () => {
+          const span = Array.from(
+            document.querySelectorAll<HTMLElement>('span[role="status"]'),
+          ).find((s) => /宫格列表/.test(s.textContent || ''));
+          const m = /宫格列表\s*\((\d+)\)/.exec(span?.textContent || '');
+          const n = m ? Number(m[1]) : 0;
+          return n >= 100 && !wideScanBtn.disabled ? n : null;
+        },
+        120_000,
+        400,
+      ));
     raw(
       `[${el()}] 读数 wide 扫描完成=${!!wideReady}（格头计数 ${wideReady ?? 0} / 下限 100 + 按钮恢复）`,
     );
@@ -1275,100 +1244,106 @@ async function scenarioUiContract(
       raw(`[${el()}] >>> 断言G105-0 wide 夹具扫描完成（≥100 组） = false`);
     } else {
       if (!(await clickCell('IMG_006', el))) return;
-    await sleep(500);
+      await sleep(500);
 
-    const statusSpan = Array.from(document.querySelectorAll<HTMLElement>('span[role="status"]'))
-      .find((s) => /宫格列表/.test(s.textContent || ''));
-    const headerRow = statusSpan?.parentElement;
-    const ctrlGroup = headerRow?.children[1] as HTMLElement | undefined;
-    const CTRL_LABELS = [
-      '全选宫格照片',
-      '清除宫格多选',
-      '按条件筛选照片',
-      '切换为一行 3 张缩略图',
-      '切换为一行 4 张缩略图',
-      '只看未精修的照片',
-      '只看已精修的照片',
-    ];
-    const ctrls = CTRL_LABELS.map(
-      (l) => headerRow?.querySelector<HTMLButtonElement>(`button[aria-label="${l}"]`) ?? null,
-    );
-    const found = ctrls.filter(Boolean).length;
-    raw(
-      `[${el()}] 读数 格头左侧状态="${statusSpan?.textContent?.replace(/\s+/g, ' ').trim()}" 控件=${found}/7`,
-    );
-    raw(
-      `[${el()}] >>> 断言G105-1 格头与 7 个控件齐全 = ${!!headerRow && !!ctrlGroup && found === 7}`,
-    );
-    if (!headerRow || !ctrlGroup || found !== 7) {
-      // G105-1 已在上面按真值发射；这里只跳过几何断言，避免重复断言行。
-    } else {
-      const headerRect = headerRow.getBoundingClientRect();
-      const groupRect = ctrlGroup.getBoundingClientRect();
-      const leftW = statusSpan?.getBoundingClientRect().width ?? -1;
-      raw(
-        `[${el()}] 读数 格头内宽=${(headerRect.width - 20).toFixed(1)} 控件组宽=${groupRect.width.toFixed(1)} 左状态宽=${leftW.toFixed(1)}`,
+      const statusSpan = Array.from(
+        document.querySelectorAll<HTMLElement>('span[role="status"]'),
+      ).find((s) => /宫格列表/.test(s.textContent || ''));
+      const headerRow = statusSpan?.parentElement;
+      const ctrlGroup = headerRow?.children[1] as HTMLElement | undefined;
+      const CTRL_LABELS = [
+        '全选宫格照片',
+        '清除宫格多选',
+        '按条件筛选照片',
+        '切换为一行 3 张缩略图',
+        '切换为一行 4 张缩略图',
+        '只看未精修的照片',
+        '只看已精修的照片',
+      ];
+      const ctrls = CTRL_LABELS.map(
+        (l) => headerRow?.querySelector<HTMLButtonElement>(`button[aria-label="${l}"]`) ?? null,
       );
-
-      // 单行：7 个按钮 top 对齐、高度不因折行而长高（min-h-7=28，两行会 ≥40）
-      const rects = ctrls.map((b) => b!.getBoundingClientRect());
-      const topSpread = Math.max(...rects.map((r) => r.top)) - Math.min(...rects.map((r) => r.top));
-      const maxH = Math.max(...rects.map((r) => r.height));
-      const wrap = ctrls.map((b) => b!.scrollWidth - b!.clientWidth);
+      const found = ctrls.filter(Boolean).length;
       raw(
-        `[${el()}] 读数 top 极差=${topSpread.toFixed(2)}px 最大高=${maxH.toFixed(1)}px 各按钮内部溢出=${JSON.stringify(wrap)}`,
-      );
-      raw(`[${el()}] >>> 断言G105-2 七控件单行（top 极差≤1px 且高≤32px）= ${topSpread <= 1 && maxH <= 32}`);
-      raw(`[${el()}] >>> 断言G105-3 控件内文字不折行不竖排（各自 scrollWidth≤clientWidth）= ${wrap.every((d) => d <= 1)}`);
-
-      // 总宽与裁切：组宽 ≤370，右缘不越过格头内右缘，组内无溢出
-      const groupOver = ctrlGroup.scrollWidth - ctrlGroup.clientWidth;
-      const rightPad = 10; // px-2.5
-      const beyondRight = groupRect.right - (headerRect.right - rightPad);
-      raw(
-        `[${el()}] 读数 控件组总宽=${groupRect.width.toFixed(1)}px（上限 370）组内溢出=${groupOver}px 越出格头内右缘=${beyondRight.toFixed(1)}px`,
-      );
-      raw(`[${el()}] >>> 断言G105-4 七控件总宽≤370px = ${groupRect.width <= 370}`);
-      raw(
-        `[${el()}] >>> 断言G105-5 无静默裁切（组不越格头内右缘且组内无溢出）= ${
-          beyondRight <= 1 && groupOver <= 1
-        }`,
-      );
-
-      // 左状态 truncate 保住单行：左状态右缘不得压到控件组左缘
-      const leftRect = statusSpan!.getBoundingClientRect();
-      const collide = leftRect.right - groupRect.left;
-      raw(`[${el()}] 读数 左状态与控件组间距=${collide.toFixed(1)}px（负值即压盖）`);
-      raw(`[${el()}] >>> 断言G105-6 左状态不压控件组（间距≥0）= ${collide <= 0.5}`);
-
-      // 格头整行不被 overflow-hidden 裁：行 scrollWidth 不超 clientWidth
-      const rowOver = headerRow.scrollWidth - headerRow.clientWidth;
-      const sidebar = document.querySelector<HTMLElement>('[class*="w-[390px]"]');
-      const sideOver = sidebar ? sidebar.scrollWidth - sidebar.clientWidth : 0;
-      raw(
-        `[${el()}] 读数 格头行溢出=${rowOver}px 侧栏溢出=${sideOver}px（侧栏${sidebar ? '找到' : '未找到'}）`,
+        `[${el()}] 读数 格头左侧状态="${statusSpan?.textContent?.replace(/\s+/g, ' ').trim()}" 控件=${found}/7`,
       );
       raw(
-        `[${el()}] >>> 断言G105-7 格头行与 390px 侧栏都无横向溢出 = ${
-          rowOver <= 1 && (!sidebar || sideOver <= 1)
-        }`,
+        `[${el()}] >>> 断言G105-1 格头与 7 个控件齐全 = ${!!headerRow && !!ctrlGroup && found === 7}`,
       );
+      if (!headerRow || !ctrlGroup || found !== 7) {
+        // G105-1 已在上面按真值发射；这里只跳过几何断言，避免重复断言行。
+      } else {
+        const headerRect = headerRow.getBoundingClientRect();
+        const groupRect = ctrlGroup.getBoundingClientRect();
+        const leftW = statusSpan?.getBoundingClientRect().width ?? -1;
+        raw(
+          `[${el()}] 读数 格头内宽=${(headerRect.width - 20).toFixed(1)} 控件组宽=${groupRect.width.toFixed(1)} 左状态宽=${leftW.toFixed(1)}`,
+        );
 
-      // 七控件各自中心命中自身：防止新加的 retouch 按钮被相邻控件压住，
-      // 或透明层把点击吃掉（几何量得对、点不到，是两种不同的坏）。
-      const ctrlMisses: string[] = [];
-      for (const btn of ctrls) {
-        const b = btn!;
-        const r = b.getBoundingClientRect();
-        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-        if (!hit || !b.contains(hit)) {
-          ctrlMisses.push(b.getAttribute('aria-label') || '(无标签)');
+        // 单行：7 个按钮 top 对齐、高度不因折行而长高（min-h-7=28，两行会 ≥40）
+        const rects = ctrls.map((b) => b!.getBoundingClientRect());
+        const topSpread =
+          Math.max(...rects.map((r) => r.top)) - Math.min(...rects.map((r) => r.top));
+        const maxH = Math.max(...rects.map((r) => r.height));
+        const wrap = ctrls.map((b) => b!.scrollWidth - b!.clientWidth);
+        raw(
+          `[${el()}] 读数 top 极差=${topSpread.toFixed(2)}px 最大高=${maxH.toFixed(1)}px 各按钮内部溢出=${JSON.stringify(wrap)}`,
+        );
+        raw(
+          `[${el()}] >>> 断言G105-2 七控件单行（top 极差≤1px 且高≤32px）= ${topSpread <= 1 && maxH <= 32}`,
+        );
+        raw(
+          `[${el()}] >>> 断言G105-3 控件内文字不折行不竖排（各自 scrollWidth≤clientWidth）= ${wrap.every((d) => d <= 1)}`,
+        );
+
+        // 总宽与裁切：组宽 ≤370，右缘不越过格头内右缘，组内无溢出
+        const groupOver = ctrlGroup.scrollWidth - ctrlGroup.clientWidth;
+        const rightPad = 10; // px-2.5
+        const beyondRight = groupRect.right - (headerRect.right - rightPad);
+        raw(
+          `[${el()}] 读数 控件组总宽=${groupRect.width.toFixed(1)}px（上限 370）组内溢出=${groupOver}px 越出格头内右缘=${beyondRight.toFixed(1)}px`,
+        );
+        raw(`[${el()}] >>> 断言G105-4 七控件总宽≤370px = ${groupRect.width <= 370}`);
+        raw(
+          `[${el()}] >>> 断言G105-5 无静默裁切（组不越格头内右缘且组内无溢出）= ${
+            beyondRight <= 1 && groupOver <= 1
+          }`,
+        );
+
+        // 左状态 truncate 保住单行：左状态右缘不得压到控件组左缘
+        const leftRect = statusSpan!.getBoundingClientRect();
+        const collide = leftRect.right - groupRect.left;
+        raw(`[${el()}] 读数 左状态与控件组间距=${collide.toFixed(1)}px（负值即压盖）`);
+        raw(`[${el()}] >>> 断言G105-6 左状态不压控件组（间距≥0）= ${collide <= 0.5}`);
+
+        // 格头整行不被 overflow-hidden 裁：行 scrollWidth 不超 clientWidth
+        const rowOver = headerRow.scrollWidth - headerRow.clientWidth;
+        const sidebar = document.querySelector<HTMLElement>('[class*="w-[390px]"]');
+        const sideOver = sidebar ? sidebar.scrollWidth - sidebar.clientWidth : 0;
+        raw(
+          `[${el()}] 读数 格头行溢出=${rowOver}px 侧栏溢出=${sideOver}px（侧栏${sidebar ? '找到' : '未找到'}）`,
+        );
+        raw(
+          `[${el()}] >>> 断言G105-7 格头行与 390px 侧栏都无横向溢出 = ${
+            rowOver <= 1 && (!sidebar || sideOver <= 1)
+          }`,
+        );
+
+        // 七控件各自中心命中自身：防止新加的 retouch 按钮被相邻控件压住，
+        // 或透明层把点击吃掉（几何量得对、点不到，是两种不同的坏）。
+        const ctrlMisses: string[] = [];
+        for (const btn of ctrls) {
+          const b = btn!;
+          const r = b.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          if (!hit || !b.contains(hit)) {
+            ctrlMisses.push(b.getAttribute('aria-label') || '(无标签)');
+          }
         }
-      }
-      raw(
-        `[${el()}] 读数 七控件中心未命中=${ctrlMisses.length ? JSON.stringify(ctrlMisses) : '(无)'}`,
-      );
-      raw(`[${el()}] >>> 断言G105-8 七控件中心均命中自身 = ${ctrlMisses.length === 0}`);
+        raw(
+          `[${el()}] 读数 七控件中心未命中=${ctrlMisses.length ? JSON.stringify(ctrlMisses) : '(无)'}`,
+        );
+        raw(`[${el()}] >>> 断言G105-8 七控件中心均命中自身 = ${ctrlMisses.length === 0}`);
       }
     }
   }
@@ -1598,11 +1573,7 @@ async function scenarioDetailOneToOne(
   // 渲染提示只在 URL 还没落、且 hook 的 loading 为真时出现。缓存命中时
   // `lumen_detail_cmd` 100ms 内就返回（实测 101–109ms），提示根本来不及被
   // 采样到 —— 先轮询等它出现，再判 false，否则是拿「采样太粗」当「没提示」。
-  const banner = await waitFor(
-    () => (detailLoadingVisible() ? true : null),
-    3_000,
-    50,
-  );
+  const banner = await waitFor(() => (detailLoadingVisible() ? true : null), 3_000, 50);
   raw(`[${el()}] >>> 断言D3 渲染中有明确提示 = ${!!banner}`);
 
   const detailA = await waitFor(
@@ -1726,11 +1697,7 @@ async function scenarioDetailOneToOne(
   if (!imgB) return;
 
   pressKey('z');
-  const bannerB = await waitFor(
-    () => (detailLoadingVisible() ? true : null),
-    3_000,
-    50,
-  );
+  const bannerB = await waitFor(() => (detailLoadingVisible() ? true : null), 3_000, 50);
   raw(`[${el()}] >>> 断言D9 B 上出现渲染提示 = ${!!bannerB}`);
 
   // 横幅里的「取消」按钮 —— 只在「正在生成」那条横幅里找，设置弹窗等别处也有「取消」
@@ -1744,11 +1711,7 @@ async function scenarioDetailOneToOne(
   // 先等 loading 真的落下，再要求横幅消失。原先直接等「横幅不在」，而
   // 100ms 快速轮询下点击后那一帧本就还没重渲染 —— 断言在 0ms 处就判真，
   // 什么都没验到（2026-11-02 两次连跑：点没点到都是 true）。
-  const loadingGone = await waitFor(
-    () => (detailLoadingVisible() ? null : true),
-    5_000,
-    50,
-  );
+  const loadingGone = await waitFor(() => (detailLoadingVisible() ? null : true), 5_000, 50);
   raw(`[${el()}] >>> 断言D10 取消后渲染中提示落下 = ${!!loadingGone}`);
   raw(
     `[${el()}] >>> 断言D11 取消不弹「渲染失败」 = ${!document.body.innerText.includes('细节渲染失败')}`,
@@ -1802,18 +1765,14 @@ async function scenarioEngineDownload(el: () => string) {
   );
   raw(`[${el()}] >>> 断言E1 下载失败横幅出现 = ${!!banner}`);
   if (!banner) {
-    raw(
-      `[${el()}] body 快照: ${document.body.innerText.replace(/\s+/g, ' ').slice(0, 300)}`,
-    );
+    raw(`[${el()}] body 快照: ${document.body.innerText.replace(/\s+/g, ' ').slice(0, 300)}`);
     return;
   }
   const text = (banner.textContent || '').replace(/\s+/g, ' ');
   raw(`[${el()}] 横幅: ${text.slice(0, 300)}`);
   raw(`[${el()}] >>> 断言E2 失败文案含下一步 = ${/下一步/.test(text)}`);
   raw(`[${el()}] >>> 断言E3 常驻画出重试入口 = ${!!findButton('重试')}`);
-  raw(
-    `[${el()}] >>> 断言E4 常驻画出手动指定路径退路 = ${/手动指定 lumen-cli\.exe/.test(text)}`,
-  );
+  raw(`[${el()}] >>> 断言E4 常驻画出手动指定路径退路 = ${/手动指定 lumen-cli\.exe/.test(text)}`);
   // 主界面没有被横幅挡住或卸载：设置的入口仍在，扫描按钮仍可读。
   raw(`[${el()}] >>> 断言E5 主界面仍可用 = ${!!findButton('设置') && !!findButton('扫描')}`);
 
@@ -1822,9 +1781,7 @@ async function scenarioEngineDownload(el: () => string) {
     retry.click();
     await sleep(2000);
     const still = document.querySelector('[data-engine-banner="failed"]');
-    raw(
-      `[${el()}] >>> 断言E6 重试后仍给出失败与重试入口 = ${!!still && !!findButton('重试')}`,
-    );
+    raw(`[${el()}] >>> 断言E6 重试后仍给出失败与重试入口 = ${!!still && !!findButton('重试')}`);
   } else {
     // issue #188：条件降级必须在日志里显式可见，不允许静默跳过。
     raw(`[${el()}] >>> 断言E6 跳过（原因：失败横幅未出现「重试」按钮，无条件重试路径）`);
@@ -1890,7 +1847,8 @@ async function scenarioExternalFallback(jpgFolder: string, el: () => string) {
     fake.defaultAppRejects = false;
     openExternalBtn()!.click();
     const f2Seen = await waitFor(
-      () => (/Photoshop 打开失败，已改用默认程序打开/.test(toastRegionText('status')) ? true : null),
+      () =>
+        /Photoshop 打开失败，已改用默认程序打开/.test(toastRegionText('status')) ? true : null,
       10_000,
       200,
     );
@@ -2063,7 +2021,9 @@ async function scenarioSessionRestore(
   );
   const val = jpgInput ?? '';
   raw(`[${el()}] 重启后 JPG 输入框回填 = "${val}"`);
-  raw(`[${el()}] >>> 断言S4 重启后记住 JPG 目录 = ${toPosixInApp(val) === toPosixInApp(jpgFolder)}`);
+  raw(
+    `[${el()}] >>> 断言S4 重启后记住 JPG 目录 = ${toPosixInApp(val) === toPosixInApp(jpgFolder)}`,
+  );
 
   // 启动防抖窗（500ms）+ 任何错误写入都已在这一拍发生；2.5s 是留了余量的「启动写入已定型」。
   await sleep(2_500);
@@ -2096,7 +2056,9 @@ async function scenarioSessionRestore(
       canHard ? new RegExp(`当前第 ${(expectIndex as number) + 1} 张`).test(label) : !!label
     }`,
   );
-  raw(`[${el()}] >>> 断言S8 重启后当前照片仍是关闭前那张 = ${canHard ? base2 === expectBase : base2 !== '(无)'}`);
+  raw(
+    `[${el()}] >>> 断言S8 重启后当前照片仍是关闭前那张 = ${canHard ? base2 === expectBase : base2 !== '(无)'}`,
+  );
   const h2 = await api.loadSession(jpgFolder);
   raw(`[${el()}] >>> 读数 S9 扫描恢复后 lastIndex=${h2 ? h2[0] : 'null'}`);
   raw(
@@ -2242,11 +2204,7 @@ export interface E2EScenarioOptions {
 }
 
 /** 入口：由 main.tsx 在 dev 下从 Vite 的 `/__e2e_scenario` 取到配置后调用。 */
-export async function runE2E(
-  scenario: string,
-  jpgFolder: string,
-  opts: E2EScenarioOptions = {},
-) {
+export async function runE2E(scenario: string, jpgFolder: string, opts: E2EScenarioOptions = {}) {
   if (!scenario) return;
 
   const t0 = Date.now();

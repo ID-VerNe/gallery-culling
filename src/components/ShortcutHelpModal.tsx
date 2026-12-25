@@ -17,23 +17,19 @@ interface ShortcutHelpModalProps {
 export function matchesShortcut(query: string, item: { keys: string; label: string }): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  return (
-    item.label.toLowerCase().includes(q) || item.keys.toLowerCase().includes(q)
-  );
+  return item.label.toLowerCase().includes(q) || item.keys.toLowerCase().includes(q);
 }
 
-export const ShortcutHelpModal: React.FC<ShortcutHelpModalProps> = ({
-  isOpen,
-  onClose,
-}) => {
+export const ShortcutHelpModal: React.FC<ShortcutHelpModalProps> = ({ isOpen, onClose }) => {
   // UX-18：~20 项快捷键原先只能靠扫描。记不住键位的人打开这个弹窗是为了
   // 找「打星是哪个键」，却必须逐行读 —— 加一个按 label/keys 子串过滤的输入框。
   const [query, setQuery] = useState('');
   const filtered = useMemo(
     () =>
-      SHORTCUT_GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => matchesShortcut(query, i)) })).filter(
-        (g) => g.items.length > 0,
-      ),
+      SHORTCUT_GROUPS.map((g) => ({
+        ...g,
+        items: g.items.filter((i) => matchesShortcut(query, i)),
+      })).filter((g) => g.items.length > 0),
     [query],
   );
   const mouseFiltered = useMemo(
@@ -79,50 +75,47 @@ export const ShortcutHelpModal: React.FC<ShortcutHelpModalProps> = ({
           没有匹配「{query.trim()}」的快捷键，换个词试试。
         </p>
       ) : (
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-        {filtered.map((group) => (
-          <section key={group.title} className={group.wide ? 'sm:col-span-2' : undefined}>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+          {filtered.map((group) => (
+            <section key={group.title} className={group.wide ? 'sm:col-span-2' : undefined}>
+              <h3 className="text-[11px] font-semibold text-white/60 uppercase tracking-wide mb-2">
+                {group.title}
+              </h3>
+              <dl className="flex flex-col gap-1.5">
+                {group.items.map((item) => (
+                  <div key={item.keys} className="flex items-baseline justify-between gap-3">
+                    <dt className="shrink-0">
+                      <kbd className="bg-white/10 border border-white/15 px-1.5 py-0.5 rounded text-[10px] font-mono text-white/90 whitespace-nowrap">
+                        {item.keys}
+                      </kbd>
+                    </dt>
+                    <dd className="text-[11px] leading-snug text-white/80 text-right">
+                      {item.label}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          ))}
+
+          <section className="sm:col-span-2">
             <h3 className="text-[11px] font-semibold text-white/60 uppercase tracking-wide mb-2">
-              {group.title}
+              鼠标
             </h3>
-            <dl className="flex flex-col gap-1.5">
-              {group.items.map((item) => (
-                <div
-                  key={item.keys}
-                  className="flex items-baseline justify-between gap-3"
-                >
+            <dl className="flex flex-col gap-1.5 sm:grid sm:grid-cols-3 sm:gap-3">
+              {mouseFiltered.map((item) => (
+                <div key={item.keys} className="flex items-center gap-2">
                   <dt className="shrink-0">
                     <kbd className="bg-white/10 border border-white/15 px-1.5 py-0.5 rounded text-[10px] font-mono text-white/90 whitespace-nowrap">
                       {item.keys}
                     </kbd>
                   </dt>
-                  <dd className="text-[11px] leading-snug text-white/80 text-right">
-                    {item.label}
-                  </dd>
+                  <dd className="text-[11px] text-white/80">{item.label}</dd>
                 </div>
               ))}
             </dl>
           </section>
-        ))}
-
-        <section className="sm:col-span-2">
-          <h3 className="text-[11px] font-semibold text-white/60 uppercase tracking-wide mb-2">
-            鼠标
-          </h3>
-          <dl className="flex flex-col gap-1.5 sm:grid sm:grid-cols-3 sm:gap-3">
-            {mouseFiltered.map((item) => (
-              <div key={item.keys} className="flex items-center gap-2">
-                <dt className="shrink-0">
-                  <kbd className="bg-white/10 border border-white/15 px-1.5 py-0.5 rounded text-[10px] font-mono text-white/90 whitespace-nowrap">
-                    {item.keys}
-                  </kbd>
-                </dt>
-                <dd className="text-[11px] text-white/80">{item.label}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-      </div>
+        </div>
       )}
     </Modal>
   );

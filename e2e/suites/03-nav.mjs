@@ -1,13 +1,23 @@
-import { createReporter, readCounter, readBaseName, readCells, scanAndWait, sleep, focusViewport } from '../lib/harness.mjs';
+import {
+  createReporter,
+  readCounter,
+  readBaseName,
+  readCells,
+  scanAndWait,
+  sleep,
+  focusViewport,
+} from '../lib/harness.mjs';
 import { JPG } from '../fixtures/generate.mjs';
 
 export const name = '03-nav';
 
-const modeOf = (page) => page.evaluate(() => {
-  const g = document.querySelector('[aria-label="视图检视模式"]');
-  const on = g && [...g.querySelectorAll('button')].find((b) => b.getAttribute('aria-pressed') === 'true');
-  return on ? on.innerText.trim() : '?';
-});
+const modeOf = (page) =>
+  page.evaluate(() => {
+    const g = document.querySelector('[aria-label="视图检视模式"]');
+    const on =
+      g && [...g.querySelectorAll('button')].find((b) => b.getAttribute('aria-pressed') === 'true');
+    return on ? on.innerText.trim() : '?';
+  });
 
 export async function run({ page }) {
   const R = createReporter(name);
@@ -38,7 +48,11 @@ export async function run({ page }) {
   await sleep(300);
   await page.keyboard.press('Home');
   await sleep(400);
-  R.check('宫格获焦后 Home 跳首张', (await readCounter(page)) === '1 / 12', await readCounter(page));
+  R.check(
+    '宫格获焦后 Home 跳首张',
+    (await readCounter(page)) === '1 / 12',
+    await readCounter(page),
+  );
 
   R.section('首张不越界');
   await focusViewport(page);
@@ -69,9 +83,13 @@ export async function run({ page }) {
   await focusViewport(page);
   const box = await page.locator('img').first().boundingBox();
   if (box) {
-    const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+    const cx = box.x + box.width / 2,
+      cy = box.y + box.height / 2;
     await page.mouse.move(cx, cy);
-    for (let i = 0; i < 4; i++) { await page.mouse.wheel(0, -120); await sleep(70); }
+    for (let i = 0; i < 4; i++) {
+      await page.mouse.wheel(0, -120);
+      await sleep(70);
+    }
     await sleep(350);
     const z1 = await page.locator('body').innerText();
     R.check('滚轮放大后出现缩放读数', /\d+%/.test(z1), (z1.match(/[^\n]*\d+%/) || [''])[0]);
@@ -88,26 +106,40 @@ export async function run({ page }) {
   await search.fill('IMG_00');
   await sleep(700);
   R.check('搜索 IMG_00 命中 9 张', (await page.locator('[role="option"]').count()) === 9);
-  R.check('搜索期显示「宫格筛选中」徽标', /宫格筛选中/.test(await page.locator('body').innerText()));
+  R.check(
+    '搜索期显示「宫格筛选中」徽标',
+    /宫格筛选中/.test(await page.locator('body').innerText()),
+  );
 
   await search.fill('IMG_003');
   await sleep(600);
   const cells = await readCells(page);
-  R.check('搜索 IMG_003 只剩 1 张', cells.length === 1 && /IMG_003/.test(cells[0]), cells.join('|'));
+  R.check(
+    '搜索 IMG_003 只剩 1 张',
+    cells.length === 1 && /IMG_003/.test(cells[0]),
+    cells.join('|'),
+  );
 
   await search.press('Escape');
   await sleep(700);
   R.check('Esc 后宫格恢复 12 张', (await page.locator('[role="option"]').count()) === 12);
   R.check('Esc 后搜索徽标消失', !/宫格筛选中/.test(await page.locator('body').innerText()));
   // 搜索期间当前照片被收窄到 IMG_003（第 3 张）；Esc 恢复全集后应**保留**它
-  R.check('Esc 后保留当前照片 IMG_003', (await readBaseName(page)) === 'IMG_003', await readBaseName(page));
+  R.check(
+    'Esc 后保留当前照片 IMG_003',
+    (await readBaseName(page)) === 'IMG_003',
+    await readBaseName(page),
+  );
   R.check('Esc 后计数为 3 / 12', (await readCounter(page)) === '3 / 12', await readCounter(page));
 
   R.section('宫格多选');
   const opts = await page.locator('[role="option"]').all();
-  await opts[0].click(); await sleep(200);
-  await opts[1].click({ modifiers: ['Control'] }); await sleep(250);
-  await opts[2].click({ modifiers: ['Shift'] }); await sleep(400);
+  await opts[0].click();
+  await sleep(200);
+  await opts[1].click({ modifiers: ['Control'] });
+  await sleep(250);
+  await opts[2].click({ modifiers: ['Shift'] });
+  await sleep(400);
   const m = (await page.locator('body').innerText()).match(/已选\s*(\d+)/);
   R.check('Ctrl/Shift 多选生效', m && Number(m[1]) >= 2, m ? `已选 ${m[1]}` : '未读到已选数');
 

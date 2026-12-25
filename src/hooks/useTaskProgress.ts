@@ -23,17 +23,8 @@
  * 「取消请求无响应」并提供「强制结束」。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  cancelTask,
-  subscribeTaskProgress,
-  type UnlistenFn,
-} from '../services/taskApi';
-import type {
-  ExportProgressPayload,
-  ScanProgressPayload,
-  TaskKind,
-  TaskProgress,
-} from '../types';
+import { cancelTask, subscribeTaskProgress, type UnlistenFn } from '../services/taskApi';
+import type { ExportProgressPayload, ScanProgressPayload, TaskKind, TaskProgress } from '../types';
 
 /**
  * 取消看门狗超时（毫秒）：置取消标志后，后端若在此时间内既未 `finish()` 也无

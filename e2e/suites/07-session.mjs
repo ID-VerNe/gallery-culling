@@ -1,4 +1,12 @@
-import { createReporter, connect, clearModals, readCounter, readBaseName, scanAndWait, sleep } from '../lib/harness.mjs';
+import {
+  createReporter,
+  connect,
+  clearModals,
+  readCounter,
+  readBaseName,
+  scanAndWait,
+  sleep,
+} from '../lib/harness.mjs';
 import { restartApp } from '../lib/app.mjs';
 import { JPG } from '../fixtures/generate.mjs';
 
@@ -11,16 +19,29 @@ export async function run({ page, browser }) {
   await scanAndWait(page, { jpgFolder: JPG, rawFolder: '' });
   await page.locator('[role="option"]').first().click();
   await sleep(300);
-  await page.locator('body').click({ position: { x: 700, y: 520 } }).catch(() => {});
+  await page
+    .locator('body')
+    .click({ position: { x: 700, y: 520 } })
+    .catch(() => {});
   await sleep(200);
-  for (let i = 0; i < 6; i++) { await page.keyboard.press('d'); await sleep(220); }
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.press('d');
+    await sleep(220);
+  }
   await sleep(300);
   R.check('关闭前停在第 7 张', (await readCounter(page)) === '7 / 12', await readCounter(page));
-  R.check('关闭前当前照片为 IMG_007', (await readBaseName(page)) === 'IMG_007', await readBaseName(page));
+  R.check(
+    '关闭前当前照片为 IMG_007',
+    (await readBaseName(page)) === 'IMG_007',
+    await readBaseName(page),
+  );
 
   await page.getByLabel('照片排序方式').selectOption('filename');
   await sleep(1400); // 越过 500ms 防抖 + 落盘
-  R.check('排序切到「文件名排序」', (await page.getByLabel('照片排序方式').inputValue()) === 'filename');
+  R.check(
+    '排序切到「文件名排序」',
+    (await page.getByLabel('照片排序方式').inputValue()) === 'filename',
+  );
 
   R.section('优雅关闭并重启');
   await browser.close();
@@ -35,19 +56,22 @@ export async function run({ page, browser }) {
   // 设置读回是异步 IPC，固定 sleep 会 flaky：直接等输入框被回填。
   const jpgInput = again.page.getByLabel('JPG 照片文件夹路径');
   await jpgInput
-    .evaluate((el) => new Promise((res) => {
-      if (el.value) return res(true);
-      const t = setInterval(() => {
-        if (el.value) {
-          clearInterval(t);
-          res(true);
-        }
-      }, 200);
-      setTimeout(() => {
-        clearInterval(t);
-        res(false);
-      }, 20_000);
-    }))
+    .evaluate(
+      (el) =>
+        new Promise((res) => {
+          if (el.value) return res(true);
+          const t = setInterval(() => {
+            if (el.value) {
+              clearInterval(t);
+              res(true);
+            }
+          }, 200);
+          setTimeout(() => {
+            clearInterval(t);
+            res(false);
+          }, 20_000);
+        }),
+    )
     .catch(() => {});
 
   // 重启后应用**刻意不自动扫描**（useFolderScan 里 sortOrderInitialised 的
@@ -57,10 +81,14 @@ export async function run({ page, browser }) {
   const jpgVal = await jpgInput.inputValue();
   R.check(
     '重启后记住 JPG 目录',
-    jpgVal.replaceAll(String.fromCharCode(92), '/') === JPG.replaceAll(String.fromCharCode(92), '/'),
+    jpgVal.replaceAll(String.fromCharCode(92), '/') ===
+      JPG.replaceAll(String.fromCharCode(92), '/'),
     jpgVal || '(空)',
   );
-  R.check('重启后记住排序方式', (await again.page.getByLabel('照片排序方式').inputValue()) === 'filename');
+  R.check(
+    '重启后记住排序方式',
+    (await again.page.getByLabel('照片排序方式').inputValue()) === 'filename',
+  );
 
   // 重启后是否自动扫描取决于「保存的排序 == 默认排序」：
   // useFolderScan 的 sortOrderInitialised 守卫只吞掉第一次 effect，

@@ -61,10 +61,7 @@ export function TaskMutexProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const active = useMemo(
-    () =>
-      (Object.keys(counts) as TaskActivity[]).filter(
-        (a) => (counts[a] ?? 0) > 0,
-      ),
+    () => (Object.keys(counts) as TaskActivity[]).filter((a) => (counts[a] ?? 0) > 0),
     [counts],
   );
 
@@ -78,9 +75,7 @@ export function TaskMutexProvider({ children }: { children: ReactNode }) {
     [begin, active],
   );
 
-  return (
-    <TaskMutexContext.Provider value={api}>{children}</TaskMutexContext.Provider>
-  );
+  return <TaskMutexContext.Provider value={api}>{children}</TaskMutexContext.Provider>;
 }
 
 export function useTaskMutex(): TaskMutexApi {

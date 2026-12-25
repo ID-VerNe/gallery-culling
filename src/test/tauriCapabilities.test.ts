@@ -49,9 +49,7 @@ describe('Tauri 配置 —— 更新安装模式（issue #43）', () => {
    * 那会把「装完自动重启」变成静默失效。显式声明 `passive` 是给这条链路加锁。
    */
   it('plugins.updater.windows.installMode 显式为 passive', () => {
-    const windows = (
-      tauriConf.plugins.updater as { windows?: { installMode?: string } }
-    ).windows;
+    const windows = (tauriConf.plugins.updater as { windows?: { installMode?: string } }).windows;
     expect(windows?.installMode).toBe('passive');
   });
 });
@@ -63,9 +61,8 @@ describe('Tauri 配置 —— 升级装完后重启（issue #49）', () => {
    * 现在重启改由仓库里的 hook 显式接管；前端同时传 `restartAfterInstall: false`
    * 关掉模板的 `/R`。两处任何一处漂移，这条都会红。
    */
-  const nsis = (
-    tauriConf.bundle as { windows?: { nsis?: { installerHooks?: string } } }
-  ).windows?.nsis;
+  const nsis = (tauriConf.bundle as { windows?: { nsis?: { installerHooks?: string } } }).windows
+    ?.nsis;
 
   it('bundle.windows.nsis.installerHooks 指向仓库内的 hook 文件', () => {
     expect(nsis?.installerHooks).toBe('nsis/update-hooks.nsh');

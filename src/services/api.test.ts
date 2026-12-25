@@ -10,12 +10,7 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { api } from './api';
-import {
-  invokeCount,
-  lastInvokeArgs,
-  mockInvokeCommand,
-  resetInvokeMocks,
-} from '../test/setup';
+import { invokeCount, lastInvokeArgs, mockInvokeCommand, resetInvokeMocks } from '../test/setup';
 import { DEFAULT_THUMBNAIL_WIDTH } from '../types';
 import type { ExportItem, WatermarkOptions } from '../types';
 
@@ -96,15 +91,7 @@ describe('updateRatingFlag 配对 JPG 路径（issue #206）', () => {
   });
 
   it('传了配对 JPG 路径时原样透传 jpgPath', async () => {
-    await api.updateRatingFlag(
-      'D:/r/a.ARW',
-      4,
-      'pick',
-      true,
-      true,
-      undefined,
-      'D:/r/a.jpg',
-    );
+    await api.updateRatingFlag('D:/r/a.ARW', 4, 'pick', true, true, undefined, 'D:/r/a.jpg');
     expect(lastInvokeArgs('update_rating_flag_cmd')).toMatchObject({
       jpgPath: 'D:/r/a.jpg',
     });

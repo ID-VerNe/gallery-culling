@@ -19,7 +19,8 @@ const photo = (i: number, over: Record<string, unknown> = {}) => ({
   status: 'PAIRED',
   rating: 0,
   flag: 'none',
-  label: '', hasXmp: false,
+  label: '',
+  hasXmp: false,
   ...over,
 });
 

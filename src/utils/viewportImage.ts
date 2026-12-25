@@ -42,8 +42,8 @@ export function resolveViewportImage(
   const legacySrc = group?.jpg?.path
     ? api.toAssetUrl(group.jpg.path)
     : group?.raw?.path
-    ? api.toAssetUrl(group.raw.path)
-    : null;
+      ? api.toAssetUrl(group.raw.path)
+      : null;
   return {
     src: rawOnly ? (lumenActive ? lumen.url : null) : legacySrc,
     rawOnly,

@@ -51,12 +51,7 @@ const GROUP = jpgGroup('a');
 describe('PreviewViewport —— 双击缩放与复位', () => {
   function renderPreview(props: Partial<ComponentProps<typeof PreviewViewport>> = {}) {
     const { container } = render(
-      <PreviewViewport
-        group={GROUP}
-        onPrev={vi.fn()}
-        onNext={vi.fn()}
-        {...props}
-      />,
+      <PreviewViewport group={GROUP} onPrev={vi.fn()} onNext={vi.fn()} {...props} />,
     );
     const img = screen.getByAltText(GROUP.baseName) as HTMLImageElement;
     const host = img.parentElement as HTMLElement;
@@ -155,11 +150,14 @@ describe('SplitCompareViewport —— 双击缩放与复位', () => {
 
 describe('BeforeAfterViewport —— 双击缩放、滚轮与复位', () => {
   function renderBA(props: Partial<ComponentProps<typeof BeforeAfterViewport>> = {}) {
-    const { container } = render(
-      <BeforeAfterViewport group={GROUP} {...props} />,
-    );
+    const { container } = render(<BeforeAfterViewport group={GROUP} {...props} />);
     const imgs = Array.from(container.querySelectorAll('img')) as HTMLImageElement[];
-    return { imgs, beforeHost: imgs[0].parentElement as HTMLElement, afterHost: imgs[1].parentElement as HTMLElement, container };
+    return {
+      imgs,
+      beforeHost: imgs[0].parentElement as HTMLElement,
+      afterHost: imgs[1].parentElement as HTMLElement,
+      container,
+    };
   }
 
   it('联动锁焦（默认）下双击：两栏同步切到 250% 并回正', () => {

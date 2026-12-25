@@ -13,10 +13,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import {
-  TONE_AUTOSAVE_DEBOUNCE_MS,
-  useToneEditing,
-} from './useToneEditing';
+import { TONE_AUTOSAVE_DEBOUNCE_MS, useToneEditing } from './useToneEditing';
 import { invokeCalls, mockInvokeCommand } from '../test/setup';
 import { DEFAULT_TONE } from '../utils/autoTone';
 import { makeGroup } from '../test/factories';
@@ -30,7 +27,6 @@ const toneReport = {
   projectPath: null,
   warnings: [],
 };
-
 
 function setup(opts: { currentGroup?: PhotoGroupInfo | undefined } = {}) {
   mockInvokeCommand('apply_tone_cmd', toneReport);
@@ -123,10 +119,7 @@ describe('useToneEditing —— 自动保存管线（issue #113）', () => {
     const g2 = makeGroup('g2', { baseName: 'IMG_0002' });
     const { result, rerender } = setup();
     // setup() 之后覆盖：第一次写盘停在 pending，才能稳定制造“在写”窗口。
-    mockInvokeCommand(
-      'apply_tone_cmd',
-      () => new Promise((resolve) => deferred.push(resolve)),
-    );
+    mockInvokeCommand('apply_tone_cmd', () => new Promise((resolve) => deferred.push(resolve)));
 
     // 第一次写盘：手动保存 g1，停在 pending 制造“在写”窗口。
     let savePromise: Promise<void> | undefined;

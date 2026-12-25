@@ -139,11 +139,7 @@ const FIELD_NAMES = Object.keys(FIELDS) as QueryField[];
  * 「数值比较」「枚举」「取反」——覆盖了最常用的三种形态，而不是把字段表
  * 全列一遍。
  */
-export const QUERY_EXAMPLES: readonly string[] = [
-  'rating>=3',
-  'label:red',
-  '-flag:reject',
-];
+export const QUERY_EXAMPLES: readonly string[] = ['rating>=3', 'label:red', '-flag:reject'];
 
 /** 裸词简写：对齐 LUMEN 的 `picked` / `rejected` / `unflagged` / `edited`。 */
 const SHORTHANDS: Record<string, QueryField | 'flag-pick' | 'flag-reject' | 'flag-none'> = {

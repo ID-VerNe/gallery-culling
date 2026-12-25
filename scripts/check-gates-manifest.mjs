@@ -63,8 +63,8 @@ export function normalizeEol(text) {
 
 /** 由清单渲染生成段。`--write` 与校验共用，保证「写出来的」就是「校验的」。 */
 export function renderAgentsSection(manifest) {
-  const rows = (manifest.ci ?? []).map((row, index) =>
-    `| ${index + 1} | \`${row.shard}\` | \`${row.name}\` | ${row.why} |`,
+  const rows = (manifest.ci ?? []).map(
+    (row, index) => `| ${index + 1} | \`${row.shard}\` | \`${row.name}\` | ${row.why} |`,
   );
   const tally = (manifest.shards ?? [])
     .map((shard) => {
@@ -121,7 +121,9 @@ export function diffManifest({ diskCheckScripts, manifest, agentsSection, ciShar
   }
 
   if (agentsSection === null) {
-    problems.push('AGENTS.md 里找不到生成段标记（<!-- gates:ci:begin --> / <!-- gates:ci:end -->）');
+    problems.push(
+      'AGENTS.md 里找不到生成段标记（<!-- gates:ci:begin --> / <!-- gates:ci:end -->）',
+    );
   } else {
     const expected = renderAgentsSection(manifest);
     if (normalizeEol(agentsSection).trim() !== normalizeEol(expected).trim()) {
@@ -211,9 +213,7 @@ export function depProblems(scripts, manifest) {
   // 只认「由 ci 门禁自己 import」这一种加载路径：一个包只要被任何一条 ci 门禁 import 过，
   // 就落在缺依赖必然出事的路径上。`vitest` 经 `*.test.mjs` 间接加载的那一层本函数看不见，
   // 所以不把任何东西算作「被 test 加载」，覆盖面宁窄不虚宽。
-  const loaded = new Set(
-    ciScripts.flatMap((row) => externalImports(sources.get(row.name) ?? '')),
-  );
+  const loaded = new Set(ciScripts.flatMap((row) => externalImports(sources.get(row.name) ?? '')));
   const problems = [];
   for (const script of scripts) {
     if (!SCRIPT_NAME.test(script.name)) continue;

@@ -114,9 +114,7 @@ export function useLumenToneActions(opts: {
           temperature: 0,
         });
         onMasksLoaded(result.masks);
-        toast.success(
-          `已套用「${region}」蒙版（${(result.elapsedMs / 1000).toFixed(1)}s）。`,
-        );
+        toast.success(`已套用「${region}」蒙版（${(result.elapsedMs / 1000).toFixed(1)}s）。`);
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
         toast.error(`蒙版应用失败：${reason}。请确认使用 GPU 版 LUMEN RAW。`);

@@ -1,6 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Settings, Save } from 'lucide-react';
-import { AboutSection, EditorPathSection, LumenSettingsSection, ThumbnailSection, ToneAutoSaveSection, type UpdateCheckState } from './SettingsSections';
+import {
+  AboutSection,
+  EditorPathSection,
+  LumenSettingsSection,
+  ThumbnailSection,
+  ToneAutoSaveSection,
+  type UpdateCheckState,
+} from './SettingsSections';
 import { AppSettings, LumenCapabilities, LumenStatus } from '../types';
 import { api } from '../services/api';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -127,119 +134,115 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // M-06：状态行的「门控」与「数据源」统一到同一份真值。
   // `savedLumenEnabled` 缺省时退回本地值（向后兼容）。
-  const effectiveSavedLumenEnabled =
-    savedLumenEnabled ?? settings?.lumenEnabled ?? false;
+  const effectiveSavedLumenEnabled = savedLumenEnabled ?? settings?.lumenEnabled ?? false;
   /** 本地勾选与已保存值不一致 —— 状态行文案要标注「保存后生效」。 */
   const lumenEnabledPending =
     settings != null && settings.lumenEnabled !== effectiveSavedLumenEnabled;
   const showLumenStatusRow =
-    settings != null &&
-    (effectiveSavedLumenEnabled || settings.lumenEnabled);
+    settings != null && (effectiveSavedLumenEnabled || settings.lumenEnabled);
   const lumenStatusText = lumenStatus?.available
     ? `已连接 LUMEN RAW ${lumenStatus.foundVersion ?? ''}`.trim()
-    : lumenStatus?.detail ?? '正在探测引擎…';
+    : (lumenStatus?.detail ?? '正在探测引擎…');
   const lumenStatusDisplay = lumenEnabledPending
     ? `${lumenStatusText}（保存后生效）`
     : lumenStatusText;
 
   return (
     <>
-    <Modal
-      isOpen={isOpen}
-      onClose={requestClose}
-      title="设置"
-      maxWidth="max-w-md"
-      icon={<Settings className="w-4 h-4" aria-hidden="true" />}
-      footer={
-        <>
-          <button
-            onClick={requestClose}
-            className="focus-ring px-3.5 py-1.5 rounded-md bg-background-surface-hover hover:bg-white/10 active:scale-[0.96] text-white/80 press"
+      <Modal
+        isOpen={isOpen}
+        onClose={requestClose}
+        title="设置"
+        maxWidth="max-w-md"
+        icon={<Settings className="w-4 h-4" aria-hidden="true" />}
+        footer={
+          <>
+            <button
+              onClick={requestClose}
+              className="focus-ring px-3.5 py-1.5 rounded-md bg-background-surface-hover hover:bg-white/10 active:scale-[0.96] text-white/80 press"
+            >
+              取消
+            </button>
+            <button
+              onClick={handleSave}
+              disabled={isSaving || !settings}
+              className="focus-ring flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-white/90 text-black active:scale-[0.96] disabled:bg-white/10 disabled:text-white/40 disabled:cursor-not-allowed rounded-md font-medium transition-transform shadow-sm"
+            >
+              <Save className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{isSaving ? '保存中…' : '保存设置'}</span>
+            </button>
+          </>
+        }
+      >
+        {loadError !== null ? (
+          // D3：读取失败 → 可读错误 + 「重试」，不再永久停在加载态。
+          <div
+            role="alert"
+            className="flex flex-col items-start gap-3 rounded-lg border border-rose-800/50 bg-rose-950/30 p-3 text-rose-200/90"
           >
-            取消
-          </button>
-          <button
-            onClick={handleSave}
-            disabled={isSaving || !settings}
-            className="focus-ring flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-white/90 text-black active:scale-[0.96] disabled:bg-white/10 disabled:text-white/40 disabled:cursor-not-allowed rounded-md font-medium transition-transform shadow-sm"
-          >
-            <Save className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{isSaving ? '保存中…' : '保存设置'}</span>
-          </button>
-        </>
-      }
-    >
-      {loadError !== null ? (
-        // D3：读取失败 → 可读错误 + 「重试」，不再永久停在加载态。
-        <div
-          role="alert"
-          className="flex flex-col items-start gap-3 rounded-lg border border-rose-800/50 bg-rose-950/30 p-3 text-rose-200/90"
-        >
-          <p className="text-xs leading-relaxed">读取设置失败：{loadError}</p>
-          <button
-            type="button"
-            onClick={loadSettings}
-            className="focus-ring px-3 py-1.5 rounded-md bg-background-surface-hover hover:bg-white/10 active:scale-[0.96] text-white/80 press"
-          >
-            重试
-          </button>
-        </div>
-      ) : !settings ? (
-        <p className="text-white/60 text-xs" role="status">
-          正在读取设置…
-        </p>
-      ) : (
-        <>
-          <EditorPathSection
-            photoshopPath={settings.photoshopPath}
-            onChange={(v) => setSettings({ ...settings, photoshopPath: v })}
-            onBrowse={handleBrowsePhotoshop}
-          />
+            <p className="text-xs leading-relaxed">读取设置失败：{loadError}</p>
+            <button
+              type="button"
+              onClick={loadSettings}
+              className="focus-ring px-3 py-1.5 rounded-md bg-background-surface-hover hover:bg-white/10 active:scale-[0.96] text-white/80 press"
+            >
+              重试
+            </button>
+          </div>
+        ) : !settings ? (
+          <p className="text-white/60 text-xs" role="status">
+            正在读取设置…
+          </p>
+        ) : (
+          <>
+            <EditorPathSection
+              photoshopPath={settings.photoshopPath}
+              onChange={(v) => setSettings({ ...settings, photoshopPath: v })}
+              onBrowse={handleBrowsePhotoshop}
+            />
 
-          <LumenSettingsSection
-            settings={settings}
-            onChange={setSettings}
-            lumenStatus={lumenStatus}
-            capabilities={capabilities}
-            effectiveSavedLumenEnabled={effectiveSavedLumenEnabled}
-            onSync={onSyncRatings ? () => onSyncRatings('') : undefined}
-            onReport={onError}
-            lumenStatusDisplay={lumenStatusDisplay}
-            showLumenStatusRow={showLumenStatusRow}
-          />
+            <LumenSettingsSection
+              settings={settings}
+              onChange={setSettings}
+              lumenStatus={lumenStatus}
+              capabilities={capabilities}
+              effectiveSavedLumenEnabled={effectiveSavedLumenEnabled}
+              onSync={onSyncRatings ? () => onSyncRatings('') : undefined}
+              onReport={onError}
+              lumenStatusDisplay={lumenStatusDisplay}
+              showLumenStatusRow={showLumenStatusRow}
+            />
 
-          <ThumbnailSection
-            width={settings.thumbnailWidth}
-            onChange={(v) => setSettings({ ...settings, thumbnailWidth: v })}
-          />
+            <ThumbnailSection
+              width={settings.thumbnailWidth}
+              onChange={(v) => setSettings({ ...settings, thumbnailWidth: v })}
+            />
 
-          <ToneAutoSaveSection
-            enabled={settings.toneAutoSave ?? true}
-            onChange={(v) =>
-              setSettings({ ...settings, toneAutoSave: v })
-            }
-          />
+            <ToneAutoSaveSection
+              enabled={settings.toneAutoSave ?? true}
+              onChange={(v) => setSettings({ ...settings, toneAutoSave: v })}
+            />
 
-          <AboutSection
-            currentVersion={currentVersion ?? null}
-            checkState={updateCheckState ?? { status: 'idle' }}
-            skippedVersion={skippedVersion ?? null}
-            onCheck={onCheckUpdate}
-            onRestoreSkipped={onRestoreSkipped}
-          />
-        </>
-      )}
-    </Modal>
-    <ConfirmDialog
-      isOpen={confirmOpen}
-      onClose={() => setConfirmOpen(false)}
-      onConfirm={onClose}
-      title="放弃未保存的更改？"
-      message="你对设置所做的修改尚未保存。放弃这些更改并关闭？"
-      confirmLabel="放弃更改"
-      cancelLabel="继续编辑"
-      destructive
-    />
+            <AboutSection
+              currentVersion={currentVersion ?? null}
+              checkState={updateCheckState ?? { status: 'idle' }}
+              skippedVersion={skippedVersion ?? null}
+              onCheck={onCheckUpdate}
+              onRestoreSkipped={onRestoreSkipped}
+            />
+          </>
+        )}
+      </Modal>
+      <ConfirmDialog
+        isOpen={confirmOpen}
+        onClose={() => setConfirmOpen(false)}
+        onConfirm={onClose}
+        title="放弃未保存的更改？"
+        message="你对设置所做的修改尚未保存。放弃这些更改并关闭？"
+        confirmLabel="放弃更改"
+        cancelLabel="继续编辑"
+        destructive
+      />
     </>
   );
 };

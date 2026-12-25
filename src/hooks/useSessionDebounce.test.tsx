@@ -89,10 +89,9 @@ describe('useSessionDebounce —— M-17', () => {
   });
 
   it('目录切换：先 flush 旧目录的最后进度，再为新目录起定时器', () => {
-    const { rerender } = renderHook(
-      ({ folder, idx }: Props) => useIt({ folder, idx }),
-      { initialProps: { folder: 'A', idx: 1 } as Props },
-    );
+    const { rerender } = renderHook(({ folder, idx }: Props) => useIt({ folder, idx }), {
+      initialProps: { folder: 'A', idx: 1 } as Props,
+    });
 
     // 旧目录还没到 500ms 就切到新目录
     act(() => vi.advanceTimersByTime(100));

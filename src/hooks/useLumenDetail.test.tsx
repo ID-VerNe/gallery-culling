@@ -197,10 +197,9 @@ describe('useLumenDetail —— 串行队列', () => {
       });
     });
 
-    const { result, rerender } = renderHook(
-      ({ group }) => useLumenDetail(group, available),
-      { initialProps: { group: photo('a') } },
-    );
+    const { result, rerender } = renderHook(({ group }) => useLumenDetail(group, available), {
+      initialProps: { group: photo('a') },
+    });
 
     await act(async () => {
       result.current.request();
@@ -233,10 +232,9 @@ describe('useLumenDetail —— 串行队列', () => {
       });
     });
 
-    const { result, rerender } = renderHook(
-      ({ group }) => useLumenDetail(group, available),
-      { initialProps: { group: photo('a') } },
-    );
+    const { result, rerender } = renderHook(({ group }) => useLumenDetail(group, available), {
+      initialProps: { group: photo('a') },
+    });
 
     await act(async () => {
       result.current.request();
@@ -266,10 +264,9 @@ describe('useLumenDetail —— 串行队列', () => {
 describe('useLumenDetail —— 换图与失败', () => {
   it('换图立即清空旧 URL（不能把 A 的细节贴到 B 上）', async () => {
     mockInvokeCommand('lumen_detail_cmd', detailOk);
-    const { result, rerender } = renderHook(
-      ({ group }) => useLumenDetail(group, available),
-      { initialProps: { group: photo('a') } },
-    );
+    const { result, rerender } = renderHook(({ group }) => useLumenDetail(group, available), {
+      initialProps: { group: photo('a') },
+    });
 
     await act(async () => {
       result.current.request();
@@ -292,10 +289,9 @@ describe('useLumenDetail —— 换图与失败', () => {
       });
     });
 
-    const { result, rerender } = renderHook(
-      ({ group }) => useLumenDetail(group, available),
-      { initialProps: { group: photo('a') } },
-    );
+    const { result, rerender } = renderHook(({ group }) => useLumenDetail(group, available), {
+      initialProps: { group: photo('a') },
+    });
 
     await act(async () => {
       result.current.request();
@@ -442,10 +438,9 @@ describe('useLumenDetail —— 按路径认领', () => {
       });
     });
 
-    const { result, rerender } = renderHook(
-      ({ group }) => useLumenDetail(group, available),
-      { initialProps: { group: photo('a') } },
-    );
+    const { result, rerender } = renderHook(({ group }) => useLumenDetail(group, available), {
+      initialProps: { group: photo('a') },
+    });
 
     await act(async () => {
       result.current.request();
@@ -463,9 +458,7 @@ describe('useLumenDetail —— 按路径认领', () => {
       release?.({ ...detailOk, detailPath: 'D:/cache/a_detail_lumen.jpg' });
     });
 
-    await waitFor(() =>
-      expect(result.current.url).toContain('a_detail_lumen.jpg'),
-    );
+    await waitFor(() => expect(result.current.url).toContain('a_detail_lumen.jpg'));
     // 中途切走没有触发任何额外请求
     expect(invokeCount('lumen_detail_cmd')).toBe(1);
   });
@@ -523,10 +516,9 @@ describe('useLumenDetail —— 取消', () => {
 
   it('取消连排队位一起清：不再发第二个请求', async () => {
     const release = manualRender();
-    const { result, rerender } = renderHook(
-      ({ group }) => useLumenDetail(group, available),
-      { initialProps: { group: photo('a') } },
-    );
+    const { result, rerender } = renderHook(({ group }) => useLumenDetail(group, available), {
+      initialProps: { group: photo('a') },
+    });
 
     await act(async () => {
       result.current.request();
@@ -578,10 +570,9 @@ describe('useLumenDetail —— 取消', () => {
 
   it('取消后再请求另一张：cancelled 不是永久锁', async () => {
     const release = manualRender();
-    const { result, rerender } = renderHook(
-      ({ group }) => useLumenDetail(group, available),
-      { initialProps: { group: photo('a') } },
-    );
+    const { result, rerender } = renderHook(({ group }) => useLumenDetail(group, available), {
+      initialProps: { group: photo('a') },
+    });
 
     await act(async () => {
       result.current.request();
@@ -601,9 +592,10 @@ describe('useLumenDetail —— 取消', () => {
     });
     await waitFor(() => expect(invokeCount('lumen_detail_cmd')).toBe(2));
 
-    expect(
-      invokeCalls('lumen_detail_cmd').map((c) => c.args?.filePath),
-    ).toEqual(['D:/shoot/a.ARW', 'D:/shoot/b.ARW']);
+    expect(invokeCalls('lumen_detail_cmd').map((c) => c.args?.filePath)).toEqual([
+      'D:/shoot/a.ARW',
+      'D:/shoot/b.ARW',
+    ]);
   });
 
   it('取消 → 在飞的那张跑完 → 再按 Z 仍能出图（取消不是永久锁）', async () => {

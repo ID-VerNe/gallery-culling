@@ -65,7 +65,11 @@ describe('useFolderScan —— 单目录自动识别', () => {
 
     expect(result.current.jpgFolder).toBe('D:/shoot');
     expect(result.current.rawFolder).toBe('D:/shoot');
-    expect(result.current.folderDetection).toMatchObject({ mode: 'mixed', jpgCount: 12, rawCount: 4 });
+    expect(result.current.folderDetection).toMatchObject({
+      mode: 'mixed',
+      jpgCount: 12,
+      rawCount: 4,
+    });
   });
 
   it('纯 JPG 目录：只看 JPG，RAW 保持为空', async () => {
@@ -191,6 +195,10 @@ describe('useFolderScan —— 单目录自动识别', () => {
     });
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
-    expect(result.current.folderDetection).toMatchObject({ mode: 'mixed', jpgCount: 2, rawCount: 2 });
+    expect(result.current.folderDetection).toMatchObject({
+      mode: 'mixed',
+      jpgCount: 2,
+      rawCount: 2,
+    });
   });
 });

@@ -46,9 +46,7 @@ const RUST_ENTRY_RE =
  * 纯函数：`problems` 非空时 `presets` 无意义，判定层直接判红。
  */
 export function parseTsLensPresets(source) {
-  const block = source.match(
-    /export\s+const\s+BUILTIN_LENS_PRESETS\b[\s\S]*?\[([\s\S]*?)\]\s*;/,
-  );
+  const block = source.match(/export\s+const\s+BUILTIN_LENS_PRESETS\b[\s\S]*?\[([\s\S]*?)\]\s*;/);
   if (!block) {
     return {
       presets: [],
@@ -154,15 +152,11 @@ export function judgeLensParity({ ts, rust }) {
       const tsItem = tsList[index];
       const rustItem = rustList[index];
       if (!tsItem) {
-        problems.push(
-          `第 ${index + 1} 条 Rust 独有：${JSON.stringify(rustItem)}（TS 缺这一条）`,
-        );
+        problems.push(`第 ${index + 1} 条 Rust 独有：${JSON.stringify(rustItem)}（TS 缺这一条）`);
         continue;
       }
       if (!rustItem) {
-        problems.push(
-          `第 ${index + 1} 条 TS 独有：${JSON.stringify(tsItem)}（Rust 缺这一条）`,
-        );
+        problems.push(`第 ${index + 1} 条 TS 独有：${JSON.stringify(tsItem)}（Rust 缺这一条）`);
         continue;
       }
       for (const field of ['name', 'focal', 'aperture']) {
@@ -179,8 +173,7 @@ export function judgeLensParity({ ts, rust }) {
   if (problems.length === 0) {
     return {
       ok: true,
-      message:
-        `PASS: 出厂镜头预设前后端一致（${ts.presets.length} 条，同名同焦段同光圈同序，issue #125）。`,
+      message: `PASS: 出厂镜头预设前后端一致（${ts.presets.length} 条，同名同焦段同光圈同序，issue #125）。`,
     };
   }
 

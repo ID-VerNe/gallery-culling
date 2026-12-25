@@ -34,10 +34,7 @@ export function zoomAtPoint(
   pos: { x: number; y: number },
   { min, max, step }: ZoomAtPointOptions,
 ): ZoomAtPointResult {
-  const next = Math.min(
-    Math.max(scale * (pointer.deltaY < 0 ? step : 1 / step), min),
-    max,
-  );
+  const next = Math.min(Math.max(scale * (pointer.deltaY < 0 ? step : 1 / step), min), max);
   const k = next / scale;
   const dx = pointer.clientX - (rect.left + rect.width / 2);
   const dy = pointer.clientY - (rect.top + rect.height / 2);

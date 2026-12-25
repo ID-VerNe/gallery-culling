@@ -65,9 +65,7 @@ describe('WP7 接线 —— M-14 筛选档位计数', () => {
 
     const select = screen.getByRole('combobox', { name: '照片筛选过滤' });
     expect(within(select).getByRole('option', { name: '全部照片 (5)' })).toBeInTheDocument();
-    expect(
-      within(select).getByRole('option', { name: '仅已保留 (Pick) (1)' }),
-    ).toBeInTheDocument();
+    expect(within(select).getByRole('option', { name: '仅已保留 (Pick) (1)' })).toBeInTheDocument();
     expect(within(select).getByRole('option', { name: '已淘汰 (Reject) (1)' })).toBeInTheDocument();
     expect(within(select).getByRole('option', { name: '★3 星以上 (2)' })).toBeInTheDocument();
     expect(within(select).getByRole('option', { name: '★5 星精选 (1)' })).toBeInTheDocument();

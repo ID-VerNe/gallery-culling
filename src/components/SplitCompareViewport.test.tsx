@@ -225,9 +225,7 @@ describe('SplitCompareViewport —— 基准键位提示（issue #89）', () => 
   it('左栏只写 Q，右栏写 Shift + Q，不再把 B 并入左栏提示', () => {
     renderSplit({ leftGroup: withJpg('left'), rightGroup: withJpg('right') });
 
-    expect(
-      screen.getByRole('button', { name: '将 left 锁定为对比基准（Q）' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '将 left 锁定为对比基准（Q）' })).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: '将 right 锁定为对比基准（Shift + Q）' }),
     ).toBeInTheDocument();

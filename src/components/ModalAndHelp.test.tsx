@@ -97,8 +97,7 @@ describe('issue #61 —— 帮助弹窗锁住左手键文案', () => {
     render(<ShortcutHelpModal isOpen onClose={() => {}} />);
 
     const total =
-      SHORTCUT_GROUPS.reduce((sum, group) => sum + group.items.length, 0) +
-      MOUSE_SHORTCUTS.length;
+      SHORTCUT_GROUPS.reduce((sum, group) => sum + group.items.length, 0) + MOUSE_SHORTCUTS.length;
     expect(screen.getByText(`共 ${total} 项`)).toBeTruthy();
 
     for (const keys of [

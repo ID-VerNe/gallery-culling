@@ -61,8 +61,7 @@ export const RenderOptions: React.FC<RenderOptionsProps> = ({
   const noticeId = useId();
   /** 两个说明都挂在质量输入上，读屏聚焦时能一次读到。 */
   const describedBy =
-    [warning ? warningId : null, notice ? noticeId : null].filter(Boolean).join(' ') ||
-    undefined;
+    [warning ? warningId : null, notice ? noticeId : null].filter(Boolean).join(' ') || undefined;
 
   return (
     <fieldset>

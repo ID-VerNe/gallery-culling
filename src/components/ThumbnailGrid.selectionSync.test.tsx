@@ -14,7 +14,12 @@ import { makeGroup, rawFile } from '../test/factories';
 import type { PhotoGroupInfo } from '../types';
 
 const group = (id: string, overrides: Partial<PhotoGroupInfo> = {}) =>
-  makeGroup(id, { status: 'RAW_ONLY', raw: rawFile(id, 'CR3', 'D:/shoot'), jpg: undefined, ...overrides });
+  makeGroup(id, {
+    status: 'RAW_ONLY',
+    raw: rawFile(id, 'CR3', 'D:/shoot'),
+    jpg: undefined,
+    ...overrides,
+  });
 
 const GROUPS = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => group(id));
 
@@ -56,7 +61,11 @@ describe('ThumbnailGrid —— 高亮真值（selectedIndex ∪ selectedIds）',
   });
 
   it('★选区与当前照片取并集，二者都不丢', () => {
-    renderGrid({ selectedIndex: 1, selectedIds: new Set(['d', 'e', 'f']), onSelectionChange: () => {} });
+    renderGrid({
+      selectedIndex: 1,
+      selectedIds: new Set(['d', 'e', 'f']),
+      onSelectionChange: () => {},
+    });
     expect(highlighted().sort()).toEqual(['b', 'd', 'e', 'f']);
   });
 
@@ -68,7 +77,11 @@ describe('ThumbnailGrid —— 高亮真值（selectedIndex ∪ selectedIds）',
 
   it('选区里的照片不在当前渲染窗口时也不会让当前照片丢失高亮', () => {
     // 选区含一个当前不可见的 id（虚拟滚动场景）
-    renderGrid({ selectedIndex: 0, selectedIds: new Set(['a', 'zz']), onSelectionChange: () => {} });
+    renderGrid({
+      selectedIndex: 0,
+      selectedIds: new Set(['a', 'zz']),
+      onSelectionChange: () => {},
+    });
     expect(highlighted()).toContain('a');
   });
 });

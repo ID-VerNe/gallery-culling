@@ -75,10 +75,7 @@ export const BLOCKED_BY: Record<TaskActivity, readonly TaskActivity[]> = {
  * 顺序跟随表定义、天然去重 —— 原因文案的稳定性也依赖这一点。
  * 未知值（类型系统之外的脏数据）被静默忽略：宁可放行也不要把按钮永久变灰。
  */
-export function blockersOf(
-  activity: TaskActivity,
-  active: Iterable<TaskActivity>,
-): TaskActivity[] {
+export function blockersOf(activity: TaskActivity, active: Iterable<TaskActivity>): TaskActivity[] {
   const running = new Set(active);
   return BLOCKED_BY[activity].filter((a) => running.has(a));
 }
@@ -91,10 +88,7 @@ export function blockersOf(
  *    表里刻意不自阻，否则「不自阻」这条结构性质就不成立）；
  * 2. 表里有互斥活动在跑 → 不能开始。
  */
-export function canStart(
-  activity: TaskActivity,
-  active: Iterable<TaskActivity>,
-): boolean {
+export function canStart(activity: TaskActivity, active: Iterable<TaskActivity>): boolean {
   const running = new Set(active);
   if (running.has(activity)) return false;
   return blockersOf(activity, running).length === 0;
@@ -105,10 +99,7 @@ export function canStart(
  *
  * 返回 null 表示可以开始，调用方据此决定要不要渲染说明。
  */
-export function blockReason(
-  activity: TaskActivity,
-  active: Iterable<TaskActivity>,
-): string | null {
+export function blockReason(activity: TaskActivity, active: Iterable<TaskActivity>): string | null {
   const running = new Set(active);
   const blockers = blockersOf(activity, running);
   // 自己已在跑时把它排在最前：用户最需要知道的是「这个任务还没结束」。

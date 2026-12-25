@@ -60,7 +60,10 @@ describe('pickPathWithDialog', () => {
 
   it('save：走 save 通道（不是 open），透传所选路径', async () => {
     (save as ReturnType<typeof vi.fn>).mockResolvedValue('D:/存为.galleryalbum');
-    const options = { title: '存为选片集', filters: [{ name: '选片集', extensions: ['galleryalbum'] }] };
+    const options = {
+      title: '存为选片集',
+      filters: [{ name: '选片集', extensions: ['galleryalbum'] }],
+    };
     await expect(pickPathWithDialog('save', options)).resolves.toBe('D:/存为.galleryalbum');
     expect(save).toHaveBeenCalledWith(options);
     expect(open).not.toHaveBeenCalled();

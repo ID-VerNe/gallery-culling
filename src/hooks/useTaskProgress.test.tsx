@@ -10,12 +10,7 @@
 import { describe, it, expect } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useTaskProgress } from './useTaskProgress';
-import {
-  emitMockEvent,
-  invokeCount,
-  mockInvokeCommand,
-  mockInvokeError,
-} from '../test/setup';
+import { emitMockEvent, invokeCount, mockInvokeCommand, mockInvokeError } from '../test/setup';
 
 /** `listen()` 是异步的：多刷两次微任务，确保订阅已注册。 */
 const flush = () =>
@@ -33,9 +28,7 @@ describe('useTaskProgress', () => {
     expect(result.current.isRunning).toBe(true);
     expect(result.current.progress).toBeNull();
 
-    act(() =>
-      emitMockEvent('scan-progress', { phase: 'exif', processed: 3, total: 10 }),
-    );
+    act(() => emitMockEvent('scan-progress', { phase: 'exif', processed: 3, total: 10 }));
     expect(result.current.progress).toEqual({
       processed: 3,
       total: 10,
@@ -67,9 +60,7 @@ describe('useTaskProgress', () => {
 
     act(() => result.current.start());
     act(() => result.current.finish());
-    act(() =>
-      emitMockEvent('scan-progress', { phase: 'sort', processed: 1, total: 2 }),
-    );
+    act(() => emitMockEvent('scan-progress', { phase: 'sort', processed: 1, total: 2 }));
     expect(result.current.progress).toBeNull();
   });
 

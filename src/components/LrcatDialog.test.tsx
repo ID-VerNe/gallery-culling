@@ -116,7 +116,12 @@ describe('LrcatDialog —— 覆盖开关与写入张数', () => {
   });
 
   it('没有可写项时按钮禁用，但原因写在状态行', () => {
-    setup({ plan: planLrcatImport([group('B', { rating: 3 })], [photo({ path: 'D:/shoot/B.ARW', rating: 5 })]) });
+    setup({
+      plan: planLrcatImport(
+        [group('B', { rating: 3 })],
+        [photo({ path: 'D:/shoot/B.ARW', rating: 5 })],
+      ),
+    });
     const btn = screen.getByRole('button', { name: '导入 0 张' });
     expect(btn).toBeDisabled();
     expect(screen.getByRole('status').textContent).toContain('跳过 1 张');

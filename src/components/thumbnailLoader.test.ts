@@ -11,12 +11,7 @@ import {
   getSharedThumbnailLoader,
   resetThumbnailLoaderForTest,
 } from './thumbnailLoader';
-import {
-  invokeCount,
-  mockInvokeCommand,
-  mockInvokeError,
-  setInvokeHandler,
-} from '../test/setup';
+import { invokeCount, mockInvokeCommand, mockInvokeError, setInvokeHandler } from '../test/setup';
 
 beforeEach(() => {
   resetThumbnailLoaderForTest();
@@ -64,8 +59,9 @@ describe('thumbnailLoader —— 去重与缓存（issue #116 承接 N-09）', (
   });
 
   it('不同宽度或路径不复用缓存', async () => {
-    mockInvokeCommand('get_thumbnail_cmd', (args) =>
-      `thumb-${String(args?.filePath)}-${String(args?.width)}`,
+    mockInvokeCommand(
+      'get_thumbnail_cmd',
+      (args) => `thumb-${String(args?.filePath)}-${String(args?.width)}`,
     );
     const loader = getSharedThumbnailLoader();
 

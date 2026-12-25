@@ -162,7 +162,7 @@ export function killDevTree() {
 export function isAppRunning() {
   if (!IS_WIN) {
     try {
-      sh("pgrep -f gallery-culling >/dev/null");
+      sh('pgrep -f gallery-culling >/dev/null');
       return true;
     } catch {
       return false;
@@ -373,9 +373,11 @@ export async function launchApp({
   }
   throw new Error(
     `应用启动超时（${Math.round(timeoutMs / 1000)}s）。` +
-      (tail ? `
+      (tail
+        ? `
 --- ${logFile} 尾部 ---
-${tail}` : `
+${tail}`
+        : `
 日志为空：${logFile}`),
   );
 }

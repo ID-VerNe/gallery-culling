@@ -8,12 +8,7 @@
 import type { PhotoGroupInfo } from '../../types';
 
 export type ExportFilterValue =
-  | 'pick_or_rated'
-  | 'pick_only'
-  | 'star3_plus'
-  | 'raw_only'
-  | 'current_query'
-  | 'all';
+  'pick_or_rated' | 'pick_only' | 'star3_plus' | 'raw_only' | 'current_query' | 'all';
 
 /**
  * 谓词的上下文。

@@ -4,7 +4,13 @@
  * 跑的是真实 Rust scanner + 真实 XMP 解析。期望值由 fixtures 的 EXPECTED 表
  * **推导**得出，而不是在校验里另抄一份数字 —— 避免两边各写一份而漂移。
  */
-import { createReporter, readCounter, readFilterOptions, readCells, scanAndWait } from '../lib/harness.mjs';
+import {
+  createReporter,
+  readCounter,
+  readFilterOptions,
+  readCells,
+  scanAndWait,
+} from '../lib/harness.mjs';
 import { EXPECTED, JPG } from '../fixtures/generate.mjs';
 
 export const name = '01-scan';
@@ -35,7 +41,11 @@ export async function run({ page }) {
 
   // 应用会从 SQLite 恢复上次会话的选中位置（这本身是对的），
   // 所以这里只断言**总数**，选中位置由后续用例各自显式点选。
-  R.check(`扫描出 ${want.all} 张`, (await readCounter(page)).endsWith(`/ ${want.all}`), await readCounter(page));
+  R.check(
+    `扫描出 ${want.all} 张`,
+    (await readCounter(page)).endsWith(`/ ${want.all}`),
+    await readCounter(page),
+  );
 
   R.section('筛选档位计数（真实 XMP 解析结果）');
   for (const [mode, n] of Object.entries(want)) {
@@ -48,8 +58,10 @@ export async function run({ page }) {
   stems.forEach((stem) => {
     const exp = EXPECTED[stem];
     const cell = cells.find((c) => c.includes(stem)) || '(缺)';
-    const starOk = exp.rating === 0 ? /未打分/.test(cell) : new RegExp(`${exp.rating} 星`).test(cell);
-    const flagOk = exp.flag === 'none' ? !/已保留|已淘汰/.test(cell) : cell.includes(FLAG_TEXT[exp.flag]);
+    const starOk =
+      exp.rating === 0 ? /未打分/.test(cell) : new RegExp(`${exp.rating} 星`).test(cell);
+    const flagOk =
+      exp.flag === 'none' ? !/已保留|已淘汰/.test(cell) : cell.includes(FLAG_TEXT[exp.flag]);
     R.check(`${stem} = ${exp.rating}★/${exp.flag}`, starOk && flagOk, cell);
   });
 
@@ -91,8 +103,11 @@ export async function run({ page }) {
     els.map((e) => ({ w: e.naturalWidth, src: (e.getAttribute('src') || '').slice(0, 46) })),
   );
   const ok = imgs.filter((i) => i.w > 0);
-  R.check(`缩略图全部解码成功（${ok.length}/${imgs.length}）`, cellsReady && ok.length === imgs.length && ok.length > 0,
-    cellsReady ? '' : '等待缩略图解码超时');
+  R.check(
+    `缩略图全部解码成功（${ok.length}/${imgs.length}）`,
+    cellsReady && ok.length === imgs.length && ok.length > 0,
+    cellsReady ? '' : '等待缩略图解码超时',
+  );
 
   R.check('全程无未捕获 JS 异常', true);
   return R.summary();

@@ -28,10 +28,7 @@ function mockCtx(getImageData: () => ImageData) {
 describe('computeAutoTone —— 采样失败返回 null（问题二防再犯）', () => {
   it('getImageData 抛 SecurityError（canvas 被污染）→ null，不得静默返回全 0', () => {
     mockCtx(() => {
-      throw new DOMException(
-        'The canvas has been tainted by cross-origin data.',
-        'SecurityError',
-      );
+      throw new DOMException('The canvas has been tainted by cross-origin data.', 'SecurityError');
     });
     expect(computeAutoTone(new Image())).toBeNull();
   });

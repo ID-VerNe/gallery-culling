@@ -35,7 +35,9 @@ export function toneToRecipe(
  * LUMEN RAW recipe（`edit.get` 的 `state.adjustments`）→ 宿主 ToneAdjustments。
  * 缺失字段按 0 处理（宿主滑块的零点）。
  */
-export function recipeToTone(adjustments: Partial<Record<string, number>> | undefined): ToneAdjustments {
+export function recipeToTone(
+  adjustments: Partial<Record<string, number>> | undefined,
+): ToneAdjustments {
   const pick = (key: string): number =>
     typeof adjustments?.[key] === 'number' && Number.isFinite(adjustments[key] as number)
       ? (adjustments[key] as number)

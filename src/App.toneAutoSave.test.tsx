@@ -10,12 +10,7 @@
 import { describe, it, expect } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import App from './App';
-import {
-  invokeCount,
-  lastInvokeArgs,
-  mockInvokeCommand,
-  mockInvokeError,
-} from './test/setup';
+import { invokeCount, lastInvokeArgs, mockInvokeCommand, mockInvokeError } from './test/setup';
 import { makeGroup } from './test/factories';
 import { makeSettings } from './test/settingsFactory';
 import type { AppSettings, FolderScanResult, PhotoGroupInfo, ToneState } from './types';
@@ -140,13 +135,9 @@ describe('App —— 调色自动保存 (issue #67)', () => {
       timeout: 2000,
     });
     const alerts = await screen.findAllByRole('alert');
-    expect(
-      alerts.some((el) => /自动保存失败/.test(el.textContent ?? '')),
-    ).toBe(true);
+    expect(alerts.some((el) => /自动保存失败/.test(el.textContent ?? ''))).toBe(true);
     // 失败原因必须常驻在面板里（toast 只是补充）：这条打红「把错误原因吞掉」的变异。
-    expect(
-      screen.getByText(/自动保存失败：Error: apply_tone_cmd failed/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/自动保存失败：Error: apply_tone_cmd failed/)).toBeInTheDocument();
   });
 
   it('关闭面板时立即 flush 待写任务，不会等静默窗口', async () => {
@@ -158,9 +149,7 @@ describe('App —— 调色自动保存 (issue #67)', () => {
     fireEvent.click(screen.getByRole('button', { name: '关闭面板' }));
 
     expect(invokeCount('apply_tone_cmd')).toBe(1);
-    expect(lastInvokeArgs('apply_tone_cmd')?.filePath).toBe(
-      'D:/shoot/JPG/IMG_0001.jpg',
-    );
+    expect(lastInvokeArgs('apply_tone_cmd')?.filePath).toBe('D:/shoot/JPG/IMG_0001.jpg');
   });
 
   it('手动保存会接管待写任务，不会在窗口结束后重复写一次', async () => {
@@ -221,17 +210,13 @@ describe('App —— 调色自动保存 (issue #67)', () => {
     await waitFor(() => expect(invokeCount('apply_tone_cmd')).toBe(2), {
       timeout: 2000,
     });
-    expect(lastInvokeArgs('apply_tone_cmd')?.filePath).toBe(
-      'D:/shoot/JPG/IMG_0002.jpg',
-    );
+    expect(lastInvokeArgs('apply_tone_cmd')?.filePath).toBe('D:/shoot/JPG/IMG_0002.jpg');
 
     deferred[1](toneReport);
     await waitFor(() => expect(invokeCount('apply_tone_cmd')).toBe(3), {
       timeout: 2000,
     });
-    expect(lastInvokeArgs('apply_tone_cmd')?.filePath).toBe(
-      'D:/shoot/JPG/IMG_0003.jpg',
-    );
+    expect(lastInvokeArgs('apply_tone_cmd')?.filePath).toBe('D:/shoot/JPG/IMG_0003.jpg');
     deferred[2]?.(toneReport);
   });
 });

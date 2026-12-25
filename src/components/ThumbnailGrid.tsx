@@ -1,13 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import {
-  Check,
-  X,
-  Columns3,
-  Columns4,
-  Search,
-  Images,
-} from 'lucide-react';
+import { Check, X, Columns3, Columns4, Search, Images } from 'lucide-react';
 import { PhotoGroupInfo } from '../types';
 import { useGridKeyboard } from '../hooks/useGridKeyboard';
 import { QUERY_EXAMPLES, type QueryParseResult } from '../utils/queryMatch';
@@ -129,23 +122,18 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
    * 键盘导航 + 多选点击合在一个 hook：三者共享 Shift 锚点与当前选区，
    * 拆到两个 hook 会引入跨 hook 的状态同步 bug。
    */
-  const {
-    activeIds,
-    activeGroup,
-    handleCellClick,
-    handleListKeyDown,
-    handleSearchKeyDown,
-  } = useGridKeyboard({
-    groups,
-    columns,
-    selectedIndex,
-    onSelect,
-    onSelectionChange,
-    multiSelectEnabled,
-    selectedIds: selectedIds ?? EMPTY_ID_SET,
-    onSearchQueryChange,
-    onSearchOpenChange,
-  });
+  const { activeIds, activeGroup, handleCellClick, handleListKeyDown, handleSearchKeyDown } =
+    useGridKeyboard({
+      groups,
+      columns,
+      selectedIndex,
+      onSelect,
+      onSelectionChange,
+      multiSelectEnabled,
+      selectedIds: selectedIds ?? EMPTY_ID_SET,
+      onSearchQueryChange,
+      onSearchOpenChange,
+    });
 
   // issue #107：缩略图去重/缓存是模块级单例（非实例级）。宫格在切调色面板时
   // 整树卸载（useSidebarCrossFade），实例级缓存随卸载释放 — 切回后可见格子
@@ -165,8 +153,6 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
     if (ae && ae !== document.body) return; // 已被主动聚焦，别抢
     parentRef.current?.focus({ preventScroll: true });
   }, [searchOpen, searchFocusToken]);
-
-
 
   // Split groups into rows for multi-column layout
   const rows = useMemo(() => {
@@ -256,11 +242,9 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
   // 的节点、读屏静默。这里在选中行未被渲染时补一个视觉隐藏的 `role="option"`
   // 幽灵节点，保证引用始终可解析（比改成 roving tabindex 改动面小得多）。
   const virtualRows = gridVirtualizer.getVirtualItems();
-  const selectedRowIndex =
-    selectedIndex >= 0 ? Math.floor(selectedIndex / columns) : -1;
+  const selectedRowIndex = selectedIndex >= 0 ? Math.floor(selectedIndex / columns) : -1;
   const selectedRowRendered =
-    selectedRowIndex < 0 ||
-    virtualRows.some((v) => v.index === selectedRowIndex);
+    selectedRowIndex < 0 || virtualRows.some((v) => v.index === selectedRowIndex);
 
   return (
     <div className="h-full w-full flex flex-col bg-background-base border-l border-border-default select-none">
@@ -274,7 +258,9 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
         >
           宫格列表{' '}
           <span className="tabular-nums">
-            ({isSearchFiltering ? `${groups.length}/${totalLoaded ?? groups.length}` : groups.length})
+            (
+            {isSearchFiltering ? `${groups.length}/${totalLoaded ?? groups.length}` : groups.length}
+            )
           </span>
           {/* G-02：多选时选区规模此前**完全没有**可见呈现（selectedIds.size
               从不渲染）—— 用户不知道"批量评级会作用到几张"，只能靠逐个高亮去数。
@@ -451,10 +437,7 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
             ) : queryPending > 0 ? (
               <span className="text-white/40">输入中…</span>
             ) : queryExifMissing > 0 ? (
-              <span
-                className="text-amber-400/80"
-                title="缺少配对 JPG，或文件里的 EXIF 读不出来"
-              >
+              <span className="text-amber-400/80" title="缺少配对 JPG，或文件里的 EXIF 读不出来">
                 {queryExifMissing} 张没有相机参数，iso / 快门等条件不会命中它们
               </span>
             ) : queryTermCount > 0 ? (
@@ -554,9 +537,7 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
                     width: '100%',
                     transform: `translateY(${virtualRow.start}px)`,
                   }}
-                  className={`grid gap-1.5 pb-1.5 ${
-                    columns === 3 ? 'grid-cols-3' : 'grid-cols-4'
-                  }`}
+                  className={`grid gap-1.5 pb-1.5 ${columns === 3 ? 'grid-cols-3' : 'grid-cols-4'}`}
                 >
                   {rowGroups.map((group, colIdx) => {
                     const itemIndex = virtualRow.index * columns + colIdx;
@@ -566,11 +547,9 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
                     // selectedIds。若集合非空就完全以集合为准，用户点过任意缩略图后
                     // 宫格高亮会永久停在旧格 —— 底栏与主视口已切到下一张，宫格却指着
                     // 上一张，**用户看到的选中格与实际被评级的照片不是同一张**。
-                    const isSelected =
-                      itemIndex === selectedIndex || activeIds.has(group.id);
+                    const isSelected = itemIndex === selectedIndex || activeIds.has(group.id);
                     const isPinned = pinnedId === group.id;
-                    const isCandidate =
-                      candidateId != null && candidateId === group.id;
+                    const isCandidate = candidateId != null && candidateId === group.id;
 
                     return (
                       <GridPhotoCell
@@ -621,7 +600,11 @@ const EmptyGridState: React.FC<{
   onClearSearch: () => void;
   onResetFilter?: () => void;
 }> = ({ isSearchFiltering, onClearSearch, onResetFilter }) => (
-  <div role="status" aria-live="polite" className="flex-1 flex flex-col items-center justify-center text-center px-6 py-10 gap-3">
+  <div
+    role="status"
+    aria-live="polite"
+    className="flex-1 flex flex-col items-center justify-center text-center px-6 py-10 gap-3"
+  >
     <div className="w-12 h-12 rounded-xl bg-background-surface-hover border border-border-default flex items-center justify-center">
       <Images className="w-6 h-6 text-white/50" aria-hidden="true" />
     </div>

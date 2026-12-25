@@ -115,7 +115,11 @@ function readSessionsTable() {
  */
 function sessionLastIndex(jpgFolder) {
   const norm = (p) =>
-    String(p).trim().replace(/[/\\]+$/, '').replace(/\\/g, '/').toLowerCase();
+    String(p)
+      .trim()
+      .replace(/[/\\]+$/, '')
+      .replace(/\\/g, '/')
+      .toLowerCase();
   const row = readSessionsTable().find((r) => norm(r[0]) === norm(jpgFolder));
   return row ? row[1] : null;
 }
@@ -354,7 +358,7 @@ async function runRestartScenario(scenario, commonEnv, R, timeoutMs) {
   let expectThumb = '';
   let snap1 = null;
 
-  console.log('\n[B\'] 段间硬断言（python sqlite / 磁盘缓存快照）');
+  console.log("\n[B'] 段间硬断言（python sqlite / 磁盘缓存快照）");
   if (scenario === 'session-restore') {
     const s1 = log1.match(/counter=(\d+) \/ (\d+) base=(\S+)/);
     R.check(
@@ -375,7 +379,11 @@ async function runRestartScenario(scenario, commonEnv, R, timeoutMs) {
   } else {
     snap1 = snapshotCacheDir();
     const t1 = log1.match(/冷启动 IPC=(\d+) 可见格子=(\d+)/);
-    R.check('T1 解析到冷启动读数', !!t1, t1 ? `IPC=${t1[1]} 格子=${t1[2]}` : '日志里没有 T1 读数行');
+    R.check(
+      'T1 解析到冷启动读数',
+      !!t1,
+      t1 ? `IPC=${t1[1]} 格子=${t1[2]}` : '日志里没有 T1 读数行',
+    );
     if (t1) {
       R.check(
         'T2 磁盘缓存文件数 = 冷启动 IPC 数（phase 1 不变量；变异杀灭在 T7/T6/T6b）',

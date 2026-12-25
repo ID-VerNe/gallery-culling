@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  baseNameOf,
-  isBlankGroup,
-  planLrcatImport,
-  selectLrcatWrites,
-} from './lrcatMatch';
+import { baseNameOf, isBlankGroup, planLrcatImport, selectLrcatWrites } from './lrcatMatch';
 import { makeFile, makeGroup } from '../test/factories';
 import type { LrcatPhoto, PhotoGroupInfo } from '../types';
 
@@ -69,10 +64,13 @@ describe('planLrcatImport：路径优先，其次同目录同名', () => {
   });
 
   it('LR 有、当前集合没有的进 unmatched，不静默丢弃', () => {
-    const plan = planLrcatImport([group()], [
-      photo({ path: 'D:/shoot/GONE.ARW', rating: 1 }),
-      photo({ path: 'D:/shoot/DSC1.ARW', rating: 2 }),
-    ]);
+    const plan = planLrcatImport(
+      [group()],
+      [
+        photo({ path: 'D:/shoot/GONE.ARW', rating: 1 }),
+        photo({ path: 'D:/shoot/DSC1.ARW', rating: 2 }),
+      ],
+    );
     expect(plan.items).toHaveLength(1);
     expect(plan.unmatched.map((p) => p.path)).toEqual(['D:/shoot/GONE.ARW']);
   });
@@ -82,10 +80,13 @@ describe('planLrcatImport：路径优先，其次同目录同名', () => {
       jpg: { name: 'DSC1.JPG', extension: 'JPG', path: 'D:/shoot/DSC1.JPG', size: 1, mtime: 0 },
       status: 'COMPLETE',
     });
-    const plan = planLrcatImport([g], [
-      photo({ path: 'D:/shoot/DSC1.ARW', rating: 5, flag: 'pick' }),
-      photo({ path: 'D:/shoot/DSC1.JPG', rating: 5, flag: 'pick' }),
-    ]);
+    const plan = planLrcatImport(
+      [g],
+      [
+        photo({ path: 'D:/shoot/DSC1.ARW', rating: 5, flag: 'pick' }),
+        photo({ path: 'D:/shoot/DSC1.JPG', rating: 5, flag: 'pick' }),
+      ],
+    );
     expect(plan.items).toHaveLength(1);
     expect(plan.items[0].photo.path).toBe('D:/shoot/DSC1.ARW');
     // 第二条是「重复认领」而非「未匹配」—— 报告里不该说 LR 多了张照片。

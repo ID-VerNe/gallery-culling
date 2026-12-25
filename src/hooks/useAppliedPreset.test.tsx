@@ -13,9 +13,7 @@ import { useAppliedPreset } from './useAppliedPreset';
 describe('useAppliedPreset —— seq 仲裁 + 同帧清零', () => {
   it('成功后才写入已套用名：resolve true 才有名字', async () => {
     const onApplyPreset = vi.fn(async (): Promise<boolean> => true);
-    const { result } = renderHook(() =>
-      useAppliedPreset({ photoId: 'IMG_010', onApplyPreset }),
-    );
+    const { result } = renderHook(() => useAppliedPreset({ photoId: 'IMG_010', onApplyPreset }));
     expect(result.current.appliedPreset).toBeNull();
     act(() => result.current.requestPreset('Neutral'));
     expect(result.current.pendingPreset).toBe('Neutral');
@@ -33,9 +31,7 @@ describe('useAppliedPreset —— seq 仲裁 + 同帧清零', () => {
           resolvers.push(resolve);
         }),
     );
-    const { result } = renderHook(() =>
-      useAppliedPreset({ photoId: 'IMG_010', onApplyPreset }),
-    );
+    const { result } = renderHook(() => useAppliedPreset({ photoId: 'IMG_010', onApplyPreset }));
 
     act(() => result.current.requestPreset('Neutral'));
     let first!: Promise<void>;
@@ -68,9 +64,7 @@ describe('useAppliedPreset —— seq 仲裁 + 同帧清零', () => {
       .fn(async (): Promise<boolean> => true)
       .mockResolvedValueOnce(true)
       .mockResolvedValueOnce(false);
-    const { result } = renderHook(() =>
-      useAppliedPreset({ photoId: 'IMG_010', onApplyPreset }),
-    );
+    const { result } = renderHook(() => useAppliedPreset({ photoId: 'IMG_010', onApplyPreset }));
 
     act(() => result.current.requestPreset('Neutral'));
     await act(async () => {

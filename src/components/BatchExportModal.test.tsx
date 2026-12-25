@@ -11,12 +11,7 @@ import { render, screen, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { BatchExportModal } from './BatchExportModal';
 import { TaskMutexProvider } from '../hooks/useTaskMutex';
-import {
-  emitMockEvent,
-  invokeCount,
-  mockInvokeCommand,
-  setInvokeHandler,
-} from '../test/setup';
+import { emitMockEvent, invokeCount, mockInvokeCommand, setInvokeHandler } from '../test/setup';
 import { makeGroup } from '../test/factories';
 
 // 默认导出范围是「已保留或已打星」，pick 保证这张在候选里
@@ -25,15 +20,9 @@ const group = makeGroup('g1', { baseName: 'IMG_0001', flag: 'pick' });
 function setup() {
   const onError = vi.fn();
   const user = userEvent.setup();
-  render(
-    <BatchExportModal
-      isOpen
-      onClose={vi.fn()}
-      groups={[group]}
-      onError={onError}
-    />,
-    { wrapper: TaskMutexProvider },
-  );
+  render(<BatchExportModal isOpen onClose={vi.fn()} groups={[group]} onError={onError} />, {
+    wrapper: TaskMutexProvider,
+  });
   return { user, onError };
 }
 

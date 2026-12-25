@@ -86,9 +86,7 @@ describe('ViewportZoomBar —— 联动/独立读数与按钮', () => {
       __scales: { before: 1, after: 1 },
     });
     renderBar(zoom);
-    expect(
-      screen.getByLabelText('当前缩放：前 适应，后 适应（聚焦后图）'),
-    ).toBeInTheDocument();
+    expect(screen.getByLabelText('当前缩放：前 适应，后 适应（聚焦后图）')).toBeInTheDocument();
     expect(screen.getByText('前 适应')).toBeInTheDocument();
     expect(screen.getByText('后 适应')).toBeInTheDocument();
   });
@@ -169,9 +167,7 @@ describe('ViewportZoomBar —— disabled 跟随聚焦栏而非首栏（issue #1
 
 /** 去掉注释后只剩代码，供源码纯度断言。 */
 function stripComments(source: string): string {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\/\/.*$/gm, '');
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 }
 
 describe('ViewportZoomBar —— 源码纯度（issue #120）', () => {

@@ -131,9 +131,7 @@ describe('UpdateDialog —— 进度与终态', () => {
   it('失败：role=alert 显示原因，弹窗不关，可重试', async () => {
     const onRetry = vi.fn();
     render(
-      <UpdateDialog
-        {...baseProps({ phase: 'failed', error: '下载失败：网络不可达', onRetry })}
-      />,
+      <UpdateDialog {...baseProps({ phase: 'failed', error: '下载失败：网络不可达', onRetry })} />,
     );
     expect(screen.getByRole('alert')).toHaveTextContent(/下载失败：网络不可达/);
     await userEvent.click(screen.getByRole('button', { name: '重试下载' }));
@@ -143,7 +141,9 @@ describe('UpdateDialog —— 进度与终态', () => {
 
   it('失败时给出打开发布页的出口（外链不依赖 hover）', async () => {
     const onOpenReleasePage = vi.fn();
-    render(<UpdateDialog {...baseProps({ phase: 'failed', error: '校验失败', onOpenReleasePage })} />);
+    render(
+      <UpdateDialog {...baseProps({ phase: 'failed', error: '校验失败', onOpenReleasePage })} />,
+    );
     await userEvent.click(screen.getByRole('button', { name: '打开发布页' }));
     expect(onOpenReleasePage).toHaveBeenCalledTimes(1);
   });

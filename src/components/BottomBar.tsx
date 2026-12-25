@@ -149,19 +149,15 @@ export const BottomBar: React.FC<BottomBarProps> = ({
   const counterText = searchActive
     ? `宫格筛选 ${searchResultCount}/${totalCount} · 当前 ${humanIndex}/${totalCount}`
     : totalCount > 0
-    ? `${currentIndex + 1} / ${totalCount}`
-    : '0 / 0';
+      ? `${currentIndex + 1} / ${totalCount}`
+      : '0 / 0';
   const counterLabel = searchActive
     ? `宫格筛选 ${searchResultCount}/${totalCount} 张，当前第 ${humanIndex} 张，共 ${totalCount} 张`
     : `当前第 ${humanIndex} 张，共 ${totalCount} 张`;
   const twoPane = panes.length > 1;
 
   return (
-    <footer
-      aria-label="状态栏：照片参数与选片动作"
-      data-status-bar
-      className={STATUS_BAR}
-    >
+    <footer aria-label="状态栏：照片参数与选片动作" data-status-bar className={STATUS_BAR}>
       {/* 左：窗格组（身份 → 参数 → 评级 → 旗标 → 色标） */}
       <div className="flex flex-1 items-center gap-2 min-w-0">
         {panes.length > 0 ? (
@@ -211,7 +207,13 @@ export const BottomBar: React.FC<BottomBarProps> = ({
       <div className="flex items-center gap-2 select-none shrink-0">
         {zoom && (
           <div className="hidden xl:flex items-center gap-1" role="group" aria-label="缩放控制">
-            <button type="button" onClick={zoom.onZoomOut} disabled={zoom.atMin} className={STATUS_ICON_BUTTON} aria-label="缩小">
+            <button
+              type="button"
+              onClick={zoom.onZoomOut}
+              disabled={zoom.atMin}
+              className={STATUS_ICON_BUTTON}
+              aria-label="缩小"
+            >
               <ZoomOut className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
             <span
@@ -221,10 +223,21 @@ export const BottomBar: React.FC<BottomBarProps> = ({
               {zoom.label}
               {zoom.atMax ? '·最大' : zoom.atMin ? '·最小' : ''}
             </span>
-            <button type="button" onClick={zoom.onZoomIn} disabled={zoom.atMax} className={STATUS_ICON_BUTTON} aria-label="放大">
+            <button
+              type="button"
+              onClick={zoom.onZoomIn}
+              disabled={zoom.atMax}
+              className={STATUS_ICON_BUTTON}
+              aria-label="放大"
+            >
               <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
-            <button type="button" onClick={zoom.onReset} className={STATUS_ICON_BUTTON} aria-label="重置缩放">
+            <button
+              type="button"
+              onClick={zoom.onReset}
+              className={STATUS_ICON_BUTTON}
+              aria-label="重置缩放"
+            >
               <Maximize className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
@@ -268,9 +281,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
               isPinnedCurrent ? 'bg-amber-600/25 text-amber-300' : ''
             } ${twoPane ? 'hidden 2xl:flex' : 'hidden lg:flex'}`}
             title={isPinnedCurrent ? '取消基准（空格）' : '将当前照片设为对比基准（空格）'}
-            aria-label={
-              isPinnedCurrent ? '取消将当前照片设为对比基准' : '将当前照片设为对比基准'
-            }
+            aria-label={isPinnedCurrent ? '取消将当前照片设为对比基准' : '将当前照片设为对比基准'}
             aria-pressed={isPinnedCurrent}
             aria-keyshortcuts="Space"
           >
@@ -461,7 +472,12 @@ const StatusPaneView: React.FC<{ pane: StatusPane; twoPane: boolean }> = ({ pane
 
       {/* C. 评级 */}
       <span className={STATUS_DIVIDER} aria-hidden="true" />
-      <div data-status-group="rating" className="flex items-center shrink-0" role="group" aria-label={`${prefix}照片星级打分`}>
+      <div
+        data-status-group="rating"
+        className="flex items-center shrink-0"
+        role="group"
+        aria-label={`${prefix}照片星级打分`}
+      >
         {[1, 2, 3, 4, 5].map((star) => {
           const active = star <= group.rating;
           return (
@@ -552,8 +568,8 @@ const KeyHint: React.FC<{
         tone === 'emerald'
           ? 'text-emerald-300 font-medium'
           : tone === 'rose'
-          ? 'text-rose-300 font-medium'
-          : undefined
+            ? 'text-rose-300 font-medium'
+            : undefined
       }
     >
       {label}

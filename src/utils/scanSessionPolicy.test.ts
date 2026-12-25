@@ -63,25 +63,45 @@ describe('decideScanIndexRestore', () => {
 
   it('用户动过 → clamp（只钳制不恢复，哪怕会话断点有效）', () => {
     expect(
-      decideScanIndexRestore({ ...base, historyIndex: 2, selectedIndexAtStart: 1, currentSelectedIndex: 4 }),
+      decideScanIndexRestore({
+        ...base,
+        historyIndex: 2,
+        selectedIndexAtStart: 1,
+        currentSelectedIndex: 4,
+      }),
     ).toEqual({ kind: 'clamp' });
   });
 
   it('用户没动、断点有效 → restore，compareIndex = 断点 + 1', () => {
     expect(
-      decideScanIndexRestore({ ...base, historyIndex: 2, selectedIndexAtStart: 0, currentSelectedIndex: 0 }),
+      decideScanIndexRestore({
+        ...base,
+        historyIndex: 2,
+        selectedIndexAtStart: 0,
+        currentSelectedIndex: 0,
+      }),
     ).toEqual({ kind: 'restore', selectedIndex: 2, compareIndex: 3 });
   });
 
   it('断点在最后一张 → compareIndex 钳到最后一张', () => {
     expect(
-      decideScanIndexRestore({ ...base, historyIndex: 4, selectedIndexAtStart: 0, currentSelectedIndex: 0 }),
+      decideScanIndexRestore({
+        ...base,
+        historyIndex: 4,
+        selectedIndexAtStart: 0,
+        currentSelectedIndex: 0,
+      }),
     ).toEqual({ kind: 'restore', selectedIndex: 4, compareIndex: 4 });
   });
 
   it('断点越界（新集合更小）→ 默认回第 0 张', () => {
     expect(
-      decideScanIndexRestore({ ...base, historyIndex: 9, selectedIndexAtStart: 0, currentSelectedIndex: 0 }),
+      decideScanIndexRestore({
+        ...base,
+        historyIndex: 9,
+        selectedIndexAtStart: 0,
+        currentSelectedIndex: 0,
+      }),
     ).toEqual({ kind: 'default', selectedIndex: 0, compareIndex: 1 });
   });
 
@@ -93,7 +113,12 @@ describe('decideScanIndexRestore', () => {
 
   it('只有一张图 → 默认对比位也是 0', () => {
     expect(
-      decideScanIndexRestore({ ...base, scannedCount: 1, selectedIndexAtStart: 0, currentSelectedIndex: 0 }),
+      decideScanIndexRestore({
+        ...base,
+        scannedCount: 1,
+        selectedIndexAtStart: 0,
+        currentSelectedIndex: 0,
+      }),
     ).toEqual({ kind: 'default', selectedIndex: 0, compareIndex: 0 });
   });
 

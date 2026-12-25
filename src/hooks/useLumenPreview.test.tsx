@@ -36,7 +36,12 @@ const photo = (id: string, overrides: Partial<PhotoGroupInfo> = {}) =>
 
 describe('useLumenPreview', () => {
   it('引擎未启用时零请求：连 lumen_preview_cmd 都不该发出', async () => {
-    mockInvokeCommand('lumen_preview_cmd', { previewPath: 'p.jpg', width: 1600, original: false, cached: false });
+    mockInvokeCommand('lumen_preview_cmd', {
+      previewPath: 'p.jpg',
+      width: 1600,
+      original: false,
+      cached: false,
+    });
 
     renderHook(() => useLumenPreview(photo('a'), LUMEN_UNAVAILABLE));
 
@@ -47,7 +52,12 @@ describe('useLumenPreview', () => {
   });
 
   it('有 JPG 时零请求（JPG 优先，速度优先）', async () => {
-    mockInvokeCommand('lumen_preview_cmd', { previewPath: 'p.jpg', width: 1600, original: false, cached: false });
+    mockInvokeCommand('lumen_preview_cmd', {
+      previewPath: 'p.jpg',
+      width: 1600,
+      original: false,
+      cached: false,
+    });
 
     renderHook(() =>
       useLumenPreview(
@@ -63,9 +73,16 @@ describe('useLumenPreview', () => {
   });
 
   it('无 raw 路径时零请求', async () => {
-    mockInvokeCommand('lumen_preview_cmd', { previewPath: 'p.jpg', width: 1600, original: false, cached: false });
+    mockInvokeCommand('lumen_preview_cmd', {
+      previewPath: 'p.jpg',
+      width: 1600,
+      original: false,
+      cached: false,
+    });
 
-    renderHook(() => useLumenPreview(photo('a', { raw: undefined, status: 'JPG_ONLY' }), available));
+    renderHook(() =>
+      useLumenPreview(photo('a', { raw: undefined, status: 'JPG_ONLY' }), available),
+    );
 
     await Promise.resolve();
     expect(invokeCount('lumen_preview_cmd')).toBe(0);
@@ -89,7 +106,12 @@ describe('useLumenPreview', () => {
   });
 
   it('按 rawPath + width + original=false 请求', async () => {
-    mockInvokeCommand('lumen_preview_cmd', { previewPath: 'p.jpg', width: 1600, original: false, cached: false });
+    mockInvokeCommand('lumen_preview_cmd', {
+      previewPath: 'p.jpg',
+      width: 1600,
+      original: false,
+      cached: false,
+    });
 
     renderHook(() => useLumenPreview(photo('a'), available, 2200));
     await waitFor(() => expect(invokeCount('lumen_preview_cmd')).toBe(1));
@@ -102,10 +124,15 @@ describe('useLumenPreview', () => {
   });
 
   it('previewPath=null → 标记 failed 且不重试成风暴', async () => {
-    mockInvokeCommand('lumen_preview_cmd', { previewPath: null, width: 1600, original: false, cached: false });
+    mockInvokeCommand('lumen_preview_cmd', {
+      previewPath: null,
+      width: 1600,
+      original: false,
+      cached: false,
+    });
 
-    const { result, rerender } = renderHook(({ group }: { group: PhotoGroupInfo }) =>
-      useLumenPreview(group, available),
+    const { result, rerender } = renderHook(
+      ({ group }: { group: PhotoGroupInfo }) => useLumenPreview(group, available),
       { initialProps: { group: photo('a') } },
     );
 
@@ -169,15 +196,15 @@ describe('useLumenPreview', () => {
         });
       }
       return {
-        previewPath: String(args?.filePath) + ".thumb",
+        previewPath: String(args?.filePath) + '.thumb',
         width: 1600,
         original: false,
         cached: false,
       };
     });
 
-    const { result, rerender } = renderHook(({ group }: { group: PhotoGroupInfo }) =>
-      useLumenPreview(group, available),
+    const { result, rerender } = renderHook(
+      ({ group }: { group: PhotoGroupInfo }) => useLumenPreview(group, available),
       { initialProps: { group: photo('a') } },
     );
 

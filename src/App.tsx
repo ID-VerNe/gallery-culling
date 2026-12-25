@@ -42,18 +42,13 @@ import { useExternalApps } from './hooks/useExternalApps';
 import { useScanSessionPolicy } from './hooks/useScanSessionPolicy';
 import { selectStatusPanes, selectStatusZoom } from './utils/statusViewModel';
 import { selectViewportEmptyState } from './utils/viewportEmptyState';
-import {
-  PhotoGroupInfo,
-  SortOrder,
-  ToneAdjustments,
-} from './types';
+import { PhotoGroupInfo, SortOrder, ToneAdjustments } from './types';
 import { DEFAULT_TONE } from './utils/autoTone';
 import { isToneAutoSaveEnabled } from './utils/toneAutoSave';
 import { sortAlbumGroups, toAlbumItems } from './utils/albumGroups';
 import { isSameDir } from './utils/pathNormalize';
 import { usesExifField } from './utils/queryMatch';
 import { fileNameOf } from './utils/pathNormalize';
-
 
 function AppShell() {
   const toast = useToast();
@@ -70,21 +65,20 @@ function AppShell() {
   // 暂存 startupHistoryRef，扫描完成时作兜底（扫描时读回为空才用），
   // 与 userMovedDuringScan 的“用户优先”不冲突。经由回调异步触发，
   // 此时后面声明的 startupHistoryRef 已初始化（与 setJpgFolder 同模式）。
-  const { settings, applySettings, persistFolders, lumenRefreshToken } =
-    useAppSettings((s) => {
-      if (s.defaultJpgFolder) {
-        setJpgFolder(s.defaultJpgFolder);
-        const folder = s.defaultJpgFolder;
-        void api
-          .loadSession(folder)
-          .then((h) => {
-            if (h) startupHistoryRef.current = { folder, index: h[0] };
-          })
-          .catch(() => {});
-      }
-      if (s.defaultRawFolder) setRawFolder(s.defaultRawFolder);
-      if (s.sortOrder) setSortOrder(s.sortOrder as SortOrder);
-    });
+  const { settings, applySettings, persistFolders, lumenRefreshToken } = useAppSettings((s) => {
+    if (s.defaultJpgFolder) {
+      setJpgFolder(s.defaultJpgFolder);
+      const folder = s.defaultJpgFolder;
+      void api
+        .loadSession(folder)
+        .then((h) => {
+          if (h) startupHistoryRef.current = { folder, index: h[0] };
+        })
+        .catch(() => {});
+    }
+    if (s.defaultRawFolder) setRawFolder(s.defaultRawFolder);
+    if (s.sortOrder) setSortOrder(s.sortOrder as SortOrder);
+  });
   const {
     dialog: updateDialog,
     currentVersion,
@@ -129,7 +123,6 @@ function AppShell() {
     setGridSearchOpen,
     setGridSearchFocusToken,
   } = collection;
-
 
   /**
    * 最新选中索引的 ref 镜像：扫描完成的「用户是否动过」判定需要读**当前值**，
@@ -237,13 +230,7 @@ function AppShell() {
     pushCommand,
     pendingBatch,
   });
-  const {
-    batchProgress,
-    batchCancelling,
-    pendingBatchSummary,
-    runBatch,
-    skipRemaining,
-  } = batch;
+  const { batchProgress, batchCancelling, pendingBatchSummary, runBatch, skipRemaining } = batch;
 
   /**
    * 扫描成功后的会话恢复/钳制策略（issue #112 抽出 `useScanSessionPolicy`）。
@@ -257,10 +244,7 @@ function AppShell() {
     (tones: Record<string, ToneAdjustments>) => toneSeedRef.current(tones),
     [],
   );
-  const callSetPinnedId = useCallback(
-    (id: string | null) => setPinnedIdRef.current(id),
-    [],
-  );
+  const callSetPinnedId = useCallback((id: string | null) => setPinnedIdRef.current(id), []);
   const handleScanned = useScanSessionPolicy({
     setGroups,
     setScannedFolder,
@@ -493,10 +477,7 @@ function AppShell() {
   // 照片 —— 用户此时盯着右窗格。判定留在 AppShell（它是唯一同时持有
   // viewMode / pinnedId / isPinnedOnLeft 的地方），useCollection 只管改索引。
   const isCompareNav = external.viewMode === 'split' && !!pinnedId && isPinnedOnLeft;
-  const handlePrev = useCallback(
-    () => selectPrev(isCompareNav),
-    [selectPrev, isCompareNav],
-  );
+  const handlePrev = useCallback(() => selectPrev(isCompareNav), [selectPrev, isCompareNav]);
   const handleNext = useCallback(
     () => selectNext(isCompareNav, filteredGroups.length),
     [selectNext, isCompareNav, filteredGroups.length],
@@ -538,12 +519,7 @@ function AppShell() {
 
   // Metadata batch updated handler
   const handleMetadataUpdated = useCallback(
-    (
-      targetIds: string[],
-      lensModel: string,
-      focalLength: string,
-      aperture: string,
-    ) => {
+    (targetIds: string[], lensModel: string, focalLength: string, aperture: string) => {
       setGroups((prev) =>
         prev.map((g) => {
           if (targetIds.includes(g.id)) {
@@ -566,14 +542,8 @@ function AppShell() {
   );
 
   // C3：切图/选片也走保护 —— 调色有未保存改动时先确认，避免切走即丢失。
-  const guardedPrev = useCallback(
-    () => guardToneLeave(handlePrev),
-    [guardToneLeave, handlePrev],
-  );
-  const guardedNext = useCallback(
-    () => guardToneLeave(handleNext),
-    [guardToneLeave, handleNext],
-  );
+  const guardedPrev = useCallback(() => guardToneLeave(handlePrev), [guardToneLeave, handlePrev]);
+  const guardedNext = useCallback(() => guardToneLeave(handleNext), [guardToneLeave, handleNext]);
   const guardedSelect = useCallback(
     (i: number) => guardToneLeave(() => handleSelectPhoto(i)),
     [guardToneLeave, handleSelectPhoto],
@@ -628,19 +598,20 @@ function AppShell() {
         setLabel,
       }),
     [
-    external.viewMode,
-    leftCompareGroup,
-    rightCompareGroup,
-    toneMap,
-    currentGroup,
-    currentTone,
-    handleRate,
-    handleFlag,
-    setLabel,
-    applyRating,
-    applyFlag,
-    applyLabel,
-  ]);
+      external.viewMode,
+      leftCompareGroup,
+      rightCompareGroup,
+      toneMap,
+      currentGroup,
+      currentTone,
+      handleRate,
+      handleFlag,
+      setLabel,
+      applyRating,
+      applyFlag,
+      applyLabel,
+    ],
+  );
 
   // Register single-handed keyboard shortcuts
   useKeyboardShortcuts({
@@ -791,7 +762,6 @@ function AppShell() {
             oneToOneRef={oneToOneRef}
           />
         )}
-
         {external.viewMode === 'before_after' && (
           <BeforeAfterViewport
             group={currentGroup}
@@ -805,7 +775,6 @@ function AppShell() {
             lumenStatus={lumenStatus}
           />
         )}
-
         {external.viewMode === 'split' && (
           <SplitCompareViewport
             leftGroup={leftCompareGroup}
@@ -821,7 +790,8 @@ function AppShell() {
             onPrev={guardedPrev}
             onNext={guardedNext}
           />
-        )}        {/* Right Sidebar (Thumbnail Grid OR Tonal Adjuster) */}
+        )}{' '}
+        {/* Right Sidebar (Thumbnail Grid OR Tonal Adjuster) */}
         {/* PB-13：交叉淡入。容器相对定位，两面绝对叠放，opacity 过渡；退场面板
             在 EXIT_MS 内仍挂载并标 data-exiting，由 useSidebarCrossFade 管理。
             duration-200 与状态栏的过渡同速（issue #62：底栏不再有随悬停变化的几何）。 */}
@@ -856,9 +826,7 @@ function AppShell() {
                     divergent={toneDivergent}
                     masks={lumen.masks}
                     onApplyMask={
-                      lumen.caps?.aiMasks && lumenAvailable
-                        ? handleApplyLumenMask
-                        : undefined
+                      lumen.caps?.aiMasks && lumenAvailable ? handleApplyLumenMask : undefined
                     }
                     lumenPresets={lumen.caps?.presets ?? []}
                     aiAvailable={lumen.caps?.aiMasks ?? false}
@@ -947,12 +915,8 @@ function AppShell() {
         isPinnedCurrent={
           external.viewMode !== 'split' && !!currentGroup && pinnedId === currentGroup.id
         }
-        onTogglePinCurrent={
-          external.viewMode !== 'split' ? handleTogglePinCurrent : undefined
-        }
-        onHoldOriginalStart={
-          external.viewMode !== 'split' ? handleHoldOriginalStart : undefined
-        }
+        onTogglePinCurrent={external.viewMode !== 'split' ? handleTogglePinCurrent : undefined}
+        onHoldOriginalStart={external.viewMode !== 'split' ? handleHoldOriginalStart : undefined}
         onHoldOriginalEnd={external.viewMode !== 'split' ? handleHoldOriginalEnd : undefined}
       />
 
@@ -1009,9 +973,7 @@ function AppShell() {
         saving={album.saving}
         opening={album.opening}
         report={album.report}
-        onSave={() =>
-          void album.saveAs(toAlbumItems(albumSaveGroups), albumDefaultPath)
-        }
+        onSave={() => void album.saveAs(toAlbumItems(albumSaveGroups), albumDefaultPath)}
         onOpen={() => void album.open()}
         onDismissReport={album.dismissReport}
       />
@@ -1032,10 +994,7 @@ function AppShell() {
       />
 
       {/* Keyboard & mouse reference */}
-      <ShortcutHelpModal
-        isOpen={isShortcutHelpOpen}
-        onClose={() => setIsShortcutHelpOpen(false)}
-      />
+      <ShortcutHelpModal isOpen={isShortcutHelpOpen} onClose={() => setIsShortcutHelpOpen(false)} />
 
       {updateDialog}
 
@@ -1116,9 +1075,7 @@ function conflictMessage(conflict: UndoConflict | null): string {
     `${conflict.details.length} 张照片的 XMP 已被其他程序修改：`,
     ...lines,
     '',
-    conflict.direction === 'undo'
-      ? '继续撤销会覆盖这些外部改动。'
-      : '继续重做会覆盖这些外部改动。',
+    conflict.direction === 'undo' ? '继续撤销会覆盖这些外部改动。' : '继续重做会覆盖这些外部改动。',
   ].join('\n');
 }
 

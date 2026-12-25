@@ -75,14 +75,12 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
                 : 'bg-white hover:bg-white/90 text-black'
             }`}
           >
-            {busy ? busyLabel ?? '处理中…' : confirmLabel}
+            {busy ? (busyLabel ?? '处理中…') : confirmLabel}
           </button>
         </>
       }
     >
-      <div className="text-xs leading-relaxed text-white/80 whitespace-pre-line">
-        {message}
-      </div>
+      <div className="text-xs leading-relaxed text-white/80 whitespace-pre-line">{message}</div>
     </Modal>
   );
 };

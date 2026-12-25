@@ -21,7 +21,9 @@ import { makeGroup } from './test/factories';
 import { makeSettings } from './test/settingsFactory';
 import type { FolderScanResult, SortOrder } from './types';
 
-const allGroups = ['DSC_1001', 'DSC_1002', 'DSC_1003', 'DSC_1004', 'DSC_1005'].map((b) => makeGroup(b.toLowerCase(), { baseName: b }));
+const allGroups = ['DSC_1001', 'DSC_1002', 'DSC_1003', 'DSC_1004', 'DSC_1005'].map((b) =>
+  makeGroup(b.toLowerCase(), { baseName: b }),
+);
 
 const scanResult: FolderScanResult = {
   groups: allGroups,
@@ -32,10 +34,7 @@ const scanResult: FolderScanResult = {
 };
 
 /** 启动 mock；sortOrder 可指定（模拟本机库里保存过的排序），history 为会话索引。 */
-function mockStartup(
-  savedSortOrder: SortOrder,
-  history: [number, string] | null = null,
-) {
+function mockStartup(savedSortOrder: SortOrder, history: [number, string] | null = null) {
   mockInvokeCommand('get_settings_cmd', makeSettings({ sortOrder: savedSortOrder }));
   mockInvokeCommand('save_settings_cmd', true);
   mockInvokeCommand('save_session_cmd', true);
@@ -91,15 +90,11 @@ describe('扫描完成与会话恢复的竞态（用户操作优先）', () => {
 
     // 第一次扫描：正常完成 → 恢复到会话索引 2
     fireEvent.click(btn);
-    await waitFor(() =>
-      expect(screen.getByLabelText('当前第 3 张，共 5 张')).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.getByLabelText('当前第 3 张，共 5 张')).toBeInTheDocument());
 
     // 用户点到第 5 张
     fireEvent.click(screen.getByRole('option', { name: /DSC_1005/ }));
-    await waitFor(() =>
-      expect(screen.getByLabelText('当前第 5 张，共 5 张')).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.getByLabelText('当前第 5 张，共 5 张')).toBeInTheDocument());
 
     // 重新扫描：挂起模拟慢扫描；期间用户又点到第 4 张
     let resolveScan: (v: FolderScanResult) => void = () => {};
@@ -114,9 +109,7 @@ describe('扫描完成与会话恢复的竞态（用户操作优先）', () => {
     await waitFor(() => expect(screen.getByRole('progressbar')).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('option', { name: /DSC_1004/ }));
-    await waitFor(() =>
-      expect(screen.getByLabelText('当前第 4 张，共 5 张')).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.getByLabelText('当前第 4 张，共 5 张')).toBeInTheDocument());
 
     // 扫描完成 → 必须保留用户当前的第 4 张。
     // 修复前：无条件 setSelectedIndex(historyIndex=2)，用户点击被翻回第 3 张。

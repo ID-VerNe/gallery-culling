@@ -182,7 +182,9 @@ export function judge(touched, body, gated = false) {
   }
 
   if (section === null) {
-    lines.push(`  FAIL 改动触及门禁链（${touched.length} 个文件），但正文没有 \`## ${SECTION_NAME}\` 段`);
+    lines.push(
+      `  FAIL 改动触及门禁链（${touched.length} 个文件），但正文没有 \`## ${SECTION_NAME}\` 段`,
+    );
     for (const path of touched) lines.push(`     需要交代：${path}`);
     return { code: 1, lines: [...lines, 'FAIL: 门禁改动段缺失。'] };
   }
@@ -191,7 +193,9 @@ export function judge(touched, body, gated = false) {
   const normalized = section.replace(/\\/g, '/').toLowerCase();
   const missing = touched.filter((path) => !normalized.includes(path.toLowerCase()));
   if (missing.length > 0) {
-    lines.push(`  FAIL \`## ${SECTION_NAME}\` 段漏列 ${missing.length} / ${touched.length} 个被改文件`);
+    lines.push(
+      `  FAIL \`## ${SECTION_NAME}\` 段漏列 ${missing.length} / ${touched.length} 个被改文件`,
+    );
     for (const path of missing) lines.push(`     漏列：${path}`);
     return { code: 1, lines: [...lines, 'FAIL: 门禁改动段没有逐个交代。'] };
   }

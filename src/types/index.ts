@@ -55,12 +55,12 @@ export type FilterMode =
   | 'label-purple';
 
 export interface ToneAdjustments {
-  exposure: number;     // 曝光补偿 -5.00 .. +5.00 EV
-  highlights: number;   // 高光 -100 .. +100
-  shadows: number;      // 阴影 -100 .. +100
-  temperature: number;  // 色温冷暖 -100 .. +100
-  tint: number;         // 色调 (绿/洋红) -100 .. +100
-  contrast: number;     // 对比度 -100 .. +100
+  exposure: number; // 曝光补偿 -5.00 .. +5.00 EV
+  highlights: number; // 高光 -100 .. +100
+  shadows: number; // 阴影 -100 .. +100
+  temperature: number; // 色温冷暖 -100 .. +100
+  tint: number; // 色调 (绿/洋红) -100 .. +100
+  contrast: number; // 对比度 -100 .. +100
 }
 
 export interface PhotoGroupInfo {
@@ -243,12 +243,7 @@ export interface LumenStatus {
  * 引擎不再随安装包分发，首次需要时由后台从独立 Release 资产拉取。
  * `detail` 是**面向用户的中文说明**，失败时已包含「下一步怎么办」。
  */
-export type LumenEnginePhase =
-  | 'missing'
-  | 'downloading'
-  | 'verifying'
-  | 'ready'
-  | 'failed';
+export type LumenEnginePhase = 'missing' | 'downloading' | 'verifying' | 'ready' | 'failed';
 
 export interface LumenEngineStatus {
   phase: LumenEnginePhase;

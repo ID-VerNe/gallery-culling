@@ -26,9 +26,7 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
  * 「Diff in」字样的代码或字符串，`includes` 会把它多算一处，让基线慢慢漂上去。
  */
 export function countFmtDiffs(output) {
-  return output
-    .split(/\r?\n/)
-    .filter((line) => line.startsWith('Diff in')).length;
+  return output.split(/\r?\n/).filter((line) => line.startsWith('Diff in')).length;
 }
 
 /** 判定：`{ ok, message }`。纯函数，便于单测与变异。 */

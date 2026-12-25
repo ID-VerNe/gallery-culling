@@ -8,12 +8,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { act, render, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import {
-  TaskMutexProvider,
-  useActivity,
-  useTaskMutex,
-  type TaskMutexApi,
-} from './useTaskMutex';
+import { TaskMutexProvider, useActivity, useTaskMutex, type TaskMutexApi } from './useTaskMutex';
 
 const wrapper = ({ children }: { children: ReactNode }) => (
   <TaskMutexProvider>{children}</TaskMutexProvider>
@@ -75,9 +70,7 @@ describe('useTaskMutex —— 注册与释放', () => {
       result.current.begin('export');
       result.current.begin('render');
     });
-    expect(result.current.blockReason('scan')).toBe(
-      '正在导出照片、渲染导出，暂时不能扫描照片。',
-    );
+    expect(result.current.blockReason('scan')).toBe('正在导出照片、渲染导出，暂时不能扫描照片。');
   });
 
   it('占用状态属于 Provider 实例，不会跨实例泄漏成全局单例', () => {

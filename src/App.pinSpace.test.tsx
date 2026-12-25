@@ -26,7 +26,8 @@ const photo = (i: number) => ({
   status: 'PAIRED',
   rating: 0,
   flag: 'none',
-  label: '', hasXmp: false,
+  label: '',
+  hasXmp: false,
 });
 
 function mockStartup(groups = [photo(1), photo(2), photo(3), photo(4)]) {
@@ -51,8 +52,7 @@ function mockStartup(groups = [photo(1), photo(2), photo(3), photo(4)]) {
 }
 
 /** 只取缩略图宫格里的格子：页面上还有筛选下拉等别的 `role="option"`。 */
-const gridCells = () =>
-  within(screen.getByRole('listbox')).queryAllByRole('option');
+const gridCells = () => within(screen.getByRole('listbox')).queryAllByRole('option');
 
 const cellAt = (pos: number) =>
   gridCells().find((el) => el.getAttribute('aria-posinset') === String(pos))!;

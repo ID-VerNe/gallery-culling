@@ -51,9 +51,9 @@ describe('parseRustConstants', () => {
 describe('parseTsManifest', () => {
   it('单引号与双引号都认', () => {
     expect(parseTsManifest(TS_OK).value).toBe('.gallery-export.json');
-    expect(parseTsManifest('export const EXPORT_MANIFEST_NAME = ".gallery-export.json";').value).toBe(
-      '.gallery-export.json',
-    );
+    expect(
+      parseTsManifest('export const EXPORT_MANIFEST_NAME = ".gallery-export.json";').value,
+    ).toBe('.gallery-export.json');
   });
 
   it('找不到常量时判红并点名文件', () => {
@@ -96,7 +96,9 @@ describe('judgeExportNames —— 三处比对', () => {
 
   it('TS 漂移 → 红，且点名 TS', () => {
     const drifted = base();
-    drifted.ts = parseTsManifest("export const EXPORT_MANIFEST_NAME = '.gallery-export-DRIFT.json';");
+    drifted.ts = parseTsManifest(
+      "export const EXPORT_MANIFEST_NAME = '.gallery-export-DRIFT.json';",
+    );
     const verdict = judgeExportNames(drifted);
     expect(verdict.ok).toBe(false);
     expect(verdict.message).toContain('TS 的 EXPORT_MANIFEST_NAME');
@@ -125,7 +127,12 @@ describe('judgeExportNames —— 三处比对', () => {
 
   it('e2e 里 tmp 被删光 → 红（残留检查被删了）', () => {
     const drifted = base();
-    drifted.e2e = [{ file: 'e2e/run-inapp.mjs', names: extractE2eNames("files.includes('.gallery-export.json')") }];
+    drifted.e2e = [
+      {
+        file: 'e2e/run-inapp.mjs',
+        names: extractE2eNames("files.includes('.gallery-export.json')"),
+      },
+    ];
     const verdict = judgeExportNames(drifted);
     expect(verdict.ok).toBe(false);
     expect(verdict.message).toContain('tmp 前缀');

@@ -123,15 +123,11 @@ export function useCollection() {
   // visible item, so the counter and the highlight never disagree.
   useEffect(() => {
     if (gridSearch.trim() && filteredIndices.length > 0) {
-      setSelectedIndex((prev) =>
-        filteredIndices.includes(prev) ? prev : filteredIndices[0],
-      );
+      setSelectedIndex((prev) => (filteredIndices.includes(prev) ? prev : filteredIndices[0]));
       // N-04: the compare candidate has to be pulled into the visible set too,
       // otherwise the split view keeps rendering a photo the search excluded
       // and stops matching the grid it sits next to.
-      setCompareIndex((prev) =>
-        filteredIndices.includes(prev) ? prev : filteredIndices[0],
-      );
+      setCompareIndex((prev) => (filteredIndices.includes(prev) ? prev : filteredIndices[0]));
     }
   }, [filteredIndices, gridSearch]);
 
@@ -156,35 +152,26 @@ export function useCollection() {
   // 「有基准且基准在左」的对比模式下，± 作用在**对比候选**上而不是当前照片 ——
   // 用户此时盯着的是右窗格。这三个 handler 因此需要 viewMode/pinnedId/
   // isPinnedOnLeft，故由调用方注入而非在本 hook 内判定。
-  const handlePrev = useCallback(
-    (isCompareNav: boolean) => {
-      if (isCompareNav) {
-        setCompareIndex((prev) => (prev > 0 ? prev - 1 : prev));
-      } else {
-        setSelectedIndex((prev) => (prev > 0 ? prev - 1 : prev));
-      }
-    },
-    [],
-  );
+  const handlePrev = useCallback((isCompareNav: boolean) => {
+    if (isCompareNav) {
+      setCompareIndex((prev) => (prev > 0 ? prev - 1 : prev));
+    } else {
+      setSelectedIndex((prev) => (prev > 0 ? prev - 1 : prev));
+    }
+  }, []);
 
-  const handleNext = useCallback(
-    (isCompareNav: boolean, total: number) => {
-      if (isCompareNav) {
-        setCompareIndex((prev) => (prev < total - 1 ? prev + 1 : prev));
-      } else {
-        setSelectedIndex((prev) => (prev < total - 1 ? prev + 1 : prev));
-      }
-    },
-    [],
-  );
+  const handleNext = useCallback((isCompareNav: boolean, total: number) => {
+    if (isCompareNav) {
+      setCompareIndex((prev) => (prev < total - 1 ? prev + 1 : prev));
+    } else {
+      setSelectedIndex((prev) => (prev < total - 1 ? prev + 1 : prev));
+    }
+  }, []);
 
   // Select photo from thumbnail list. `visibleIndex` is a position in the
   // currently rendered (searched) list; translate it back to the working set.
   const handleSelectPhoto = useCallback(
-    (
-      visibleIndex: number,
-      opts: { isCompareNav: boolean; hasPinned: boolean; total: number },
-    ) => {
+    (visibleIndex: number, opts: { isCompareNav: boolean; hasPinned: boolean; total: number }) => {
       const idx = filteredIndices[visibleIndex] ?? visibleIndex;
 
       if (opts.isCompareNav) {

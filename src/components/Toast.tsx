@@ -94,9 +94,7 @@ export const VARIANT_STYLES: Record<
  * 对外 API（`ToastProvider` / `useToast()` 的 `success/error/info`）保持**完全
  * 向后兼容**，调用方无需改动。
  */
-export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({
-  children,
-}) => {
+export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // FE-04：队列（状态/去重/截断/定时器）抽到 useToastQueue，渲染抽到
   // ToastRegion。Provider 现在只做胶水 —— 不持有任何队列状态，
   // toastsRef 那套影子 state 也随之变成 hook 的私事。

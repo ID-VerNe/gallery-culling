@@ -19,9 +19,7 @@ export function usePanelInitialFocus(
     if (!container) return;
     const ae = document.activeElement;
     if (ae && ae !== document.body) return; // 已被主动聚焦，别抢
-    const target = prefersContainer
-      ? container
-      : container.querySelector<HTMLElement>(FOCUSABLE);
+    const target = prefersContainer ? container : container.querySelector<HTMLElement>(FOCUSABLE);
     target?.focus({ preventScroll: true });
     // 仅挂载时执行；此处有意用空依赖
     // eslint-disable-next-line react-hooks/exhaustive-deps

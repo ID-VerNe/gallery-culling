@@ -31,9 +31,7 @@ describe('ExportResultPanel', () => {
     expect(alert).toHaveTextContent('失败 1 个');
     expect(alert.className).toContain('text-amber-200');
     expect(alert.className).not.toContain('emerald');
-    expect(alert.querySelector('svg')?.getAttribute('class')).toContain(
-      'lucide-triangle-alert',
-    );
+    expect(alert.querySelector('svg')?.getAttribute('class')).toContain('lucide-triangle-alert');
   });
 
   it('成功：emerald + CheckCircle2 + role=status', () => {
@@ -42,9 +40,7 @@ describe('ExportResultPanel', () => {
     expect(status).toHaveTextContent('已导出 3 个');
     expect(status.className).toContain('emerald');
     expect(status.className).not.toContain('amber');
-    expect(status.querySelector('svg')?.getAttribute('class')).toContain(
-      'lucide-circle-check',
-    );
+    expect(status.querySelector('svg')?.getAttribute('class')).toContain('lucide-circle-check');
   });
 
   it('两种态互斥：同一时刻只有一个 live region', () => {
@@ -223,10 +219,7 @@ describe('RenderOptions', () => {
     expect(tip.getAttribute('role')).toBeNull();
     expect(tip.closest('[aria-live]')).toBeNull();
     // 读屏聚焦质量输入时应能读到它
-    expect(screen.getByLabelText('JPEG 质量')).toHaveAttribute(
-      'aria-describedby',
-      tip.id,
-    );
+    expect(screen.getByLabelText('JPEG 质量')).toHaveAttribute('aria-describedby', tip.id);
   });
 
   it('没有仅含 JPG 的候选 → 不提示、不挂 aria-describedby', () => {
@@ -247,18 +240,14 @@ describe('RenderOptions', () => {
   it('质量被规整时把说明挂到输入框上（静默改写不可接受）', () => {
     render(<RenderOptions {...base} qualityNotice="已调整为 50（允许 50–100）" />);
     const tip = screen.getByText(/已调整为 50/);
-    expect(screen.getByLabelText('JPEG 质量')).toHaveAttribute(
-      'aria-describedby',
-      tip.id,
-    );
+    expect(screen.getByLabelText('JPEG 质量')).toHaveAttribute('aria-describedby', tip.id);
   });
 
   it('提示与规整说明同时存在时，aria-describedby 两个 id 都挂上', () => {
     render(
       <RenderOptions {...base} jpgOnlyCount={1} qualityNotice="已调整为 100（允许 50–100）" />,
     );
-    const describedBy =
-      screen.getByLabelText('JPEG 质量').getAttribute('aria-describedby') ?? '';
+    const describedBy = screen.getByLabelText('JPEG 质量').getAttribute('aria-describedby') ?? '';
     expect(describedBy.split(/\s+/)).toHaveLength(2);
   });
 

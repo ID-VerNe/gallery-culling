@@ -27,7 +27,14 @@ import {
   ROOT,
 } from './check-gates-manifest.mjs';
 import { countFmtDiffs, judgeFmt } from './check-fmt-baseline.mjs';
-import { loadManifest, missingTools, runOne, shardNames, shardRows, toolFiles } from './run-gates.mjs';
+import {
+  loadManifest,
+  missingTools,
+  runOne,
+  shardNames,
+  shardRows,
+  toolFiles,
+} from './run-gates.mjs';
 import {
   APPROVED_AT,
   changedFiles,
@@ -106,7 +113,9 @@ describe('diffManifest —— 四种漂移各自打红', () => {
   });
 
   it('清单登记了但磁盘没有', () => {
-    const problems = clean({ diskCheckScripts: diskScripts.filter((n) => n !== 'check-fmt-baseline.mjs') });
+    const problems = clean({
+      diskCheckScripts: diskScripts.filter((n) => n !== 'check-fmt-baseline.mjs'),
+    });
     expect(problems.join('\n')).toContain('磁盘上没有这个脚本');
   });
 
@@ -118,7 +127,9 @@ describe('diffManifest —— 四种漂移各自打红', () => {
   });
 
   it('AGENTS.md 生成段与清单不一致', () => {
-    const problems = clean({ agentsSection: '<!-- gates:ci:begin -->\n旧表\n<!-- gates:ci:end -->' });
+    const problems = clean({
+      agentsSection: '<!-- gates:ci:begin -->\n旧表\n<!-- gates:ci:end -->',
+    });
     expect(problems.join('\n')).toContain('生成段与 gates.json 不一致');
   });
 
@@ -226,14 +237,18 @@ describe('run-gates 启动前检查工具文件', () => {
   });
 
   it('工具文件缺席时判红并说明为什么不能靠命令自己报错', () => {
-    const missing = missingTools(['node', 'node_modules/typescript/bin/tsc'], { exists: () => false });
+    const missing = missingTools(['node', 'node_modules/typescript/bin/tsc'], {
+      exists: () => false,
+    });
     expect(missing).toHaveLength(1);
     expect(missing[0]).toContain('node_modules/typescript/bin/tsc');
     expect(missing[0]).toContain('npm ci');
   });
 
   it('工具文件在盘上时不判红', () => {
-    expect(missingTools(['node', 'node_modules/typescript/bin/tsc'], { exists: () => true })).toEqual([]);
+    expect(
+      missingTools(['node', 'node_modules/typescript/bin/tsc'], { exists: () => true }),
+    ).toEqual([]);
   });
 
   it('工具缺席时**不启动子进程**，直接判红', () => {
@@ -328,11 +343,9 @@ describe('globToRegExp', () => {
 
 describe('gateChain —— 命中范围', () => {
   it('门禁链四类 + 钩子全命中', () => {
-    expect(gateChain(['scripts/check-any.mjs', 'scripts/gates.json', 'scripts/run-gates.mjs'])).toEqual([
-      'scripts/check-any.mjs',
-      'scripts/gates.json',
-      'scripts/run-gates.mjs',
-    ]);
+    expect(
+      gateChain(['scripts/check-any.mjs', 'scripts/gates.json', 'scripts/run-gates.mjs']),
+    ).toEqual(['scripts/check-any.mjs', 'scripts/gates.json', 'scripts/run-gates.mjs']);
     expect(gateChain(['.github/workflows/ci.yml'])).toEqual(['.github/workflows/ci.yml']);
     expect(gateChain(['.githooks/pre-push', '.githooks/commit-msg'])).toEqual([
       '.githooks/pre-push',
@@ -345,7 +358,9 @@ describe('gateChain —— 命中范围', () => {
   });
 
   it('非门禁文件不命中', () => {
-    expect(gateChain(['README.md', 'src/App.tsx', 'doc/PR_GUIDE.md', 'scripts/release.mjs'])).toEqual([]);
+    expect(
+      gateChain(['README.md', 'src/App.tsx', 'doc/PR_GUIDE.md', 'scripts/release.mjs']),
+    ).toEqual([]);
   });
 
   it('保序去重，反斜杠路径归一', () => {
@@ -405,7 +420,9 @@ describe('reviewRecord / reviewOrderProblem', () => {
   });
 
   it('REQUEST_CHANGES 也是合法结论', () => {
-    expect(reviewRecord(section('独立复核：REQUEST_CHANGES，理由见评论')).verdict).toBe('REQUEST_CHANGES');
+    expect(reviewRecord(section('独立复核：REQUEST_CHANGES，理由见评论')).verdict).toBe(
+      'REQUEST_CHANGES',
+    );
   });
 
   it('小写 approved 也认', () => {
@@ -615,10 +632,14 @@ describe('main —— 退出码契约（SKIP / fail-closed / 判定）', () => {
    */
   const gateChainBase = () => {
     // 不写死 sha：取「引入 scripts/gates.json 的那个提交」的父提交，其 diff 必然命中门禁链。
-    const sha = execFileSync('git', ['log', '--format=%H', '--diff-filter=A', '--', 'scripts/gates.json'], {
-      cwd: ROOT,
-      encoding: 'utf8',
-    })
+    const sha = execFileSync(
+      'git',
+      ['log', '--format=%H', '--diff-filter=A', '--', 'scripts/gates.json'],
+      {
+        cwd: ROOT,
+        encoding: 'utf8',
+      },
+    )
       .trim()
       .split('\n')
       .filter(Boolean)
@@ -811,4 +832,3 @@ describe('check-pr-parity', () => {
     });
   });
 });
-

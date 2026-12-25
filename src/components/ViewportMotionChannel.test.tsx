@@ -46,12 +46,7 @@ const GROUP = jpgGroup('a');
 
 function renderPreview(extra: Partial<ComponentProps<typeof PreviewViewport>> = {}) {
   const { container } = render(
-    <PreviewViewport
-      group={GROUP}
-      onPrev={vi.fn()}
-      onNext={vi.fn()}
-      {...extra}
-    />,
+    <PreviewViewport group={GROUP} onPrev={vi.fn()} onNext={vi.fn()} {...extra} />,
   );
   const img = screen.getByAltText(GROUP.baseName) as HTMLImageElement;
   // 滚轮/dblclick 打在内层容器上：外层容器是同结构的兄弟包裹，
@@ -78,9 +73,7 @@ function renderSplit() {
 }
 
 function renderBeforeAfter(props: Partial<ComponentProps<typeof BeforeAfterViewport>> = {}) {
-  const { container } = render(
-    <BeforeAfterViewport group={GROUP} {...props} />,
-  );
+  const { container } = render(<BeforeAfterViewport group={GROUP} {...props} />);
   const imgs = Array.from(container.querySelectorAll('img')) as HTMLImageElement[];
   return {
     imgs,
@@ -411,4 +404,3 @@ describe('PB-10 · Z 键的 1:1 往返（判据是模式，不是比例窗口）
     expect(readScale(img)).toBe(2.5);
   });
 });
-

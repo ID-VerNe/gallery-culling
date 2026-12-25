@@ -18,7 +18,9 @@ import type { FolderScanResult, ToneState } from './types';
 import { makeGroup } from './test/factories';
 import { DEFAULT_TONE } from './utils/autoTone';
 
-const allGroups = ['DSC_1001', 'DSC_1002', 'DSC_2001'].map((b) => makeGroup(b.toLowerCase(), { baseName: b }));
+const allGroups = ['DSC_1001', 'DSC_1002', 'DSC_2001'].map((b) =>
+  makeGroup(b.toLowerCase(), { baseName: b }),
+);
 
 const scanResult: FolderScanResult = {
   groups: allGroups,
@@ -76,10 +78,7 @@ describe('WP5 集成 —— 扫描进度与取消 (M-05)', () => {
     );
     expect(screen.getByText('12 / 40（30%）')).toBeInTheDocument();
     // 外层是礼貌播报的 live region（§6 验收点）
-    expect(screen.getByRole('progressbar').parentElement).toHaveAttribute(
-      'aria-live',
-      'polite',
-    );
+    expect(screen.getByRole('progressbar').parentElement).toHaveAttribute('aria-live', 'polite');
   });
 
   it('点取消会下发 cancel_scan_cmd，且按钮改文案避免重复下发', async () => {
@@ -95,9 +94,7 @@ describe('WP5 集成 —— 扫描进度与取消 (M-05)', () => {
     fireEvent.click(cancelButton());
 
     await waitFor(() => expect(invokeCount('cancel_scan_cmd')).toBe(1));
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: /取消中/ })).toBeDisabled(),
-    );
+    await waitFor(() => expect(screen.getByRole('button', { name: /取消中/ })).toBeDisabled());
     // 取消是幂等的：再点也不会重复下发
     expect(invokeCount('cancel_scan_cmd')).toBe(1);
   });

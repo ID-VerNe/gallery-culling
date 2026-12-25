@@ -46,12 +46,8 @@ const EXPORT_SUBSTRING_RE = /\.gallery-export[^\s'"`)\]}]*/g;
  * 纯函数：`problems` 非空时另两项无意义，判定层直接判红，不拿半份数据比对。
  */
 export function parseRustConstants(source) {
-  const manifestMatch = source.match(
-    /pub\s+const\s+EXPORT_MANIFEST_NAME\b[^=]*=\s*"([^"]+)"/,
-  );
-  const tmpMatch = source.match(
-    /pub\s+const\s+EXPORT_TMP_PREFIX\b[^=]*=\s*"([^"]+)"/,
-  );
+  const manifestMatch = source.match(/pub\s+const\s+EXPORT_MANIFEST_NAME\b[^=]*=\s*"([^"]+)"/);
+  const tmpMatch = source.match(/pub\s+const\s+EXPORT_TMP_PREFIX\b[^=]*=\s*"([^"]+)"/);
   const problems = [];
   if (!manifestMatch) {
     problems.push('Rust 里解析不到 `pub const EXPORT_MANIFEST_NAME`（`commands/export.rs`）');

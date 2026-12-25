@@ -166,10 +166,7 @@ export interface ExportForm {
  * 引起无谓重渲染。用统一包装而不是在每个 setter 里手写 `bump()`，是为了让
  * 「新增字段」这件事在结构上就带上重置语义，不靠人记得补。
  */
-function useBumpingSetter<T>(
-  setValue: (v: T) => void,
-  bump: () => void,
-): (v: T) => void {
+function useBumpingSetter<T>(setValue: (v: T) => void, bump: () => void): (v: T) => void {
   return useCallback(
     (v: T) => {
       setValue(v);
@@ -197,8 +194,7 @@ export function useExportForm({
   const [qualityText, setQualityTextRaw] = useState(String(DEFAULT_RENDER_QUALITY));
   const [qualityNotice, setQualityNotice] = useState<string | null>(null);
   const [watermarkEnabled, setWatermarkEnabledRaw] = useState(false);
-  const [watermarkPreset, setWatermarkPresetRaw] =
-    useState<WatermarkPresetName>('gallery');
+  const [watermarkPreset, setWatermarkPresetRaw] = useState<WatermarkPresetName>('gallery');
   const [watermarkSize, setWatermarkSizeRaw] = useState(DEFAULT_WATERMARK_SIZE);
   const [resetSignal, setResetSignal] = useState(0);
 
@@ -296,9 +292,7 @@ export function useExportForm({
 
   /** 空串 / 纯空白回落到默认值；其余交给 `clampQuality` 夹到 50–100。 */
   const quality =
-    qualityText.trim() === ''
-      ? DEFAULT_RENDER_QUALITY
-      : clampQuality(Number(qualityText));
+    qualityText.trim() === '' ? DEFAULT_RENDER_QUALITY : clampQuality(Number(qualityText));
 
   const validation = useMemo(
     () =>
@@ -337,9 +331,7 @@ export function useExportForm({
     // 只有真的改了才算「规整」。原样提交不弹提示 —— 每次都弹等于没弹。
     const unchanged = qualityText.trim() !== '' && normalized === qualityText.trim();
     setQualityNotice(
-      unchanged
-        ? null
-        : `已调整为 ${quality}（允许 ${RENDER_QUALITY_MIN}–${RENDER_QUALITY_MAX}）`,
+      unchanged ? null : `已调整为 ${quality}（允许 ${RENDER_QUALITY_MIN}–${RENDER_QUALITY_MAX}）`,
     );
   }, [quality, qualityText]);
 

@@ -69,9 +69,7 @@ const e2eLogEndpoint = (): Plugin => ({
     server.middlewares.use((req, _res, next) => {
       const url = req.url || '';
       const noisy =
-        url.startsWith('/node_modules/') ||
-        url.startsWith('/@fs/') ||
-        url.endsWith('.css');
+        url.startsWith('/node_modules/') || url.startsWith('/@fs/') || url.endsWith('.css');
       if (!noisy) {
         console.log(`[req] ${new Date().toISOString().slice(11, 23)} ${req.method} ${url}`);
       }

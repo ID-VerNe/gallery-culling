@@ -146,7 +146,14 @@ describe('SettingsModal —— 保存', () => {
     const onError = vi.fn();
     const onClose = vi.fn();
     const user = userEvent.setup();
-    render(<SettingsModal isOpen onClose={onClose} onSettingsSaved={onSettingsSaved} onError={onError} />);
+    render(
+      <SettingsModal
+        isOpen
+        onClose={onClose}
+        onSettingsSaved={onSettingsSaved}
+        onError={onError}
+      />,
+    );
 
     await waitFor(() => expect(saveButton()).toBeEnabled());
     await user.click(saveButton());
@@ -179,9 +186,7 @@ describe('SettingsModal —— 保存', () => {
     const user = userEvent.setup();
     render(<SettingsModal isOpen onClose={vi.fn()} onSettingsSaved={vi.fn()} onError={vi.fn()} />);
 
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument());
 
     // 后端恢复后，重试应成功载入表单。
     mockInvokeCommand('get_settings_cmd', { ...baseSettings, lumenEnabled: true });

@@ -63,12 +63,7 @@ export function useAutoTone(opts: {
     // even when two photos share a basename (F-15). 仅单图模式有注入，
     // 对比/前后模式 `previewImageRef` 可能残留旧图，必须忽略。
     const rendered = previewImageRef.current;
-    if (
-      viewMode === 'single' &&
-      rendered &&
-      rendered.complete &&
-      rendered.naturalWidth > 0
-    ) {
+    if (viewMode === 'single' && rendered && rendered.complete && rendered.naturalWidth > 0) {
       setIsAutoToning(true);
       if (finish(rendered)) return;
       // 渲染图采样失败（历史遗留的 canvas 污染，问题二）→ 用带 CORS 的

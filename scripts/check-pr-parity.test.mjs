@@ -32,11 +32,7 @@ describe('removeWorktree —— 先摘链接，再删目录', () => {
       prune: () => calls.push(['prune']),
     };
     removeWorktree('/tmp/pristine', steps);
-    expect(calls).toEqual([
-      ['unlink', '/tmp/pristine'],
-      ['remove', '/tmp/pristine'],
-      ['prune'],
-    ]);
+    expect(calls).toEqual([['unlink', '/tmp/pristine'], ['remove', '/tmp/pristine'], ['prune']]);
   });
 
   it('unlink 抛错时不删目录（宁可留着现场也不掏空目标）', () => {

@@ -21,17 +21,18 @@ function renderAdjuster(props: Partial<React.ComponentProps<typeof TonalAdjuster
 }
 
 // 按钮的 aria-label 恒为「保存调色」，状态只体现在可见文案里。
-const saveButtonText = () =>
-  screen.getByRole('button', { name: '保存调色' }).textContent ?? '';
+const saveButtonText = () => screen.getByRole('button', { name: '保存调色' }).textContent ?? '';
 
 // 不依赖 node 的 process 类型声明（tsconfig 只配了 DOM lib）
 const proc = () =>
-  (globalThis as unknown as {
-    process: {
-      on: (e: string, f: (r: unknown) => void) => void;
-      off: (e: string, f: (r: unknown) => void) => void;
-    };
-  }).process;
+  (
+    globalThis as unknown as {
+      process: {
+        on: (e: string, f: (r: unknown) => void) => void;
+        off: (e: string, f: (r: unknown) => void) => void;
+      };
+    }
+  ).process;
 
 describe('TonalAdjuster —— 保存失败必须有出口', () => {
   afterEach(() => {
@@ -132,9 +133,7 @@ describe('TonalAdjuster —— AI 蒙版（GPU 版）', () => {
     expect(screen.getByText(/AI 正在检测区域并应用/)).toBeInTheDocument();
 
     release?.();
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: '套用' })).toBeEnabled(),
-    );
+    await waitFor(() => expect(screen.getByRole('button', { name: '套用' })).toBeEnabled());
   });
 
   it('失败时显示错误且按钮复位', async () => {

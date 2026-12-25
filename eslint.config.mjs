@@ -59,7 +59,11 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/devtools/**/*.{ts,tsx}', 'src/**/*.{test,spec}.{ts,tsx}', 'src/test/**/*.{ts,tsx}'],
+    files: [
+      'src/devtools/**/*.{ts,tsx}',
+      'src/**/*.{test,spec}.{ts,tsx}',
+      'src/test/**/*.{ts,tsx}',
+    ],
     rules: {
       'no-console': 'off',
     },

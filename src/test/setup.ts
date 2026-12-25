@@ -51,17 +51,16 @@ export function readSessionMemory(jpgFolder: string): [number, string] | null {
  * 调用后 `save_session_cmd` 的参数写进表、`load_session_cmd` 读回表（无行返回 null，
  * 与 `db.rs load_session` 的 `None` 同义）。
  */
-export function seedSession(
-  jpgFolder: string,
-  lastIndex: number,
-  sortOrder: string,
-): void {
+export function seedSession(jpgFolder: string, lastIndex: number, sortOrder: string): void {
   sessionMemory.set(normalizeDir(jpgFolder), [lastIndex, sortOrder]);
   mockInvokeCommand('save_session_cmd', (args) => {
-    sessionMemory.set(normalizeDir(String((args as Record<string, unknown> | undefined)?.jpgFolder ?? '')), [
-      Number((args as Record<string, unknown> | undefined)?.lastIndex ?? 0),
-      String((args as Record<string, unknown> | undefined)?.sortOrder ?? 'time_filename'),
-    ]);
+    sessionMemory.set(
+      normalizeDir(String((args as Record<string, unknown> | undefined)?.jpgFolder ?? '')),
+      [
+        Number((args as Record<string, unknown> | undefined)?.lastIndex ?? 0),
+        String((args as Record<string, unknown> | undefined)?.sortOrder ?? 'time_filename'),
+      ],
+    );
     return true;
   });
   mockInvokeCommand('load_session_cmd', (args) => {
@@ -246,7 +245,10 @@ export function mockInvokeCommand(command: string, value: unknown): void {
 }
 
 /** 让某个命令抛错（模拟 sidecar 挂掉 / 文件损坏）。 */
-export function mockInvokeError(command: string, error: Error = new Error(`${command} failed`)): void {
+export function mockInvokeError(
+  command: string,
+  error: Error = new Error(`${command} failed`),
+): void {
   commandErrors.set(command, error);
   commandResults.delete(command);
 }

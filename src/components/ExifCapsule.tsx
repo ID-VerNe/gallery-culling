@@ -21,9 +21,7 @@ export const ExifCapsule: React.FC<{ exif: ExifData | undefined }> = ({ exif }) 
       <div className="font-semibold text-white truncate">
         {exif.cameraModel || exif.cameraMake || '未知相机'}
       </div>
-      {exif.lensModel && (
-        <div className="text-[11px] text-white/70 truncate">{exif.lensModel}</div>
-      )}
+      {exif.lensModel && <div className="text-[11px] text-white/70 truncate">{exif.lensModel}</div>}
       <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-white/80 mt-0.5 flex-wrap">
         {exif.focalLength && <span>{exif.focalLength}</span>}
         {exif.aperture && <span>{exif.aperture}</span>}

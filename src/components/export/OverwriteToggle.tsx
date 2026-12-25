@@ -24,7 +24,9 @@ export const OverwriteToggle: React.FC<OverwriteToggleProps> = ({
   <label
     htmlFor="export-overwrite"
     className={`focus-ring flex items-start gap-2 rounded p-1 transition-colors ${
-      disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-background-surface-hover'
+      disabled
+        ? 'cursor-not-allowed opacity-50'
+        : 'cursor-pointer hover:bg-background-surface-hover'
     }`}
   >
     <input
@@ -38,9 +40,7 @@ export const OverwriteToggle: React.FC<OverwriteToggleProps> = ({
     <span className="flex flex-col gap-0.5 min-w-0">
       <span className="text-white/80">覆盖目标目录中的同名文件</span>
       <span
-        className={`text-[11px] leading-tight ${
-          checked ? 'text-amber-200/80' : 'text-white/50'
-        }`}
+        className={`text-[11px] leading-tight ${checked ? 'text-amber-200/80' : 'text-white/50'}`}
       >
         {checked
           ? '同名文件会被本次结果替换，且无法撤销'

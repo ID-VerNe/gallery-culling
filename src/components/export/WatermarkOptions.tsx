@@ -10,11 +10,7 @@
  * 质量输入上，讲的是同一个代价。
  */
 import React, { useId } from 'react';
-import {
-  WATERMARK_PRESETS,
-  WATERMARK_SIZE_MAX,
-  WATERMARK_SIZE_MIN,
-} from './exportConfig';
+import { WATERMARK_PRESETS, WATERMARK_SIZE_MAX, WATERMARK_SIZE_MIN } from './exportConfig';
 import type { WatermarkPresetName } from '../../types';
 
 interface WatermarkOptionsProps {
@@ -75,18 +71,13 @@ export const WatermarkOptions: React.FC<WatermarkOptionsProps> = ({
 
             <div className="flex flex-col sm:flex-row gap-2.5">
               <div className="flex flex-col gap-1.5 flex-1 min-w-0">
-                <label
-                  htmlFor="export-watermark-preset"
-                  className="text-white/70 text-[11px]"
-                >
+                <label htmlFor="export-watermark-preset" className="text-white/70 text-[11px]">
                   配色
                 </label>
                 <select
                   id="export-watermark-preset"
                   value={preset}
-                  onChange={(e) =>
-                    onChangePreset(e.target.value as WatermarkPresetName)
-                  }
+                  onChange={(e) => onChangePreset(e.target.value as WatermarkPresetName)}
                   disabled={disabled}
                   className="focus-ring w-full bg-background-base border border-border-default rounded-md px-2 py-1.5 text-white outline-none focus:border-white/40 disabled:opacity-40"
                 >
@@ -104,9 +95,7 @@ export const WatermarkOptions: React.FC<WatermarkOptionsProps> = ({
                   className="text-white/70 text-[11px] flex items-center justify-between gap-2"
                 >
                   <span>底边高度</span>
-                  <span className="font-mono tabular-nums text-white/60">
-                    {size}%
-                  </span>
+                  <span className="font-mono tabular-nums text-white/60">{size}%</span>
                 </label>
                 <input
                   id="export-watermark-size"

@@ -1,11 +1,5 @@
 import React from 'react';
-import {
-  Columns2,
-  Link,
-  Unlink,
-  Sparkles,
-  Sliders,
-} from 'lucide-react';
+import { Columns2, Link, Unlink, Sparkles, Sliders } from 'lucide-react';
 import { PhotoGroupInfo, ToneAdjustments, LumenStatus } from '../types';
 import { api } from '../services/api';
 import { getToneFilterString } from '../utils/autoTone';
@@ -61,9 +55,7 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
 
   // After image source: If Luminar AI edited version exists, use it; otherwise use base image with tone filter
   const hasLuminarEdit = !!group?.edited?.path;
-  const afterSrc = group?.edited?.path
-    ? api.toAssetUrl(group.edited.path)
-    : beforeImage.src;
+  const afterSrc = group?.edited?.path ? api.toAssetUrl(group.edited.path) : beforeImage.src;
 
   // LUMEN 命中时不再叠加 CSS 滤镜（否则 develop 两次）；edited 成品与按住原片同样不套。
   const toneFilter =
@@ -83,11 +75,7 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
     const engineAvailable = lumenStatus?.available === true;
     return (
       <ViewportEmptyStateView
-        emptyState={
-          beforeImage.rawOnly
-            ? rawOnlyEmptyState({ engineAvailable })
-            : emptyState
-        }
+        emptyState={beforeImage.rawOnly ? rawOnlyEmptyState({ engineAvailable }) : emptyState}
       />
     );
   }
@@ -109,8 +97,8 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
             {hasLuminarEdit
               ? '右侧呈现 Luminar AI 精修成品'
               : hasTone
-              ? '右侧呈现调色预检效果'
-              : '尚未调色，拖动滑杆查看效果'}
+                ? '右侧呈现调色预检效果'
+                : '尚未调色，拖动滑杆查看效果'}
           </span>
         </div>
 
@@ -234,9 +222,7 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
           <div className="absolute top-3 left-3 bg-background-base/85 backdrop-blur-xl px-3 py-1.5 rounded-md text-xs text-white/80 flex items-center gap-2 border border-white/15 select-text">
             <span className="font-semibold text-white">原片 (Before)</span>
             <span className="text-white/40">|</span>
-            <span className="font-mono text-[11px] text-white/70">
-              {group.baseName}
-            </span>
+            <span className="font-mono text-[11px] text-white/70">{group.baseName}</span>
           </div>
         </div>
 
@@ -301,10 +287,7 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
                 调色预检 (After)
                 {tone && tone.exposure !== 0 && (
                   <span className="font-mono text-[11px] text-white/70 ml-1">
-                    (
-                    {tone.exposure > 0
-                      ? `+${tone.exposure.toFixed(2)}`
-                      : tone.exposure.toFixed(2)}
+                    ({tone.exposure > 0 ? `+${tone.exposure.toFixed(2)}` : tone.exposure.toFixed(2)}
                     EV)
                   </span>
                 )}
@@ -321,7 +304,6 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
 
       {/* 评级 / 旗标 / 色标已迁到窗口底部常驻状态栏（issue #62）：
           这里不再有悬浮胶囊与 4px 手柄。 */}
-
     </div>
   );
 };

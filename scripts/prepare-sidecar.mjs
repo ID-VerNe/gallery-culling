@@ -124,10 +124,7 @@ function readPinnedVersion(root) {
 
 /** 把源目录复制到临时目录；返回临时目录路径，失败抛出带中文说明的错误。 */
 function copyToTemp(srcDir, destDir) {
-  const tempDir = join(
-    dirname(destDir),
-    `lumen-cli.tmp-${process.pid}-${Date.now().toString(36)}`,
-  );
+  const tempDir = join(dirname(destDir), `lumen-cli.tmp-${process.pid}-${Date.now().toString(36)}`);
   fs.mkdirSync(dirname(destDir), { recursive: true });
   fs.cpSync(srcDir, tempDir, { recursive: true });
   return tempDir;
@@ -234,10 +231,7 @@ export function prepare({
     try {
       const inspected = inspectArtifact(tempDir, spawn);
       if (inspected.problems.length > 0) {
-        return fail(
-          errorLog,
-          `${inspected.problems.join('\n')}\n目标目录未改动：${destDir}`,
-        );
+        return fail(errorLog, `${inspected.problems.join('\n')}\n目标目录未改动：${destDir}`);
       }
       const actual = inspected.actual;
 
@@ -276,10 +270,7 @@ export function prepare({
       }
       const problems = lockMismatchProblems(existing.lock, actual);
       if (problems.length > 0) {
-        return fail(
-          errorLog,
-          `${mismatchMessage(problems)}\n目标目录未改动：${destDir}`,
-        );
+        return fail(errorLog, `${mismatchMessage(problems)}\n目标目录未改动：${destDir}`);
       }
       if (!swapInPlace(tempDir, destDir, errorLog)) return 1;
       tempDir = null;

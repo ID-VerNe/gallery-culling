@@ -16,12 +16,7 @@ import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { TaskMutexProvider, useTaskMutex, type TaskMutexApi } from './useTaskMutex';
 import { XMP_REFRESH_DEBOUNCE_MS, useXmpRefresh } from './useXmpRefresh';
-import {
-  invokeCalls,
-  mockInvokeCommand,
-  mockInvokeError,
-  setInvokeHandler,
-} from '../test/setup';
+import { invokeCalls, mockInvokeCommand, mockInvokeError, setInvokeHandler } from '../test/setup';
 import { makeFile, makeGroup, rawFile } from '../test/factories';
 import type {
   CullStateSnapshot,
@@ -60,11 +55,11 @@ const group = (id: string, extra: Partial<PhotoGroupInfo> = {}) =>
     ...extra,
   });
 
-const state = (
-  rating: number,
-  flag = 'none',
-  label = '',
-): CullStateSnapshot => ({ rating, flag, label });
+const state = (rating: number, flag = 'none', label = ''): CullStateSnapshot => ({
+  rating,
+  flag,
+  label,
+});
 
 /** 一份「什么都没发生」的报告 —— 各用例只覆盖自己关心的那几个字段。 */
 const emptyReport = (): XmpRefreshReport => ({
@@ -370,9 +365,7 @@ describe('useXmpRefresh —— 结果落地', () => {
     const { result, patched, synced } = setup({ groups: [group('A')] });
     await manualRefresh(result);
 
-    expect(patched).toEqual([
-      { id: 'A', patch: { rating: 4, flag: 'pick', label: 'Red' } },
-    ]);
+    expect(patched).toEqual([{ id: 'A', patch: { rating: 4, flag: 'pick', label: 'Red' } }]);
     expect(synced).toEqual(['A']);
     expect(toastCalls).toHaveLength(1);
     expect(toastCalls[0].kind).toBe('info');
@@ -445,9 +438,7 @@ describe('useXmpRefresh —— 结果落地', () => {
         { path: 'D:/shoot/RAW/A.ARW', state: state(3), sidecarRemoved: false },
         { path: 'D:/shoot/RAW/B.ARW', state: state(2), sidecarRemoved: false },
       ],
-      conflicts: [
-        { path: 'D:/shoot/RAW/C.ARW', local: state(5), external: state(1) },
-      ],
+      conflicts: [{ path: 'D:/shoot/RAW/C.ARW', local: state(5), external: state(1) }],
     });
     const { result } = setup({ groups: [group('A'), group('B'), group('C')] });
     await manualRefresh(result);
@@ -463,9 +454,7 @@ describe('useXmpRefresh —— 结果落地', () => {
   it('读失败的路径：报错，但不妨碍已经读到的那几张回填', async () => {
     mockInvokeCommand('refresh_from_xmp_cmd', {
       ...emptyReport(),
-      adopted: [
-        { path: 'D:/shoot/RAW/A.ARW', state: state(3), sidecarRemoved: false },
-      ],
+      adopted: [{ path: 'D:/shoot/RAW/A.ARW', state: state(3), sidecarRemoved: false }],
       failed: ['D:/shoot/RAW/B.ARW'],
     });
     const { result, patched } = setup({ groups: [group('A'), group('B')] });
@@ -504,9 +493,7 @@ describe('useXmpRefresh —— 结果落地', () => {
   it('分组已不在集合里（扫描期间被删）：跳过回填，不抛错', async () => {
     mockInvokeCommand('refresh_from_xmp_cmd', {
       ...emptyReport(),
-      adopted: [
-        { path: 'D:/shoot/RAW/GONE.ARW', state: state(3), sidecarRemoved: false },
-      ],
+      adopted: [{ path: 'D:/shoot/RAW/GONE.ARW', state: state(3), sidecarRemoved: false }],
     });
     const { result, patched } = setup({ groups: [group('A')] });
     await manualRefresh(result);
@@ -638,9 +625,7 @@ describe('useXmpRefresh —— 裁决', () => {
     toastCalls.length = 0;
 
     await act(async () => {
-      await result.current.resolveConflicts([
-        { path: 'D:/shoot/RAW/A.ARW', action: 'keep-local' },
-      ]);
+      await result.current.resolveConflicts([{ path: 'D:/shoot/RAW/A.ARW', action: 'keep-local' }]);
     });
 
     expect(result.current.conflicts).toHaveLength(2);
@@ -659,12 +644,8 @@ describe('useXmpRefresh —— 裁决', () => {
     });
 
     await act(async () => {
-      void result.current.resolveConflicts([
-        { path: 'D:/shoot/RAW/A.ARW', action: 'keep-local' },
-      ]);
-      void result.current.resolveConflicts([
-        { path: 'D:/shoot/RAW/B.ARW', action: 'keep-local' },
-      ]);
+      void result.current.resolveConflicts([{ path: 'D:/shoot/RAW/A.ARW', action: 'keep-local' }]);
+      void result.current.resolveConflicts([{ path: 'D:/shoot/RAW/B.ARW', action: 'keep-local' }]);
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(resolveCalls()).toHaveLength(1);

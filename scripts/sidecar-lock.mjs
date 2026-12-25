@@ -112,7 +112,9 @@ export function lockShapeProblems(lock) {
     problems.push('source 必须是对象');
   } else {
     if (source.type !== 'url' && source.type !== 'local-path') {
-      problems.push(`source.type 只能是 "url" 或 "local-path"（实际 ${JSON.stringify(source.type)}）`);
+      problems.push(
+        `source.type 只能是 "url" 或 "local-path"（实际 ${JSON.stringify(source.type)}）`,
+      );
     }
     if (source.type === 'url') {
       needString(source.url, 'source.url');
@@ -134,12 +136,18 @@ export function lockShapeProblems(lock) {
     problems.push('exe 必须是对象');
   } else {
     if (typeof lock.exe.sha256 !== 'string' || !SHA256.test(lock.exe.sha256)) {
-      problems.push(`exe.sha256 必须是 64 位小写十六进制（实际 ${JSON.stringify(lock.exe.sha256)}）`);
+      problems.push(
+        `exe.sha256 必须是 64 位小写十六进制（实际 ${JSON.stringify(lock.exe.sha256)}）`,
+      );
     }
     needBytes(lock.exe.bytes, 'exe.bytes');
   }
 
-  if (lock.directory === null || typeof lock.directory !== 'object' || Array.isArray(lock.directory)) {
+  if (
+    lock.directory === null ||
+    typeof lock.directory !== 'object' ||
+    Array.isArray(lock.directory)
+  ) {
     problems.push('directory 必须是对象');
   } else {
     needBytes(lock.directory.fileCount, 'directory.fileCount');

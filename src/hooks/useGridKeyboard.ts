@@ -109,11 +109,7 @@ export function useGridKeyboard(opts: {
       if (groups.length === 0) return;
 
       // B1：Ctrl/Cmd+A 全选（仅多选启用时）。
-      if (
-        (e.ctrlKey || e.metaKey) &&
-        (e.key === 'a' || e.key === 'A') &&
-        onSelectionChange
-      ) {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A') && onSelectionChange) {
         e.preventDefault();
         // 全选后把锚点落到当前照片：下一次 Shift 扩展从当前照片起算，
         // 不会从早前的点击锚点跨过整屏拉出一段意料之外的范围。
@@ -150,9 +146,7 @@ export function useGridKeyboard(opts: {
           const target = Math.max(0, Math.min(base + step, last));
           // 锚点可能因筛选收窄而越界：钳到当前集合内，避免读到 undefined。
           const anchor =
-            anchorIndexRef.current >= 0
-              ? Math.min(anchorIndexRef.current, last)
-              : base;
+            anchorIndexRef.current >= 0 ? Math.min(anchorIndexRef.current, last) : base;
           const a = Math.min(anchor, target);
           const b = Math.max(anchor, target);
           const next = new Set<string>();

@@ -62,9 +62,7 @@ describe('FR-09 —— 批量写盘进行中，导出被挡', () => {
 
     const start = await screen.findByRole('button', { name: '开始导出' });
     expect(start).toBeDisabled();
-    expect(
-      screen.getByText('正在批量写盘，暂时不能导出照片。'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('正在批量写盘，暂时不能导出照片。')).toBeInTheDocument();
   });
 });
 
@@ -91,8 +89,6 @@ describe('FR-09 —— 批量写盘进行中，扫描被挡', () => {
 
     await screen.findByText('正在批量写入 XMP');
     await waitFor(() => expect(scanButton()).toBeDisabled());
-    expect(
-      screen.getByText('正在批量写盘，暂时不能扫描照片。'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('正在批量写盘，暂时不能扫描照片。')).toBeInTheDocument();
   });
 });

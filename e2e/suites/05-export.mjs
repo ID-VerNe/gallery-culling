@@ -37,11 +37,19 @@ export async function run({ page }) {
   await sleep(400);
   R.check('合法目标后导出按钮恢复可用', await go.isEnabled());
   const star3 = dlg.locator('label', { hasText: /3\s*星以上/ }).first();
-  if (await star3.count()) { await star3.click(); await sleep(400); } else R.note('未找到 ★3 档单选，使用默认档');
+  if (await star3.count()) {
+    await star3.click();
+    await sleep(400);
+  } else R.note('未找到 ★3 档单选，使用默认档');
   const confirm = dlg.getByRole('button', { name: /确认导出|确定/ }).first();
-  if ((await confirm.count()) && (await confirm.isEnabled())) { await confirm.click(); await sleep(500); }
+  if ((await confirm.count()) && (await confirm.isEnabled())) {
+    await confirm.click();
+    await sleep(500);
+  }
   await go.click();
-  await page.waitForFunction(() => /已导出|导出完成/.test(document.body.innerText), { timeout: 90_000 }).catch(() => {});
+  await page
+    .waitForFunction(() => /已导出|导出完成/.test(document.body.innerText), { timeout: 90_000 })
+    .catch(() => {});
   await sleep(800);
   R.note('结果：' + (await dlg.innerText()).split('\n').filter(Boolean).slice(-6).join(' / '));
 
@@ -49,11 +57,23 @@ export async function run({ page }) {
   const files = fs.existsSync(OUT) ? fs.readdirSync(OUT) : [];
   const jpgs = files.filter((f) => /\.jpe?g$/i.test(f));
   R.note('OUT: ' + files.join(', '));
-  R.check(`导出产出 ${STAR3.length} 个 JPG（实际 ${jpgs.length}）`, jpgs.length === STAR3.length, jpgs.join(','));
-  R.check('文件名与来源一致', STAR3.every((s) => jpgs.includes(`${s}.jpg`)), jpgs.join(','));
+  R.check(
+    `导出产出 ${STAR3.length} 个 JPG（实际 ${jpgs.length}）`,
+    jpgs.length === STAR3.length,
+    jpgs.join(','),
+  );
+  R.check(
+    '文件名与来源一致',
+    STAR3.every((s) => jpgs.includes(`${s}.jpg`)),
+    jpgs.join(','),
+  );
   const sizes = jpgs.map((f) => fs.statSync(path.join(OUT, f)).size);
   const src = STAR3.map((s) => fs.statSync(path.join(JPG, `${s}.jpg`)).size);
-  R.check('复制字节数与源一致', sizes.length === src.length && sizes.every((v, i) => v === src[i]), `${sizes} vs ${src}`);
+  R.check(
+    '复制字节数与源一致',
+    sizes.length === src.length && sizes.every((v, i) => v === src[i]),
+    `${sizes} vs ${src}`,
+  );
   R.check('写入 .gallery-export.json manifest', files.includes('.gallery-export.json'));
   R.check('无残留临时目录', !files.some((f) => f.includes('.gallery-export-tmp-')));
 

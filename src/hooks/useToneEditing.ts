@@ -54,9 +54,7 @@ export function useToneEditing(opts: {
   const [toneDivergent, setToneDivergent] = useState(false);
   /** C3：调色未保存时"离开"动作的暂存。用户在确认框里选"放弃改动"才执行它，
       选"继续编辑"就丢弃。null = 没有待确认的离开。 */
-  const [pendingLeaveTone, setPendingLeaveTone] = useState<
-    { run: () => void } | null
-  >(null);
+  const [pendingLeaveTone, setPendingLeaveTone] = useState<{ run: () => void } | null>(null);
 
   /** A13：打开调色面板前的焦点元素，关闭时归还（键盘用户的"回家"路径）。 */
   const tonalTriggerRef = useRef<HTMLElement | null>(null);
@@ -158,9 +156,7 @@ export function useToneEditing(opts: {
 
   /** C3：调色是否有未保存改动（当前编辑值 ≠ 磁盘基线）。 */
   const toneDirty =
-    !!currentGroup &&
-    !!currentTone &&
-    !toneEquals(currentTone, currentGroup.tone ?? DEFAULT_TONE);
+    !!currentGroup && !!currentTone && !toneEquals(currentTone, currentGroup.tone ?? DEFAULT_TONE);
 
   /**
    * FR-07：批量套用成功后，丢弃这些照片的未保存编辑。
@@ -220,13 +216,10 @@ export function useToneEditing(opts: {
   /** 手动保存：清掉待自动保存任务，立即写当前值（不新增第二个入口）。 */
   const handleSaveTone = useCallback(async () => {
     if (!currentGroup) return;
-    const toneToSave =
-      toneMap[currentGroup.id] || currentGroup.tone || DEFAULT_TONE;
+    const toneToSave = toneMap[currentGroup.id] || currentGroup.tone || DEFAULT_TONE;
     const targetPath = groupPath(currentGroup);
     if (!targetPath) return;
-    await saveToneNow(
-      { groupId: currentGroup.id, path: targetPath, tone: toneToSave },
-    );
+    await saveToneNow({ groupId: currentGroup.id, path: targetPath, tone: toneToSave });
   }, [currentGroup, toneMap, saveToneNow]);
 
   // L-08：调色面板此前没有任何「按 Esc 关闭」的出口——8 个触发入口都只负责

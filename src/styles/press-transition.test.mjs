@@ -148,7 +148,9 @@ describe('issue #38 · PB-2 核心站点清零（active:scale + transition-color
       'font-medium whitespace-nowrap bg-background-surface-hover text-white border border-border-default '
     ).repeat(4);
     expect(longClasses.length).toBeGreaterThan(400);
-    expect(findOffenders('fixture.tsx', `const A = \`${longClasses}\`;\n`)).toEqual(['fixture.tsx:1']);
+    expect(findOffenders('fixture.tsx', `const A = \`${longClasses}\`;\n`)).toEqual([
+      'fixture.tsx:1',
+    ]);
   });
 
   it('注释里的引号/反引号不算字面量（旧引号正则在这里会造出假站点）', () => {

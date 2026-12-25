@@ -39,7 +39,8 @@ function hasRawMagic(buf) {
   const b = buf;
   const tiffLE = b[0] === 0x49 && b[1] === 0x49 && b[2] === 0x2a && b[3] === 0x00; // II*\0
   const tiffBE = b[0] === 0x4d && b[1] === 0x4d && b[2] === 0x00 && b[3] === 0x2a; // MM\0*
-  const cr3 = b.slice(4, 8).toString('ascii') === 'ftyp' && b.slice(8, 12).toString('ascii') === 'crx ';
+  const cr3 =
+    b.slice(4, 8).toString('ascii') === 'ftyp' && b.slice(8, 12).toString('ascii') === 'crx ';
   const raf = b.slice(0, 8).toString('ascii') === 'FUJIFILM';
   const orf =
     (b[0] === 0x49 && b[1] === 0x49 && b[2] === 0x52 && b[3] === 0x4f) || // IIRO
@@ -165,7 +166,8 @@ export function discoverRealRawDir(roots = defaultRawRoots(), maxDepth = 4) {
   }
   return {
     ok: false,
-    message: `未找到 ≥2 张真实 RAW：已扫描 ${roots.filter(Boolean).join('、')}。` +
+    message:
+      `未找到 ≥2 张真实 RAW：已扫描 ${roots.filter(Boolean).join('、')}。` +
       `可用 GALLERY_REAL_RAW_DIR 或 --raw-dir 指定目录。`,
   };
 }
@@ -240,9 +242,14 @@ export function prepareDetailRaw({
 }
 
 // `--probe`：只打印候选，不写盘。用于人工核对「会自动挑哪两张」。
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
-  const roots = [process.argv.find((a) => a.startsWith('--raw-dir='))?.split('=')[1],
-    ...defaultRawRoots()].filter(Boolean);
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))
+) {
+  const roots = [
+    process.argv.find((a) => a.startsWith('--raw-dir='))?.split('=')[1],
+    ...defaultRawRoots(),
+  ].filter(Boolean);
   const found = discoverRealRawDir(roots);
   if (!found.ok) {
     console.error(found.message);

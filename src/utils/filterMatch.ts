@@ -90,9 +90,7 @@ export const FILTER_OPTIONS: ReadonlyArray<{ mode: FilterMode; label: string }> 
  * `groups` 只走一遍；档位循环在内层，仍复用 `matchesFilter`，不重复谓词。
  * 1 万张规模下为亚毫秒级，可安全地放进 `App` 的 useMemo。
  */
-export function countByFilter(
-  groups: readonly PhotoGroupInfo[],
-): Record<FilterMode, number> {
+export function countByFilter(groups: readonly PhotoGroupInfo[]): Record<FilterMode, number> {
   const counts = {} as Record<FilterMode, number>;
   for (const mode of ALL_FILTER_MODES) counts[mode] = 0;
 

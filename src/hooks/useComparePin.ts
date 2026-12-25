@@ -21,26 +21,18 @@ export function useComparePin(opts: {
   currentGroup: PhotoGroupInfo | undefined;
   onSwapIndices: () => void;
 }) {
-  const { filteredGroups, selectedIndex, compareIndex, currentGroup, onSwapIndices } =
-    opts;
+  const { filteredGroups, selectedIndex, compareIndex, currentGroup, onSwapIndices } = opts;
 
   const [pinnedId, setPinnedId] = useState<string | null>(null);
   const [isPinnedOnLeft, setIsPinnedOnLeft] = useState<boolean>(true);
 
   // 推导逻辑抽到 `utils/compareGroups`，以便对 filterMode × gridSearch × pinnedId
   // 的四种组合做穷举回归（见该模块的 N-01/N-03 说明）。
-  const { leftCompareGroup, rightCompareGroup, isLeftPinned, isRightPinned } =
-    useMemo(
-      () =>
-        deriveCompareGroups(
-          filteredGroups,
-          selectedIndex,
-          compareIndex,
-          pinnedId,
-          isPinnedOnLeft,
-        ),
-      [filteredGroups, selectedIndex, compareIndex, pinnedId, isPinnedOnLeft],
-    );
+  const { leftCompareGroup, rightCompareGroup, isLeftPinned, isRightPinned } = useMemo(
+    () =>
+      deriveCompareGroups(filteredGroups, selectedIndex, compareIndex, pinnedId, isPinnedOnLeft),
+    [filteredGroups, selectedIndex, compareIndex, pinnedId, isPinnedOnLeft],
+  );
 
   // Pin / Unpin Left as Reference
   const togglePinLeft = useCallback(() => {
@@ -86,13 +78,7 @@ export function useComparePin(opts: {
     } else {
       onSwapIndices();
     }
-  }, [
-    pinnedId,
-    isPinnedOnLeft,
-    rightCompareGroup,
-    leftCompareGroup,
-    onSwapIndices,
-  ]);
+  }, [pinnedId, isPinnedOnLeft, rightCompareGroup, leftCompareGroup, onSwapIndices]);
 
   // Benchmark toggle shortcut (B)
   const togglePinBenchmark = useCallback(() => {

@@ -13,7 +13,11 @@ export interface RawOnlyEmptyState {
   description: string;
 }
 
-export function rawOnlyEmptyState({ engineAvailable }: { engineAvailable: boolean }): RawOnlyEmptyState {
+export function rawOnlyEmptyState({
+  engineAvailable,
+}: {
+  engineAvailable: boolean;
+}): RawOnlyEmptyState {
   if (engineAvailable) {
     return {
       title: 'RAW 预览暂不可用',

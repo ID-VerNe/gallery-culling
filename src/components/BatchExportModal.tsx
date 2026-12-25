@@ -87,8 +87,7 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
   const blockedReason = mutex.blockReason(activity);
   const spec = EXPORT_MODES[form.mode];
   /** 复制模式下「组」与「文件」不是一回事，只有真的不等时才补一句，避免噪音。 */
-  const showFileCount =
-    form.mode === 'copy' && form.expectedFileCount !== form.candidates.length;
+  const showFileCount = form.mode === 'copy' && form.expectedFileCount !== form.candidates.length;
 
   const handleExport = async () => {
     // 按钮在 validation / 互斥阻塞时就是 disabled，正常路径走不到这里。
@@ -181,14 +180,11 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
               <>
                 <span className="text-white/70">
                   {spec.estimateVerb}:{' '}
-                  <b className="text-white font-mono tabular-nums">
-                    {form.candidates.length}
-                  </b>{' '}
+                  <b className="text-white font-mono tabular-nums">{form.candidates.length}</b>{' '}
                   {spec.estimateUnit}
                   {showFileCount && (
                     <span className="text-white/50">
-                      （共{' '}
-                      <b className="font-mono tabular-nums">{form.expectedFileCount}</b>{' '}
+                      （共 <b className="font-mono tabular-nums">{form.expectedFileCount}</b>{' '}
                       个文件）
                     </span>
                   )}
@@ -227,18 +223,11 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
       }
     >
       {/* 1. 导出方式：最上层的决策，决定下面出现哪些选项 */}
-      <ExportModeSelector
-        value={form.mode}
-        onChange={form.setMode}
-        disabled={isExporting}
-      />
+      <ExportModeSelector value={form.mode} onChange={form.setMode} disabled={isExporting} />
 
       {/* 2. 目标目录 */}
       <div className="flex flex-col gap-1.5">
-        <label
-          htmlFor="export-target-folder"
-          className="text-white/80 font-medium cursor-pointer"
-        >
+        <label htmlFor="export-target-folder" className="text-white/80 font-medium cursor-pointer">
           目标导出目录
         </label>
         <div className="flex items-center gap-2">

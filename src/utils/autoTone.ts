@@ -167,10 +167,13 @@ export function getToneFilterString(tone?: ToneAdjustments): string {
   }
 
   // Exposure: 2^EV
-  const brightnessVal = Math.max(0.1, Math.pow(2, exposure) * (1 + shadows * 0.0025 + highlights * 0.0015));
+  const brightnessVal = Math.max(
+    0.1,
+    Math.pow(2, exposure) * (1 + shadows * 0.0025 + highlights * 0.0015),
+  );
 
   // Contrast: 100% baseline
-  const contrastVal = Math.max(0.2, 1 + contrast / 100 * 0.35);
+  const contrastVal = Math.max(0.2, 1 + (contrast / 100) * 0.35);
 
   const filters: string[] = [
     `brightness(${brightnessVal.toFixed(3)})`,

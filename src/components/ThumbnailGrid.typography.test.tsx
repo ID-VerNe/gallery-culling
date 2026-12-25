@@ -15,7 +15,12 @@ import { makeGroup, rawFile } from '../test/factories';
 import type { PhotoGroupInfo } from '../types';
 
 const group = (id: string, overrides: Partial<PhotoGroupInfo> = {}) =>
-  makeGroup(id, { status: 'RAW_ONLY', raw: rawFile(id, 'CR3', 'D:/shoot'), jpg: undefined, ...overrides });
+  makeGroup(id, {
+    status: 'RAW_ONLY',
+    raw: rawFile(id, 'CR3', 'D:/shoot'),
+    jpg: undefined,
+    ...overrides,
+  });
 
 /** 取第一格（选中态）。waitFor 等 virtualizer 把行挂出来。 */
 async function firstCell(): Promise<HTMLElement> {

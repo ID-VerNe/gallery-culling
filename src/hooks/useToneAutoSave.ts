@@ -38,9 +38,9 @@ export function useToneAutoSave(opts: {
   /** 调色保存进行中：禁用保存按钮并挡住重入，避免连点写两次 XMP/工程。 */
   const [isSavingTone, setIsSavingTone] = useState(false);
   /** 自动保存的可见状态（issue #67）：保存中 / 已保存 / 失败。 */
-  const [autoSaveStatus, setAutoSaveStatus] = useState<
-    'idle' | 'saving' | 'saved' | 'error'
-  >('idle');
+  const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>(
+    'idle',
+  );
   /** 自动保存失败原因（常驻在面板里，不随 toast 消失）。 */
   const [autoSaveError, setAutoSaveError] = useState<string | null>(null);
   /** 400ms 静默窗口的计时器；同一时刻只允许一个。 */
@@ -54,9 +54,7 @@ export function useToneAutoSave(opts: {
   /** 当前正在看的照片 id（写盘完成时用来判断状态该不该显示在这一张上）。 */
   const currentGroupIdRef = useRef<string | undefined>(currentGroup?.id);
   /** 真正写盘的单飞函数（定义在下方，供计时器与 flush 回调调用）。 */
-  const persistToneRef = useRef<((job: ToneSaveJob, auto: boolean) => Promise<void>) | null>(
-    null,
-  );
+  const persistToneRef = useRef<((job: ToneSaveJob, auto: boolean) => Promise<void>) | null>(null);
 
   /** 清掉待写盘计时器（手动保存 / flush 会接管这次任务）。 */
   const clearAutoSaveTimer = useCallback(() => {
@@ -90,8 +88,7 @@ export function useToneAutoSave(opts: {
        * 主切图路径是「先 flush 再切图」（guardToneLeave），开始时还是旧照片，
        * 完成时用户已经在看新照片，快照会把上一张的状态挂到新照片上。
        */
-      const belongsToCurrentGroup = () =>
-        job.groupId === currentGroupIdRef.current;
+      const belongsToCurrentGroup = () => job.groupId === currentGroupIdRef.current;
       if (auto && belongsToCurrentGroup()) {
         setAutoSaveStatus('saving');
         setAutoSaveError(null);
@@ -152,9 +149,7 @@ export function useToneAutoSave(opts: {
             setAutoSaveStatus('error');
             setAutoSaveError(reason);
           }
-          toast.error(
-            `自动保存调色失败：${reason}。改动仍在内存中，可点「保存调色」重试。`,
-          );
+          toast.error(`自动保存调色失败：${reason}。改动仍在内存中，可点「保存调色」重试。`);
         } else {
           toast.error(`保存调色失败：${reason}`);
         }

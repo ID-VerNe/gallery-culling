@@ -65,7 +65,10 @@ export async function run({ page }) {
     if (!checked) {
       await toggle.check();
       await sleep(300);
-      await dlg.getByRole('button', { name: /保存设置/ }).first().click();
+      await dlg
+        .getByRole('button', { name: /保存设置/ })
+        .first()
+        .click();
       await sleep(1500);
       const closed = (await page.locator('[role="dialog"][aria-modal="true"]').count()) === 0;
       R.check('设置已保存（引擎开关打开）', closed);

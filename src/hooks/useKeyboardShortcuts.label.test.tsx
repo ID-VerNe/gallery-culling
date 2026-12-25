@@ -70,7 +70,9 @@ describe('左手色标快捷键 Shift+1…5', () => {
 
   it('未接 onLabel 时不崩（hook 可独立使用）', () => {
     setup(false);
-    expect(() => fireEvent.keyDown(window, { key: '!', code: 'Digit1', shiftKey: true })).not.toThrow();
+    expect(() =>
+      fireEvent.keyDown(window, { key: '!', code: 'Digit1', shiftKey: true }),
+    ).not.toThrow();
   });
 });
 

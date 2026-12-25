@@ -1,9 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 export default {
-  content: [
-    "./index.html",
-    "./src/**/*.{js,ts,jsx,tsx}",
-  ],
+  content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
   theme: {
     extend: {
       colors: {
@@ -38,8 +35,8 @@ export default {
           subtle: 'var(--color-border-subtle)',
           default: 'var(--color-border-default)',
         },
-      }
+      },
     },
   },
   plugins: [],
-}
+};

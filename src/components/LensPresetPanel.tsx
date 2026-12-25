@@ -19,11 +19,7 @@ interface LensPresetPanelProps {
  * 只负责预设 CRUD；「套用预设」通过 `onApply` 回调把值填回父级表单，
  * 不读写父级的镜头型号 / 焦段 / 光圈 state。
  */
-export const LensPresetPanel: React.FC<LensPresetPanelProps> = ({
-  isOpen,
-  onError,
-  onApply,
-}) => {
+export const LensPresetPanel: React.FC<LensPresetPanelProps> = ({ isOpen, onError, onApply }) => {
   /** 预设编辑面板（ADR-013）：默认收起，弹窗首屏只留 chips。 */
   const [isPresetPanelOpen, setIsPresetPanelOpen] = useState(false);
   const [presetDraft, setPresetDraft] = useState<LensPresetDraft>({
@@ -216,19 +212,14 @@ export const LensPresetPanel: React.FC<LensPresetPanelProps> = ({
 
           <form onSubmit={handlePresetSubmit} className="space-y-2">
             <div>
-              <label
-                htmlFor={presetNameId}
-                className="block text-[11px] text-white/70 mb-1"
-              >
+              <label htmlFor={presetNameId} className="block text-[11px] text-white/70 mb-1">
                 镜头型号
               </label>
               <input
                 id={presetNameId}
                 type="text"
                 value={presetDraft.name}
-                onChange={(e) =>
-                  setPresetDraft((draft) => ({ ...draft, name: e.target.value }))
-                }
+                onChange={(e) => setPresetDraft((draft) => ({ ...draft, name: e.target.value }))}
                 placeholder="例如: Voigtlander VM 21mm F3.5"
                 className="focus-ring w-full bg-background-input border border-white/15 rounded-lg px-3 py-1.5 text-white font-mono placeholder-gray-500 focus:border-white/40 text-[11px]"
               />
@@ -236,28 +227,20 @@ export const LensPresetPanel: React.FC<LensPresetPanelProps> = ({
 
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label
-                  htmlFor={presetFocalId}
-                  className="block text-[11px] text-white/70 mb-1"
-                >
+                <label htmlFor={presetFocalId} className="block text-[11px] text-white/70 mb-1">
                   焦段
                 </label>
                 <input
                   id={presetFocalId}
                   type="text"
                   value={presetDraft.focal}
-                  onChange={(e) =>
-                    setPresetDraft((draft) => ({ ...draft, focal: e.target.value }))
-                  }
+                  onChange={(e) => setPresetDraft((draft) => ({ ...draft, focal: e.target.value }))}
                   placeholder="例如: 21mm"
                   className="focus-ring w-full bg-background-input border border-white/15 rounded-lg px-3 py-1.5 text-white font-mono placeholder-gray-500 focus:border-white/40 text-[11px]"
                 />
               </div>
               <div>
-                <label
-                  htmlFor={presetApertureId}
-                  className="block text-[11px] text-white/70 mb-1"
-                >
+                <label htmlFor={presetApertureId} className="block text-[11px] text-white/70 mb-1">
                   光圈
                 </label>
                 <input

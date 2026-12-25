@@ -59,13 +59,7 @@ const GROUP = jpgGroup('a');
 
 describe('PreviewViewport 平移（绝对系）', () => {
   it('多次 pointermove 可累加，不丢帧', () => {
-    render(
-      <PreviewViewport
-        group={GROUP}
-        onPrev={vi.fn()}
-        onNext={vi.fn()}
-      />,
-    );
+    render(<PreviewViewport group={GROUP} onPrev={vi.fn()} onNext={vi.fn()} />);
 
     const img = screen.getByAltText(GROUP.baseName) as HTMLImageElement;
     // 拖拽宿主是包裹层（事件绑在它上面，不是 img 上）
@@ -90,13 +84,7 @@ describe('PreviewViewport 平移（绝对系）', () => {
   // 本文件的价值是：坐标系**再次**被改动时（例如后续 FE-03 抽 useZoomPan
   // 时把增量系又引回来），净位移与联动一致性会立刻红掉。
   it('净位移只取决于按下点与当前点，与中间派发次数无关', () => {
-    render(
-      <PreviewViewport
-        group={GROUP}
-        onPrev={vi.fn()}
-        onNext={vi.fn()}
-      />,
-    );
+    render(<PreviewViewport group={GROUP} onPrev={vi.fn()} onNext={vi.fn()} />);
 
     const img = screen.getByAltText(GROUP.baseName) as HTMLImageElement;
     const host = img.parentElement as HTMLElement;
@@ -156,12 +144,7 @@ describe('SplitCompareViewport 平移（绝对系）', () => {
 
 describe('BeforeAfterViewport 平移（绝对系）', () => {
   function renderBA(props: Partial<ComponentProps<typeof BeforeAfterViewport>> = {}) {
-    render(
-      <BeforeAfterViewport
-        group={GROUP}
-        {...props}
-      />,
-    );
+    render(<BeforeAfterViewport group={GROUP} {...props} />);
   }
 
   it('多次 pointermove 可累加，不丢帧', () => {
@@ -304,13 +287,7 @@ describe('issue #123 · 手感数值锁（逐帧）', () => {
   }
 
   it('Preview 甩动：中间帧精确卡在 TAU=250 的曲线上', () => {
-    render(
-      <PreviewViewport
-        group={GROUP}
-        onPrev={vi.fn()}
-        onNext={vi.fn()}
-      />,
-    );
+    render(<PreviewViewport group={GROUP} onPrev={vi.fn()} onNext={vi.fn()} />);
     const img = screen.getByAltText(GROUP.baseName) as HTMLImageElement;
     const host = img.parentElement as HTMLElement;
     flick(host);
@@ -359,13 +336,7 @@ describe('issue #123 · 手感数值锁（逐帧）', () => {
   });
 
   it('Preview 越界回弹：中间帧精确卡在回弹曲线上', () => {
-    render(
-      <PreviewViewport
-        group={GROUP}
-        onPrev={vi.fn()}
-        onNext={vi.fn()}
-      />,
-    );
+    render(<PreviewViewport group={GROUP} onPrev={vi.fn()} onNext={vi.fn()} />);
     const img = screen.getByAltText(GROUP.baseName) as HTMLImageElement;
     const host = img.parentElement as HTMLElement;
     fireEvent.doubleClick(host); // scale 2.5 → 上限 ±1500

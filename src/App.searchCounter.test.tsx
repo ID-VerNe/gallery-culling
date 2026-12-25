@@ -67,9 +67,7 @@ describe('WP6 集成 —— 搜索计数单一真值 (M-07)', () => {
     fireEvent.change(input, { target: { value: 'DSC_1' } });
 
     // 命中 2 张、工作集 5 张、当前停在第 1 张（选中项未被搜索踢走）。
-    await waitFor(() =>
-      expect(screen.getByText(/宫格筛选 2\/5 · 当前 1\/5/)).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.getByText(/宫格筛选 2\/5 · 当前 1\/5/)).toBeInTheDocument());
   });
 
   it('清空搜索后计数回到整集口径', async () => {
@@ -81,9 +79,7 @@ describe('WP6 集成 —— 搜索计数单一真值 (M-07)', () => {
     await waitFor(() => expect(screen.getByText(/宫格筛选 2\/5/)).toBeInTheDocument());
 
     fireEvent.change(input, { target: { value: '' } });
-    await waitFor(() =>
-      expect(screen.queryByText(/宫格筛选/)).not.toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.queryByText(/宫格筛选/)).not.toBeInTheDocument());
   });
 });
 
@@ -97,18 +93,14 @@ describe('WP6 集成 —— 对比候选随搜索收窄 (N-04)', () => {
 
     // 点第 2 张：selectedIndex=1，compareIndex 被推到 2 → 右图为 DSC_2001
     fireEvent.click(screen.getByRole('option', { name: /DSC_1002/ }));
-    await waitFor(() =>
-      expect(screen.getAllByText('DSC_2001').length).toBeGreaterThan(0),
-    );
+    await waitFor(() => expect(screen.getAllByText('DSC_2001').length).toBeGreaterThan(0));
 
     // 搜索只命中前两张：compareIndex=2 已落在可见集之外
     const input = openSearch();
     fireEvent.change(input, { target: { value: 'DSC_1' } });
 
     // 修复前：右图仍是 DSC_2001（不在搜索结果里）；修复后候选被拉回可见集
-    await waitFor(() =>
-      expect(screen.queryAllByText('DSC_2001')).toHaveLength(0),
-    );
+    await waitFor(() => expect(screen.queryAllByText('DSC_2001')).toHaveLength(0));
     expect(screen.getAllByText('DSC_1001').length).toBeGreaterThan(0);
   });
 });

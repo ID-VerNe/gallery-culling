@@ -189,18 +189,14 @@ export function useToneBatch({
           .map((f) => `· ${f.name}：${f.reason}`)
           .join('\n');
         const more = failed.length > 3 ? `\n…另有 ${failed.length - 3} 张` : '';
-        toast.error(
-          `套用调色完成：${ok} 张成功，${failed.length} 张失败。\n${head}${more}`,
-        );
+        toast.error(`套用调色完成：${ok} 张成功，${failed.length} 张失败。\n${head}${more}`);
       } else if (cancelled) {
         toast.info(`已停止：${ok} 张已写入 ${modeText}。`);
       } else {
         toast.success(`已把当前调色套用到 ${ok} 张照片（${modeText}）。`);
       }
       if (warned.length > 0) {
-        toast.info(
-          `${warned.length} 张的 LUMEN 工程未更新（XMP 已写入）：${warned[0]}`,
-        );
+        toast.info(`${warned.length} 张的 LUMEN 工程未更新（XMP 已写入）：${warned[0]}`);
       }
     },
     [filteredGroups, selectedIds, sourceGroup, tone, onGroupPatched, onToneDiscarded, toast],

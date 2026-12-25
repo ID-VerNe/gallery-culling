@@ -59,9 +59,7 @@ export const LrcatDialog: React.FC<LrcatDialogProps> = ({
   const [overwrite, setOverwrite] = useState(false);
   const [showUnmatched, setShowUnmatched] = useState(false);
 
-  const writePlan = plan
-    ? selectLrcatWrites(plan.items, overwrite)
-    : { writes: [], skipped: 0 };
+  const writePlan = plan ? selectLrcatWrites(plan.items, overwrite) : { writes: [], skipped: 0 };
   const writeCount = writePlan.writes.length;
   const skippedCount = writePlan.skipped;
   const busy = reading || applying;
@@ -146,15 +144,21 @@ export const LrcatDialog: React.FC<LrcatDialogProps> = ({
             {/* 匹配结果 */}
             <div className="grid grid-cols-3 gap-2 text-center">
               <div className="rounded-md bg-white/5 px-2 py-2">
-                <div className="text-lg font-medium tabular-nums tracking-[-0.01em] text-white">{plan?.items.length ?? 0}</div>
+                <div className="text-lg font-medium tabular-nums tracking-[-0.01em] text-white">
+                  {plan?.items.length ?? 0}
+                </div>
                 <div className="text-[11px] text-white/50">能对上</div>
               </div>
               <div className="rounded-md bg-white/5 px-2 py-2">
-                <div className="text-lg font-medium tabular-nums tracking-[-0.01em] text-white">{plan?.missingInLr ?? 0}</div>
+                <div className="text-lg font-medium tabular-nums tracking-[-0.01em] text-white">
+                  {plan?.missingInLr ?? 0}
+                </div>
                 <div className="text-[11px] text-white/50">LR 里没有</div>
               </div>
               <div className="rounded-md bg-white/5 px-2 py-2">
-                <div className="text-lg font-medium tabular-nums tracking-[-0.01em] text-white">{plan?.unmatched.length ?? 0}</div>
+                <div className="text-lg font-medium tabular-nums tracking-[-0.01em] text-white">
+                  {plan?.unmatched.length ?? 0}
+                </div>
                 <div className="text-[11px] text-white/50">当前目录没有</div>
               </div>
             </div>
@@ -187,7 +191,9 @@ export const LrcatDialog: React.FC<LrcatDialogProps> = ({
                 <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
                   <div
                     className="h-full bg-white transition-[width] duration-150"
-                    style={{ width: `${(progress.processed / Math.max(1, progress.total)) * 100}%` }}
+                    style={{
+                      width: `${(progress.processed / Math.max(1, progress.total)) * 100}%`,
+                    }}
                   />
                 </div>
                 <p className="text-[11px] text-white/50">
@@ -246,7 +252,8 @@ export const LrcatDialog: React.FC<LrcatDialogProps> = ({
 
             {plan && plan.byName > 0 && (
               <p className="text-[11px] text-white/45 leading-snug">
-                其中 {plan.byName} 张是「同目录同名」对上的（LR 记的是另一种格式，例如 JPG 对 RAW）。
+                其中 {plan.byName} 张是「同目录同名」对上的（LR 记的是另一种格式，例如 JPG 对
+                RAW）。
               </p>
             )}
           </>

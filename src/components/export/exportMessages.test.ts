@@ -178,9 +178,9 @@ describe('buildValidationMessage', () => {
   });
 
   it('空目标优先于其他问题', () => {
-    expect(
-      buildValidationMessage({ ...base, targetFolder: '   ', candidateCount: 0 }),
-    ).toBe('请先选择导出目标文件夹。');
+    expect(buildValidationMessage({ ...base, targetFolder: '   ', candidateCount: 0 })).toBe(
+      '请先选择导出目标文件夹。',
+    );
   });
 
   it('目标 = 源目录', () => {
@@ -190,15 +190,13 @@ describe('buildValidationMessage', () => {
   });
 
   it('无候选', () => {
-    expect(buildValidationMessage({ ...base, candidateCount: 0 })).toContain(
-      '没有照片',
-    );
+    expect(buildValidationMessage({ ...base, candidateCount: 0 })).toContain('没有照片');
   });
 
   it('复制模式：类型全不选被拦', () => {
-    expect(
-      buildValidationMessage({ ...base, includeRaw: false, includeJpg: false }),
-    ).toContain('至少勾选一种');
+    expect(buildValidationMessage({ ...base, includeRaw: false, includeJpg: false })).toContain(
+      '至少勾选一种',
+    );
   });
 
   it('成片模式：类型勾选与结果无关，不继承复制的校验', () => {

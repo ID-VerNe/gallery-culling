@@ -6,13 +6,7 @@
  * 一并搬到这里，渲染分支（:380-410）逐字保留，保证 aria / format / 间距层级不变。
  */
 import React from 'react';
-import {
-  SunMedium,
-  Contrast,
-  Thermometer,
-  CloudSun,
-  Droplets,
-} from 'lucide-react';
+import { SunMedium, Contrast, Thermometer, CloudSun, Droplets } from 'lucide-react';
 import type { ToneAdjustments } from '../types';
 
 const SLIDERS: Array<{
@@ -122,9 +116,7 @@ export const ToneSliders: React.FC<ToneSlidersProps> = ({ tone, onChange }) => {
               max={s.max}
               step={s.step}
               value={value}
-              onChange={(e) =>
-                handleSlider(s.field, parseFloat(e.target.value))
-              }
+              onChange={(e) => handleSlider(s.field, parseFloat(e.target.value))}
               className="tone-slider"
               aria-label={`${s.label}，${s.describe}`}
               aria-valuetext={s.format(value)}

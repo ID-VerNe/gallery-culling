@@ -75,7 +75,9 @@ describe('sidecar-lock 口径', () => {
   });
 
   it('从 lumen.rs 取 PINNED_LUMEN_VERSION，取不到返回 null', () => {
-    expect(pinnedVersionFromLumenRs('pub const PINNED_LUMEN_VERSION: &str = "1.6.0";')).toBe('1.6.0');
+    expect(pinnedVersionFromLumenRs('pub const PINNED_LUMEN_VERSION: &str = "1.6.0";')).toBe(
+      '1.6.0',
+    );
     expect(pinnedVersionFromLumenRs('pub const OTHER: &str = "1.6.0";')).toBeNull();
   });
 
@@ -291,9 +293,9 @@ describe('prepare-sidecar —— LUMEN_SIDECAR_SRC 复制', () => {
       const { code, output } = run(root, { env: { LUMEN_SIDECAR_SRC: srcDir } });
       expect(code).toBe(0);
       expect(output).toContain('复制并校验通过');
-      expect(readFileSync(join(root, 'src-tauri', 'binaries', 'lumen-cli', 'lumen-cli.exe'), 'utf8')).toBe(
-        'exe-bytes',
-      );
+      expect(
+        readFileSync(join(root, 'src-tauri', 'binaries', 'lumen-cli', 'lumen-cli.exe'), 'utf8'),
+      ).toBe('exe-bytes');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

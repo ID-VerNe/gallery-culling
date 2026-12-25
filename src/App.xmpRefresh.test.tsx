@@ -60,8 +60,7 @@ async function windowFocus() {
   });
 }
 
-const gridCell = () =>
-  document.querySelector<HTMLElement>('[role="option"][aria-posinset]');
+const gridCell = () => document.querySelector<HTMLElement>('[role="option"][aria-posinset]');
 
 afterEach(() => {
   vi.useRealTimers();
@@ -193,9 +192,10 @@ describe('FR-08 —— 冲突不自动覆盖', () => {
 
     fireEvent.click(screen.getByRole('radio', { name: 'IMG_0001.jpg 采用外部' }));
     // 先确认选择真的落到了控件上：否则下面的断言失败会看起来像「后端没收到」
-    expect(
-      screen.getByRole('radio', { name: 'IMG_0001.jpg 采用外部' }),
-    ).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('radio', { name: 'IMG_0001.jpg 采用外部' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
     fireEvent.click(screen.getByRole('button', { name: '应用 1 张' }));
 
     await waitFor(() => expect(invokeCount('resolve_xmp_conflicts_cmd')).toBe(1));
@@ -215,9 +215,7 @@ describe('FR-08 —— 冲突不自动覆盖', () => {
       expect(label).toContain('已淘汰');
       expect(label).toContain('色标蓝');
     });
-    await waitFor(() =>
-      expect(screen.queryByText('XMP 已被其他程序修改')).not.toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.queryByText('XMP 已被其他程序修改')).not.toBeInTheDocument());
   });
 
   it('取消弹窗：不发裁决、不写盘，界面保持原样', async () => {
@@ -238,9 +236,7 @@ describe('FR-08 —— 冲突不自动覆盖', () => {
     await screen.findByText('XMP 已被其他程序修改');
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
 
-    await waitFor(() =>
-      expect(screen.queryByText('XMP 已被其他程序修改')).not.toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.queryByText('XMP 已被其他程序修改')).not.toBeInTheDocument());
     expect(invokeCount('resolve_xmp_conflicts_cmd')).toBe(0);
     expect(invokeCount('update_rating_flag_cmd')).toBe(0);
     expect(gridCell()!.getAttribute('aria-label')).toContain('未打分');
@@ -269,9 +265,7 @@ describe('FR-08 —— 手动入口', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '从 XMP 重新读取' }));
 
-    expect(
-      await screen.findByText('正在扫描照片，暂时不能读取 XMP。'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('正在扫描照片，暂时不能读取 XMP。')).toBeInTheDocument();
     expect(invokeCount('refresh_from_xmp_cmd')).toBe(0);
   });
 });

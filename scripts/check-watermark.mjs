@@ -53,9 +53,7 @@ export const EXPECTED_SIZE_DEFAULT = 14;
 
 /** 从 Rust 源码解析 `PRESET_NAMES` 数组字面量。返回 `{ names, problems }`。 */
 export function parseRustPresetNames(source) {
-  const match = source.match(
-    /pub\s+const\s+PRESET_NAMES\s*:\s*\[&str;\s*\d+\]\s*=\s*\[([^\]]*)\]/,
-  );
+  const match = source.match(/pub\s+const\s+PRESET_NAMES\s*:\s*\[&str;\s*\d+\]\s*=\s*\[([^\]]*)\]/);
   if (!match) {
     return {
       names: null,
@@ -87,9 +85,7 @@ export function parseRustParseArms(source) {
     };
   }
   const body = source.slice(start, end);
-  const names = [...body.matchAll(/"([^"]+)"\s*=>\s*Some\(Self::([A-Za-z]+)\)/g)].map(
-    (m) => m[1],
-  );
+  const names = [...body.matchAll(/"([^"]+)"\s*=>\s*Some\(Self::([A-Za-z]+)\)/g)].map((m) => m[1]);
   if (names.length === 0) {
     return {
       names,
@@ -160,9 +156,7 @@ export function parseTsPresetNameType(source) {
 /** 从 `exportConfig.ts` 解析三个尺寸常量。返回 `{ min, max, def, problems }`。 */
 export function parseTsSizes(source) {
   const read = (name) => {
-    const m = source.match(
-      new RegExp(`export\\s+const\\s+${name}\\s*=\\s*([0-9]+(?:\\.[0-9]+)?)`),
-    );
+    const m = source.match(new RegExp(`export\\s+const\\s+${name}\\s*=\\s*([0-9]+(?:\\.[0-9]+)?)`));
     return m ? Number(m[1]) : null;
   };
   const min = read('WATERMARK_SIZE_MIN');
@@ -302,10 +296,7 @@ export function judgeWatermark({ rust, ts }) {
 }
 
 /** 读盘这一层：解析三处并判定，返回 `{ ok, message }`。 */
-export function checkWatermark({
-  root = ROOT,
-  read = (path) => readFileSync(path, 'utf8'),
-} = {}) {
+export function checkWatermark({ root = ROOT, read = (path) => readFileSync(path, 'utf8') } = {}) {
   const rustPath = join(root, RUST_REL);
   const configPath = join(root, CONFIG_REL);
   const typesPath = join(root, TYPES_REL);

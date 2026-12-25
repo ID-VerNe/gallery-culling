@@ -15,10 +15,7 @@ import { api } from '../services/api';
 import { BUILTIN_LENS_PRESETS, sanitizeLensPresets } from '../utils/lensPresets';
 import type { LensPreset } from '../types';
 
-export function useLensPresets(
-  isOpen: boolean,
-  onError?: (message: string) => void,
-) {
+export function useLensPresets(isOpen: boolean, onError?: (message: string) => void) {
   const [presets, setPresets] = useState<LensPreset[]>(BUILTIN_LENS_PRESETS);
   const [isSaving, setIsSaving] = useState(false);
   /** 写盘互斥：连点两下「添加」不能把同一条提交两次。 */
@@ -89,10 +86,7 @@ export function useLensPresets(
   );
 
   /** 恢复出厂 6 条。调用方必须先做一次二次确认 —— 这会把用户的列表整个换掉。 */
-  const restoreDefaults = useCallback(
-    () => persist([...BUILTIN_LENS_PRESETS]),
-    [persist],
-  );
+  const restoreDefaults = useCallback(() => persist([...BUILTIN_LENS_PRESETS]), [persist]);
 
   return { presets, isSaving, addPreset, updatePreset, removePreset, restoreDefaults };
 }

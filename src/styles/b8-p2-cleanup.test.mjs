@@ -25,7 +25,9 @@ describe('B8 P2 收敛（issue #18）', () => {
     it('index.css @layer base 给 h1/h2 兜底负字距（大字不散）', () => {
       const css = readSrc('src/index.css');
       // 兜底规则须落在 @layer base 里，且 letter-spacing 为负值。
-      expect(css).toMatch(/@layer base[^]*?h1,?\s*h2\s*\{[^]*?letter-spacing:\s*-0\.0\d+em[^]*?\}/s);
+      expect(css).toMatch(
+        /@layer base[^]*?h1,?\s*h2\s*\{[^]*?letter-spacing:\s*-0\.0\d+em[^]*?\}/s,
+      );
     });
 
     it('LrcatDialog 三处统计数字带 tabular-nums + 负字距（切换目录不横向跳）', () => {

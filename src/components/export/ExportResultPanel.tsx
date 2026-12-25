@@ -44,10 +44,7 @@ const FailureDetails: React.FC<{ failures: ExportFailure[] }> = ({ failures }) =
       </summary>
       <ul className="mt-1.5 flex flex-col gap-1 max-h-40 overflow-y-auto pr-1">
         {failures.map((f, i) => (
-          <li
-            key={`${i}-${f.path}`}
-            className="text-[11px] font-mono break-all text-amber-200/80"
-          >
+          <li key={`${i}-${f.path}`} className="text-[11px] font-mono break-all text-amber-200/80">
             {f.path}（{f.reason}）
           </li>
         ))}
@@ -60,10 +57,7 @@ const FailureDetails: React.FC<{ failures: ExportFailure[] }> = ({ failures }) =
   );
 };
 
-export const ExportResultPanel: React.FC<ExportResultPanelProps> = ({
-  result,
-  onOpenFolder,
-}) => {
+export const ExportResultPanel: React.FC<ExportResultPanelProps> = ({ result, onOpenFolder }) => {
   if (!result) return null;
 
   const openButton = onOpenFolder ? (

@@ -144,8 +144,7 @@ export function useRatingFlagSync(opts: {
       // 批量不能按各自动值切换，否则 20 张里已有 3 星的结果无法预期。
       // `rating > 0` 排除传入 0 的路径（鼠标点当前星级、`R` 的清除），避免把
       // 「已是 0」再当成一次切换。
-      const nextRating =
-        rating > 0 && rating === targetGroup.rating ? 0 : rating;
+      const nextRating = rating > 0 && rating === targetGroup.rating ? 0 : rating;
 
       // 评分必须与淘汰态互斥：给「已淘汰」的照片打星 = 解除淘汰。
       //
@@ -184,10 +183,7 @@ export function useRatingFlagSync(opts: {
   );
 
   const setFlag = useCallback(
-    async (
-      flag: 'pick' | 'reject' | 'none',
-      targetGroup: PhotoGroupInfo = currentGroup!,
-    ) => {
+    async (flag: 'pick' | 'reject' | 'none', targetGroup: PhotoGroupInfo = currentGroup!) => {
       if (!targetGroup) return;
       const targetPath = groupPath(targetGroup);
       if (!targetPath) return;
@@ -354,14 +350,7 @@ export function useRatingFlagSync(opts: {
     } catch (err) {
       reportRatingFlagError(err, targetGroup.id);
     }
-  }, [
-    currentGroup,
-    pushSingle,
-    reportRatingFlagError,
-    markSynced,
-    onGroupPatched,
-    selectedCount,
-  ]);
+  }, [currentGroup, pushSingle, reportRatingFlagError, markSynced, onGroupPatched, selectedCount]);
 
   /**
    * 执行一条命令：逐条回填 UI + 写盘。`undo` 写 `before`，`redo` 写 `after`。

@@ -20,7 +20,14 @@ import { parseQuery } from '../utils/queryMatch';
 // `mk('X', { xmp: true }) -> 3` 的断言能抓 XMP 分支。
 const mk = (
   baseName: string,
-  opts: { flag?: CullFlag; rating?: number; dir?: string; raw?: boolean; xmp?: boolean; acr?: boolean } = {},
+  opts: {
+    flag?: CullFlag;
+    rating?: number;
+    dir?: string;
+    raw?: boolean;
+    xmp?: boolean;
+    acr?: boolean;
+  } = {},
 ): PhotoGroupInfo => {
   const dir = opts.dir ?? 'D:/shoot/JPG';
   const hasRaw = opts.raw !== false;
@@ -127,9 +134,7 @@ describe('导出范围', () => {
   });
 
   it('范围内无照片时不可执行', () => {
-    const empty = renderHook(() =>
-      useExportForm({ groups: [], lumenAvailable: true }),
-    );
+    const empty = renderHook(() => useExportForm({ groups: [], lumenAvailable: true }));
     act(() => empty.result.current.setTargetFolder('D:/out'));
     expect(empty.result.current.canRun).toBe(false);
     expect(empty.result.current.validation).toContain('没有照片');
@@ -338,9 +343,7 @@ describe('expectedFileCount（组 ≠ 文件）', () => {
     // 侧车（.xmp）只在勾 RAW 时才被复制 —— `export_items` 里 XMP 跟着 RAW 走。
     // footer 的「共 N 个文件」必须把第三个文件算进去，否则用户会以为只会多出 1 个。
     const withXmp = [mk('X', { rating: 5, xmp: true })];
-    const { result } = renderHook(() =>
-      useExportForm({ groups: withXmp, lumenAvailable: true }),
-    );
+    const { result } = renderHook(() => useExportForm({ groups: withXmp, lumenAvailable: true }));
 
     expect(result.current.candidates).toHaveLength(1);
     expect(result.current.expectedFileCount).toBe(3); // RAW + XMP + JPG
@@ -365,20 +368,74 @@ describe('expectedFileCount 跨语言契约（#132）', () => {
   // jpg=includeJpg&&hasJpg?1:0, acr=includeJpg&&hasJpg&&hasAcr?1:0，四者相加。
   // issue #206：`.acr` 只跟 JPG 宿主；不勾 JPG 时 `.acr` 一起消失。
   const cases = [
-    { name: '有 XMP、全勾 → 3', xmp: true, acr: false, filter: 'all', includeRaw: true, includeJpg: true, expected: 3 },
-    { name: '无 XMP、全勾 → 2', xmp: false, acr: false, filter: 'all', includeRaw: true, includeJpg: true, expected: 2 },
-    { name: '不勾 RAW 时 XMP 跟 RAW 一起消失 → 1', xmp: true, acr: false, filter: 'all', includeRaw: false, includeJpg: true, expected: 1 },
-    { name: '不勾 JPG → RAW + XMP = 2', xmp: true, acr: false, filter: 'all', includeRaw: true, includeJpg: false, expected: 2 },
-    { name: '有 .acr、全勾 → RAW + JPG + .acr = 3', xmp: false, acr: true, filter: 'all', includeRaw: true, includeJpg: true, expected: 3 },
-    { name: '无 .acr、全勾 → RAW + JPG = 2', xmp: false, acr: false, filter: 'all', includeRaw: true, includeJpg: true, expected: 2 },
-    { name: '不勾 JPG 时 .acr 跟 JPG 一起消失 → RAW + XMP = 2', xmp: true, acr: true, filter: 'all', includeRaw: true, includeJpg: false, expected: 2 },
+    {
+      name: '有 XMP、全勾 → 3',
+      xmp: true,
+      acr: false,
+      filter: 'all',
+      includeRaw: true,
+      includeJpg: true,
+      expected: 3,
+    },
+    {
+      name: '无 XMP、全勾 → 2',
+      xmp: false,
+      acr: false,
+      filter: 'all',
+      includeRaw: true,
+      includeJpg: true,
+      expected: 2,
+    },
+    {
+      name: '不勾 RAW 时 XMP 跟 RAW 一起消失 → 1',
+      xmp: true,
+      acr: false,
+      filter: 'all',
+      includeRaw: false,
+      includeJpg: true,
+      expected: 1,
+    },
+    {
+      name: '不勾 JPG → RAW + XMP = 2',
+      xmp: true,
+      acr: false,
+      filter: 'all',
+      includeRaw: true,
+      includeJpg: false,
+      expected: 2,
+    },
+    {
+      name: '有 .acr、全勾 → RAW + JPG + .acr = 3',
+      xmp: false,
+      acr: true,
+      filter: 'all',
+      includeRaw: true,
+      includeJpg: true,
+      expected: 3,
+    },
+    {
+      name: '无 .acr、全勾 → RAW + JPG = 2',
+      xmp: false,
+      acr: false,
+      filter: 'all',
+      includeRaw: true,
+      includeJpg: true,
+      expected: 2,
+    },
+    {
+      name: '不勾 JPG 时 .acr 跟 JPG 一起消失 → RAW + XMP = 2',
+      xmp: true,
+      acr: true,
+      filter: 'all',
+      includeRaw: true,
+      includeJpg: false,
+      expected: 2,
+    },
   ] as const;
 
   it.each(cases)('$name', ({ xmp, acr, filter, includeRaw, includeJpg, expected }) => {
     const withCase = [mk('K', { rating: 5, xmp, acr })];
-    const { result } = renderHook(() =>
-      useExportForm({ groups: withCase, lumenAvailable: true }),
-    );
+    const { result } = renderHook(() => useExportForm({ groups: withCase, lumenAvailable: true }));
     act(() => result.current.setFilter(filter as never));
     act(() => result.current.setIncludeRaw(includeRaw));
     act(() => result.current.setIncludeJpg(includeJpg));

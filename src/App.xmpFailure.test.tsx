@@ -63,12 +63,14 @@ async function scanOne() {
 
 // tsconfig 只配 DOM lib，不引 node 类型 —— 用结构化断言拿 process。
 const proc = () =>
-  (globalThis as unknown as {
-    process: {
-      on: (e: string, f: (r: unknown) => void) => void;
-      off: (e: string, f: (r: unknown) => void) => void;
-    };
-  }).process;
+  (
+    globalThis as unknown as {
+      process: {
+        on: (e: string, f: (r: unknown) => void) => void;
+        off: (e: string, f: (r: unknown) => void) => void;
+      };
+    }
+  ).process;
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -114,20 +116,12 @@ describe('App —— 评级/旗标 XMP 写入失败 (N-14a)', () => {
 
     fireEvent.click(screen.getByLabelText('标记保留 (Pick)'));
 
-    await waitFor(() =>
-      expect(screen.getByRole('alert')).toHaveTextContent(/可能丢失/),
-    );
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/可能丢失/));
 
     // UI 仍是 Pick（aria-pressed=true），证明没有回滚。
-    expect(screen.getByLabelText('标记保留 (Pick)')).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    expect(screen.getByLabelText('标记保留 (Pick)')).toHaveAttribute('aria-pressed', 'true');
     // 淘汰按钮不应被误置。
-    expect(screen.getByLabelText('标记淘汰 (Reject)')).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    );
+    expect(screen.getByLabelText('标记淘汰 (Reject)')).toHaveAttribute('aria-pressed', 'false');
 
     proc().off('unhandledRejection', unhandled);
     expect(unhandled).not.toHaveBeenCalled();

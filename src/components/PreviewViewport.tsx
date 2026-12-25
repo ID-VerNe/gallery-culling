@@ -230,7 +230,6 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
     wantOneToOneRef.current = false;
   }, [group?.id]);
 
-
   // 结果到达就切：不能只指望 `src` 换成细节时 `<img onLoad>` 会再来一次。
   // 布局还没起来（真机上早于 onLoad）时算不出落点，那就**什么都别消费**，
   // 留给 onLoad 接手 —— 先清标志再算落点，会让 onLoad 看到一个「没人等」的
@@ -290,20 +289,17 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
   // (that would develop the image twice). 细节图同样是 LUMEN 渲染的成品。
   const usingDetail = Boolean(detail.url);
   const displaySrc = detail.url ?? image.src;
-  const toneFilter = image.lumenActive || usingDetail
-    ? 'none'
-    : getToneFilterString(isHoldOriginal ? undefined : tone);
+  const toneFilter =
+    image.lumenActive || usingDetail
+      ? 'none'
+      : getToneFilterString(isHoldOriginal ? undefined : tone);
 
   // C1/C2：RAW-only 解码中 → 走主视图显示「正在渲染 RAW…」横幅；失败/未启用 → 明确占位而非破图。
   if (!displaySrc && !(image.rawOnly && image.loading)) {
     const engineAvailable = lumenStatus?.available === true;
     return (
       <ViewportEmptyStateView
-        emptyState={
-          image.rawOnly
-            ? rawOnlyEmptyState({ engineAvailable })
-            : emptyState
-        }
+        emptyState={image.rawOnly ? rawOnlyEmptyState({ engineAvailable }) : emptyState}
       />
     );
   }
@@ -468,7 +464,6 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
 
       {/* 选片动词（星级 / 旗标 / 色标）已迁到窗口底部常驻状态栏
           （issue #62）：视口里不再有悬浮底板、手柄或 hover 才显现的分组。 */}
-
     </div>
   );
 };

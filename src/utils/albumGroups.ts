@@ -142,10 +142,7 @@ function timeOf(g: PhotoGroupInfo): number {
  * 与后端排序键对齐（`scanner` 的 `sort_order` 分支）：时间升序 / 星级降序 /
  * 文件名升序，同分一律按文件名兜底，避免不稳定的顺序。
  */
-export function sortAlbumGroups(
-  groups: PhotoGroupInfo[],
-  order: SortOrder,
-): PhotoGroupInfo[] {
+export function sortAlbumGroups(groups: PhotoGroupInfo[], order: SortOrder): PhotoGroupInfo[] {
   const byName = (a: PhotoGroupInfo, b: PhotoGroupInfo) =>
     a.baseName.toLowerCase().localeCompare(b.baseName.toLowerCase());
   const copy = [...groups];

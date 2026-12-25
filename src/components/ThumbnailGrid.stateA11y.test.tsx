@@ -24,12 +24,7 @@ const GROUPS = ['a', 'b', 'c'].map((id) => group(id));
 function renderGrid(over: Record<string, unknown> = {}) {
   mockInvokeCommand('get_thumbnail_cmd', 'thumb.jpg');
   return render(
-    <ThumbnailGrid
-      groups={GROUPS}
-      selectedIndex={0}
-      onSelect={() => {}}
-      {...(over as object)}
-    />,
+    <ThumbnailGrid groups={GROUPS} selectedIndex={0} onSelect={() => {}} {...(over as object)} />,
   );
 }
 
@@ -83,9 +78,9 @@ describe('issue #79：格头全选 / 清除入口', () => {
   it('无选区时清除按钮禁用，有选区时点击写空集', async () => {
     const onSelectionChange = vi.fn();
     const { unmount } = renderGrid({ selectedIds: new Set<string>(), onSelectionChange });
-    expect(
-      screen.getByRole('button', { name: '清除宫格多选' }).hasAttribute('disabled'),
-    ).toBe(true);
+    expect(screen.getByRole('button', { name: '清除宫格多选' }).hasAttribute('disabled')).toBe(
+      true,
+    );
     unmount();
 
     renderGrid({ selectedIds: new Set(['b']), onSelectionChange });
@@ -108,9 +103,9 @@ describe('issue #79：格头全选 / 清除入口', () => {
 describe('G-07：空状态必须被播报', () => {
   it('空宫格根节点带 role=status + aria-live', () => {
     renderGrid({ groups: [] });
-    const status = screen.getAllByRole('status').find((el) =>
-      /没有匹配的照片|当前筛选下没有照片/.test(el.textContent ?? ''),
-    );
+    const status = screen
+      .getAllByRole('status')
+      .find((el) => /没有匹配的照片|当前筛选下没有照片/.test(el.textContent ?? ''));
     expect(status).toBeTruthy();
   });
 });

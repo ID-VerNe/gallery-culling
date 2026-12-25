@@ -151,17 +151,20 @@ export function useZoomPan(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const oneToOne = useCallback((fallback?: number): number | null => {
-    const img = imgRef.current;
-    const s = img ? oneToOneScale(img.naturalWidth, img.offsetWidth) : null;
-    const landing = s ?? fallback;
-    if (landing === undefined) return null;
-    clearForNewImage();
-    setTransition(SETTLE);
-    setScale(landing);
-    setPos({ x: 0, y: 0 });
-    return landing;
-  }, [clearForNewImage]);
+  const oneToOne = useCallback(
+    (fallback?: number): number | null => {
+      const img = imgRef.current;
+      const s = img ? oneToOneScale(img.naturalWidth, img.offsetWidth) : null;
+      const landing = s ?? fallback;
+      if (landing === undefined) return null;
+      clearForNewImage();
+      setTransition(SETTLE);
+      setScale(landing);
+      setPos({ x: 0, y: 0 });
+      return landing;
+    },
+    [clearForNewImage],
+  );
 
   const handleWheel = useCallback(
     (e: React.WheelEvent) => {

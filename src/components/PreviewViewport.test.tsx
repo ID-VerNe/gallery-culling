@@ -12,25 +12,14 @@ import { describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { PreviewViewport } from './PreviewViewport';
-import {
-  invokeCount,
-  mockInvokeCommand,
-  mockInvokeError,
-  setInvokeHandler,
-} from '../test/setup';
+import { invokeCount, mockInvokeCommand, mockInvokeError, setInvokeHandler } from '../test/setup';
 import type { LumenStatus, PhotoGroupInfo } from '../types';
 import { jpgFile, makeGroup, rawFile } from '../test/factories';
 
 const group = makeGroup('g1', { jpg: jpgFile('g1', 'D:/shoot') });
 
 function renderViewport() {
-  const { container } = render(
-    <PreviewViewport
-      group={group}
-      onPrev={vi.fn()}
-      onNext={vi.fn()}
-    />,
-  );
+  const { container } = render(<PreviewViewport group={group} onPrev={vi.fn()} onNext={vi.fn()} />);
   return { wheelHost: container.firstElementChild as HTMLElement, container };
 }
 
@@ -229,7 +218,12 @@ describe('PreviewViewport —— 1:1 细节（FR-05）', () => {
   }
 
   it('JPG 分组：按 Z 直接进 1:1，不请求细节（原图本身就是全分辨率）', () => {
-    mockInvokeCommand('lumen_preview_cmd', { previewPath: null, width: 1600, original: false, cached: false });
+    mockInvokeCommand('lumen_preview_cmd', {
+      previewPath: null,
+      width: 1600,
+      original: false,
+      cached: false,
+    });
     const { container, ref } = renderWithRef(jpgGroup, AVAILABLE);
     const img = container.querySelector('img') as HTMLImageElement;
     stubMetrics(img, 6024, 1200);
@@ -241,7 +235,12 @@ describe('PreviewViewport —— 1:1 细节（FR-05）', () => {
   });
 
   it('已在 1:1 再按 Z → 回到适应窗口（同一键来回切）', () => {
-    mockInvokeCommand('lumen_preview_cmd', { previewPath: null, width: 1600, original: false, cached: false });
+    mockInvokeCommand('lumen_preview_cmd', {
+      previewPath: null,
+      width: 1600,
+      original: false,
+      cached: false,
+    });
     const { container, ref } = renderWithRef(jpgGroup, AVAILABLE);
     const img = container.querySelector('img') as HTMLImageElement;
     stubMetrics(img, 6024, 1200);
@@ -384,15 +383,11 @@ describe('PreviewViewport —— 1:1 细节（FR-05）', () => {
     stubMetrics(img, 1600, 1200);
 
     act(() => ref.current());
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: '取消' })).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.getByRole('button', { name: '取消' })).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
 
-    await waitFor(() =>
-      expect(screen.queryByText(/正在生成 1:1 细节/)).toBeNull(),
-    );
+    await waitFor(() => expect(screen.queryByText(/正在生成 1:1 细节/)).toBeNull());
     // 取消 ≠ 失败：不能顺手弹出「渲染失败」吓人
     expect(screen.queryByText(/细节渲染失败/)).toBeNull();
     expect(img.src).toContain('.preview');
@@ -456,7 +451,11 @@ describe('PreviewViewport —— 1:1 细节（FR-05）', () => {
 
     // 认领之后结果才回来 —— 必须采用，并切到 1:1（6024 / 1200 = 5.02）。
     act(() => {
-      releaseDetail?.({ detailPath: 'D:/cache/lumen/raw1_detail.jpg', cached: false, elapsedMs: 6500 });
+      releaseDetail?.({
+        detailPath: 'D:/cache/lumen/raw1_detail.jpg',
+        cached: false,
+        elapsedMs: 6500,
+      });
     });
 
     await waitFor(() => expect(viewportImg().src).toContain('raw1_detail.jpg'));
@@ -526,7 +525,11 @@ describe('PreviewViewport —— 1:1 细节（FR-05）', () => {
 
     // 结果到达：图片内容仍会被换成细节，但缩放必须停在适应。
     act(() => {
-      releaseDetail?.({ detailPath: 'D:/cache/lumen/raw1_detail.jpg', cached: false, elapsedMs: 6500 });
+      releaseDetail?.({
+        detailPath: 'D:/cache/lumen/raw1_detail.jpg',
+        cached: false,
+        elapsedMs: 6500,
+      });
     });
     await waitFor(() => expect(img.src).toContain('raw1_detail.jpg'));
 
@@ -563,7 +566,11 @@ describe('PreviewViewport —— 1:1 细节（FR-05）', () => {
     act(() => ref.current()); // 收回：图到了也不要切过去
 
     act(() => {
-      releaseDetail?.({ detailPath: 'D:/cache/lumen/raw1_detail.jpg', cached: false, elapsedMs: 6500 });
+      releaseDetail?.({
+        detailPath: 'D:/cache/lumen/raw1_detail.jpg',
+        cached: false,
+        elapsedMs: 6500,
+      });
     });
     await waitFor(() => expect(img.src).toContain('raw1_detail.jpg'));
 
@@ -654,16 +661,12 @@ describe('PreviewViewport —— 已精修角标（issue #200）', () => {
 
   it('修过的照片显示「已修」角标', () => {
     renderWith({ retouched: true });
-    expect(
-      screen.getByRole('img', { name: '已进 Photoshop / Camera Raw 精修' }),
-    ).toBeTruthy();
+    expect(screen.getByRole('img', { name: '已进 Photoshop / Camera Raw 精修' })).toBeTruthy();
   });
 
   it('没修过的照片不显示「已修」角标', () => {
     renderWith({ retouched: false });
-    expect(
-      screen.queryByRole('img', { name: '已进 Photoshop / Camera Raw 精修' }),
-    ).toBeNull();
+    expect(screen.queryByRole('img', { name: '已进 Photoshop / Camera Raw 精修' })).toBeNull();
   });
 
   it('「已修」与「含成品」同时成立时两块角标都在（共用一个定位容器）', () => {

@@ -118,7 +118,9 @@ export const AlbumDialog: React.FC<AlbumDialogProps> = ({
             >
               <FolderPlus className="w-4 h-4" aria-hidden="true" />
               <span>
-                {saving ? '保存中…' : `存为选片集（${saveScope === 'selected' ? '选中' : '当前筛选'} ${saveCount} 张）`}
+                {saving
+                  ? '保存中…'
+                  : `存为选片集（${saveScope === 'selected' ? '选中' : '当前筛选'} ${saveCount} 张）`}
               </span>
             </button>
             <p className="text-[11px] leading-snug text-white/50">
@@ -164,7 +166,8 @@ export const AlbumDialog: React.FC<AlbumDialogProps> = ({
               />
               <div className="min-w-0">
                 <p className="text-[12px] text-amber-100">
-                  {report.missing} 张找不到（其余 {report.entries.length - report.missing} 张已载入）
+                  {report.missing} 张找不到（其余 {report.entries.length - report.missing}{' '}
+                  张已载入）
                 </p>
                 <p className="text-[11px] text-white/50 leading-snug">
                   照片可能被移动或删除了。它们没有被从选片集里删掉 —— 把文件放回原位再打开即可。
@@ -191,7 +194,8 @@ export const AlbumDialog: React.FC<AlbumDialogProps> = ({
                     </span>
                     {e.rating > 0 || e.flag !== 'none' ? (
                       <span className="text-white/35 shrink-0">
-                        原 {e.rating}★{e.flag === 'pick' ? ' 保留' : e.flag === 'reject' ? ' 淘汰' : ''}
+                        原 {e.rating}★
+                        {e.flag === 'pick' ? ' 保留' : e.flag === 'reject' ? ' 淘汰' : ''}
                       </span>
                     ) : null}
                   </li>

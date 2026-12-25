@@ -12,9 +12,7 @@ import { DEFAULT_TONE } from '../utils/autoTone';
 
 describe('ToneSliders —— 纯展示', () => {
   it('六个滑杆都在且读数反映当前值', () => {
-    render(
-      <ToneSliders tone={{ ...DEFAULT_TONE, exposure: 1.25 }} onChange={() => {}} />,
-    );
+    render(<ToneSliders tone={{ ...DEFAULT_TONE, exposure: 1.25 }} onChange={() => {}} />);
     for (const label of ['曝光', '阴影', '高光', '色温', '色调', '对比度']) {
       expect(screen.getByRole('slider', { name: new RegExp(label) })).toBeInTheDocument();
     }
@@ -23,15 +21,11 @@ describe('ToneSliders —— 纯展示', () => {
 
   it('滑杆变化把新值交给 onChange（保留其余字段）', () => {
     const onChange = vi.fn();
-    render(
-      <ToneSliders tone={{ ...DEFAULT_TONE, shadows: 12 }} onChange={onChange} />,
-    );
+    render(<ToneSliders tone={{ ...DEFAULT_TONE, shadows: 12 }} onChange={onChange} />);
     fireEvent.change(screen.getByRole('slider', { name: /曝光/ }), {
       target: { value: '0.65' },
     });
     expect(onChange).toHaveBeenCalledTimes(1);
-    expect(onChange).toHaveBeenCalledWith(
-      expect.objectContaining({ exposure: 0.65, shadows: 12 }),
-    );
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ exposure: 0.65, shadows: 12 }));
   });
 });

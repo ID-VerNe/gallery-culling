@@ -126,9 +126,7 @@ export const XmpConflictDialog: React.FC<XmpConflictDialogProps> = ({
       }
       footer={
         <>
-          <span className="mr-auto text-[11px] text-white/50">
-            {conflicts.length} 张待裁决
-          </span>
+          <span className="mr-auto text-[11px] text-white/50">{conflicts.length} 张待裁决</span>
           <button
             onClick={onCancel}
             disabled={busy}
@@ -175,10 +173,7 @@ export const XmpConflictDialog: React.FC<XmpConflictDialogProps> = ({
               className="rounded-lg border border-border-default bg-background-base/60 px-3 py-2 flex flex-col gap-1.5"
             >
               <div className="flex items-center gap-2 flex-wrap">
-                <span
-                  className="font-medium text-white truncate max-w-[16rem]"
-                  title={c.path}
-                >
+                <span className="font-medium text-white truncate max-w-[16rem]" title={c.path}>
                   {name}
                 </span>
                 <div
@@ -198,9 +193,7 @@ export const XmpConflictDialog: React.FC<XmpConflictDialogProps> = ({
                       aria-checked={action === value}
                       aria-label={`${name} ${text}`}
                       disabled={busy}
-                      onClick={() =>
-                        setSelection((prev) => ({ ...prev, [rowKey(c)]: value }))
-                      }
+                      onClick={() => setSelection((prev) => ({ ...prev, [rowKey(c)]: value }))}
                       className={`focus-ring px-2 py-0.5 rounded text-[11px] whitespace-nowrap transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                         action === value
                           ? 'bg-white text-black font-medium shadow-sm'

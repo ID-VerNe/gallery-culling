@@ -102,9 +102,7 @@ describe('taskMutex —— 判定与原因', () => {
 
   it('自己已在跑时也算阻塞：同一任务不能开两份', () => {
     expect(canStart('export', ['export'])).toBe(false);
-    expect(blockReason('export', ['export'])).toBe(
-      '正在导出照片，暂时不能导出照片。',
-    );
+    expect(blockReason('export', ['export'])).toBe('正在导出照片，暂时不能导出照片。');
   });
 
   it('活跃集合里混入未知值时忽略，不影响判定', () => {

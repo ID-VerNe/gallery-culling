@@ -112,10 +112,22 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     title: '筛选语法（宫格搜索框，与上方档位叠加）',
     wide: true,
     items: [
-      { id: 'filter-rating', keys: 'rating>=3', label: '星级：= >= <= > <（rating:3 即等于 3 星）' },
+      {
+        id: 'filter-rating',
+        keys: 'rating>=3',
+        label: '星级：= >= <= > <（rating:3 即等于 3 星）',
+      },
       { id: 'filter-flag', keys: 'flag:pick', label: '旗标：pick / reject / none' },
-      { id: 'filter-label', keys: 'label:red', label: '色标：red / yellow / green / blue / purple / none' },
-      { id: 'filter-name', keys: 'name:DSC0*', label: '文件名（* 任意串、? 单字符；裸词按子串匹配）' },
+      {
+        id: 'filter-label',
+        keys: 'label:red',
+        label: '色标：red / yellow / green / blue / purple / none',
+      },
+      {
+        id: 'filter-name',
+        keys: 'name:DSC0*',
+        label: '文件名（* 任意串、? 单字符；裸词按子串匹配）',
+      },
       { id: 'filter-ext', keys: 'ext:arw', label: '扩展名（组内任一文件命中即可）' },
       { id: 'filter-folder', keys: 'folder:2024', label: '所在目录包含该文本' },
       { id: 'filter-edited', keys: 'edited', label: '有精修成果' },

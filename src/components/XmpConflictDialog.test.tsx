@@ -41,7 +41,9 @@ function setup(overrides: Partial<React.ComponentProps<typeof XmpConflictDialog>
 }
 
 const radiosOf = (name: string) =>
-  screen.getAllByRole('radio').filter((el) => (el.getAttribute('aria-label') ?? '').startsWith(name));
+  screen
+    .getAllByRole('radio')
+    .filter((el) => (el.getAttribute('aria-label') ?? '').startsWith(name));
 
 describe('XmpConflictDialog —— 默认值与可见性', () => {
   it('打开时每张都默认「保留本地」，且默认值在界面上是可见的', () => {
@@ -75,7 +77,12 @@ describe('XmpConflictDialog —— 默认值与可见性', () => {
 
   it('关闭状态不渲染', () => {
     const { container } = render(
-      <XmpConflictDialog isOpen={false} conflicts={conflicts} onCancel={() => {}} onApply={() => {}} />,
+      <XmpConflictDialog
+        isOpen={false}
+        conflicts={conflicts}
+        onCancel={() => {}}
+        onApply={() => {}}
+      />,
     );
     expect(container).toBeEmptyDOMElement();
   });
@@ -256,24 +263,14 @@ describe('XmpConflictDialog —— 列表变化', () => {
     const user = userEvent.setup();
     const onApply = vi.fn();
     const { rerender } = render(
-      <XmpConflictDialog
-        isOpen
-        conflicts={conflicts}
-        onCancel={() => {}}
-        onApply={onApply}
-      />,
+      <XmpConflictDialog isOpen conflicts={conflicts} onCancel={() => {}} onApply={onApply} />,
     );
     // 把 A 改成「采用外部」，B 保持「保留本地」
     await user.click(radiosOf('A.ARW')[1]);
 
     // A 写成功被移出列表，只剩 B
     rerender(
-      <XmpConflictDialog
-        isOpen
-        conflicts={[conflicts[1]]}
-        onCancel={() => {}}
-        onApply={onApply}
-      />,
+      <XmpConflictDialog isOpen conflicts={[conflicts[1]]} onCancel={() => {}} onApply={onApply} />,
     );
 
     expect(screen.getAllByRole('radiogroup')).toHaveLength(1);

@@ -7,13 +7,7 @@ import type { ColorLabel } from '../types';
  * 快捷键却打不出来」这类漂移。色名必须与 XMP 里写出的字符串完全一致
  * （Lightroom 只认这五个英文名）。
  */
-export const COLOR_LABELS: readonly ColorLabel[] = [
-  'Red',
-  'Yellow',
-  'Green',
-  'Blue',
-  'Purple',
-];
+export const COLOR_LABELS: readonly ColorLabel[] = ['Red', 'Yellow', 'Green', 'Blue', 'Purple'];
 
 /** 中文名（用于无障碍标签与筛选下拉）。 */
 export const LABEL_NAMES: Record<ColorLabel, string> = {

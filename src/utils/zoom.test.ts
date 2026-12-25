@@ -22,11 +22,7 @@ const screenOfRel = (
 });
 
 /** 光标 m 对应的图像坐标（与 scale/pos 逆运算）。 */
-const imageOf = (
-  m: { x: number; y: number },
-  scale: number,
-  pos: { x: number; y: number },
-) => ({
+const imageOf = (m: { x: number; y: number }, scale: number, pos: { x: number; y: number }) => ({
   x: (m.x - O.x - pos.x) / scale,
   y: (m.y - O.y - pos.y) / scale,
 });
@@ -38,13 +34,7 @@ describe('zoomAtPoint —— 光标锚定不变量', () => {
     const pos = { x: 30, y: -40 };
 
     const before = imageOf(m, scale, pos);
-    const next = zoomAtPoint(
-      { clientX: m.x, clientY: m.y, deltaY: -100 },
-      RECT,
-      scale,
-      pos,
-      OPTS,
-    );
+    const next = zoomAtPoint({ clientX: m.x, clientY: m.y, deltaY: -100 }, RECT, scale, pos, OPTS);
     const after = imageOf(m, next.scale, next.pos);
 
     expect(after.x).toBeCloseTo(before.x, 6);
@@ -80,26 +70,14 @@ describe('zoomAtPoint —— 光标锚定不变量', () => {
 
   it('触顶时 k===1，pos 保持不变（不产生漂移）', () => {
     const pos = { x: 50, y: 60 };
-    const next = zoomAtPoint(
-      { clientX: 900, clientY: 100, deltaY: -100 },
-      RECT,
-      10,
-      pos,
-      OPTS,
-    );
+    const next = zoomAtPoint({ clientX: 900, clientY: 100, deltaY: -100 }, RECT, 10, pos, OPTS);
     expect(next.scale).toBe(10);
     expect(next.pos).toEqual(pos);
   });
 
   it('触底时 k===1，pos 保持不变', () => {
     const pos = { x: -5, y: 8 };
-    const next = zoomAtPoint(
-      { clientX: 10, clientY: 10, deltaY: 100 },
-      RECT,
-      0.2,
-      pos,
-      OPTS,
-    );
+    const next = zoomAtPoint({ clientX: 10, clientY: 10, deltaY: 100 }, RECT, 0.2, pos, OPTS);
     expect(next.scale).toBe(0.2);
     expect(next.pos).toEqual(pos);
   });

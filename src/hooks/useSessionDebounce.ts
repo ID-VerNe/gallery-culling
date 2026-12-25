@@ -70,11 +70,7 @@ export const useSessionDebounce = (
   snapshot: SessionSnapshot,
   options: UseSessionDebounceOptions = {},
 ): UseSessionDebounceResult => {
-  const {
-    delayMs = 500,
-    flushOnClose = true,
-    closeFlushTimeoutMs = 1500,
-  } = options;
+  const { delayMs = 500, flushOnClose = true, closeFlushTimeoutMs = 1500 } = options;
 
   // 用 ref 持有最新值：定时器回调/卸载 cleanup 都会在"未来"执行，读 state 会拿到陈旧闭包。
   const sessionRef = useRef(snapshot);
@@ -151,9 +147,12 @@ export const useSessionDebounce = (
   ]);
 
   // flush 点 1：组件卸载（flush 稳定，故 cleanup 实际只在卸载时跑到）。
-  useEffect(() => () => {
-    void flush();
-  }, [flush]);
+  useEffect(
+    () => () => {
+      void flush();
+    },
+    [flush],
+  );
 
   // flush 点 2：窗口隐藏 / 关闭（浏览器语义，尽力而为）。
   useEffect(() => {
@@ -200,9 +199,7 @@ export const useSessionDebounce = (
           // 给 flush 一个上限：宁可丢最后一次写，也不能让窗口关不掉。
           await Promise.race([
             flush(),
-            new Promise<void>((resolve) =>
-              window.setTimeout(resolve, closeFlushTimeoutMs),
-            ),
+            new Promise<void>((resolve) => window.setTimeout(resolve, closeFlushTimeoutMs)),
           ]);
         } finally {
           try {

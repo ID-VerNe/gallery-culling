@@ -1,13 +1,5 @@
 import React, { useRef, useState } from 'react';
-import {
-  Wand2,
-  RotateCcw,
-  Save,
-  Sliders,
-  CloudSun,
-  Copy,
-  X,
-} from 'lucide-react';
+import { Wand2, RotateCcw, Save, Sliders, CloudSun, Copy, X } from 'lucide-react';
 import { ToneAdjustments } from '../types';
 import { DEFAULT_TONE } from '../utils/autoTone';
 import { usePanelInitialFocus } from '../hooks/usePanelInitialFocus';
@@ -125,13 +117,8 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
   // issue #115：四工作流成组抽 hook —— 预设（seq 仲裁 + 同帧清零）、蒙版
   //（isMasking 与 useActivity('ai') 同处）、批量入口分别收进各自 hook，
   // 本组件只负责组合渲染与保存/重置（400ms 自动保存链路（Refs #67）不动）。
-  const {
-    appliedPreset,
-    pendingPreset,
-    requestPreset,
-    cancelPendingPreset,
-    confirmPreset,
-  } = useAppliedPreset({ photoId, onApplyPreset });
+  const { appliedPreset, pendingPreset, requestPreset, cancelPendingPreset, confirmPreset } =
+    useAppliedPreset({ photoId, onApplyPreset });
   const {
     maskRegion,
     setMaskRegion,
@@ -144,8 +131,7 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
     aiBlockedReason,
     handleApplyMaskClick,
   } = useAiMask({ onApplyMask });
-  const { applyWriteLumen, setApplyWriteLumen, applyBlockedReason } =
-    useToneBatchEntry();
+  const { applyWriteLumen, setApplyWriteLumen, applyBlockedReason } = useToneBatchEntry();
 
   // 面板互换时（E 键 / 触发按钮）旧 DOM 被整棵卸载，焦点会退回 body。
   // 挂载时若焦点无主，就把焦点移入本面板容器，让读屏播报 region 名；
@@ -276,18 +262,14 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
           aria-live="polite"
           className="text-[10px] leading-[1.5] text-amber-200/80 rounded-md border border-amber-200/25 px-2 py-1.5"
         >
-          XMP 与 LUMEN RAW 的调色不一致（可能在本应用之外改过）。保存会以当前滑杆为准
-          同时覆盖两边。
+          XMP 与 LUMEN RAW 的调色不一致（可能在本应用之外改过）。保存会以当前滑杆为准 同时覆盖两边。
         </p>
       )}
 
       {/* LUMEN RAW presets (from the sidecar's own command table) */}
       {onApplyPreset && lumenPresets.length > 0 && (
         <div className="flex flex-col gap-1.5">
-          <label
-            htmlFor="tonal-preset"
-            className="text-white/70 font-medium"
-          >
+          <label htmlFor="tonal-preset" className="text-white/70 font-medium">
             LUMEN RAW 预设
           </label>
           <div className="flex items-center gap-1.5">
@@ -316,8 +298,7 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
           </p>
           {!aiAvailable && (
             <p className="text-[10px] leading-[1.5] text-amber-200/70">
-              AI 蒙版与降噪/超分需要带 GPU 推理的 LUMEN RAW 版本（当前 CPU 版不含），
-              暂不可用。
+              AI 蒙版与降噪/超分需要带 GPU 推理的 LUMEN RAW 版本（当前 CPU 版不含）， 暂不可用。
             </p>
           )}
         </div>
@@ -326,10 +307,7 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
       {/* AI 蒙版：只有 GPU 版可用。CPU 版时上面已给出说明，这里不出现死控件。 */}
       {onApplyMask && (
         <div className="flex flex-col gap-1.5">
-          <label
-            htmlFor="tonal-mask-region"
-            className="text-white/70 font-medium"
-          >
+          <label htmlFor="tonal-mask-region" className="text-white/70 font-medium">
             AI 局部蒙版
           </label>
           {/* 行 1：区域 + 套用。滑杆挪到独立一行，避免与控件抢宽度。 */}
@@ -411,7 +389,10 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
             onClick={() => onApplyToSelected({ writeLumen: applyWriteLumen })}
             disabled={applying || !!applyBlockedReason}
             className="focus-ring w-full flex items-center justify-center gap-1.5 py-2 px-2 bg-background-surface-hover hover:bg-white/10 text-white font-medium rounded-lg text-xs active:scale-[0.98] press disabled:opacity-60 disabled:cursor-not-allowed"
-            title={applyBlockedReason ?? '把当前面板里的 6 个调色参数套用到其余选中照片；星级/旗标/色标不受影响'}
+            title={
+              applyBlockedReason ??
+              '把当前面板里的 6 个调色参数套用到其余选中照片；星级/旗标/色标不受影响'
+            }
           >
             <Copy className="w-3.5 h-3.5 text-white/60" aria-hidden="true" />
             <span>{applying ? '套用中…' : `套用到选中 ${selectedCount} 张`}</span>
@@ -432,8 +413,8 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
             <span>同时写入 LUMEN 工程（慢）</span>
           </label>
           <p className="mt-1 text-[10px] leading-[1.5] text-white/45">
-            只复制曝光/高光/阴影/色温/色调/对比度 6 个参数，不动星级、旗标与色标。
-            关闭时只写 XMP，LUMEN 预览可能仍显示旧调色。
+            只复制曝光/高光/阴影/色温/色调/对比度 6 个参数，不动星级、旗标与色标。 关闭时只写
+            XMP，LUMEN 预览可能仍显示旧调色。
           </p>
         </div>
       )}
@@ -479,13 +460,7 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
         >
           <Save className="w-3.5 h-3.5" aria-hidden="true" />
           <span className="pb-[1px]">
-            {saveError
-              ? '保存失败'
-              : saveFeedback
-                ? '已保存'
-                : isSaving
-                  ? '保存中…'
-                  : '保存调色'}
+            {saveError ? '保存失败' : saveFeedback ? '已保存' : isSaving ? '保存中…' : '保存调色'}
           </span>
         </button>
       </div>

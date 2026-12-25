@@ -100,49 +100,46 @@ export function useInertiaGesture(opts: InertiaGestureOpts): InertiaGesture {
     });
   }, []);
 
-  const finishPointerUp = useCallback(
-    (clientX: number, clientY: number, current: Vec2) => {
-      const { clampPos, writePos, getMaxPan, setTransition } = optsRef.current;
-      // PB-6：把手上的速度交出去。落点先过 clamp —— 惯性再大也不会把画面
-      // 甩出「照片不露空」的范围；越界时这就是回弹的落点。
-      //
-      // 松手点本身必须入样：停手 400ms 再松手时窗口里只剩它一个点，速度自然
-      // 归零；少了这一步，400ms 前的旧速度会被当成「手指当前速度」继续甩。
-      const velocity = pointerVelocity(
-        pushPointerSample(samplesRef.current, { t: nowMs(), x: clientX, y: clientY }),
-      );
-      samplesRef.current = [];
-      const projection = projectFling(velocity);
-      const target = clampPos({ x: current.x + projection.x, y: current.y + projection.y });
-      const settled = clampPos(current);
-      // 抬手瞬间的越界量：收尾时按 remain 逐帧收敛到 0（回弹曲线），而不是被剪掉。
-      const overflow = { x: current.x - settled.x, y: current.y - settled.y };
-      const outOfBounds = settled.x !== current.x || settled.y !== current.y;
+  const finishPointerUp = useCallback((clientX: number, clientY: number, current: Vec2) => {
+    const { clampPos, writePos, getMaxPan, setTransition } = optsRef.current;
+    // PB-6：把手上的速度交出去。落点先过 clamp —— 惯性再大也不会把画面
+    // 甩出「照片不露空」的范围；越界时这就是回弹的落点。
+    //
+    // 松手点本身必须入样：停手 400ms 再松手时窗口里只剩它一个点，速度自然
+    // 归零；少了这一步，400ms 前的旧速度会被当成「手指当前速度」继续甩。
+    const velocity = pointerVelocity(
+      pushPointerSample(samplesRef.current, { t: nowMs(), x: clientX, y: clientY }),
+    );
+    samplesRef.current = [];
+    const projection = projectFling(velocity);
+    const target = clampPos({ x: current.x + projection.x, y: current.y + projection.y });
+    const settled = clampPos(current);
+    // 抬手瞬间的越界量：收尾时按 remain 逐帧收敛到 0（回弹曲线），而不是被剪掉。
+    const overflow = { x: current.x - settled.x, y: current.y - settled.y };
+    const outOfBounds = settled.x !== current.x || settled.y !== current.y;
 
-      if (!isFlingVelocity(velocity) && !outOfBounds) {
+    if (!isFlingVelocity(velocity) && !outOfBounds) {
+      setTransition(SETTLE);
+      return;
+    }
+
+    // 收尾期间是手势通道：逐帧写 transform，不能再让 CSS 补一次间。
+    setTransition(GESTURE);
+    inertiaRef.current?.stop();
+    inertiaRef.current = runInertia(
+      current,
+      target,
+      // 每帧按「当前边界 + 尚未衰减的越界量」夹紧：回弹逐帧收敛，边界中途
+      // 收紧时新边界立刻生效（不能等落定才跳回去）。
+      (next, remain) => writePos(clampToTrail(next, getMaxPan(), overflow, remain)),
+      () => {
+        inertiaRef.current = null;
+        // 落定这一帧按当前几何再夹一次：收尾途中改窗口 / 换图也不会留在界外。
+        writePos(clampPos(target));
         setTransition(SETTLE);
-        return;
-      }
-
-      // 收尾期间是手势通道：逐帧写 transform，不能再让 CSS 补一次间。
-      setTransition(GESTURE);
-      inertiaRef.current?.stop();
-      inertiaRef.current = runInertia(
-        current,
-        target,
-        // 每帧按「当前边界 + 尚未衰减的越界量」夹紧：回弹逐帧收敛，边界中途
-        // 收紧时新边界立刻生效（不能等落定才跳回去）。
-        (next, remain) => writePos(clampToTrail(next, getMaxPan(), overflow, remain)),
-        () => {
-          inertiaRef.current = null;
-          // 落定这一帧按当前几何再夹一次：收尾途中改窗口 / 换图也不会留在界外。
-          writePos(clampPos(target));
-          setTransition(SETTLE);
-        },
-      );
-    },
-    [],
-  );
+      },
+    );
+  }, []);
 
   return { cancelInertia, clearSamples, clearForNewImage, sampleDrag, finishPointerUp };
 }

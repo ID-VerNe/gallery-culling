@@ -45,9 +45,7 @@ const ToastRow: React.FC<{
     >
       {style.icon}
       <span className="sr-only">{style.label}：</span>
-      <p className="text-xs leading-relaxed flex-1 whitespace-pre-line">
-        {toast.message}
-      </p>
+      <p className="text-xs leading-relaxed flex-1 whitespace-pre-line">{toast.message}</p>
       {toast.count > 1 && (
         <span
           className="shrink-0 self-start font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-white/15"
@@ -127,7 +125,8 @@ export const ToastRegion: React.FC<{
 
   /** 某一区的行：在队列里的 + 退场中的，按原始先后排列（退场行不跳位）。 */
   const rows = (isError: boolean) => {
-    const pick = (list: Toast[]) => list.filter((t) => (isError ? t.variant === 'error' : t.variant !== 'error'));
+    const pick = (list: Toast[]) =>
+      list.filter((t) => (isError ? t.variant === 'error' : t.variant !== 'error'));
     const fadingIds = new Set(exiting.map((t) => t.id));
     // `at` 是入队时间、单调递增；按它排就能让退场行留在原来的槽位，
     // 而不是被append 到末尾「跳一下」（跳位比淡出本身更扎眼）。

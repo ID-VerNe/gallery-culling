@@ -151,15 +151,15 @@ export function useXmpRefresh({
       if (found.length > 0) parts.push(`${found.length} 张有冲突待处理`);
       if (parts.length > 0) {
         const removed = adopted.filter((a) => a.sidecarRemoved).length;
-        const tail =
-          removed > 0
-            ? `（其中 ${removed} 张的侧边栏已被外部删除，标记已清空）`
-            : '';
+        const tail = removed > 0 ? `（其中 ${removed} 张的侧边栏已被外部删除，标记已清空）` : '';
         toastRef.current.info(`${parts.join('，')}。${tail}`);
       }
 
       if (failed.length > 0) {
-        const names = failed.slice(0, 3).map((p) => fileNameOf(p)).join('、');
+        const names = failed
+          .slice(0, 3)
+          .map((p) => fileNameOf(p))
+          .join('、');
         const more = failed.length > 3 ? ` 等 ${failed.length} 张` : '';
         toastRef.current.error(
           `${failed.length} 张的 XMP 读不出来（文件被占用或已删除）：${names}${more}。` +
@@ -276,9 +276,7 @@ export function useXmpRefresh({
 
         if (remaining.length === 0) {
           setConflicts(null);
-          toastRef.current.success(
-            `已处理 ${(report.applied ?? []).length} 张冲突。`,
-          );
+          toastRef.current.success(`已处理 ${(report.applied ?? []).length} 张冲突。`);
           return;
         }
 

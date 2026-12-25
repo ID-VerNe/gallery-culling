@@ -11,7 +11,12 @@ describe('selectViewportEmptyState', () => {
   it('没加载任何照片 → 未加载分支（JPG/RAW/混合都支持；动作打开照片文件夹）', () => {
     const onBrowseAuto = vi.fn();
     const onShowAll = vi.fn();
-    const s = selectViewportEmptyState({ totalCount: 0, filteredCount: 0, onBrowseAuto, onShowAll });
+    const s = selectViewportEmptyState({
+      totalCount: 0,
+      filteredCount: 0,
+      onBrowseAuto,
+      onShowAll,
+    });
     expect(s.title).toBe('未加载照片');
     expect(s.description).toContain('只有 JPG、只有 RAW、或两者混合都支持');
     expect(s.actionLabel).toBe('打开照片文件夹');
@@ -21,7 +26,12 @@ describe('selectViewportEmptyState', () => {
   it('加载了照片但筛选为空 → 筛空分支（动作显示全部照片）', () => {
     const onBrowseAuto = vi.fn();
     const onShowAll = vi.fn();
-    const s = selectViewportEmptyState({ totalCount: 10, filteredCount: 0, onBrowseAuto, onShowAll });
+    const s = selectViewportEmptyState({
+      totalCount: 10,
+      filteredCount: 0,
+      onBrowseAuto,
+      onShowAll,
+    });
     expect(s.title).toBe('当前筛选下没有照片');
     expect(s.actionLabel).toBe('显示全部照片');
     expect(s.onAction).toBe(onShowAll);

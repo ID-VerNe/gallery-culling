@@ -205,12 +205,7 @@ export function useKeyboardShortcuts({
       // 5.4 重做：Ctrl/Cmd+Shift+Z（issue #61 删除了右手 `Ctrl+Y`）。
       //     必须排在撤销分支**之前** —— 撤销只判 key，会连 Shift+Z 一起吞掉。
       //     同理也排在通用守卫之后：输入框里保持原生重做输入。
-      if (
-        (e.ctrlKey || e.metaKey) &&
-        !e.altKey &&
-        e.shiftKey &&
-        (e.key === 'z' || e.key === 'Z')
-      ) {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
         if (onRedo) {
           e.preventDefault();
           onRedo();
@@ -221,11 +216,7 @@ export function useKeyboardShortcuts({
       // 5.5 撤销：Ctrl/Cmd+Z（L-11，FR-04 起为多步）。刻意放在通用守卫**之后**——
       //     焦点在输入框/文本域里时，Ctrl+Z 必须留给原生「撤销输入」。
       //     也不与步骤 6 的组合键让路冲突：这里先返回，不会落到那句 return。
-      if (
-        (e.ctrlKey || e.metaKey) &&
-        !e.altKey &&
-        (e.key === 'z' || e.key === 'Z')
-      ) {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'z' || e.key === 'Z')) {
         if (onUndo) {
           e.preventDefault();
           onUndo();
@@ -236,11 +227,7 @@ export function useKeyboardShortcuts({
       // 5.6 打开导出弹窗：Ctrl/Cmd+E。
       //     单独一档的原因：步骤 6 会把所有带修饰键的按键直接 return，
       //     晚一步就永远收不到。也不与步骤 6 冲突 —— 这里先返回。
-      if (
-        (e.ctrlKey || e.metaKey) &&
-        !e.altKey &&
-        (e.key === 'e' || e.key === 'E')
-      ) {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'e' || e.key === 'E')) {
         if (onOpenExport) {
           e.preventDefault();
           onOpenExport();

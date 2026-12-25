@@ -14,12 +14,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { LensPresetPanel } from './LensPresetPanel';
-import {
-  invokeCount,
-  lastInvokeArgs,
-  mockInvokeCommand,
-  mockInvokeError,
-} from '../test/setup';
+import { invokeCount, lastInvokeArgs, mockInvokeCommand, mockInvokeError } from '../test/setup';
 import { BUILTIN_LENS_PRESETS } from '../utils/lensPresets';
 import type { LensPreset } from '../types';
 
@@ -39,21 +34,14 @@ function setup(presets: LensPreset[] = CUSTOM_PRESETS) {
   const onApply = vi.fn();
   const user = userEvent.setup();
 
-  render(
-    <LensPresetPanel
-      isOpen
-      onError={onError}
-      onApply={onApply}
-    />,
-  );
+  render(<LensPresetPanel isOpen onError={onError} onApply={onApply} />);
 
   return { user, onError, onApply };
 }
 
 /** 预设编辑面板（role=group + aria-label，避免和主表单的同名 label 撞车）。 */
 const panel = () => within(screen.getByRole('group', { name: '预设编辑' }));
-const chip = (name: string) =>
-  screen.getByRole('button', { name: new RegExp(`套用预设 ${name}`) });
+const chip = (name: string) => screen.getByRole('button', { name: new RegExp(`套用预设 ${name}`) });
 const openPanel = (user: ReturnType<typeof userEvent.setup>) =>
   user.click(screen.getByRole('button', { name: '编辑预设' }));
 
@@ -61,12 +49,12 @@ describe('LensPresetPanel —— 镜头快捷预设自定义（ADR-013）', () =
   it('显示的是库里的预设，不是写死的常量', async () => {
     setup();
 
-    expect(await screen.findByRole('button', { name: /套用预设 Voigtlander VM 21mm F3.5/ }))
-      .toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: /套用预设 Voigtlander VM 21mm F3.5/ }),
+    ).toBeInTheDocument();
     expect(chip('Zeiss ZM 35mm F2')).toBeInTheDocument();
     // 出厂值一个都不该出现 —— 用户删过的东西不能自己长回来
-    expect(screen.queryByRole('button', { name: /套用预设 Voigtlander APO-LANTHAR/ }))
-      .toBeNull();
+    expect(screen.queryByRole('button', { name: /套用预设 Voigtlander APO-LANTHAR/ })).toBeNull();
   });
 
   it('新增预设写回完整数组，并在 chips 里出现', async () => {
@@ -141,9 +129,7 @@ describe('LensPresetPanel —— 镜头快捷预设自定义（ADR-013）', () =
     await user.type(apertureInput, 'f/2.8');
 
     // 删掉第 1 条 → 下标整体前移，编辑目标必须从 1 变成 0
-    await user.click(
-      panel().getByRole('button', { name: '删除预设 Voigtlander VM 21mm F3.5' }),
-    );
+    await user.click(panel().getByRole('button', { name: '删除预设 Voigtlander VM 21mm F3.5' }));
     await waitFor(() => expect(invokeCount(SAVE_PRESETS)).toBe(1));
 
     await user.click(panel().getByRole('button', { name: '保存修改' }));
@@ -159,19 +145,13 @@ describe('LensPresetPanel —— 镜头快捷预设自定义（ADR-013）', () =
     await screen.findByRole('button', { name: /套用预设 Zeiss ZM 35mm F2/ });
     await openPanel(user);
 
-    await user.click(
-      panel().getByRole('button', { name: '编辑预设 Voigtlander VM 21mm F3.5' }),
-    );
+    await user.click(panel().getByRole('button', { name: '编辑预设 Voigtlander VM 21mm F3.5' }));
     expect(panel().getByLabelText('镜头型号')).toHaveValue('Voigtlander VM 21mm F3.5');
 
-    await user.click(
-      panel().getByRole('button', { name: '删除预设 Voigtlander VM 21mm F3.5' }),
-    );
+    await user.click(panel().getByRole('button', { name: '删除预设 Voigtlander VM 21mm F3.5' }));
 
     // 表单回到「新增」态：否则「保存修改」会写进现在的第 1 条（Zeiss）
-    await waitFor(() =>
-      expect(panel().getByLabelText('镜头型号')).toHaveValue(''),
-    );
+    await waitFor(() => expect(panel().getByLabelText('镜头型号')).toHaveValue(''));
     expect(panel().getByRole('button', { name: '添加预设' })).toBeInTheDocument();
   });
 
@@ -187,11 +167,8 @@ describe('LensPresetPanel —— 镜头快捷预设自定义（ADR-013）', () =
     await waitFor(() => expect(invokeCount(SAVE_PRESETS)).toBe(2));
     expect(lastInvokeArgs(SAVE_PRESETS)).toEqual({ presets: [] });
 
-    expect(
-      screen.getByText(/还没有预设/),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /套用预设 Voigtlander APO-LANTHAR/ }))
-      .toBeNull();
+    expect(screen.getByText(/还没有预设/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /套用预设 Voigtlander APO-LANTHAR/ })).toBeNull();
   });
 
   it('恢复默认要两步：第一步只出提示，不发请求', async () => {
@@ -217,13 +194,7 @@ describe('LensPresetPanel —— 镜头快捷预设自定义（ADR-013）', () =
     const onApply = vi.fn();
     const user = userEvent.setup();
 
-    render(
-      <LensPresetPanel
-        isOpen
-        onError={vi.fn()}
-        onApply={onApply}
-      />,
-    );
+    render(<LensPresetPanel isOpen onError={vi.fn()} onApply={onApply} />);
 
     expect(
       await screen.findByRole('button', { name: /套用预设 Voigtlander APO-LANTHAR 50mm F2/ }),

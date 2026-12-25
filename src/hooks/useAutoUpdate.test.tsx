@@ -44,10 +44,7 @@ type DownloadEventLike =
 const neverResolves = () => new Promise<void>(() => {});
 
 /** 造一个假 Update；`hang` 模拟 Windows 的「装完即退出、Promise 不 resolve」。 */
-function fakeUpdate(
-  version: string,
-  options: { hang?: boolean; fail?: boolean } = {},
-): Update {
+function fakeUpdate(version: string, options: { hang?: boolean; fail?: boolean } = {}): Update {
   const { hang = true, fail = false } = options;
   return {
     version,

@@ -19,11 +19,7 @@ import { useToast } from '../components/Toast';
 import { useTaskMutex } from './useTaskMutex';
 import { groupPath } from '../utils/groupPath';
 import { parentDirOf } from '../utils/pathNormalize';
-import {
-  planLrcatImport,
-  selectLrcatWrites,
-  type LrcatPlan,
-} from '../utils/lrcatMatch';
+import { planLrcatImport, selectLrcatWrites, type LrcatPlan } from '../utils/lrcatMatch';
 import type { LrcatReadResult, PhotoGroupInfo } from '../types';
 
 export interface LrcatProgress {
@@ -63,10 +59,7 @@ export interface LrcatApi {
   dismiss: () => void;
 }
 
-export function useLrcatImport({
-  groups,
-  onGroupPatched,
-}: UseLrcatImportOptions): LrcatApi {
+export function useLrcatImport({ groups, onGroupPatched }: UseLrcatImportOptions): LrcatApi {
   const toast = useToast();
   const mutex = useTaskMutex();
 
@@ -189,14 +182,7 @@ export function useLrcatImport({
           }
           try {
             // coalesce=false：每张只改一次，没必要等 400ms 静默窗口。
-            await api.updateRatingFlag(
-              path,
-              photo.rating,
-              photo.flag,
-              true,
-              false,
-              photo.label,
-            );
+            await api.updateRatingFlag(path, photo.rating, photo.flag, true, false, photo.label);
             written += 1;
             onGroupPatchedRef.current(group.id, {
               rating: photo.rating,

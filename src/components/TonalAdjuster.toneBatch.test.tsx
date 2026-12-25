@@ -10,23 +10,25 @@ import { TonalAdjuster } from './TonalAdjuster';
 import { TaskMutexProvider } from '../hooks/useTaskMutex';
 import { DEFAULT_TONE } from '../utils/autoTone';
 
-function renderPanel(overrides: {
-  selectedCount?: number;
-  onApplyToSelected?: (opts: { writeLumen: boolean }) => void;
-  applying?: boolean;
-} = {}) {
+function renderPanel(
+  overrides: {
+    selectedCount?: number;
+    onApplyToSelected?: (opts: { writeLumen: boolean }) => void;
+    applying?: boolean;
+  } = {},
+) {
   const onApplyToSelected = overrides.onApplyToSelected ?? vi.fn();
   render(
     <TaskMutexProvider>
-    <TonalAdjuster
-      tone={{ ...DEFAULT_TONE }}
-      onChange={() => {}}
-      onSave={async () => {}}
-      onClose={() => {}}
-      selectedCount={overrides.selectedCount}
-      onApplyToSelected={onApplyToSelected}
-      applying={overrides.applying}
-    />
+      <TonalAdjuster
+        tone={{ ...DEFAULT_TONE }}
+        onChange={() => {}}
+        onSave={async () => {}}
+        onClose={() => {}}
+        selectedCount={overrides.selectedCount}
+        onApplyToSelected={onApplyToSelected}
+        applying={overrides.applying}
+      />
     </TaskMutexProvider>,
   );
   return { onApplyToSelected };

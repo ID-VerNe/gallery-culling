@@ -12,10 +12,9 @@ import { makeGroup, makeFile } from '../test/factories';
 
 const { toastApi, toastCalls } = vi.hoisted(() => {
   const calls: { kind: 'success' | 'error' | 'info'; message: string }[] = [];
-  const push =
-    (kind: 'success' | 'error' | 'info') => (message: string) => {
-      calls.push({ kind, message });
-    };
+  const push = (kind: 'success' | 'error' | 'info') => (message: string) => {
+    calls.push({ kind, message });
+  };
   return {
     toastCalls: calls,
     toastApi: { success: push('success'), error: push('error'), info: push('info') },
@@ -84,9 +83,7 @@ describe('useExternalApps —— Luminar 失败诊断 (issue #225)', () => {
   it('0x80131623 FailFast 透传到 toast，并给出事件查看器指引', async () => {
     mockInvokeError(
       'open_in_luminar_roundtrip_cmd',
-      new Error(
-        'Luminar AI 自身异常终止（.NET FailFast，Exit Code: -2146232797 / 0x80131623）',
-      ),
+      new Error('Luminar AI 自身异常终止（.NET FailFast，Exit Code: -2146232797 / 0x80131623）'),
     );
     const { result } = setup();
     await act(async () => {

@@ -26,8 +26,7 @@ beforeEach(() => {
   mockInvokeCommand('get_thumbnail_cmd', 'thumb.jpg');
 });
 
-const cellFor = (name: string) =>
-  screen.getByRole('option', { name: new RegExp(name) });
+const cellFor = (name: string) => screen.getByRole('option', { name: new RegExp(name) });
 
 describe('已精修标记 —— 宫格（issue #200）', () => {
   it('修过的格子有「已修」标记，没修过的没有', () => {
@@ -47,9 +46,9 @@ describe('已精修标记 —— 宫格（issue #200）', () => {
       }),
     ).toBeTruthy();
     // 只有一张修过 → 标记只能出现一次。
-    expect(
-      screen.getAllByRole('img', { name: /已进 Photoshop \/ Camera Raw 精修/ }),
-    ).toHaveLength(1);
+    expect(screen.getAllByRole('img', { name: /已进 Photoshop \/ Camera Raw 精修/ })).toHaveLength(
+      1,
+    );
 
     // 读屏描述里也要有：只靠视觉色块，视障用户永远不知道这张修过。
     expect(cellFor('DSC04852').getAttribute('aria-label')).toContain('已 PS 精修');
@@ -59,9 +58,7 @@ describe('已精修标记 —— 宫格（issue #200）', () => {
   it('「已修」与 pick / 星级 / 色标叠加显示，而不是互相顶掉', () => {
     render(
       <ThumbnailGrid
-        groups={[
-          group('DSC04907', { retouched: true, rating: 5, flag: 'pick', label: 'Red' }),
-        ]}
+        groups={[group('DSC04907', { retouched: true, rating: 5, flag: 'pick', label: 'Red' })]}
         selectedIndex={0}
         onSelect={() => {}}
       />,
@@ -161,9 +158,7 @@ describe('已精修筛选 —— 格头快捷入口（issue #200）', () => {
     // 不归一的话，用户手打 retouch 会看到「按钮没亮但结果变了」——
     // 比报错更让人怀疑应用坏了。
     expect(
-      screen
-        .getByRole('button', { name: '只看已精修的照片' })
-        .getAttribute('aria-pressed'),
+      screen.getByRole('button', { name: '只看已精修的照片' }).getAttribute('aria-pressed'),
     ).toBe('true');
   });
 

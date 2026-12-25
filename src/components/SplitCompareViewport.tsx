@@ -105,9 +105,7 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
               ? rawOnlyEmptyState({ engineAvailable })
               : {
                   title: isLeft ? '左侧未选择' : '右侧未选择',
-                  description: isLeft
-                    ? '从右侧宫格选一张作为基准'
-                    : '从右侧宫格选一张进行对比',
+                  description: isLeft ? '从右侧宫格选一张作为基准' : '从右侧宫格选一张进行对比',
                 }
           }
         />
@@ -169,7 +167,6 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
         {/* RAW-only 首次进入时的轻提示（与单图视图一致，不弹窗） */}
         {image.loading && <RawRenderingBanner />}
 
-
         {/* 含成品提示：该分组存在 edited（Luminar 成果）。
             仅作提示，主图口径仍是工作版（jpg/raw + LUMEN 调色）。 */}
         {group.edited && (
@@ -212,9 +209,7 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
                 : 'bg-background-base/85 hover:bg-white/15 text-white/80 hover:text-white border border-white/15'
             }`}
             title={
-              isPinned
-                ? `已锁定为基准（按 B 或对应键取消）`
-                : `锁定对比基准（${shortcutHint}）`
+              isPinned ? `已锁定为基准（按 B 或对应键取消）` : `锁定对比基准（${shortcutHint}）`
             }
             aria-label={
               isPinned
@@ -223,10 +218,7 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
             }
             aria-pressed={isPinned}
           >
-            <Pin
-              className={`w-3.5 h-3.5 ${isPinned ? 'fill-black' : ''}`}
-              aria-hidden="true"
-            />
+            <Pin className={`w-3.5 h-3.5 ${isPinned ? 'fill-black' : ''}`} aria-hidden="true" />
             <span className="pb-[1px] whitespace-nowrap">
               {isPinned ? '基准参考' : `设为基准 (${shortcutHint})`}
             </span>
@@ -250,8 +242,8 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
             {isLeftPinned
               ? '左图为基准，流动切换右图'
               : isRightPinned
-              ? '右图为基准，流动切换左图'
-              : '点击“设为基准”固定任意一张对比'}
+                ? '右图为基准，流动切换左图'
+                : '点击“设为基准”固定任意一张对比'}
           </span>
         </div>
 
