@@ -43,6 +43,41 @@
       "why": "TypeScript 类型检查（tsconfig 只覆盖 src，scripts 是纯 JS 不参与）。直指包内入口而非 `npx tsc`：本地缺席时 npx 会装同名包 `tsc@2.0.4`，它打印提示后 exit 0，门禁假绿（issue #24）"
     },
     {
+      "name": "eslint",
+      "cmd": [
+        "node",
+        "node_modules/eslint/bin/eslint.js",
+        "src",
+        "scripts",
+        "e2e",
+        "vite.config.ts",
+        "vitest.config.ts",
+        "postcss.config.js",
+        "tailwind.config.js",
+        "eslint.config.mjs"
+      ],
+      "shard": "static",
+      "why": "JS/TS 静态检查（ESLint 9 flat config，覆盖 src/、scripts/、e2e/ 与根配置文件；开启 react-hooks/rules-of-hooks、react-hooks/exhaustive-deps、no-console 与 reportUnusedDisableDirectives）。直指包内入口而非 `npx eslint`（issue #24）"
+    },
+    {
+      "name": "prettier --check",
+      "cmd": [
+        "node",
+        "node_modules/prettier/bin/prettier.cjs",
+        "--check",
+        "src",
+        "scripts",
+        "e2e",
+        "vite.config.ts",
+        "vitest.config.ts",
+        "postcss.config.js",
+        "tailwind.config.js",
+        "eslint.config.mjs"
+      ],
+      "shard": "static",
+      "why": "JS/TS 代码格式检查（Prettier，覆盖 src/、scripts/、e2e/ 与根配置文件；.prettierrc.json 配置 endOfLine: auto 兼容 Windows CRLF）。直指包内入口而非 `npx prettier`（issue #24）"
+    },
+    {
       "name": "check-theme-alpha.mjs",
       "cmd": ["node", "scripts/check-theme-alpha.mjs"],
       "shard": "static",
