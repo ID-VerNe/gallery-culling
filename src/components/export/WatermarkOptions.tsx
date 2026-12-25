@@ -42,7 +42,7 @@ export const WatermarkOptions: React.FC<WatermarkOptionsProps> = ({
     <details className="rounded border border-border-default bg-background-base">
       <summary className="focus-ring flex items-center gap-2 cursor-pointer select-none rounded px-2.5 py-1.5 text-white/80 font-medium hover:bg-background-surface-hover transition-colors">
         <span>底边水印</span>
-        <span className="text-white/40 text-[11px] font-normal">（可选）</span>
+        <span className="text-muted text-[11px] font-normal">（可选）</span>
       </summary>
 
       <div className="flex flex-col gap-2.5 px-2.5 pb-2.5 pt-1">

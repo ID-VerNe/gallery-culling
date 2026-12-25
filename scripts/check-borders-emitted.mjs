@@ -71,7 +71,7 @@ const BORDER_CLASS_RE = /\bborder(?:-[a-z0-9]+)+\b/g;
  * 这份表里的键一律判红，报错文案直接说明该去哪加。新增描边色时**必须**同步
  * 这里 —— 这是刻意付出的代价，换的是没有绕过它的写法。
  */
-const BORDER_NAMESPACE_KEYS = new Set(['subtle', 'default', 'strong']);
+const BORDER_NAMESPACE_KEYS = new Set(['subtle', 'default', 'control', 'strong']);
 
 /** Tailwind 内置基础色名（`border-white`、`border-transparent` 等）。 */
 const BUILTIN_PALETTE = new Set(['white', 'black', 'transparent', 'current', 'inherit']);

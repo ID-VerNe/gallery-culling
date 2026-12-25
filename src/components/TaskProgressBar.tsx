@@ -95,7 +95,7 @@ export const TaskProgressBar: React.FC<TaskProgressBarProps> = ({
           aria-valuemax={known ? total : undefined}
           aria-valuenow={known ? processed : undefined}
           aria-valuetext={`${labelText}：${countText}`}
-          className="h-1.5 w-full rounded-full bg-white/20 overflow-hidden"
+          className="h-1.5 w-full rounded-full bg-background-track overflow-hidden"
         >
           <div
             className={`h-full transition-[width] duration-200 ${

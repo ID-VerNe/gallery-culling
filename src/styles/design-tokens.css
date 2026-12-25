@@ -20,14 +20,25 @@
     --color-bg-toast-rgb: 28 28 28;
 
     /* Borders
-       E6：结构性边框原 10%/15% 与 #0A0A0A 仅约 1.26/1.48:1，弱视/强光下不可见。
-       subtle 保持很低（纯装饰性分隔），default 提升到可感知水平：
-       default 20% ≈1.8:1（输入框/面板描边明显可见），达 WCAG 1.4.11。
-       刻意不过度提亮，避免破坏暗色主题质感。
+       subtle 保持很低（纯装饰性分隔），default 与 control 达到 WCAG 2.2 SC 1.4.11
+       非文本对比度 >= 3.0:1 的下限（原 20% 在 #0A0A0A 上仅 1.77:1，未达 3.0:1）：
+       - default 35%：在 #0A0A0A/#0F0F0F/#111111/#191919 上为 3.15–3.25:1；
+       - control 38%：交互输入控件边框，在四档暗底上为 3.50–3.55:1。
+       保持纯中性白加透明度，不引入色偏以维持暗房审片中性。
        PD-5（issue #18）：--color-border-strong 零使用，连同 button 命名空间一并删除——
        死令牌让「配色有体系」的读感失真，且会诱导后续组件继续写裸 bg-white/10 而非令牌。 */
     --color-border-subtle: rgb(255 255 255 / 6%);
-    --color-border-default: rgb(255 255 255 / 20%);
+    --color-border-default: rgb(255 255 255 / 35%);
+    --color-border-control: rgb(255 255 255 / 38%);
+
+    /* Control tracks (sliders & progress bars)
+       35% 在四档暗底上达 3.15–3.25:1（WCAG 2.2 SC 1.4.11 >= 3.0:1），
+       同时与 bg-white/70 进度填充保持 >= 3.58:1 区分度。 */
+    --color-track-bg: rgb(255 255 255 / 35%);
+
+    /* Muted text (helper hints, status notes, diagnostics)
+       50% 在 #0A0A0A/#0F0F0F/#111111/#191919 上达 5.23–5.34:1（WCAG 2.2 SC 1.4.3 >= 4.5:1）。 */
+    --color-text-muted: rgb(255 255 255 / 50%);
 
     /* Scrollbars */
     --color-scrollbar-track: transparent;

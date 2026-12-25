@@ -124,7 +124,7 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
               secondShort: '后',
               firstName: '前',
               secondName: '后',
-              dimClass: 'text-white/45',
+              dimClass: 'text-muted',
             }}
             zoomOutLabel="缩小"
             zoomInLabel="放大"

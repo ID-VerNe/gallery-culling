@@ -214,9 +214,9 @@ export const XmpConflictDialog: React.FC<XmpConflictDialogProps> = ({
               </div>
 
               <div className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-[11px]">
-                <span className="text-white/45">本地（未写盘）</span>
+                <span className="text-muted">本地（未写盘）</span>
                 <StateView state={c.local} />
-                <span className="text-white/45">磁盘</span>
+                <span className="text-muted">磁盘</span>
                 <StateView state={c.external} />
               </div>
             </li>

@@ -54,7 +54,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
           读取失败所致。你的评级与旗标都已写入 XMP，不会丢失。
         </p>
         {this.state.message ? (
-          <p className="max-w-md break-words text-center font-mono text-xs text-white/45">
+          <p className="max-w-md break-words text-center font-mono text-xs text-muted">
             {this.state.message}
           </p>
         ) : null}

@@ -97,7 +97,7 @@
   .tone-slider::-webkit-slider-runnable-track {
     height: 4px;
     border-radius: 9999px;
-    background: rgb(255 255 255 / 14%);
+    background: var(--color-track-bg);
   }
   .tone-slider::-webkit-slider-thumb {
     -webkit-appearance: none;
@@ -113,7 +113,7 @@
   .tone-slider::-moz-range-track {
     height: 4px;
     border-radius: 9999px;
-    background: rgb(255 255 255 / 14%);
+    background: var(--color-track-bg);
   }
   .tone-slider::-moz-range-thumb {
     width: 12px;
@@ -232,11 +232,14 @@
   }
 }
 
-/* 提高对比度偏好（E8）：在既有令牌基础上进一步抬高结构性边框与次要分隔线。 */
+/* 提高对比度偏好（E8）：在既有令牌基础上进一步抬高结构性边框、控件轨道与次要文字。 */
 @media (prefers-contrast: more) {
   :root {
     --color-border-subtle: rgb(255 255 255 / 22%);
-    --color-border-default: rgb(255 255 255 / 45%);
+    --color-border-default: rgb(255 255 255 / 55%);
+    --color-border-control: rgb(255 255 255 / 60%);
+    --color-track-bg: rgb(255 255 255 / 45%);
+    --color-text-muted: rgb(255 255 255 / 70%);
     /* PD-5：--color-border-strong 令牌零使用已删（issue #18），这里同步去掉覆盖。 */
     --color-scrollbar-thumb: rgb(255 255 255 / 40%);
     /* Toast 底色（issue #18 · PC-3）：基线 28 28 28 在高对比下与 #0A0A0A app

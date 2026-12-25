@@ -436,7 +436,7 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
                 {queryErrors.length > 1 && `（另有 ${queryErrors.length - 1} 处）`}
               </span>
             ) : searchQuery.trim() === '' ? (
-              <span className="flex items-center gap-1 flex-wrap text-white/35">
+              <span className="flex items-center gap-1 flex-wrap text-muted">
                 <span>试试：</span>
                 {QUERY_EXAMPLES.map((example) => (
                   <button
@@ -449,7 +449,7 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
                 ))}
               </span>
             ) : queryPending > 0 ? (
-              <span className="text-white/40">输入中…</span>
+              <span className="text-muted">输入中…</span>
             ) : queryExifMissing > 0 ? (
               <span
                 className="text-amber-400/80"
@@ -458,7 +458,7 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
                 {queryExifMissing} 张没有相机参数，iso / 快门等条件不会命中它们
               </span>
             ) : queryTermCount > 0 ? (
-              <span className="text-white/45">
+              <span className="text-muted">
                 {queryTermCount} 个条件 · 匹配 {groups.length} 张
               </span>
             ) : null}

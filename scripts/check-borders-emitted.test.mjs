@@ -172,6 +172,13 @@ describe('产物级：写对的名字必须真的有规则', () => {
     expect(verdict.ok).toBe(true);
   });
 
+  it('border-border-control 在编译产物里存在（交互控件描边令牌）', async () => {
+    const css = await buildCss();
+    const verdict = judgeBorderClasses(['border-control'], css);
+
+    expect(verdict.ok).toBe(true);
+  });
+
   it('border-button 即便产物里有规则，门禁仍须判红', async () => {
     // 这条盯的是「白名单不是多余的」：光看产物规则会放过它。
     //

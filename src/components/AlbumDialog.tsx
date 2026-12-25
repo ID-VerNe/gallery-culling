@@ -190,7 +190,7 @@ export const AlbumDialog: React.FC<AlbumDialogProps> = ({
                       {shortSource(e.source)}
                     </span>
                     {e.rating > 0 || e.flag !== 'none' ? (
-                      <span className="text-white/35 shrink-0">
+                      <span className="text-muted shrink-0">
                         原 {e.rating}★{e.flag === 'pick' ? ' 保留' : e.flag === 'reject' ? ' 淘汰' : ''}
                       </span>
                     ) : null}

@@ -32,12 +32,15 @@ export default {
           // 通道三元组令牌 + <alpha-value>，否则 bg-background-toast/95 会被
           // Tailwind 静默丢弃（issue #15 的同一类陷阱）。
           toast: 'rgb(var(--color-bg-toast-rgb) / <alpha-value>)',
+          track: 'var(--color-track-bg)',
         },
         border: {
-          // PD-5（issue #18）：strong 零使用已删；只保留 subtle/default。
+          // PD-5（issue #18）：strong 零使用已删；保留 subtle/default，并新增交互控件描边 control。
           subtle: 'var(--color-border-subtle)',
           default: 'var(--color-border-default)',
+          control: 'var(--color-border-control)',
         },
+        muted: 'var(--color-text-muted)',
       }
     },
   },

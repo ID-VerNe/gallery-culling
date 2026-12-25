@@ -170,7 +170,7 @@ export const LrcatDialog: React.FC<LrcatDialogProps> = ({
               />
               <span>
                 覆盖已有判断
-                <span className="block text-[11px] text-white/45 leading-snug">
+                <span className="block text-[11px] text-muted leading-snug">
                   不勾时只填空白（0 星、无旗标、无色标）；勾了按 Lightroom 的值改写。
                 </span>
               </span>
@@ -184,7 +184,7 @@ export const LrcatDialog: React.FC<LrcatDialogProps> = ({
             {/* 进度 */}
             {progress && (
               <div className="space-y-1">
-                <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                <div className="h-1.5 rounded-full bg-background-track overflow-hidden">
                   <div
                     className="h-full bg-white transition-[width] duration-150"
                     style={{ width: `${(progress.processed / Math.max(1, progress.total)) * 100}%` }}
@@ -209,7 +209,7 @@ export const LrcatDialog: React.FC<LrcatDialogProps> = ({
                       <span className="truncate" title={f.path}>
                         {f.name}
                       </span>
-                      <span className="text-white/40"> — {f.reason}</span>
+                      <span className="text-muted"> — {f.reason}</span>
                     </li>
                   ))}
                 </ul>
@@ -245,7 +245,7 @@ export const LrcatDialog: React.FC<LrcatDialogProps> = ({
             )}
 
             {plan && plan.byName > 0 && (
-              <p className="text-[11px] text-white/45 leading-snug">
+              <p className="text-[11px] text-muted leading-snug">
                 其中 {plan.byName} 张是「同目录同名」对上的（LR 记的是另一种格式，例如 JPG 对 RAW）。
               </p>
             )}

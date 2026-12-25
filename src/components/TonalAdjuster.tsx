@@ -430,7 +430,7 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
             />
             <span>同时写入 LUMEN 工程（慢）</span>
           </label>
-          <p className="mt-1 text-[10px] leading-[1.5] text-white/45">
+          <p className="mt-1 text-[10px] leading-[1.5] text-muted">
             只复制曝光/高光/阴影/色温/色调/对比度 6 个参数，不动星级、旗标与色标。
             关闭时只写 XMP，LUMEN 预览可能仍显示旧调色。
           </p>
