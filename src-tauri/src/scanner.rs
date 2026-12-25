@@ -54,6 +54,14 @@ pub(crate) fn is_raw_extension(ext: &str) -> bool {
         .any(|x| x.eq_ignore_ascii_case(ext.trim_start_matches('.')))
 }
 
+/// 扩展名是不是受支持的照片格式（RAW 或 JPG/PNG/WebP）。
+/// 复用上方唯一扩展名表，避免 LUMEN 同步等处复制常量。
+pub(crate) fn is_supported_photo_extension(ext: &str) -> bool {
+    let clean = ext.trim_start_matches('.');
+    RAW_EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(clean))
+        || JPG_EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(clean))
+}
+
 fn find_edited_version(base_dir: &Path, stem: &str) -> Option<PhotoFileInfo> {
     let candidates = [
         // Luminar 插件模式实际落盘：TIFF 成果 + 给 WebView2 的 JPEG 预览（issue #233）。
@@ -1893,5 +1901,25 @@ mod tests {
         ));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn is_supported_photo_extension_accepts_raw_and_jpg_and_rejects_sidecars() {
+        for ext in [
+            "arw", "ARW", ".CR2", "nef", "dng", "jpg", "JPEG", ".png", "webp",
+        ] {
+            assert!(
+                is_supported_photo_extension(ext),
+                "应识别为受支持照片格式: {}",
+                ext
+            );
+        }
+        for ext in ["xmp", "XMP", ".acr", "json", "lumen", "txt", ""] {
+            assert!(
+                !is_supported_photo_extension(ext),
+                "非照片扩展名必须过滤掉: {}",
+                ext
+            );
+        }
     }
 }

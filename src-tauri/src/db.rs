@@ -111,6 +111,16 @@ pub struct PendingWrite {
     pub updated_at: i64,
 }
 
+/// 一条待批量写入的评级同步游标（与 `rating_sync` 表列一一对应）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RatingSyncRecord {
+    pub photo_path: String,
+    pub rating: u8,
+    pub flag: String,
+    pub source: String,
+    pub sidecar_mtime: i64,
+}
+
 impl Clone for Database {
     fn clone(&self) -> Self {
         Self {
@@ -313,6 +323,78 @@ impl Database {
         )
         .map_err(|e| format!("记录评级同步失败: {}", e))?;
         Ok(())
+    }
+
+    /// 批量记录评级同步游标：**必须在一个事务里**提交。
+    ///
+    /// 同步整文件夹时逐条 `upsert_rating_sync` 会产生 M 次 auto-commit + fsync；
+    /// 合并进单事务与单次语句准备，语义与逐条写入完全一致。
+    pub fn upsert_rating_sync_batch(&self, records: &[RatingSyncRecord]) -> Result<(), String> {
+        if records.is_empty() {
+            return Ok(());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| format!("开启评级同步事务失败: {}", e))?;
+        let now = now_secs();
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO rating_sync (photo_path, rating, flag, source, sidecar_mtime, synced_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT(photo_path) DO UPDATE SET
+                        rating = ?2, flag = ?3, source = ?4, sidecar_mtime = ?5, synced_at = ?6",
+                )
+                .map_err(|e| format!("准备评级同步语句失败: {}", e))?;
+            for rec in records {
+                stmt.execute(params![
+                    rec.photo_path,
+                    rec.rating as i64,
+                    rec.flag,
+                    rec.source,
+                    rec.sidecar_mtime,
+                    now
+                ])
+                .map_err(|e| format!("记录评级同步失败（{}）: {}", rec.photo_path, e))?;
+            }
+        }
+        tx.commit()
+            .map_err(|e| format!("提交评级同步事务失败: {}", e))?;
+        Ok(())
+    }
+
+    /// 批量查询多张照片的同步游标（单次加锁 + 单次语句准备）。
+    pub fn load_rating_sync_batch(
+        &self,
+        photo_paths: &[String],
+    ) -> Result<std::collections::HashMap<String, (u8, String, String, i64)>, String> {
+        if photo_paths.is_empty() {
+            return Ok(std::collections::HashMap::new());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT rating, flag, source, sidecar_mtime FROM rating_sync WHERE photo_path = ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let mut out = std::collections::HashMap::with_capacity(photo_paths.len());
+        for photo_path in photo_paths {
+            let mut rows = stmt
+                .query_map(params![photo_path], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)? as u8,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, i64>(3)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            if let Some(Ok(val)) = rows.next() {
+                out.insert(photo_path.clone(), val);
+            }
+        }
+        Ok(out)
     }
 
     /// 查询某张照片的同步游标。
@@ -1662,5 +1744,82 @@ mod tests {
     #[test]
     fn now_secs_is_positive() {
         assert!(now_secs() > 0, "now_secs 应为当前 Unix 秒，必须 > 0");
+    }
+
+    /// 读取 SQLite 文件头的 file change counter（偏移 24..28，大端 u32）。
+    /// 每次真正提交写事务都会精确 +1，用来验证批量写入确实只提交一次事务。
+    fn sqlite_change_counter(db_path: &Path) -> u32 {
+        let bytes = std::fs::read(db_path).expect("读取 sqlite 文件头");
+        u32::from_be_bytes([bytes[24], bytes[25], bytes[26], bytes[27]])
+    }
+
+    #[test]
+    fn rating_sync_batch_matches_single_lookup_and_commits_in_one_tx() {
+        let (db, path) = temp_db("rating_sync_batch");
+
+        // 空批次不得开启写事务
+        let before_empty = sqlite_change_counter(&path);
+        db.upsert_rating_sync_batch(&[]).expect("空写入应成功");
+        assert_eq!(
+            sqlite_change_counter(&path),
+            before_empty,
+            "空批量写入不应产生 SQLite 事务"
+        );
+        assert!(db.load_rating_sync_batch(&[]).unwrap().is_empty());
+
+        let records: Vec<RatingSyncRecord> = (0..50)
+            .map(|i| RatingSyncRecord {
+                photo_path: format!("/shoot/IMG_{:04}.ARW", i),
+                rating: (i % 6) as u8,
+                flag: if i % 3 == 0 {
+                    "pick"
+                } else if i % 3 == 1 {
+                    "reject"
+                } else {
+                    "none"
+                }
+                .to_string(),
+                source: "lumen".to_string(),
+                sidecar_mtime: 1_700_000_000 + i as i64,
+            })
+            .collect();
+
+        let before_tx = sqlite_change_counter(&path);
+        db.upsert_rating_sync_batch(&records)
+            .expect("批量 upsert 应成功");
+        let after_tx = sqlite_change_counter(&path);
+        assert_eq!(
+            after_tx - before_tx,
+            1,
+            "50 条 rating_sync 批量写入必须在单次 SQLite 事务中提交"
+        );
+
+        let mut query_paths: Vec<String> = records.iter().map(|r| r.photo_path.clone()).collect();
+        query_paths.push("/shoot/MISSING.ARW".to_string());
+        let batch = db
+            .load_rating_sync_batch(&query_paths)
+            .expect("批量读取应成功");
+        assert_eq!(batch.len(), records.len());
+        assert!(!batch.contains_key("/shoot/MISSING.ARW"));
+
+        for rec in &records {
+            let single = db
+                .lookup_rating_sync(&rec.photo_path)
+                .unwrap()
+                .expect("单条查询应命中");
+            let from_batch = batch.get(&rec.photo_path).expect("批量查询应命中").clone();
+            assert_eq!(from_batch, single, "批量读取结果必须与逐条 lookup 一致");
+            assert_eq!(
+                from_batch,
+                (
+                    rec.rating,
+                    rec.flag.clone(),
+                    rec.source.clone(),
+                    rec.sidecar_mtime
+                )
+            );
+        }
+
+        let _ = std::fs::remove_file(&path);
     }
 }

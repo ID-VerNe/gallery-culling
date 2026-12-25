@@ -2,10 +2,15 @@
 //!
 //! 线程安全：内部 Mutex；Tauri 命令在 spawn_blocking 内调用（阻塞读）。
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
+
+use crate::pathutil;
+use crate::scanner;
 
 use super::capabilities::{detect_ai_flavor, parse_capabilities, LumenCapabilities};
 use super::cli::{run_cli, run_lumen};
@@ -368,25 +373,34 @@ impl LumenRuntime {
     }
 
     /// 拉取 lumen 侧的评级（catalog 真值）：返回 path → (rating, flag)。
-    /// 拉取 lumen 侧（catalog 真值）评级。
     ///
-    /// `folder` 是**照片所在目录**；lumen 的查询语言按文件名过滤，
-    /// 故取目录下唯一的文件名做 `name:` 查询（宿主一次同步一个目录）。
+    /// 先用 `scanner::is_supported_photo_extension` 过滤掉 `.xmp` / `.acr` /
+    /// `.gallerycull.json` 等非照片文件；再走单次目录级 `lumen-cli list` 查询并在
+    /// Rust 侧按规范化父目录与文件名精确过滤，仅在目录查询报错时退回有限并发的
+    /// `name:<filename>` 兜底。
     pub fn pull_ratings(
         &self,
         exe: &Path,
         folder: &Path,
     ) -> Result<Vec<(String, u8, String)>, LumenError> {
-        // lumen 的 `name:` 按**文件名**过滤（不是目录名）。宿主与 lumen 共享同一批
-        // 文件，故逐个文件名查询后合并；目录为空则直接返回。
         let mut names: Vec<String> = Vec::new();
+        let mut photo_names: HashSet<String> = HashSet::new();
         if let Ok(entries) = std::fs::read_dir(folder) {
             for e in entries.flatten() {
                 let p = e.path();
-                if p.is_file() {
-                    if let Some(name) = p.file_name().map(|s| s.to_string_lossy().to_string()) {
-                        names.push(name);
-                    }
+                if !p.is_file() {
+                    continue;
+                }
+                let is_photo = p
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(scanner::is_supported_photo_extension);
+                if !is_photo {
+                    continue;
+                }
+                if let Some(name) = p.file_name().map(|s| s.to_string_lossy().to_string()) {
+                    photo_names.insert(name.to_lowercase());
+                    names.push(name);
                 }
             }
         }
@@ -394,29 +408,52 @@ impl LumenRuntime {
             return Ok(Vec::new());
         }
 
-        let mut merged: Vec<(String, u8, String)> = Vec::new();
-        for name in names {
-            let query = format!("name:{}", name);
-            let out = match run_cli(exe, &["list", &query]) {
-                Ok(v) => v,
-                Err(_) => continue, // 单个文件查不到不算失败
-            };
-            if let Some(photos) = out.get("photos").and_then(Value::as_array) {
-                for p in photos {
-                    if let Some(path) = p.get("path").and_then(Value::as_str) {
-                        merged.push((
-                            path.to_string(),
-                            p.get("rating").and_then(Value::as_u64).unwrap_or(0) as u8,
-                            p.get("flag")
-                                .and_then(Value::as_str)
-                                .unwrap_or("none")
-                                .to_string(),
-                        ));
+        let folder_canon = pathutil::canonicalize_or_self(folder);
+        let query_opt = build_folder_list_query(&folder_canon);
+        let primary = match &query_opt {
+            Some(q) => run_cli(exe, &["list", q.as_str()]),
+            None => run_cli(exe, &["list"]),
+        };
+
+        match primary {
+            Ok(out) => Ok(filter_folder_ratings(
+                &out,
+                folder,
+                &folder_canon,
+                &photo_names,
+            )),
+            Err(LumenError::Usage(_)) | Err(LumenError::Command(_)) => {
+                let next_idx = AtomicUsize::new(0);
+                let merged: Mutex<Vec<(String, u8, String)>> = Mutex::new(Vec::new());
+                let workers = names.len().min(FALLBACK_MAX_CONCURRENCY);
+                std::thread::scope(|s| {
+                    for _ in 0..workers {
+                        s.spawn(|| loop {
+                            let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                            if idx >= names.len() {
+                                break;
+                            }
+                            let query = format!("name:{}", names[idx]);
+                            if let Ok(out) = run_cli(exe, &["list", &query]) {
+                                let matched = filter_folder_ratings(
+                                    &out,
+                                    folder,
+                                    &folder_canon,
+                                    &photo_names,
+                                );
+                                if !matched.is_empty() {
+                                    if let Ok(mut guard) = merged.lock() {
+                                        guard.extend(matched);
+                                    }
+                                }
+                            }
+                        });
                     }
-                }
+                });
+                Ok(merged.into_inner().unwrap_or_default())
             }
+            Err(e) => Err(e),
         }
-        Ok(merged)
     }
 
     fn render_via_mcp(&self, exe: &Path, args: &Value) -> Result<Value, LumenError> {
@@ -493,6 +530,69 @@ impl LumenRuntime {
         self.save_project(exe, photo)?;
         Ok(applied)
     }
+}
+
+const FALLBACK_MAX_CONCURRENCY: usize = 4;
+
+/// 构造目录级 `lumen-cli list` 查询词。
+///
+/// 叶目录名不含空白或引号时使用 `folder:<leaf>`；否则返回 `None` 走无过滤 `list`，
+/// 再由 `filter_folder_ratings` 在本地按规范化父目录精确筛选。
+fn build_folder_list_query(folder: &Path) -> Option<String> {
+    let leaf = folder.file_name()?.to_str()?;
+    if leaf.is_empty()
+        || leaf
+            .chars()
+            .any(|c| c.is_whitespace() || c == '"' || c == '\'')
+    {
+        return None;
+    }
+    Some(format!("folder:{}", leaf))
+}
+
+/// 在 Rust 侧按规范化父目录与目录内受支持照片文件名过滤 `lumen-cli list` 返回项。
+fn filter_folder_ratings(
+    out: &Value,
+    folder: &Path,
+    folder_canon: &Path,
+    photo_names: &HashSet<String>,
+) -> Vec<(String, u8, String)> {
+    let target_dir_raw = pathutil::normalize_dir_str(&folder.to_string_lossy());
+    let target_dir_canon = pathutil::normalize_dir_str(&folder_canon.to_string_lossy());
+    let Some(photos) = out.get("photos").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut matched = Vec::new();
+    for p in photos {
+        let Some(path) = p.get("path").and_then(Value::as_str) else {
+            continue;
+        };
+        let entry_path = Path::new(path);
+        let Some(parent) = entry_path.parent() else {
+            continue;
+        };
+        let Some(file_name) = entry_path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !photo_names.contains(&file_name.to_lowercase()) {
+            continue;
+        }
+        let parent_raw = pathutil::normalize_dir_str(&parent.to_string_lossy());
+        let parent_canon =
+            pathutil::normalize_dir_str(&pathutil::canonicalize_or_self(parent).to_string_lossy());
+        if parent_canon != target_dir_canon && parent_raw != target_dir_raw {
+            continue;
+        }
+        matched.push((
+            path.to_string(),
+            p.get("rating").and_then(Value::as_u64).unwrap_or(0) as u8,
+            p.get("flag")
+                .and_then(Value::as_str)
+                .unwrap_or("none")
+                .to_string(),
+        ));
+    }
+    matched
 }
 
 // ---- 成片导出（B 通道单发）----
@@ -652,5 +752,268 @@ mod autostart_tests {
         );
         assert!(!rt.has_live_client());
         assert_eq!(rt.failure_count(), 1, "失败必须计入重试上限");
+    }
+}
+
+#[cfg(test)]
+mod pull_ratings_tests {
+    use super::*;
+    use crate::lumen::test_support::tmp;
+
+    /// 生成跨平台 mock `lumen-cli`：每次调用把参数记入 `log_file`，再输出 `json_file`
+    /// 的内容；当 `fail_folder_exit` 为 `Some(code)` 时，遇到 `folder:` 参数返回对应退出码。
+    fn write_mock_lumen_cli(
+        dir: &Path,
+        log_file: &Path,
+        json_file: &Path,
+        fail_folder_exit: Option<i32>,
+    ) -> PathBuf {
+        #[cfg(windows)]
+        {
+            let script = dir.join("mock_lumen.cmd");
+            let fail_block = match fail_folder_exit {
+                Some(code) => format!(
+                    "echo %~2 | findstr /B /C:\"folder:\" >nul && (\r\n\
+                     echo lumen-cli: folder query unsupported 1>&2\r\n\
+                     exit /b {}\r\n\
+                     )\r\n",
+                    code
+                ),
+                None => String::new(),
+            };
+            let body = format!(
+                "@echo off\r\n\
+                 echo %*>>\"{}\"\r\n\
+                 {}\
+                 type \"{}\"\r\n",
+                log_file.display(),
+                fail_block,
+                json_file.display()
+            );
+            std::fs::write(&script, body).unwrap();
+            script
+        }
+        #[cfg(not(windows))]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let script = dir.join("mock_lumen.sh");
+            let fail_block = match fail_folder_exit {
+                Some(code) => format!(
+                    "case \"$2\" in\n\
+                     folder:*) echo \"lumen-cli: folder query unsupported\" >&2; exit {} ;;\n\
+                     esac\n",
+                    code
+                ),
+                None => String::new(),
+            };
+            let body = format!(
+                "#!/bin/sh\n\
+                 printf '%s\\n' \"$*\" >> \"{}\"\n\
+                 {}\
+                 cat \"{}\"\n",
+                log_file.display(),
+                fail_block,
+                json_file.display()
+            );
+            std::fs::write(&script, body).unwrap();
+            let mut perms = std::fs::metadata(&script).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&script, perms).unwrap();
+            script
+        }
+    }
+
+    #[test]
+    fn build_folder_list_query_handles_safe_and_special_names() {
+        assert_eq!(
+            build_folder_list_query(Path::new("/photos/shoot_2026")),
+            Some("folder:shoot_2026".to_string())
+        );
+        assert_eq!(
+            build_folder_list_query(Path::new("/photos/My Shoot 2026")),
+            None,
+            "含空格的目录名必须回退为无过滤 list"
+        );
+        assert_eq!(
+            build_folder_list_query(Path::new("/photos/shoot\"a")),
+            None,
+            "含双引号的目录名必须回退为无过滤 list"
+        );
+        assert_eq!(
+            build_folder_list_query(Path::new("/photos/shoot'a")),
+            None,
+            "含单引号的目录名必须回退为无过滤 list"
+        );
+    }
+
+    #[test]
+    fn pull_ratings_spawns_once_and_filters_sidecars_and_other_folders() {
+        let root = tmp("pull_once");
+        let target_folder = root.join("a").join("day1");
+        let other_folder = root.join("b").join("day1");
+        std::fs::create_dir_all(&target_folder).unwrap();
+        std::fs::create_dir_all(&other_folder).unwrap();
+
+        let p1 = target_folder.join("DSC0001.ARW");
+        let p2 = target_folder.join("DSC0002.JPG");
+        let xmp = target_folder.join("DSC0001.xmp");
+        let acr = target_folder.join("DSC0001.acr");
+        let store = target_folder.join(".gallerycull.json");
+        let other_p1 = other_folder.join("DSC0001.ARW");
+
+        for f in [&p1, &p2, &xmp, &acr, &store, &other_p1] {
+            std::fs::write(f, b"x").unwrap();
+        }
+
+        let response = serde_json::json!({
+            "photos": [
+                { "path": p1.to_string_lossy(), "rating": 5, "flag": "pick" },
+                { "path": p2.to_string_lossy(), "rating": 2, "flag": "reject" },
+                { "path": xmp.to_string_lossy(), "rating": 4, "flag": "pick" },
+                { "path": other_p1.to_string_lossy(), "rating": 1, "flag": "none" },
+                { "path": target_folder.join("MISSING.ARW").to_string_lossy(), "rating": 3, "flag": "pick" }
+            ]
+        });
+        let json_file = root.join("resp.json");
+        let log_file = root.join("calls.log");
+        std::fs::write(&json_file, serde_json::to_string(&response).unwrap()).unwrap();
+        let exe = write_mock_lumen_cli(&root, &log_file, &json_file, None);
+
+        let rt = LumenRuntime::new();
+        let mut got = rt.pull_ratings(&exe, &target_folder).expect("拉取应成功");
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let mut expected = vec![
+            (p1.to_string_lossy().to_string(), 5, "pick".to_string()),
+            (p2.to_string_lossy().to_string(), 2, "reject".to_string()),
+        ];
+        expected.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            got, expected,
+            "应仅返回目标目录内受支持照片，排除同叶目录与其他非照片"
+        );
+
+        let log = std::fs::read_to_string(&log_file).unwrap_or_default();
+        let calls: Vec<&str> = log.lines().collect();
+        assert_eq!(
+            calls.len(),
+            1,
+            "必须只 spawn 一次 lumen-cli，实际: {:?}",
+            calls
+        );
+        assert!(
+            calls[0].contains("list folder:day1"),
+            "安全叶目录名应使用 folder:<leaf> 查询，实际: {}",
+            calls[0]
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pull_ratings_skips_cli_when_folder_has_only_non_photo_files() {
+        let root = tmp("pull_non_photos");
+        let folder = root.join("sidecars_only");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a.xmp"), b"x").unwrap();
+        std::fs::write(folder.join("a.acr"), b"x").unwrap();
+        std::fs::write(folder.join(".gallerycull.json"), b"{}").unwrap();
+        std::fs::write(folder.join("notes.txt"), b"x").unwrap();
+
+        let json_file = root.join("resp.json");
+        let log_file = root.join("calls.log");
+        std::fs::write(&json_file, r#"{"photos":[]}"#).unwrap();
+        let exe = write_mock_lumen_cli(&root, &log_file, &json_file, None);
+
+        let rt = LumenRuntime::new();
+        let got = rt.pull_ratings(&exe, &folder).expect("无照片目录应返回空");
+        assert!(got.is_empty());
+        assert!(!log_file.exists(), "仅含非照片文件的目录不得调用 lumen-cli");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pull_ratings_uses_unfiltered_list_for_folder_name_with_spaces() {
+        let root = tmp("pull_spaces");
+        let folder = root.join("My Shoot 2026");
+        std::fs::create_dir_all(&folder).unwrap();
+        let p1 = folder.join("IMG_001.CR3");
+        std::fs::write(&p1, b"x").unwrap();
+
+        let response = serde_json::json!({
+            "photos": [
+                { "path": p1.to_string_lossy(), "rating": 4, "flag": "pick" }
+            ]
+        });
+        let json_file = root.join("resp.json");
+        let log_file = root.join("calls.log");
+        std::fs::write(&json_file, serde_json::to_string(&response).unwrap()).unwrap();
+        let exe = write_mock_lumen_cli(&root, &log_file, &json_file, None);
+
+        let rt = LumenRuntime::new();
+        let got = rt
+            .pull_ratings(&exe, &folder)
+            .expect("含空格目录应拉取成功");
+        assert_eq!(
+            got,
+            vec![(p1.to_string_lossy().to_string(), 4, "pick".to_string())]
+        );
+
+        let log = std::fs::read_to_string(&log_file).unwrap_or_default();
+        let calls: Vec<&str> = log.lines().collect();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].trim(), "list", "含空格目录应走无过滤 list");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pull_ratings_falls_back_to_name_queries_on_folder_query_cli_error() {
+        let root = tmp("pull_fallback");
+        let folder = root.join("shoot");
+        std::fs::create_dir_all(&folder).unwrap();
+        let p1 = folder.join("A.ARW");
+        let p2 = folder.join("B.NEF");
+        std::fs::write(&p1, b"x").unwrap();
+        std::fs::write(&p2, b"x").unwrap();
+        std::fs::write(folder.join("A.xmp"), b"x").unwrap();
+
+        let response = serde_json::json!({
+            "photos": [
+                { "path": p1.to_string_lossy(), "rating": 3, "flag": "pick" }
+            ]
+        });
+        let json_file = root.join("resp.json");
+        let log_file = root.join("calls.log");
+        std::fs::write(&json_file, serde_json::to_string(&response).unwrap()).unwrap();
+        // exit 2 -> LumenError::Usage，触发兜底
+        let exe = write_mock_lumen_cli(&root, &log_file, &json_file, Some(2));
+
+        let rt = LumenRuntime::new();
+        let got = rt.pull_ratings(&exe, &folder).expect("兜底路径应成功");
+        assert!(
+            got.iter()
+                .any(|(path, r, f)| path == &p1.to_string_lossy() && *r == 3 && f == "pick"),
+            "兜底路径应返回匹配照片，实际: {:?}",
+            got
+        );
+
+        let log = std::fs::read_to_string(&log_file).unwrap_or_default();
+        let calls: Vec<&str> = log.lines().collect();
+        // 1 次 folder:shoot（失败）+ 2 次 name:<photo>（不含 A.xmp）
+        assert_eq!(
+            calls.len(),
+            3,
+            "兜底必须只查受支持照片文件（1 次 folder + 2 次 name），实际: {:?}",
+            calls
+        );
+        assert!(
+            calls.iter().all(|c| !c.contains("A.xmp")),
+            "兜底不得查询非照片 sidecar: {:?}",
+            calls
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

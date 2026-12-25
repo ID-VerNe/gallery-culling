@@ -118,10 +118,29 @@ fn read_strict(folder: &Path) -> Result<StoreFile, String> {
 ///
 /// 只动 `flag`，**保留**已有 `label` —— 将来加了色标 UI，改旗标不能顺手清掉色标。
 pub fn upsert(folder: &Path, base_name: &str, flag: &str) -> Result<PathBuf, String> {
-    let flag = normalize_flag(flag)?;
-    let key = normalize_key(base_name);
-    if key.is_empty() {
-        return Err("旗标写入缺少文件名".to_string());
+    upsert_batch(folder, &[(base_name, flag)])
+}
+
+/// 批量写入（或覆盖）同一文件夹内多张照片的旗标，整批只读一次、原子写盘一次。
+///
+/// 保持严格写纪律：损坏或高版本 `.gallerycull.json` 一律拒写；逐条保留已有 `label`。
+/// `updates` 为空时直接返回存储路径，不触达磁盘。
+pub fn upsert_batch<K: AsRef<str>, V: AsRef<str>>(
+    folder: &Path,
+    updates: &[(K, V)],
+) -> Result<PathBuf, String> {
+    if updates.is_empty() {
+        return Ok(store_path(folder));
+    }
+
+    let mut normalized = Vec::with_capacity(updates.len());
+    for (base_name, flag) in updates {
+        let flag = normalize_flag(flag.as_ref())?;
+        let key = normalize_key(base_name.as_ref());
+        if key.is_empty() {
+            return Err("旗标写入缺少文件名".to_string());
+        }
+        normalized.push((key, flag));
     }
 
     let _guard = WRITE_LOCK
@@ -138,9 +157,11 @@ pub fn upsert(folder: &Path, base_name: &str, flag: &str) -> Result<PathBuf, Str
     file.version = STORE_VERSION;
     file.updated_at = now_secs();
 
-    let mut entry = file.entries.remove(&key).unwrap_or_default();
-    entry.flag = flag.to_string();
-    file.entries.insert(key, entry);
+    for (key, flag) in normalized {
+        let mut entry = file.entries.remove(&key).unwrap_or_default();
+        entry.flag = flag.to_string();
+        file.entries.insert(key, entry);
+    }
 
     let text = serde_json::to_string_pretty(&file)
         .map_err(|e| format!("序列化旗标文件失败: {}", e))?;
@@ -179,6 +200,8 @@ fn now_secs() -> i64 {
 fn write_atomic(folder: &Path, text: &str) -> Result<(), String> {
     let path = store_path(folder);
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    #[cfg(test)]
+    record_test_write(folder);
     // 临时名带 `.json.tmp`：不会被当成本应用的存储文件，也不会在多线程间互相覆盖。
     let tmp = folder.join(format!(
         "{}.tmp{}_{}",
@@ -195,6 +218,27 @@ fn write_atomic(folder: &Path, text: &str) -> Result<(), String> {
         return Err(format!("写入旗标文件失败（{}）: {}", path.display(), e));
     }
     Ok(())
+}
+
+#[cfg(test)]
+static TEST_WRITE_COUNTS: std::sync::OnceLock<Mutex<std::collections::HashMap<PathBuf, usize>>> =
+    std::sync::OnceLock::new();
+
+#[cfg(test)]
+fn record_test_write(folder: &Path) {
+    let map = TEST_WRITE_COUNTS.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    if let Ok(mut guard) = map.lock() {
+        *guard.entry(folder.to_path_buf()).or_insert(0) += 1;
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_write_count(folder: &Path) -> usize {
+    let map = TEST_WRITE_COUNTS.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    map.lock()
+        .ok()
+        .and_then(|g| g.get(folder).copied())
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -350,5 +394,70 @@ mod tests {
         };
         // 坏条目回落旧约定，而不是把 "keep" 泄漏到界面
         assert_eq!(resolve_flag(false, "pick", Some(&bad)), "pick");
+    }
+
+    #[test]
+    fn upsert_batch_writes_once_and_preserves_labels() {
+        let dir = tmp_dir("batch_once");
+        let path = store_path(&dir);
+        fs::write(
+            &path,
+            r#"{"version":1,"entries":{"img_001":{"flag":"none","label":"Green"},"keep_me":{"flag":"pick","label":"Blue"}}}"#,
+        )
+        .unwrap();
+
+        let before = test_write_count(&dir);
+        let updates = vec![
+            ("IMG_001", "pick"),
+            ("img_002", "reject"),
+            ("img_003", "none"),
+        ];
+        upsert_batch(&dir, &updates).expect("批量写入应成功");
+        let after = test_write_count(&dir);
+
+        assert_eq!(
+            after - before,
+            1,
+            "批量更新 3 张照片必须只执行 1 次原子写盘"
+        );
+
+        let store = load(&dir);
+        let e1 = store.get("img_001").expect("img_001 应存在");
+        assert_eq!(e1.flag, "pick");
+        assert_eq!(
+            e1.label.as_deref(),
+            Some("Green"),
+            "批量写旗标不得清掉已有色标"
+        );
+        assert_eq!(
+            store.get("img_002").map(|e| e.flag.as_str()),
+            Some("reject")
+        );
+        assert_eq!(store.get("img_003").map(|e| e.flag.as_str()), Some("none"));
+        let kept = store.get("keep_me").expect("未更新的条目应保留");
+        assert_eq!(kept.flag, "pick");
+        assert_eq!(kept.label.as_deref(), Some("Blue"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upsert_batch_empty_is_noop_and_corrupt_refuses_write() {
+        let dir = tmp_dir("batch_corrupt");
+        let before = test_write_count(&dir);
+        let empty: &[(&str, &str)] = &[];
+        upsert_batch(&dir, empty).expect("空批量应直接成功");
+        assert_eq!(test_write_count(&dir), before, "空批量不得触发磁盘写入");
+        assert!(!store_path(&dir).exists());
+
+        let path = store_path(&dir);
+        let broken = "{ \"entries\": ";
+        fs::write(&path, broken).unwrap();
+        let err =
+            upsert_batch(&dir, &[("a", "pick"), ("b", "reject")]).expect_err("损坏文件必须拒写");
+        assert!(err.contains("损坏"), "错误信息应说明损坏: {}", err);
+        assert_eq!(fs::read_to_string(&path).unwrap(), broken);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -6,6 +6,7 @@
 //! `lumen_exe` 是不可用即 None（调用方返回各自的 Ok(降级值)）。
 //! 两者的差别是外部事实（引擎公开方法的返回类型），不是调用点口味。
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -292,92 +293,144 @@ pub async fn lumen_sync_ratings_cmd(
 
     blocking("评级同步任务异常", move || {
         let folder_path = PathBuf::from(&folder);
-        let entries = runtime
-            .pull_ratings(&exe, &folder_path)
-            .map_err(|e| format!("拉取 LUMEN RAW 评级失败: {}", e))?;
-
-        let mut result = LumenRatingSync::default();
-        // 旗标存储：本命令只作用于一个文件夹，整轮读一次即可。
-        let store = cullstore::load(&folder_path);
-        for (path, lumen_rating, lumen_flag) in entries {
-            let p = PathBuf::from(&path);
-            if !p.exists() {
-                continue;
-            }
-            let xmp = xmp::get_xmp_path(&p);
-            let host_meta = read_xmp_full(&xmp);
-            let host_rating = host_meta.as_ref().map(|m| m.rating).unwrap_or(0);
-            // 宿主旗标必须走与扫描相同的优先级（store 优先、Rating=-1 硬信号），
-            // 否则 pick 只存在 store 里时会被误判成 none，触发无意义的拉取覆盖。
-            let base_name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-            let host_flag = cullstore::resolve_flag(
-                host_meta.as_ref().map(|m| m.rejected).unwrap_or(false),
-                host_meta
-                    .as_ref()
-                    .map(|m| legacy_flag_from_label(&m.label))
-                    .unwrap_or("none"),
-                store.get(base_name),
-            );
-            let host_mtime = crate::db::file_mtime_secs(&xmp);
-
-            // 游标：(rating, flag, source, sidecar_mtime)。判定用 (rating, flag,
-            // mtime)；source 只用于诊断，不参与决策。
-            let cursor = db
-                .lookup_rating_sync(&path)
-                .ok()
-                .flatten()
-                .map(|(r, f, _source, mtime)| (r, f, mtime));
-
-            let decision = lumen::decide_sync(
-                cursor,
-                (host_rating, host_flag.clone(), host_mtime),
-                Some((lumen_rating, lumen_flag.clone())),
-            );
-
-            match decision {
-                lumen::SyncDecision::InSync => {}
-                lumen::SyncDecision::PullFromLumen => {
-                    // lumen 的 reject → 宿主的 reject（Rating=-1 语义已统一）。
-                    // 色标传 None：LUMEN 的色标体系与本应用的五色不是同一套
-                    // （它有 11 种语言色名），此处不动用户的 `xmp:Label`。
-                    write_xmp(&p, lumen_rating, &lumen_flag, None)?;
-                    // 旗标同时落到本地 store：pick 已不再写 `xmp:Label`，
-                    // 只写 XMP 会让拉取来的 pick 在下次扫描时消失。
-                    // 写失败不中断整轮同步（评级已落盘），只记账。
-                    if let Err(e) = cullstore::upsert(
-                        p.parent().unwrap_or(&folder_path),
-                        base_name,
-                        &lumen_flag,
-                    ) {
-                        eprintln!("旗标同步失败（已忽略）: {}", e);
-                    }
-                    let _ = db.upsert_rating_sync(
-                        &path,
-                        lumen_rating,
-                        &lumen_flag,
-                        "lumen",
-                        crate::db::file_mtime_secs(&xmp),
-                    );
-                    result.updated.push(path);
-                }
-                lumen::SyncDecision::PushToLumen => {
-                    // 宿主更新 → 交给 update_rating_flag_cmd 推，不在这里覆盖
-                    result.skipped += 1;
-                }
-                lumen::SyncDecision::Conflict => {
-                    result.conflicts.push(LumenRatingConflict {
-                        path,
-                        host_rating,
-                        host_flag,
-                        lumen_rating,
-                        lumen_flag,
-                    });
-                }
-            }
-        }
-        Ok::<_, String>(result)
+        sync_ratings_impl(&runtime, &db, &exe, &folder_path)
     })
     .await
+}
+
+/// `lumen_sync_ratings_cmd` 的同步实现体（脱离 Tauri `State`，便于单测与基准验证）。
+///
+/// 批量化三处 IO：
+/// 1. 一次 `db.load_rating_sync_batch` 读齐所有存在照片的游标；
+/// 2. 整文件夹累计的 `PullFromLumen` 旗标通过 `cullstore::upsert_batch` 原子落盘一次；
+/// 3. 整文件夹累计的 `rating_sync` 游标通过 `db.upsert_rating_sync_batch` 单事务提交。
+fn sync_ratings_impl(
+    runtime: &lumen::LumenRuntime,
+    db: &crate::db::Database,
+    exe: &Path,
+    folder_path: &Path,
+) -> Result<LumenRatingSync, String> {
+    let entries = runtime
+        .pull_ratings(exe, folder_path)
+        .map_err(|e| format!("拉取 LUMEN RAW 评级失败: {}", e))?;
+
+    let existing: Vec<(String, PathBuf, u8, String)> = entries
+        .into_iter()
+        .filter_map(|(path, lumen_rating, lumen_flag)| {
+            let p = PathBuf::from(&path);
+            if p.exists() {
+                Some((path, p, lumen_rating, lumen_flag))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if existing.is_empty() {
+        return Ok(LumenRatingSync::default());
+    }
+
+    let mut result = LumenRatingSync::default();
+    // 旗标存储：本命令只作用于一个文件夹，整轮读一次即可。
+    let store = cullstore::load(folder_path);
+    let existing_paths: Vec<String> = existing
+        .iter()
+        .map(|(path, _, _, _)| path.clone())
+        .collect();
+    let cursors = db
+        .load_rating_sync_batch(&existing_paths)
+        .unwrap_or_default();
+
+    let mut flag_batches: BTreeMap<PathBuf, Vec<(String, String)>> = BTreeMap::new();
+    let mut cursor_updates: Vec<crate::db::RatingSyncRecord> = Vec::new();
+
+    let flush_batches =
+        |flag_batches: &mut BTreeMap<PathBuf, Vec<(String, String)>>,
+         cursor_updates: &mut Vec<crate::db::RatingSyncRecord>| {
+            for (dir, updates) in std::mem::take(flag_batches) {
+                // 写失败不中断整轮同步（评级已落盘），只记账。
+                if let Err(e) = cullstore::upsert_batch(&dir, &updates) {
+                    eprintln!("旗标同步失败（已忽略）: {}", e);
+                }
+            }
+            if !cursor_updates.is_empty() {
+                let _ = db.upsert_rating_sync_batch(cursor_updates);
+                cursor_updates.clear();
+            }
+        };
+
+    for (path, p, lumen_rating, lumen_flag) in existing {
+        let xmp = xmp::get_xmp_path(&p);
+        let host_meta = read_xmp_full(&xmp);
+        let host_rating = host_meta.as_ref().map(|m| m.rating).unwrap_or(0);
+        // 宿主旗标必须走与扫描相同的优先级（store 优先、Rating=-1 硬信号），
+        // 否则 pick 只存在 store 里时会被误判成 none，触发无意义的拉取覆盖。
+        let base_name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let host_flag = cullstore::resolve_flag(
+            host_meta.as_ref().map(|m| m.rejected).unwrap_or(false),
+            host_meta
+                .as_ref()
+                .map(|m| legacy_flag_from_label(&m.label))
+                .unwrap_or("none"),
+            store.get(base_name),
+        );
+        let host_mtime = crate::db::file_mtime_secs(&xmp);
+
+        // 游标：(rating, flag, source, sidecar_mtime)。判定用 (rating, flag,
+        // mtime)；source 只用于诊断，不参与决策。
+        let cursor = cursors
+            .get(&path)
+            .map(|(r, f, _source, mtime)| (*r, f.clone(), *mtime));
+
+        let decision = lumen::decide_sync(
+            cursor,
+            (host_rating, host_flag.clone(), host_mtime),
+            Some((lumen_rating, lumen_flag.clone())),
+        );
+
+        match decision {
+            lumen::SyncDecision::InSync => {}
+            lumen::SyncDecision::PullFromLumen => {
+                // lumen 的 reject → 宿主的 reject（Rating=-1 语义已统一）。
+                // 色标传 None：LUMEN 的色标体系与本应用的五色不是同一套
+                // （它有 11 种语言色名），此处不动用户的 `xmp:Label`。
+                if let Err(e) = write_xmp(&p, lumen_rating, &lumen_flag, None) {
+                    flush_batches(&mut flag_batches, &mut cursor_updates);
+                    return Err(e);
+                }
+                // 旗标同时落到本地 store：pick 已不再写 `xmp:Label`，
+                // 只写 XMP 会让拉取来的 pick 在下次扫描时消失。
+                let target_dir = p.parent().unwrap_or(folder_path).to_path_buf();
+                flag_batches
+                    .entry(target_dir)
+                    .or_default()
+                    .push((base_name.to_string(), lumen_flag.clone()));
+                cursor_updates.push(crate::db::RatingSyncRecord {
+                    photo_path: path.clone(),
+                    rating: lumen_rating,
+                    flag: lumen_flag,
+                    source: "lumen".to_string(),
+                    sidecar_mtime: crate::db::file_mtime_secs(&xmp),
+                });
+                result.updated.push(path);
+            }
+            lumen::SyncDecision::PushToLumen => {
+                // 宿主更新 → 交给 update_rating_flag_cmd 推，不在这里覆盖
+                result.skipped += 1;
+            }
+            lumen::SyncDecision::Conflict => {
+                result.conflicts.push(LumenRatingConflict {
+                    path,
+                    host_rating,
+                    host_flag,
+                    lumen_rating,
+                    lumen_flag,
+                });
+            }
+        }
+    }
+
+    flush_batches(&mut flag_batches, &mut cursor_updates);
+    Ok(result)
 }
 
 /// 读取 LUMEN RAW 侧调色 recipe（宿主调色面板的初始态来源）。
@@ -941,5 +994,412 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&cache_root);
+    }
+
+    fn sqlite_change_counter(db_path: &Path) -> u32 {
+        let bytes = fs::read(db_path).expect("读取 sqlite 文件头");
+        u32::from_be_bytes([bytes[24], bytes[25], bytes[26], bytes[27]])
+    }
+
+    fn write_sync_mock_cli(
+        dir: &Path,
+        log_file: &Path,
+        json_file: &Path,
+        sleep_ms: u64,
+    ) -> PathBuf {
+        #[cfg(windows)]
+        {
+            let script = dir.join("mock_lumen_sync.cmd");
+            let delay_block = if sleep_ms > 0 {
+                format!(
+                    "powershell -NoProfile -Command \"Start-Sleep -Milliseconds {}\"\r\n",
+                    sleep_ms
+                )
+            } else {
+                String::new()
+            };
+            let body = format!(
+                "@echo off\r\n\
+                 echo %*>>\"{}\"\r\n\
+                 {}\
+                 type \"{}\"\r\n",
+                log_file.display(),
+                delay_block,
+                json_file.display()
+            );
+            fs::write(&script, body).unwrap();
+            script
+        }
+        #[cfg(not(windows))]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let script = dir.join("mock_lumen_sync.sh");
+            let delay_block = if sleep_ms > 0 {
+                format!("sleep 0.{:03}\n", sleep_ms)
+            } else {
+                String::new()
+            };
+            let body = format!(
+                "#!/bin/sh\n\
+                 printf '%s\\n' \"$*\" >> \"{}\"\n\
+                 {}\
+                 cat \"{}\"\n",
+                log_file.display(),
+                delay_block,
+                json_file.display()
+            );
+            fs::write(&script, body).unwrap();
+            let mut perms = fs::metadata(&script).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&script, perms).unwrap();
+            script
+        }
+    }
+
+    #[test]
+    fn sync_ratings_impl_batches_writes_and_preserves_semantics() {
+        let root = scratch("sync_batch_e2e");
+        let folder = root.join("shoot_day1");
+        fs::create_dir_all(&folder).unwrap();
+
+        let p_pull1 = folder.join("IMG_0001.ARW");
+        let p_pull2 = folder.join("IMG_0002.ARW");
+        let p_push = folder.join("IMG_0003.ARW");
+        let p_conflict = folder.join("IMG_0004.ARW");
+        let p_insync = folder.join("IMG_0005.ARW");
+        for p in [&p_pull1, &p_pull2, &p_push, &p_conflict, &p_insync] {
+            fs::write(p, b"raw").unwrap();
+        }
+        // 写入带色标的初始 XMP：PullFromLumen 必须保留已有 xmp:Label。
+        write_xmp(&p_pull1, 1, "none", Some("Red")).unwrap();
+        write_xmp(&p_pull2, 1, "none", Some("Blue")).unwrap();
+        write_xmp(&p_push, 4, "pick", None).unwrap();
+        write_xmp(&p_conflict, 4, "pick", None).unwrap();
+        write_xmp(&p_insync, 3, "none", None).unwrap();
+
+        // 预设 .gallerycull.json（含色标，验证批量写入保留 label）。
+        fs::write(
+            cullstore::store_path(&folder),
+            r#"{"version":1,"entries":{"img_0001":{"flag":"none","label":"Red"},"img_0003":{"flag":"pick"},"img_0004":{"flag":"pick"}}}"#,
+        )
+        .unwrap();
+
+        let db_path = root.join("sync.db");
+        let db = crate::db::Database::open(&db_path).unwrap();
+        // 写入基线游标：
+        // - pull1 / pull2: 基线 (1, none)，宿主未变，LUMEN 改为 (5, pick) / (2, reject) -> PullFromLumen
+        // - push: 基线 (1, none)，宿主改为 (4, pick)，LUMEN 仍为 (1, none) -> PushToLumen (skipped)
+        // - conflict: 基线 (1, none)，宿主改为 (4, pick)，LUMEN 改为 (5, reject) -> Conflict
+        // - insync: 基线 (3, none)，两侧均为 (3, none) -> InSync
+        for (p, r, f) in [
+            (&p_pull1, 1u8, "none"),
+            (&p_pull2, 1u8, "none"),
+            (&p_push, 1u8, "none"),
+            (&p_conflict, 1u8, "none"),
+            (&p_insync, 3u8, "none"),
+        ] {
+            let xmp_path = xmp::get_xmp_path(p);
+            db.upsert_rating_sync(
+                &p.to_string_lossy(),
+                r,
+                f,
+                "host",
+                crate::db::file_mtime_secs(&xmp_path),
+            )
+            .unwrap();
+        }
+
+        let response = serde_json::json!({
+            "photos": [
+                { "path": p_pull1.to_string_lossy(), "rating": 5, "flag": "pick" },
+                { "path": p_pull2.to_string_lossy(), "rating": 2, "flag": "reject" },
+                { "path": p_push.to_string_lossy(), "rating": 1, "flag": "none" },
+                { "path": p_conflict.to_string_lossy(), "rating": 5, "flag": "reject" },
+                { "path": p_insync.to_string_lossy(), "rating": 3, "flag": "none" }
+            ]
+        });
+        let json_file = root.join("resp.json");
+        let log_file = root.join("calls.log");
+        fs::write(&json_file, serde_json::to_string(&response).unwrap()).unwrap();
+        let exe = write_sync_mock_cli(&root, &log_file, &json_file, 0);
+
+        let store_writes_before = cullstore::test_write_count(&folder);
+        let db_tx_before = sqlite_change_counter(&db_path);
+
+        let rt = lumen::LumenRuntime::new();
+        let res = sync_ratings_impl(&rt, &db, &exe, &folder).expect("同步应成功");
+
+        let store_writes_after = cullstore::test_write_count(&folder);
+        let db_tx_after = sqlite_change_counter(&db_path);
+        let cli_calls = fs::read_to_string(&log_file).unwrap().lines().count();
+
+        assert_eq!(cli_calls, 1, "整文件夹同步只能调用 1 次 lumen-cli");
+        assert_eq!(
+            store_writes_after - store_writes_before,
+            1,
+            "多张 PullFromLumen 更新只能原子重写 1 次 .gallerycull.json"
+        );
+        assert_eq!(
+            db_tx_after - db_tx_before,
+            1,
+            "多张 PullFromLumen 游标更新只能提交 1 次 SQLite 事务"
+        );
+
+        assert_eq!(res.updated.len(), 2);
+        assert_eq!(res.skipped, 1);
+        assert_eq!(res.conflicts.len(), 1);
+        assert_eq!(res.conflicts[0].path, p_conflict.to_string_lossy());
+        assert_eq!(res.conflicts[0].host_rating, 4);
+        assert_eq!(res.conflicts[0].lumen_rating, 5);
+
+        // 验证 XMP 评级已写回且 xmp:Label 原样保留
+        let m1 = read_xmp_full(&xmp::get_xmp_path(&p_pull1)).unwrap();
+        assert_eq!(m1.rating, 5);
+        assert_eq!(m1.label, "Red", "同步不得覆盖用户原有的 xmp:Label");
+        let m2 = read_xmp_full(&xmp::get_xmp_path(&p_pull2)).unwrap();
+        assert!(m2.rejected);
+        assert_eq!(m2.label, "Blue");
+
+        // 验证 .gallerycull.json 保留 label 且旗标更新
+        let store = cullstore::load(&folder);
+        let e1 = store.get("img_0001").unwrap();
+        assert_eq!(e1.flag, "pick");
+        assert_eq!(e1.label.as_deref(), Some("Red"));
+        assert_eq!(store.get("img_0002").unwrap().flag, "reject");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sync_ratings_impl_does_not_abort_on_corrupt_cullstore() {
+        let root = scratch("sync_corrupt_store");
+        let folder = root.join("shoot_corrupt");
+        fs::create_dir_all(&folder).unwrap();
+
+        let p1 = folder.join("IMG_0001.ARW");
+        fs::write(&p1, b"raw").unwrap();
+        write_xmp(&p1, 1, "none", None).unwrap();
+
+        let store_path = cullstore::store_path(&folder);
+        let broken = "{ corrupt json";
+        fs::write(&store_path, broken).unwrap();
+
+        let db_path = root.join("sync.db");
+        let db = crate::db::Database::open(&db_path).unwrap();
+        db.upsert_rating_sync(
+            &p1.to_string_lossy(),
+            1,
+            "none",
+            "host",
+            crate::db::file_mtime_secs(&xmp::get_xmp_path(&p1)),
+        )
+        .unwrap();
+
+        let response = serde_json::json!({
+            "photos": [
+                { "path": p1.to_string_lossy(), "rating": 5, "flag": "pick" }
+            ]
+        });
+        let json_file = root.join("resp.json");
+        let log_file = root.join("calls.log");
+        fs::write(&json_file, serde_json::to_string(&response).unwrap()).unwrap();
+        let exe = write_sync_mock_cli(&root, &log_file, &json_file, 0);
+
+        let rt = lumen::LumenRuntime::new();
+        let res = sync_ratings_impl(&rt, &db, &exe, &folder)
+            .expect("损坏的 .gallerycull.json 不得中断 XMP 与 SQLite 同步");
+        assert_eq!(res.updated.len(), 1);
+        assert_eq!(
+            fs::read_to_string(&store_path).unwrap(),
+            broken,
+            "损坏的 .gallerycull.json 必须保持原样不被覆盖"
+        );
+        assert_eq!(read_xmp_full(&xmp::get_xmp_path(&p1)).unwrap().rating, 5);
+        assert_eq!(
+            db.lookup_rating_sync(&p1.to_string_lossy())
+                .unwrap()
+                .map(|(r, f, _, _)| (r, f)),
+            Some((5, "pick".to_string()))
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 可复现的前后对比基准（200 张照片 + 200 个 `.xmp` + `.gallerycull.json`，
+    /// mock `lumen-cli` 模拟 20ms 启动开销）：
+    ///
+    /// ```text
+    /// cargo test --release --lib lumen_sync_ratings_benchmark -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "性能基准：需 --ignored --nocapture 运行"]
+    fn lumen_sync_ratings_benchmark() {
+        const N: usize = 200;
+        const MOCK_STARTUP_MS: u64 = 20;
+
+        let setup_fixture = |tag: &str| {
+            let root = scratch(tag);
+            let folder = root.join("bench_shoot");
+            fs::create_dir_all(&folder).unwrap();
+            let db_path = root.join("bench.db");
+            let db = crate::db::Database::open(&db_path).unwrap();
+
+            let mut photos_json = Vec::with_capacity(N);
+            let mut records = Vec::with_capacity(N);
+            let mut store_entries = Vec::with_capacity(N);
+
+            for i in 0..N {
+                let stem = format!("DSC_{:04}", i);
+                let p = folder.join(format!("{}.ARW", stem));
+                fs::write(&p, b"raw").unwrap();
+                write_xmp(&p, 1, "none", None).unwrap();
+                let xmp_path = xmp::get_xmp_path(&p);
+                records.push(crate::db::RatingSyncRecord {
+                    photo_path: p.to_string_lossy().to_string(),
+                    rating: 1,
+                    flag: "none".to_string(),
+                    source: "host".to_string(),
+                    sidecar_mtime: crate::db::file_mtime_secs(&xmp_path),
+                });
+                store_entries.push((stem, "none".to_string()));
+                photos_json.push(serde_json::json!({
+                    "path": p.to_string_lossy(),
+                    "rating": 5,
+                    "flag": "pick"
+                }));
+            }
+            cullstore::upsert_batch(&folder, &store_entries).unwrap();
+            db.upsert_rating_sync_batch(&records).unwrap();
+
+            let json_file = root.join("resp.json");
+            let log_file = root.join("calls.log");
+            fs::write(
+                &json_file,
+                serde_json::to_string(&serde_json::json!({ "photos": photos_json })).unwrap(),
+            )
+            .unwrap();
+            let exe = write_sync_mock_cli(&root, &log_file, &json_file, MOCK_STARTUP_MS);
+            (root, folder, db, db_path, exe, log_file)
+        };
+
+        // 1) 基线（修复前逐文件查询 + 逐条 DB/JSON 写）
+        let (base_root, base_folder, base_db, base_db_path, base_exe, base_log) =
+            setup_fixture("bench_baseline");
+        let base_store_before = cullstore::test_write_count(&base_folder);
+        let base_tx_before = sqlite_change_counter(&base_db_path);
+        let t0 = std::time::Instant::now();
+        {
+            // 复现旧 pull_ratings：枚举目录所有文件（含 200 xmp + .gallerycull.json = 401）
+            let mut names = Vec::new();
+            for e in fs::read_dir(&base_folder).unwrap().flatten() {
+                if e.path().is_file() {
+                    names.push(e.file_name().to_string_lossy().to_string());
+                }
+            }
+            let mut entries = Vec::new();
+            for name in names {
+                let query = format!("name:{}", name);
+                if let Ok(out) = lumen::run_cli(&base_exe, &["list", &query]) {
+                    if let Some(arr) = out.get("photos").and_then(Value::as_array) {
+                        for p in arr {
+                            let path = p["path"].as_str().unwrap().to_string();
+                            if path.ends_with(&name) {
+                                entries.push((
+                                    path,
+                                    p["rating"].as_u64().unwrap() as u8,
+                                    p["flag"].as_str().unwrap().to_string(),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            let store = cullstore::load(&base_folder);
+            for (path, lumen_rating, lumen_flag) in entries {
+                let p = PathBuf::from(&path);
+                let xmp_path = xmp::get_xmp_path(&p);
+                let host_meta = read_xmp_full(&xmp_path);
+                let host_rating = host_meta.as_ref().map(|m| m.rating).unwrap_or(0);
+                let base_name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+                let host_flag = cullstore::resolve_flag(
+                    host_meta.as_ref().map(|m| m.rejected).unwrap_or(false),
+                    host_meta
+                        .as_ref()
+                        .map(|m| legacy_flag_from_label(&m.label))
+                        .unwrap_or("none"),
+                    store.get(base_name),
+                );
+                let host_mtime = crate::db::file_mtime_secs(&xmp_path);
+                let cursor = base_db
+                    .lookup_rating_sync(&path)
+                    .ok()
+                    .flatten()
+                    .map(|(r, f, _, m)| (r, f, m));
+                if lumen::decide_sync(
+                    cursor,
+                    (host_rating, host_flag, host_mtime),
+                    Some((lumen_rating, lumen_flag.clone())),
+                ) == lumen::SyncDecision::PullFromLumen
+                {
+                    write_xmp(&p, lumen_rating, &lumen_flag, None).unwrap();
+                    let _ = cullstore::upsert(&base_folder, base_name, &lumen_flag);
+                    let _ = base_db.upsert_rating_sync(
+                        &path,
+                        lumen_rating,
+                        &lumen_flag,
+                        "lumen",
+                        crate::db::file_mtime_secs(&xmp_path),
+                    );
+                }
+            }
+        }
+        let base_elapsed = t0.elapsed();
+        let base_cli_calls = fs::read_to_string(&base_log).unwrap().lines().count();
+        let base_store_writes = cullstore::test_write_count(&base_folder) - base_store_before;
+        let base_db_txs = sqlite_change_counter(&base_db_path) - base_tx_before;
+
+        // 2) 修复后（sync_ratings_impl）
+        let (opt_root, opt_folder, opt_db, opt_db_path, opt_exe, opt_log) =
+            setup_fixture("bench_optimized");
+        let opt_store_before = cullstore::test_write_count(&opt_folder);
+        let opt_tx_before = sqlite_change_counter(&opt_db_path);
+        let rt = lumen::LumenRuntime::new();
+        let t1 = std::time::Instant::now();
+        let res = sync_ratings_impl(&rt, &opt_db, &opt_exe, &opt_folder).expect("优化后同步应成功");
+        let opt_elapsed = t1.elapsed();
+        let opt_cli_calls = fs::read_to_string(&opt_log).unwrap().lines().count();
+        let opt_store_writes = cullstore::test_write_count(&opt_folder) - opt_store_before;
+        let opt_db_txs = sqlite_change_counter(&opt_db_path) - opt_tx_before;
+
+        let speedup = base_elapsed.as_secs_f64() / opt_elapsed.as_secs_f64().max(1e-6);
+        println!(
+            "[bench] baseline:  {:.1} ms | cli_calls={} | cullstore_writes={} | sqlite_txs={}",
+            base_elapsed.as_secs_f64() * 1000.0,
+            base_cli_calls,
+            base_store_writes,
+            base_db_txs
+        );
+        println!(
+            "[bench] optimized: {:.1} ms | cli_calls={} | cullstore_writes={} | sqlite_txs={} | updated={} | speedup={:.1}x",
+            opt_elapsed.as_secs_f64() * 1000.0,
+            opt_cli_calls,
+            opt_store_writes,
+            opt_db_txs,
+            res.updated.len(),
+            speedup
+        );
+
+        assert_eq!(base_cli_calls, 2 * N + 1);
+        assert_eq!(base_store_writes, N);
+        assert_eq!(base_db_txs as usize, N);
+
+        assert_eq!(opt_cli_calls, 1);
+        assert_eq!(opt_store_writes, 1);
+        assert_eq!(opt_db_txs, 1);
+        assert_eq!(res.updated.len(), N);
+        assert!(speedup >= 10.0, "加速比应至少 10x，实测 {:.1}x", speedup);
+
+        let _ = fs::remove_dir_all(&base_root);
+        let _ = fs::remove_dir_all(&opt_root);
     }
 }
