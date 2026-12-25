@@ -1,0 +1,337 @@
+name: 发布 Windows 安装包
+
+# 推送 vX.Y.Z 标签或手动触发 workflow_dispatch 时，在 windows-latest 构建并签名 NSIS 安装包，
+# 生成 SHA256SUMS.txt 与 SLSA 构建来源证明，上传至 draft Release 后发布，并同步 updater.json。
+# 注意：真窗口 e2e（npm run e2e:ui）因 WebView2 CDP 限制仍在本地作为发版前门禁执行（见 AGENTS.md §0.1 / §5）。
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '发布标签（例如 v2.0.21；留空则使用 src-tauri/tauri.conf.json 对应的 vX.Y.Z）'
+        required: false
+        type: string
+      release_notes:
+        description: 'Release 与 updater.json 更新说明（留空则使用默认说明）'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: 构建并签名 NSIS 安装包
+    runs-on: windows-latest
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      product_name: ${{ steps.meta.outputs.product_name }}
+      setup_exe_name: ${{ steps.meta.outputs.setup_exe_name }}
+      sig_name: ${{ steps.meta.outputs.sig_name }}
+      target_sha: ${{ steps.meta.outputs.target_sha }}
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 校验版本与标签
+        id: meta
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          GITHUB_SHA_VAL: ${{ github.sha }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const conf = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
+            const version = String(conf.version || "").trim();
+            const productName = String(conf.productName || "gallery-culling").trim();
+            if (!/^\d+\.\d+\.\d+$/.test(version)) {
+              throw new Error(`Invalid version in src-tauri/tauri.conf.json: ${version}`);
+            }
+            if (pkg.version !== version) {
+              throw new Error(`Version mismatch: package.json=${pkg.version} vs tauri.conf.json=${version}`);
+            }
+            const expectedTag = `v${version}`;
+            const eventName = process.env.EVENT_NAME || "";
+            const rawTag = eventName === "push"
+              ? (process.env.REF_NAME || "").trim()
+              : ((process.env.INPUT_TAG || "").trim() || expectedTag);
+            if (!/^v\d+\.\d+\.\d+$/.test(rawTag)) {
+              throw new Error(`Tag must match vX.Y.Z, got: ${rawTag}`);
+            }
+            if (rawTag !== expectedTag) {
+              throw new Error(`Tag ${rawTag} does not match tauri.conf.json version ${expectedTag}`);
+            }
+            const setupExeName = `${productName}_${version}_x64-setup.exe`;
+            const sigName = `${setupExeName}.sig`;
+            const out = [
+              `version=${version}`,
+              `tag=${rawTag}`,
+              `product_name=${productName}`,
+              `setup_exe_name=${setupExeName}`,
+              `sig_name=${sigName}`,
+              `target_sha=${process.env.GITHUB_SHA_VAL || ""}`,
+            ].join("\n") + "\n";
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, out, "utf8");
+          '
+
+      - name: 校验签名密钥已配置
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            Write-Error "缺少 GitHub Actions Secret: TAURI_SIGNING_PRIVATE_KEY，无法为 NSIS 更新包签名。"
+            exit 1
+          }
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: 安装前端依赖
+        run: npm ci
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: 缓存 Rust 构建产物
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # 不打包 181.6 MB lumen-cli sidecar：scripts/prepare-sidecar.mjs 在本地无产物时自动 exit 0。
+      # 只构建 NSIS 安装包（不产出也不上传 MSI，遵循 AGENTS.md §5）。
+      - name: 构建并签名 Windows NSIS 安装包
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npm run tauri -- build --bundles nsis
+
+      - name: 整理发布资产并生成 SHA256SUMS.txt
+        shell: pwsh
+        env:
+          SETUP_EXE_NAME: ${{ steps.meta.outputs.setup_exe_name }}
+          SIG_NAME: ${{ steps.meta.outputs.sig_name }}
+        run: |
+          node -e '
+            const crypto = require("node:crypto");
+            const fs = require("node:fs");
+            const path = require("node:path");
+
+            const nsisDir = path.join("src-tauri", "target", "release", "bundle", "nsis");
+            const outDir = path.join("release-assets");
+            const setupExeName = process.env.SETUP_EXE_NAME;
+            const sigName = process.env.SIG_NAME;
+
+            fs.mkdirSync(outDir, { recursive: true });
+
+            const files = [setupExeName, sigName];
+            const lines = [];
+            for (const name of files) {
+              const src = path.join(nsisDir, name);
+              if (!fs.existsSync(src)) {
+                throw new Error(`Expected build artifact not found: ${src}`);
+              }
+              const dest = path.join(outDir, name);
+              fs.copyFileSync(src, dest);
+              const digest = crypto.createHash("sha256").update(fs.readFileSync(dest)).digest("hex");
+              lines.push(`${digest}  ${name}`);
+            }
+
+            const sumsPath = path.join(outDir, "SHA256SUMS.txt");
+            fs.writeFileSync(sumsPath, `${lines.join("\n")}\n`, "utf8");
+            console.log("Generated SHA256SUMS.txt:\n" + lines.join("\n"));
+          '
+
+      - name: 上传构建产物供发布任务使用
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-nsis-release-assets
+          path: |
+            release-assets/*_x64-setup.exe
+            release-assets/*_x64-setup.exe.sig
+            release-assets/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: 生成 Provenance、发布 Release 并同步 updater.json
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: 检出 master 分支（用于同步 updater.json）
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-nsis-release-assets
+          path: release-assets
+
+      - name: 校验 SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum -c SHA256SUMS.txt
+
+      - name: 生成 SLSA 构建来源证明
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/*_x64-setup.exe
+            release-assets/SHA256SUMS.txt
+
+      - name: 创建 draft Release、上传资产并发布
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          TARGET_SHA: ${{ needs.build.outputs.target_sha }}
+          SETUP_EXE_NAME: ${{ needs.build.outputs.setup_exe_name }}
+          SIG_NAME: ${{ needs.build.outputs.sig_name }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          set -euo pipefail
+
+          # 查已有 Release（包含 draft，避免重复创建 draft Release）。
+          RELEASE_JSON="$(gh api "repos/${REPO}/releases?per_page=100" --jq ".[] | select(.tag_name == \"${TAG}\")" | head -n 1 || true)"
+
+          if [ -n "${RELEASE_JSON}" ]; then
+            RELEASE_ID="$(printf '%s' "${RELEASE_JSON}" | jq -r '.id')"
+            IS_DRAFT="$(printf '%s' "${RELEASE_JSON}" | jq -r '.draft')"
+            echo "复用已有 Release ${TAG} (id=${RELEASE_ID}, draft=${IS_DRAFT})"
+          else
+            if [ -n "${RELEASE_NOTES}" ]; then
+              NOTES_FILE="$(mktemp)"
+              printf '%s' "${RELEASE_NOTES}" > "${NOTES_FILE}"
+              CREATED="$(gh api -X POST "repos/${REPO}/releases" \
+                -f "tag_name=${TAG}" \
+                -f "target_commitish=${TARGET_SHA}" \
+                -f "name=${TAG}" \
+                -F "body=@${NOTES_FILE}" \
+                -F draft=true \
+                -F prerelease=false)"
+              rm -f "${NOTES_FILE}"
+            else
+              CREATED="$(gh api -X POST "repos/${REPO}/releases" \
+                -f "tag_name=${TAG}" \
+                -f "target_commitish=${TARGET_SHA}" \
+                -f "name=${TAG}" \
+                -F generate_release_notes=true \
+                -F draft=true \
+                -F prerelease=false)"
+            fi
+            RELEASE_ID="$(printf '%s' "${CREATED}" | jq -r '.id')"
+            IS_DRAFT="true"
+            echo "已通过 REST 创建 draft Release ${TAG} (id=${RELEASE_ID})"
+          fi
+
+          # 只上传 NSIS setup.exe、.sig 与 SHA256SUMS.txt（不上传 MSI）。
+          gh release upload "${TAG}" \
+            "release-assets/${SETUP_EXE_NAME}" \
+            "release-assets/${SIG_NAME}" \
+            "release-assets/SHA256SUMS.txt" \
+            --repo "${REPO}" \
+            --clobber
+
+          if [ "${IS_DRAFT}" = "true" ]; then
+            gh api -X PATCH "repos/${REPO}/releases/${RELEASE_ID}" -F draft=false >/dev/null
+            echo "已将 Release ${TAG} 置为已发布。"
+          fi
+
+      - name: 同步 updater.json 到 master
+        shell: bash
+        env:
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+          TAG: ${{ needs.build.outputs.tag }}
+          SETUP_EXE_NAME: ${{ needs.build.outputs.setup_exe_name }}
+          SIG_NAME: ${{ needs.build.outputs.sig_name }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          set -euo pipefail
+
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+
+            const repo = process.env.REPO;
+            const version = process.env.VERSION;
+            const tag = process.env.TAG;
+            const setupExeName = process.env.SETUP_EXE_NAME;
+            const sigName = process.env.SIG_NAME;
+
+            const sigPath = path.join("release-assets", sigName);
+            const signature = fs.readFileSync(sigPath, "utf8").trim();
+            if (!signature) {
+              throw new Error(`Signature file is empty: ${sigPath}`);
+            }
+
+            let previous = null;
+            try {
+              previous = JSON.parse(fs.readFileSync("updater.json", "utf8"));
+            } catch {
+              previous = null;
+            }
+
+            const notes = (process.env.RELEASE_NOTES || "").trim() || "🚀 应用有新版本发布啦！";
+            const next = {
+              version: tag,
+              notes,
+              pub_date: new Date().toISOString(),
+              platforms: {
+                "windows-x86_64": {
+                  signature,
+                  url: `https://github.com/${repo}/releases/download/${tag}/${setupExeName}`,
+                },
+              },
+            };
+
+            const sameSemantics =
+              previous &&
+              previous.version === next.version &&
+              previous.notes === next.notes &&
+              JSON.stringify(previous.platforms) === JSON.stringify(next.platforms);
+            if (sameSemantics && previous.pub_date) {
+              next.pub_date = previous.pub_date;
+            }
+
+            fs.writeFileSync("updater.json", JSON.stringify(next, null, 2));
+          '
+
+          if [ -n "$(git status --porcelain updater.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add updater.json
+            git commit -m "chore(release): 更新 updater.json 至 ${TAG}" -- updater.json
+            git pull --rebase origin master
+            git push origin master
+            echo "已同步 updater.json 至 master。"
+          else
+            echo "updater.json 无变更，跳过提交。"
+          fi

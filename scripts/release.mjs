@@ -463,6 +463,35 @@ export function publishRelease({
   }
 }
 
+/**
+ * 解析 Tauri 更新包签名环境变量：优先使用环境变量（CI Secrets），仅在未设置时回落本地 `updater.key`。
+ * 同时保留 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 口令，不再将其强制覆盖为空串。
+ */
+export function resolveSigningEnv({ env = process.env, rootDir } = {}) {
+  const envKey = typeof env.TAURI_SIGNING_PRIVATE_KEY === 'string' ? env.TAURI_SIGNING_PRIVATE_KEY : '';
+  const privateKeyPassword = env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? '';
+  if (envKey.trim().length > 0) {
+    return {
+      privateKey: envKey,
+      privateKeyPassword,
+      source: 'env',
+    };
+  }
+  const keyPath = path.join(rootDir, 'updater.key');
+  if (fs.existsSync(keyPath)) {
+    return {
+      privateKey: fs.readFileSync(keyPath, 'utf8'),
+      privateKeyPassword,
+      source: 'file',
+    };
+  }
+  return {
+    privateKey: '',
+    privateKeyPassword,
+    source: 'missing',
+  };
+}
+
 export async function main({
   rootDir = path.join(__dirname, '..'),
   exec = execSync,
@@ -482,16 +511,14 @@ export async function main({
   // 2. e2e 闸门：必须在签名构建之前。失败即 throw，updater.json 不落盘、也不打包。
   const e2eGate = runE2eUiGate({ exec, rootDir, env });
 
-  // 3. 检查密钥文件
-  const keyPath = path.join(rootDir, 'updater.key');
-  if (!fs.existsSync(keyPath)) {
-    console.warn('⚠️ 警告: 未找到 updater.key 密钥文件！必须存在私钥才能为更新包签名。');
+  // 3. 解析签名私钥：环境变量优先（适配 CI Secrets），未设置时再回落本地 updater.key。
+  const signing = resolveSigningEnv({ env, rootDir });
+  if (signing.source === 'missing') {
+    console.warn('⚠️ 警告: 未设置 TAURI_SIGNING_PRIVATE_KEY 且未找到 updater.key 密钥文件！必须存在私钥才能为更新包签名。');
   }
 
   // 4. 执行 Tauri 构建 (带签名)
   console.log('🔨 正在执行 Tauri Build 构建应用，这可能需要几分钟...');
-  // 通过环境变量传入私钥内容
-  const privateKey = fs.existsSync(keyPath) ? fs.readFileSync(keyPath, 'utf8') : '';
   // 用 npm 而不是 pnpm：项目已从 pnpm 迁到 npm（仓库里没有 pnpm-lock.yaml），
   // 用 pnpm 会按它自己的解析规则重装一遍依赖，与 node_modules 现状分叉。
   exec('npm run tauri build', {
@@ -499,8 +526,8 @@ export async function main({
     cwd: rootDir,
     env: {
       ...env,
-      TAURI_SIGNING_PRIVATE_KEY: privateKey,
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '',
+      TAURI_SIGNING_PRIVATE_KEY: signing.privateKey,
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: signing.privateKeyPassword,
     },
   });
 

@@ -334,6 +334,7 @@ describe('gateChain —— 命中范围', () => {
       'scripts/run-gates.mjs',
     ]);
     expect(gateChain(['.github/workflows/ci.yml'])).toEqual(['.github/workflows/ci.yml']);
+    expect(gateChain(['.github/workflows/release.yml'])).toEqual(['.github/workflows/release.yml']);
     expect(gateChain(['.githooks/pre-push', '.githooks/commit-msg'])).toEqual([
       '.githooks/pre-push',
       '.githooks/commit-msg',

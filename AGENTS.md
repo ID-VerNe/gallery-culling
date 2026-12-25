@@ -164,37 +164,39 @@ npm run parity                             # CI 等价复跑：在被推送 sha 
 - **逐个 `git add <file>`**，禁止 `git add .` / `-A` / 目录批量；提交前跑 `npm run gates`（见红线 1），push 前确认 `git status` 干净。
 - Commit message 里**禁止** `Co-Authored-By:` 行——`.githooks/commit-msg` 会直接拦下；同一钩子也校验首行格式。
 
-### 发布流程（v2.0.1/v2.0.3 实证）
+### 发布流程（CI 自动发布 + 本地退路）
 
-> **发版前先确认 sidecar 产物到位**：`node scripts/prepare-sidecar.mjs` 必须打印「与锁文件一致」。换机器 / 清空 `src-tauri/binaries/` 后先用 `LUMEN_SIDECAR_SRC` 复制（见 §4）；产物与 `src-tauri/sidecar.lock.json` 不一致时**禁止发版**——那说明装进去的是另一个引擎。
+> **sidecar 不再随主安装包分发（issue #75）**：CI 发布构建不打包 181.6 MB `lumen-cli` sidecar（`scripts/prepare-sidecar.mjs` 在本地无产物时自动 exit 0）；若本机存在 `src-tauri/binaries/lumen-cli/`，构建前仍须通过 `node scripts/prepare-sidecar.mjs` 与 `src-tauri/sidecar.lock.json` 一致性校验，不一致时禁止发版。
 
-1. 版本号改两处：`package.json` + `src-tauri/tauri.conf.json`（`Cargo.toml` 的 lib 版本恒为 1.0.0，**不跟随**）。版本约定 `vX.Y.Z`。
-2. bump 提交并 push。
-3. **发版前必跑真窗口 e2e**：`scripts/release.mjs` 会先跑 `npm run e2e:ui`（ui-contract），**红则中止**、不产出 `updater.json`；确需跳过只能用 `SKIP_E2E=1` 并在发布输出留痕。
-4. 签名构建 + 发布后半段（thin LTO 首编约 12 分钟）。**推荐一条命令跑完**（`--publish`，issue #83）：
-   ```powershell
-   $env:RELEASE_NOTES = Get-Content notes.txt -Raw
-   node scripts/release.mjs --publish
-   ```
-   构建之后自动接续：提交 `updater.json`（仓库根，tracked）→ push master（**老客户端读 master 的 raw 地址，推上去即触发更新弹窗**）→ 打 annotated tag 指向该提交 → REST 建 draft Release（`gh release create` 在本项目的 GraphQL 会返回 EOF）→ **只传 NSIS setup.exe**（MSI 不传）→ 置为已发布 → 核对资产 digest 与 `releases/latest`。末尾打印结构化终态：
-   ```
-   version=vX.Y.Z / tag=vX.Y.Z -> <sha> / release=<url> / asset=<name> size=<bytes>
-   digest=sha256:<hex> match=yes|no / latest=vX.Y.Z match=yes|no / status=PUBLISHED|FAILED
-   ```
-   **失败即非 0 退出**并打印 `stage=<步骤>`；**只允许在 `master` 分支执行**（tag 打在 HEAD、清单必须进 master，其它分支直接中止）。幂等——重跑会跳过已提交 / 已打 tag / 已上传且 digest 一致的步骤（清单除 `pub_date` 外没变化时沿用旧 `pub_date`）。但构建产物不可逐字节复现：**tag 已存在而本次重建的签名不同时，脚本在提交前就中止、不 push 任何东西**——这种情况请 bump 版本号重发，而不是硬重跑。
-   `RELEASE_NOTES` 会写进 `updater.json` 的 `notes`（客户端更新弹窗文案），缺省为「🚀 应用有新版本发布啦！」。不带 `--publish` 时行为与历史一致（只构建），收尾打印手工步骤。
-5. 手工退路（`--publish` 不可用时逐条执行；签名私钥 `updater.key` 为 gitignored）：
-   - 提交 `updater.json` 并 push。
-   - 打 annotated tag，**指向 updater.json 的提交**，message = 版本号：
+1. **bump 版本号**：同步修改三处版本：`package.json`、`package-lock.json`（两处根版本，门禁 `check-version-sync.mjs` 会校验）、`src-tauri/tauri.conf.json`（`Cargo.toml` 的 lib 版本恒为 1.0.0，**不跟随**）。版本约定 `vX.Y.Z`，合并并推到 `master`。
+2. **发版前本地必跑真窗口 e2e**：因 WebView2 CDP 无法在 headless CI 稳定运行（见 §0.1），发版前必须在本地桌面会话跑通 `npm run e2e:ui`（`ui-contract`），确认全绿后再打 tag 或触发发布。
+3. **CI 自动发布（推荐，`.github/workflows/release.yml`）**：
+   - **必需 GitHub Actions Secrets**：
+     - `TAURI_SIGNING_PRIVATE_KEY`：Tauri minisign 私钥内容（无需仓库内或本地 `updater.key` 文件）。
+     - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`：私钥口令（若私钥无口令可留空或省略）。
+   - **触发方式**：
+     - 推送 `vX.Y.Z` annotated tag（推荐）：
+       ```powershell
+       git tag -a vX.Y.Z -m "vX.Y.Z"; git push origin vX.Y.Z
+       ```
+     - 或在 GitHub Actions 页面手动运行 `workflow_dispatch`（可选填 `tag` 与 `release_notes`）。
+   - **CI 执行链路**：
+     - `build` job（`windows-latest`，仅 `contents: read`）：校验版本与 tag 一致 → 用 Secrets 签名构建**仅 NSIS 安装包**（不产出也不上传 MSI）→ 生成标准 `sha256sum` 格式的 `SHA256SUMS.txt`（覆盖 `gallery-culling_<version>_x64-setup.exe` 与 `gallery-culling_<version>_x64-setup.exe.sig`）。
+     - `publish` job（`contents: write`、`id-token: write`、`attestations: write`）：校验 `SHA256SUMS.txt` → 运行 `actions/attest-build-provenance` 为 NSIS 安装包与 `SHA256SUMS.txt` 生成 SLSA 构建来源证明 → 通过 REST 创建 draft Release → 上传 `gallery-culling_<version>_x64-setup.exe`、`gallery-culling_<version>_x64-setup.exe.sig`、`SHA256SUMS.txt` → 置为已发布 → 同步 `updater.json`（写入 CI 构建的签名与下载地址）到 `master`。
+   - **下载校验**：用户可直接下载 `SHA256SUMS.txt` 校验安装包哈希，亦可用 `gh attestation verify` 校验安装包与源码提交的构建来源。
+4. **本地打包 / 发布退路（`scripts/release.mjs`）**：
+   - 仅本地打包（不带 `--publish`，保留既有本地行为）：
      ```powershell
-     git tag -a v2.0.3 -m "v2.0.3"; git push origin v2.0.3
+     $env:RELEASE_NOTES = Get-Content notes.txt -Raw
+     node scripts/release.mjs
      ```
-   - 建 Release 并上传资产（**只传 NSIS setup.exe**，走 REST，别用 `gh release create`）：
+     脚本会先跑 `npm run e2e:ui`（红则中止；确需跳过只能用 `SKIP_E2E=1` 并在 Release notes 留痕）。签名私钥优先读取环境变量 `TAURI_SIGNING_PRIVATE_KEY`（并保留 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`），仅在环境变量未设置时回落本地 gitignored `updater.key`。
+   - 本地全链发布退路（`--publish`，仅限 `master` 分支，幂等，只传 NSIS `setup.exe` 不传 MSI）：
      ```powershell
-     gh api -X POST repos/ID-VerNe/gallery-culling/releases -f tag_name=v2.0.3 -f name=v2.0.3 -f body="$(Get-Content release-notes.md -Raw)"
-     gh release upload v2.0.3 "src-tauri/target/release/bundle/nsis/gallery-culling_2.0.3_x64-setup.exe"
+     $env:RELEASE_NOTES = Get-Content notes.txt -Raw
+     node scripts/release.mjs --publish
      ```
-   - 核对 `gh api repos/ID-VerNe/gallery-culling/releases/latest` 已指向本版本。
+     `--publish` 会按序提交 `updater.json` → push `master` → 打 annotated tag → REST 建 draft Release → 上传资产 → 置为已发布 → 核对资产 digest 与 `releases/latest`；失败非 0 退出并打印 `stage=<步骤>`。注意：本地发布不会产出 GitHub Actions SLSA Provenance，正式稳定版请优先走 `.github/workflows/release.yml`。
 
 ## 6. 文档索引
 

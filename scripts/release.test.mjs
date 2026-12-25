@@ -22,6 +22,7 @@ import {
   evaluateLatest,
   main,
   parseArgs,
+  resolveSigningEnv,
   runE2eUiGate,
   sha256File,
   stabilizePubDate,
@@ -377,6 +378,142 @@ describe('main —— 默认模式不碰 git / gh', () => {
       await main({ rootDir, exec, env: {} });
       expect(calls.map((c) => c[0])).toEqual([E2E_UI_CMD, 'npm run tauri build']);
       expect(fs.existsSync(path.join(rootDir, 'updater.json'))).toBe(true);
+    } finally {
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('resolveSigningEnv —— 环境变量优先于本地 updater.key 且保留口令', () => {
+  it('同时存在环境变量与本地 updater.key 时，优先使用环境变量并保留口令', () => {
+    const { rootDir } = makeReleaseFixture();
+    try {
+      const signing = resolveSigningEnv({
+        rootDir,
+        env: {
+          TAURI_SIGNING_PRIVATE_KEY: 'ENV-SECRET-KEY',
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'my-passphrase',
+        },
+      });
+      expect(signing).toEqual({
+        privateKey: 'ENV-SECRET-KEY',
+        privateKeyPassword: 'my-passphrase',
+        source: 'env',
+      });
+    } finally {
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('环境变量仅设置私钥、未设置口令时，口令回落为空字符串', () => {
+    const { rootDir } = makeReleaseFixture();
+    try {
+      const signing = resolveSigningEnv({
+        rootDir,
+        env: { TAURI_SIGNING_PRIVATE_KEY: 'ENV-ONLY-KEY' },
+      });
+      expect(signing).toEqual({
+        privateKey: 'ENV-ONLY-KEY',
+        privateKeyPassword: '',
+        source: 'env',
+      });
+    } finally {
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('未设置环境变量（或为空白）时，回落读取本地 updater.key，且保留口令环境变量', () => {
+    const { rootDir } = makeReleaseFixture();
+    try {
+      expect(resolveSigningEnv({ rootDir, env: {} })).toEqual({
+        privateKey: 'FAKE-KEY',
+        privateKeyPassword: '',
+        source: 'file',
+      });
+      expect(
+        resolveSigningEnv({
+          rootDir,
+          env: {
+            TAURI_SIGNING_PRIVATE_KEY: '   ',
+            TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'local-pass',
+          },
+        }),
+      ).toEqual({
+        privateKey: 'FAKE-KEY',
+        privateKeyPassword: 'local-pass',
+        source: 'file',
+      });
+    } finally {
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('环境变量与本地 updater.key 均缺失时返回 source=missing', () => {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-nokey-'));
+    try {
+      expect(resolveSigningEnv({ rootDir, env: {} })).toEqual({
+        privateKey: '',
+        privateKeyPassword: '',
+        source: 'missing',
+      });
+    } finally {
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('main 调用 tauri build 时，环境变量私钥覆盖本地 updater.key 并透传口令', async () => {
+    const { rootDir } = makeReleaseFixture();
+    try {
+      const { exec, calls } = stubExec();
+      await main({
+        rootDir,
+        exec,
+        env: {
+          TAURI_SIGNING_PRIVATE_KEY: 'CI-SECRET-KEY',
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'ci-passphrase',
+        },
+      });
+      const buildCall = calls.find(([cmd]) => cmd === 'npm run tauri build');
+      expect(buildCall).toBeDefined();
+      expect(buildCall[1].env.TAURI_SIGNING_PRIVATE_KEY).toBe('CI-SECRET-KEY');
+      expect(buildCall[1].env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD).toBe('ci-passphrase');
+    } finally {
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('main 在无本地 updater.key 但有环境变量私钥时，不打印缺密钥警告并正常传参', async () => {
+    const { rootDir } = makeReleaseFixture();
+    fs.rmSync(path.join(rootDir, 'updater.key'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { exec, calls } = stubExec();
+      await main({
+        rootDir,
+        exec,
+        env: {
+          TAURI_SIGNING_PRIVATE_KEY: 'CI-ONLY-KEY',
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'ci-only-pass',
+        },
+      });
+      const buildCall = calls.find(([cmd]) => cmd === 'npm run tauri build');
+      expect(buildCall[1].env.TAURI_SIGNING_PRIVATE_KEY).toBe('CI-ONLY-KEY');
+      expect(buildCall[1].env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD).toBe('ci-only-pass');
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('main 在未设置环境变量时，回落本地 updater.key 保持既有本地打包行为', async () => {
+    const { rootDir } = makeReleaseFixture();
+    try {
+      const { exec, calls } = stubExec();
+      await main({ rootDir, exec, env: {} });
+      const buildCall = calls.find(([cmd]) => cmd === 'npm run tauri build');
+      expect(buildCall[1].env.TAURI_SIGNING_PRIVATE_KEY).toBe('FAKE-KEY');
+      expect(buildCall[1].env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD).toBe('');
     } finally {
       fs.rmSync(rootDir, { recursive: true, force: true });
     }
