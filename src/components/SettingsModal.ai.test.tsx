@@ -48,7 +48,7 @@ async function openSettings(props: Partial<React.ComponentProps<typeof SettingsM
 describe('SettingsModal —— GPU/AI 版期望与实际构建', () => {
   it('未勾选时不显示不匹配警告', async () => {
     await openSettings({ capabilities: caps(false) });
-    expect(screen.queryByText(/探测不到 AI 模型与 onnxruntime/)).toBeNull();
+    expect(screen.queryByText(/探测不到 AI 模型与推理组件/)).toBeNull();
   });
 
   it('勾选 GPU 版但探测不到模型 → 立刻明确警告', async () => {
@@ -56,18 +56,18 @@ describe('SettingsModal —— GPU/AI 版期望与实际构建', () => {
 
     await userEvent.click(screen.getByLabelText(/我指向的是 GPU/));
 
-    const alert = await screen.findByText(/探测不到 AI 模型与 onnxruntime/);
+    const alert = await screen.findByText(/探测不到 AI 模型与推理组件/);
     expect(alert).toBeInTheDocument();
     // 警告里必须说清后果与出路
     expect(alert.textContent).toContain('AI 蒙版');
-    expect(alert.textContent).toContain('lumen-cli 路径');
+    expect(alert.textContent).toContain('LUMEN RAW 引擎程序路径');
     expect(saved).toHaveLength(0);
   });
 
   it('勾选 GPU 版且探测到模型 → 无警告', async () => {
     await openSettings({ capabilities: caps(true) });
     await userEvent.click(screen.getByLabelText(/我指向的是 GPU/));
-    expect(screen.queryByText(/探测不到 AI 模型与 onnxruntime/)).toBeNull();
+    expect(screen.queryByText(/探测不到 AI 模型与推理组件/)).toBeNull();
   });
 
   it('引擎未启用时该开关不可用（避免配置一个不会生效的期望）', async () => {
@@ -100,7 +100,7 @@ describe('SettingsModal —— GPU/AI 版期望与实际构建', () => {
     await openSettings({ capabilities: null });
     await userEvent.click(screen.getByLabelText(/我指向的是 GPU/));
     // capabilities 未就绪 → 无法判定，宁可不说，也不要误报
-    expect(screen.queryByText(/探测不到 AI 模型与 onnxruntime/)).toBeNull();
+    expect(screen.queryByText(/探测不到 AI 模型与推理组件/)).toBeNull();
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).queryByRole('status')?.textContent ?? '').not.toContain(
       '探测不到',

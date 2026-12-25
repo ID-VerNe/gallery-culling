@@ -230,7 +230,7 @@ describe('buildValidationMessage', () => {
         lumenAvailable: false,
         lumenDetail: '   ',
       }),
-    ).toBe('LUMEN RAW 引擎不可用：未检测到可用的 lumen-cli');
+    ).toBe('LUMEN RAW 引擎不可用：未检测到可用的 LUMEN RAW 引擎');
   });
 
   it('复制模式：引擎不可用不影响', () => {

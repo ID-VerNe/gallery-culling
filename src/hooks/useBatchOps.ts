@@ -5,6 +5,7 @@ import { groupPath } from '../utils/groupPath';
 import { LABEL_NAMES } from '../utils/labels';
 import { FLAG_NAMES, type CullCommand, type CullItem } from '../utils/cullCommand';
 import type { ColorLabel, CullFlag, PhotoGroupInfo } from '../types';
+import { XMP_SIDECAR } from '../constants/copy';
 
 export type BatchAction =
   | { kind: 'rate'; value: number }
@@ -164,7 +165,7 @@ export function useBatchOps(opts: {
       } else if (cancelled) {
         toast.info(`已停止：${ok} 张已写入 XMP。`);
       } else {
-        toast.success(`已批量写入 ${ok} 张的星级/标记/色标到 XMP 侧边栏。`);
+        toast.success(`已批量写入 ${ok} 张的星级/标记/色标到 ${XMP_SIDECAR}。`);
       }
     },
     [filteredGroups, selectedIds, onGroupPatched, markSynced, markUnsynced, pushCommand, toast],

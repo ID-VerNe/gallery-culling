@@ -3,6 +3,7 @@ import { Star, Check, X, Pin, Target, Wand2 } from 'lucide-react';
 import { PhotoGroupInfo } from '../types';
 import { LABEL_DOT_CLASS, LABEL_NAMES, isColorLabel } from '../utils/labels';
 import { GRID_THUMB_WIDTH, type ThumbnailLoader } from './thumbnailLoader';
+import { XMP_SIDECAR } from '../constants/copy';
 
 /** Stable, valid HTML id for a grid option, derived from the group id. */
 export function makeOptionId(groupId: string): string {
@@ -178,8 +179,8 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
               onRetrySync(group);
             }}
             className="focus-ring absolute top-6 right-1 bg-rose-500/90 hover:bg-rose-500 text-white rounded px-1 min-h-6 text-[10px] font-medium shadow-sm"
-            title="未同步到 XMP 侧边栏，点击重试"
-            aria-label="未同步到 XMP 侧边栏，点击重试同步"
+            title={`未同步到 ${XMP_SIDECAR}，点击重试`}
+            aria-label={`未同步到 ${XMP_SIDECAR}，点击重试同步`}
           >
             未同步
           </button>

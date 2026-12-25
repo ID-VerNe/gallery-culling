@@ -16,6 +16,7 @@ import { useAiMask } from '../hooks/useAiMask';
 import { useToneBatchEntry } from '../hooks/useToneBatchEntry';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ToneSliders } from './ToneSliders';
+import { XMP_SIDECAR } from '../constants/copy';
 
 /** AI 蒙版可选区域（中文展示，英文 id 落进 .lumen 工程）。 */
 const MASK_REGIONS: Array<{ id: string; label: string }> = [
@@ -473,7 +474,7 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
               ? 'bg-emerald-600/40 text-emerald-200'
               : 'bg-white hover:bg-white/90 text-black shadow-sm'
           }`}
-          title="同时写入 XMP 侧边栏与 LUMEN RAW 调色（引擎可用时）"
+          title={`同时写入 ${XMP_SIDECAR}与 LUMEN RAW 调色（引擎可用时）`}
           aria-label="保存调色"
         >
           <Save className="w-3.5 h-3.5" aria-hidden="true" />

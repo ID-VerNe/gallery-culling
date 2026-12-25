@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { api } from '../services/api';
 import type { LumenEngineStatus } from '../types';
+import { LUMEN_ENGINE_RETRY_NEXT_STEP } from '../constants/copy';
 
 /** 与 `src-tauri/src/lumen/engine.rs` 的 `ENGINE_STATUS_EVENT` 同名。 */
 export const LUMEN_ENGINE_STATUS_EVENT = 'lumen-engine-status';
@@ -61,7 +62,7 @@ export const useLumenEngine = (): LumenEngineHandle => {
         setStatus((current) => ({
           phase: 'failed',
           version: current?.version ?? '',
-          detail: `重试失败：${err instanceof Error ? err.message : String(err)}。下一步：检查网络后重试，或在设置中手动指定 lumen-cli.exe。`,
+          detail: `重试失败：${err instanceof Error ? err.message : String(err)}。${LUMEN_ENGINE_RETRY_NEXT_STEP}`,
           downloadedBytes: 0,
           totalBytes: 0,
         }));

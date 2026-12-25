@@ -54,7 +54,7 @@ describe('LumenEngineBanner', () => {
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('LUMEN RAW 引擎下载失败');
     expect(alert).toHaveTextContent('下一步');
-    expect(alert).toHaveTextContent('手动指定 lumen-cli.exe');
+    expect(alert).toHaveTextContent('手动指定 LUMEN RAW 引擎程序路径');
     screen.getByRole('button', { name: /重试/ }).click();
     expect(onRetry).toHaveBeenCalledTimes(1);
   });

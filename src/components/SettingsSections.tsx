@@ -3,6 +3,13 @@ import { FolderOpen, Zap } from 'lucide-react';
 import { probeLumen, pickLumenCliPath } from '../services/lumenApi';
 import { DEFAULT_THUMBNAIL_WIDTH } from '../types';
 import type { AppSettings, LumenCapabilities, LumenStatus } from '../types';
+import {
+  LUMEN_ENGINE_CONNECT_ERROR_FALLBACK,
+  LUMEN_ENGINE_PATH_LABEL,
+  LUMEN_ENGINE_PICK_BUTTON_LABEL,
+  LUMEN_GPU_ENGINE_NAME,
+  XMP_SIDECAR,
+} from '../constants/copy';
 
 /**
  * 设置弹窗的三个领域区块（FE-10：SettingsModal 拆 section）。
@@ -179,7 +186,7 @@ export const LumenSettingsSection: React.FC<{
       const n = await p.onSync();
       p.onReport?.(
         (n ?? 0) > 0
-          ? `已从 LUMEN RAW 同步 ${n} 张的评级到侧边栏。`
+          ? `已从 LUMEN RAW 同步 ${n} 张的评级到 ${XMP_SIDECAR}。`
           : 'LUMEN RAW 侧没有需要同步的评级变化。',
       );
     } catch (e) {
@@ -197,7 +204,7 @@ export const LumenSettingsSection: React.FC<{
       setProbe(
         r.available
           ? { ok: true, text: `连接成功：LUMEN RAW ${r.version ?? ''}`.trim() }
-          : { ok: false, text: r.error ?? '未能连接 LUMEN RAW（请检查 lumen-cli 路径）' },
+          : { ok: false, text: r.error ?? LUMEN_ENGINE_CONNECT_ERROR_FALLBACK },
       );
     } catch (e) {
       setProbe({ ok: false, text: `测试失败：${String(e)}` });
@@ -230,7 +237,7 @@ export const LumenSettingsSection: React.FC<{
             htmlFor="settings-lumen-path"
             className="text-white/80 font-medium cursor-pointer"
           >
-            lumen-cli.exe 路径
+            {LUMEN_ENGINE_PATH_LABEL}
           </label>
           <div className="flex items-center gap-2">
             <input
@@ -248,8 +255,8 @@ export const LumenSettingsSection: React.FC<{
             <button
               onClick={handleBrowsePath}
               className="focus-ring px-3 py-1.5 bg-background-surface-hover hover:bg-white/10 active:scale-[0.96] text-white rounded-md flex items-center gap-1 press shrink-0"
-              title="选择 lumen-cli 路径"
-              aria-label="选择 lumen-cli 路径"
+              title={LUMEN_ENGINE_PICK_BUTTON_LABEL}
+              aria-label={LUMEN_ENGINE_PICK_BUTTON_LABEL}
             >
               <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -323,7 +330,7 @@ export const LumenSettingsSection: React.FC<{
               className="text-[10px] leading-[1.5] text-white/60"
               title="勾选后若当前路径是 CPU 版，这里会直接提示，不会让你在保存调色时才发现。"
             >
-              AI 蒙版需要带 onnxruntime 与模型的构建（体积约 487MB）。
+              AI 蒙版需要带 AI 模型组件的{LUMEN_GPU_ENGINE_NAME}（体积约 487MB）。
             </p>
             {settings.lumenExpectAi &&
               effectiveSavedLumenEnabled &&
@@ -333,8 +340,8 @@ export const LumenSettingsSection: React.FC<{
                 role="status"
                 className="text-[10px] leading-[1.5] text-amber-200/80 rounded-md border border-amber-200/25 px-2 py-1.5"
               >
-                你勾选了 GPU 版，但当前路径探测不到 AI 模型与 onnxruntime —— AI 蒙版
-                在这张照片上不可用。请把 lumen-cli 路径改到 GPU 版，或取消勾选。
+                你勾选了 GPU 版，但当前路径探测不到 AI 模型与推理组件 —— AI 蒙版
+                在这张照片上不可用。请把{LUMEN_ENGINE_PATH_LABEL}改到{LUMEN_GPU_ENGINE_NAME}，或取消勾选。
               </p>
             )}
           </div>
@@ -351,7 +358,7 @@ export const LumenSettingsSection: React.FC<{
               </button>
               <p
                 className="text-[10px] leading-[1.5] text-white/60"
-                title="你在 LUMEN RAW 里改过的星级/旗标会写回侧边栏；本机改动不会被静默覆盖（两侧都改过时会跳过并提示）。"
+                title={`你在 LUMEN RAW 里改过的星级/旗标会写回 ${XMP_SIDECAR}；本机改动不会被静默覆盖（两侧都改过时会跳过并提示）。`}
               >
                 两侧都改过时会跳过并提示，不会被静默覆盖。
               </p>

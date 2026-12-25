@@ -13,6 +13,7 @@ import { useGridKeyboard } from '../hooks/useGridKeyboard';
 import { QUERY_EXAMPLES, type QueryParseResult } from '../utils/queryMatch';
 import { GridPhotoCell, makeOptionId } from './GridPhotoCell';
 import { getSharedThumbnailLoader } from './thumbnailLoader';
+import { XMP_SIDECAR } from '../constants/copy';
 
 // issue #116：IO 层与 Cell 已移出本文件；旧导入路径经 re-export 保持兼容。
 export { GRID_THUMB_WIDTH, resetThumbnailLoaderForTest } from './thumbnailLoader';
@@ -473,7 +474,7 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
       {!isEmpty && (
         <div
           role="note"
-          aria-label="角标图例：R 表示 RAW 原片，X 表示已有 XMP 侧边栏，T 表示已调色，E 表示有精修成果，黄底「已修」表示已进 Photoshop / Camera Raw 精修"
+          aria-label={`角标图例：R 表示 RAW 原片，X 表示已有 ${XMP_SIDECAR}，T 表示已调色，E 表示有精修成果，黄底「已修」表示已进 Photoshop / Camera Raw 精修`}
           className="px-2.5 py-1 border-b border-border-default flex items-center gap-2 text-[10px] text-white/60 shrink-0 flex-wrap"
         >
           <span className="flex items-center gap-0.5">

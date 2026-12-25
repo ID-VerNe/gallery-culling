@@ -16,6 +16,7 @@
  */
 import React from 'react';
 import { AlertTriangle, Loader2, Settings2 } from 'lucide-react';
+import { LUMEN_ENGINE_UNAVAILABLE_FALLBACK } from '../../constants/copy';
 
 export type LumenGateStatus = 'probing' | 'unavailable' | 'available';
 
@@ -57,7 +58,7 @@ export const LumenGateNotice: React.FC<LumenGateNoticeProps> = ({
       <div className="flex-1 min-w-0 flex flex-col gap-1.5">
         <span className="break-words">
           LUMEN RAW 引擎不可用，暂时无法生成成片：
-          {detail?.trim() || '未检测到可用的 lumen-cli'}
+          {detail?.trim() || LUMEN_ENGINE_UNAVAILABLE_FALLBACK}
         </span>
         {onOpenSettings && (
           <button

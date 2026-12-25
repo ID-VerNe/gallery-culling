@@ -17,6 +17,7 @@ import { LrcatDialog } from './components/LrcatDialog';
 import { ToastProvider, useToast } from './components/Toast';
 import { TaskProgressBar } from './components/TaskProgressBar';
 import { api } from './services/api';
+import { XMP_SIDECAR } from './constants/copy';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useLumenStartupNotice } from './hooks/useLumenStartupNotice';
 import { useLumenEngine } from './hooks/useLumenEngine';
@@ -1048,7 +1049,7 @@ function AppShell() {
           if (action) void runBatch(action);
         }}
         title="确认批量修改"
-        message={`${pendingBatchSummary}\n\n改动会立即写入每张照片的 XMP 侧边栏；整批算一步，可以一次撤销（Ctrl+Z）。`}
+        message={`${pendingBatchSummary}\n\n改动会立即写入每张照片的 ${XMP_SIDECAR}；整批算一步，可以一次撤销（Ctrl+Z）。`}
         confirmLabel="写入 XMP"
         cancelLabel="取消"
         destructive={pendingBatch?.kind === 'clear'}

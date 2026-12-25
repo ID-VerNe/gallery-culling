@@ -5,6 +5,7 @@
  * 不知道自己属于哪种模式，是刻意的：一旦它开始判断模式，模式差异就有了第二个来源。
  */
 import React from 'react';
+import { XMP_SIDECAR } from '../../constants/copy';
 
 interface CopyOptionsProps {
   includeRaw: boolean;
@@ -36,7 +37,7 @@ export const CopyOptions: React.FC<CopyOptionsProps> = ({
           disabled={disabled}
           className="accent-white"
         />
-        <span className="text-white/80">复制 RAW 原片及 XMP 侧边栏</span>
+        <span className="text-white/80">复制 RAW 原片及 {XMP_SIDECAR}</span>
       </label>
 
       <label

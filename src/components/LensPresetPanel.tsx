@@ -173,7 +173,7 @@ export const LensPresetPanel: React.FC<LensPresetPanelProps> = ({
           className="mt-2 rounded-xl border border-white/10 bg-background-header p-3"
         >
           <p className="text-[10px] text-white/50 leading-[1.5] mb-2">
-            预设只存在本机的 <span className="font-mono">gallery_culling.db</span> 里，不写进照片。
+            预设只保存在本机应用数据中，不会写进照片。
           </p>
 
           {presets.length > 0 && (

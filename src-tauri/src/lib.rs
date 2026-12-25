@@ -92,7 +92,7 @@ pub fn run() {
                     None if engine_status.phase == crate::lumen::EnginePhase::Failed => {
                         engine_status.detail
                     }
-                    None => "未找到 lumen-cli.exe（引擎缓存缺失或路径无效）；下一步：在设置中手动指定 lumen-cli.exe，或点击引擎横幅上的「重试」。".to_string(),
+                    None => "未找到 LUMEN RAW 引擎程序（引擎缓存缺失或路径无效）；下一步：在设置中手动指定 LUMEN RAW 引擎程序路径，或点击引擎横幅上的「重试」。".to_string(),
                 };
                 eprintln!("LUMEN 预热失败: {}", message);
                 let _ = handle.emit(crate::lumen::STARTUP_ERROR_EVENT, message);

@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { pickPathWithDialog } from '../utils/pickPath';
+import { LUMEN_ENGINE_PICK_TITLE } from '../constants/copy';
 
 /**
  * LUMEN RAW 设置体验的薄封装（M-15）。
@@ -46,7 +47,7 @@ export async function probeLumen(cliPath: string): Promise<LumenProbeResult> {
 export async function pickLumenCliPath(): Promise<string | null> {
   return pickPathWithDialog('open', {
     multiple: false,
-    title: '选择 lumen-cli 可执行文件 (lumen-cli.exe)',
+    title: LUMEN_ENGINE_PICK_TITLE,
     filters: [{ name: 'Executable', extensions: ['exe', 'app'] }],
   });
 }

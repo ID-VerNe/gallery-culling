@@ -434,7 +434,7 @@ describe('useXmpRefresh —— 结果落地', () => {
     await manualRefresh(result);
 
     expect(patched[0].patch).toEqual({ rating: 0, flag: 'none', label: '' });
-    expect(toastCalls[0].message).toContain('侧边栏');
+    expect(toastCalls[0].message).toContain('XMP 附属文件');
     expect(toastCalls[0].message).toContain('删除');
   });
 

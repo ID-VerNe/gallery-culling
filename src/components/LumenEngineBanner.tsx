@@ -11,6 +11,7 @@
 import React from 'react';
 import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react';
 import type { LumenEngineStatus } from '../types';
+import { LUMEN_ENGINE_MANUAL_PATH_HINT } from '../constants/copy';
 
 interface LumenEngineBannerProps {
   status: LumenEngineStatus | null;
@@ -50,7 +51,7 @@ export const LumenEngineBanner: React.FC<LumenEngineBannerProps> = ({
               </button>
             )}
             <span className="text-amber-200/70">
-              也可以在「设置」里手动指定 lumen-cli.exe 路径
+              {LUMEN_ENGINE_MANUAL_PATH_HINT}
             </span>
           </div>
         </div>

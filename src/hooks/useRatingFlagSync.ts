@@ -13,6 +13,7 @@ import {
 } from '../utils/cullCommand';
 import type { BatchAction } from './useBatchOps';
 import type { ColorLabel, CullFlag, PhotoGroupInfo } from '../types';
+import { XMP_SIDECAR } from '../constants/copy';
 
 /**
  * 撤销/重做前的冲突：磁盘上这张照片的 XMP 已经不再是我们上次写下去的样子。
@@ -306,7 +307,7 @@ export function useRatingFlagSync(opts: {
           group.jpg?.path,
         );
         markSynced(group.id);
-        toast.success('已重新同步到 XMP 侧边栏。');
+        toast.success(`已重新同步到 ${XMP_SIDECAR}。`);
       } catch (err) {
         reportRatingFlagError(err, group.id);
       }

@@ -126,7 +126,7 @@ describe('SettingsModal —— 保存', () => {
     const { user, onSettingsSaved } = setup({ lumenEnabled: true });
 
     await waitFor(() => expect(engineToggle()).toBeEnabled());
-    const path = screen.getByLabelText('lumen-cli.exe 路径');
+    const path = screen.getByLabelText('LUMEN RAW 引擎程序路径');
     await user.clear(path);
     await user.type(path, 'C:/tools/lumen-cli.exe');
 

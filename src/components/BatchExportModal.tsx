@@ -156,9 +156,9 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
       isOpen={isOpen}
       onClose={onClose}
       title="批量挑选导出"
-      // E-04：范围档作用于**全部已扫描照片**，与左侧筛选/多选无关。
+      // E-04：范围档作用于**全部已扫描照片**，与右侧筛选/多选无关。
       // 不说清楚，用户会以为「我筛出来的那几张」就是导出范围。
-      subtitle="导出范围基于全部已扫描照片，不受左侧筛选与多选影响"
+      subtitle="导出范围基于全部已扫描照片，不受右侧筛选与多选影响"
       maxWidth="max-w-lg"
       // D2：导出进行中拦截关闭路径（X / Esc），配合下方禁用的「关闭」按钮，
       // 避免用户误以为「关闭 = 取消导出」。

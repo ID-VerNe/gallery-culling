@@ -367,7 +367,7 @@ describe('LumenGateNotice', () => {
 
   it('不可用且无原因：用兜底句，不出现空冒号', () => {
     render(<LumenGateNotice status="unavailable" detail="   " />);
-    expect(screen.getByText(/未检测到可用的 lumen-cli/)).toBeInTheDocument();
+    expect(screen.getByText(/未检测到可用的 LUMEN RAW 引擎/)).toBeInTheDocument();
   });
 
   it('不传 onOpenSettings 时不渲染按钮', () => {

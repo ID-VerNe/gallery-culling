@@ -12,6 +12,7 @@
  */
 import type { ExportFailure, ExportMode, ExportOutcome } from '../../types';
 import { EXPORT_MODES } from './exportConfig';
+import { LUMEN_ENGINE_UNAVAILABLE_FALLBACK } from '../../constants/copy';
 
 /** 全局 Toast 的载荷；`kind` 决定用成功态还是错误态呈现。 */
 export interface ExportToast {
@@ -167,7 +168,7 @@ export function buildValidationMessage(input: ExportValidationInput): string | n
   }
   if (input.mode === 'render' && !input.lumenAvailable) {
     return `LUMEN RAW 引擎不可用：${
-      input.lumenDetail?.trim() || '未检测到可用的 lumen-cli'
+      input.lumenDetail?.trim() || LUMEN_ENGINE_UNAVAILABLE_FALLBACK
     }`;
   }
   return null;

@@ -152,7 +152,7 @@ describe('F5 模式切换', () => {
     await switchToRender(user);
 
     // 复制选项消失、成片选项出现
-    expect(screen.queryByLabelText('复制 RAW 原片及 XMP 侧边栏')).toBeNull();
+    expect(screen.queryByLabelText('复制 RAW 原片及 XMP 附属文件')).toBeNull();
     expect(screen.queryByLabelText('复制对应 JPG 预览')).toBeNull();
     expect(screen.getByLabelText('JPEG 质量')).toBeInTheDocument();
     // 上一次的绿色结果不能残留

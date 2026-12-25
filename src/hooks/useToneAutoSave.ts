@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../services/api';
 import { useToast } from '../components/Toast';
 import type { PhotoGroupInfo, ToneAdjustments } from '../types';
+import { XMP_SIDECAR } from '../constants/copy';
 
 /**
  * 调色自动保存的静默窗口（issue #67）。
@@ -116,10 +117,10 @@ export function useToneAutoSave(opts: {
         if (report.lumenApplied) {
           toast.success(
             auto
-              ? '调色已自动保存：XMP 侧边栏 + LUMEN RAW 工程。'
+              ? `调色已自动保存：${XMP_SIDECAR} + LUMEN RAW 工程。`
               : report.projectPath
-                ? '调色已保存：XMP 侧边栏 + LUMEN RAW 工程。'
-                : '调色已保存：XMP 侧边栏 + LUMEN RAW。',
+                ? `调色已保存：${XMP_SIDECAR} + LUMEN RAW 工程。`
+                : `调色已保存：${XMP_SIDECAR} + LUMEN RAW。`,
           );
           if (auto && stillCurrent) setAutoSaveStatus('saved');
         } else if (report.warnings.length > 0) {

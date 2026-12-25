@@ -25,6 +25,7 @@ import { useTaskMutex } from './useTaskMutex';
 import { groupPath } from '../utils/groupPath';
 import { fileNameOf, normalizeFilePath } from '../utils/pathNormalize';
 import { toCullFlag } from '../utils/cullFlag';
+import { XMP_SIDECAR } from '../constants/copy';
 import type {
   PhotoGroupInfo,
   XmpConflictChoice,
@@ -153,7 +154,7 @@ export function useXmpRefresh({
         const removed = adopted.filter((a) => a.sidecarRemoved).length;
         const tail =
           removed > 0
-            ? `（其中 ${removed} 张的侧边栏已被外部删除，标记已清空）`
+            ? `（其中 ${removed} 张的 ${XMP_SIDECAR}已被外部删除，标记已清空）`
             : '';
         toastRef.current.info(`${parts.join('，')}。${tail}`);
       }

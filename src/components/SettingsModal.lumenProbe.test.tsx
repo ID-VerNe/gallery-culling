@@ -35,7 +35,7 @@ function setup(overrides: Partial<AppSettings> = {}, user = userEvent.setup()) {
   return { user };
 }
 
-const lumenPathInput = () => screen.findByLabelText('lumen-cli.exe 路径');
+const lumenPathInput = () => screen.findByLabelText('LUMEN RAW 引擎程序路径');
 const testButton = () => screen.findByRole('button', { name: '测试 LUMEN RAW 连接' });
 
 describe('SettingsModal —— lumen-cli 路径浏览（M-15）', () => {
@@ -43,7 +43,7 @@ describe('SettingsModal —— lumen-cli 路径浏览（M-15）', () => {
     vi.mocked(open).mockResolvedValueOnce('C:/tools/lumen-cli.exe');
     const { user } = setup();
 
-    await user.click(await screen.findByRole('button', { name: '选择 lumen-cli 路径' }));
+    await user.click(await screen.findByRole('button', { name: '选择 LUMEN RAW 引擎程序路径' }));
 
     await waitFor(async () =>
       expect(await lumenPathInput()).toHaveValue('C:/tools/lumen-cli.exe'),
@@ -54,7 +54,7 @@ describe('SettingsModal —— lumen-cli 路径浏览（M-15）', () => {
     vi.mocked(open).mockResolvedValueOnce(null);
     const { user } = setup({ lumenCliPath: 'C:/keep/lumen-cli.exe' });
 
-    await user.click(await screen.findByRole('button', { name: '选择 lumen-cli 路径' }));
+    await user.click(await screen.findByRole('button', { name: '选择 LUMEN RAW 引擎程序路径' }));
 
     expect(await lumenPathInput()).toHaveValue('C:/keep/lumen-cli.exe');
   });

@@ -5,6 +5,7 @@ import { api } from '../services/api';
 import { Modal } from './Modal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { LensPresetPanel } from './LensPresetPanel';
+import { XMP_SIDECAR } from '../constants/copy';
 
 interface MetadataEditorModalProps {
   isOpen: boolean;
@@ -104,7 +105,7 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
       const targetIds = targetGroups.map((g) => g.id);
       onMetadataUpdated(targetIds, lensModel.trim(), focalLength.trim(), aperture.trim());
 
-      setSaveResult(`已写入「${scopeLabel}」的 ${updatedCount} 张照片的 XMP 侧边栏。`);
+      setSaveResult(`已写入「${scopeLabel}」的 ${updatedCount} 张照片的 ${XMP_SIDECAR}。`);
     } catch (err) {
       onError?.(`同步元数据失败：${String(err)}`);
     } finally {
@@ -293,8 +294,8 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
 
       {/* Info note */}
       <div className="p-3 bg-blue-950/30 border border-blue-800/40 rounded-xl text-blue-100 text-[11px] leading-snug">
-        保存后将自动为所选照片写入符合 Adobe 标准的 aux:Lens 和 exif:FocalLength
-        侧边栏，保留现有星标与标记，导入 Lightroom Classic 或 Photoshop ACR
+        保存后将自动为所选照片写入符合 Adobe 标准的镜头型号与焦段信息到{' '}
+        {XMP_SIDECAR}，保留现有星标与标记，导入 Lightroom Classic 或 Photoshop ACR
         即刻识别。
       </div>
 
@@ -321,7 +322,7 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
       destructive
       icon={<Sliders className="w-4 h-4" aria-hidden="true" />}
       title={`将覆盖 ${targetGroups.length} 张照片的镜头信息`}
-      message={`这会重写 ${targetGroups.length} 个 XMP 侧边栏里的镜头型号 / 焦段 / 光圈，且无法撤销。建议改用「仅当前照片」或「当前筛选集」缩小范围。`}
+      message={`这会重写 ${targetGroups.length} 个 ${XMP_SIDECAR}里的镜头型号 / 焦段 / 光圈，且无法撤销。建议改用「仅当前照片」或「当前筛选集」缩小范围。`}
       confirmLabel={`仍然覆盖 ${targetGroups.length} 张`}
       cancelLabel="返回"
     />

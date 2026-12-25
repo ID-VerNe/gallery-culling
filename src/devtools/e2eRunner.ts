@@ -1812,7 +1812,7 @@ async function scenarioEngineDownload(el: () => string) {
   raw(`[${el()}] >>> 断言E2 失败文案含下一步 = ${/下一步/.test(text)}`);
   raw(`[${el()}] >>> 断言E3 常驻画出重试入口 = ${!!findButton('重试')}`);
   raw(
-    `[${el()}] >>> 断言E4 常驻画出手动指定路径退路 = ${/手动指定 lumen-cli\.exe/.test(text)}`,
+    `[${el()}] >>> 断言E4 常驻画出手动指定路径退路 = ${/手动指定 LUMEN RAW 引擎程序路径/.test(text)}`,
   );
   // 主界面没有被横幅挡住或卸载：设置的入口仍在，扫描按钮仍可读。
   raw(`[${el()}] >>> 断言E5 主界面仍可用 = ${!!findButton('设置') && !!findButton('扫描')}`);
