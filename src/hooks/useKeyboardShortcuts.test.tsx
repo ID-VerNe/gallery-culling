@@ -67,24 +67,21 @@ describe('useKeyboardShortcuts 守卫作用域', () => {
   });
 
   /**
-   * SH-03（issue #32）：空格必须「不吞键」——点击底栏按钮后焦点留在按钮上，
-   * 此时按空格过去会静默 return（不触发、不阻止默认、无反馈）。现在必须
-   * 照常设为基准、阻止原生重复激活，并给一条可感知反馈。
+   * WCAG 2.2 SC 2.1.1：焦点在按钮 / 链接 / summary / ARIA 交互控件上时，空格必须
+   * 让位给原生激活（不调用 onTogglePinCurrent、不 preventDefault）。
    */
-  it('按钮聚焦时空格仍触发「设为基准」，并阻止默认、给出反馈', () => {
+  it('按钮聚焦时空格让位给原生激活，不触发「设为基准」也不阻止默认', () => {
     const h = setup();
     const button = mount(document.createElement('button'));
 
     const notPrevented = fireEvent.keyDown(button, { key: ' ' });
 
-    expect(h.onTogglePinCurrent).toHaveBeenCalledTimes(1);
-    // fireEvent 返回 false = preventDefault 已调用。
-    expect(notPrevented).toBe(false);
-    expect(h.onNotify).toHaveBeenCalledTimes(1);
-    expect(h.onNotify).toHaveBeenCalledWith('已切换对比基准。');
+    expect(h.onTogglePinCurrent).not.toHaveBeenCalled();
+    expect(notPrevented).toBe(true);
+    expect(h.onNotify).not.toHaveBeenCalled();
   });
 
-  it('链接聚焦时空格同样不吞键（设为基准 + 阻止默认）', () => {
+  it('链接聚焦时空格让位给原生行为，不触发「设为基准」也不阻止默认', () => {
     const h = setup();
     const link = mount(document.createElement('a'));
     link.href = '#';
@@ -92,9 +89,47 @@ describe('useKeyboardShortcuts 守卫作用域', () => {
 
     const notPrevented = fireEvent.keyDown(link, { key: ' ' });
 
-    expect(h.onTogglePinCurrent).toHaveBeenCalledTimes(1);
-    expect(notPrevented).toBe(false);
-    expect(h.onNotify).toHaveBeenCalledTimes(1);
+    expect(h.onTogglePinCurrent).not.toHaveBeenCalled();
+    expect(notPrevented).toBe(true);
+    expect(h.onNotify).not.toHaveBeenCalled();
+  });
+
+  it('summary 与按钮内子元素聚焦时空格同样让位', () => {
+    const h = setup();
+    const details = mount(document.createElement('details'));
+    const summary = document.createElement('summary');
+    summary.textContent = '展开详情';
+    details.appendChild(summary);
+    summary.focus();
+
+    expect(fireEvent.keyDown(summary, { key: ' ' })).toBe(true);
+    expect(h.onTogglePinCurrent).not.toHaveBeenCalled();
+
+    const button = mount(document.createElement('button'));
+    const span = document.createElement('span');
+    span.textContent = '子文本';
+    button.appendChild(span);
+
+    expect(fireEvent.keyDown(span, { key: ' ' })).toBe(true);
+    expect(h.onTogglePinCurrent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'button',
+    'checkbox',
+    'switch',
+    'radio',
+    'tab',
+    'menuitem',
+  ] as const)('role=%s 聚焦时空格让位，不触发「设为基准」', (role) => {
+    const h = setup();
+    const el = mount(document.createElement('div'));
+    el.setAttribute('role', role);
+    el.tabIndex = 0;
+    el.focus();
+
+    expect(fireEvent.keyDown(el, { key: ' ' })).toBe(true);
+    expect(h.onTogglePinCurrent).not.toHaveBeenCalled();
   });
 
   it('role=option 聚焦时空格同样不吞键（宫格外层 listbox 之外的选项语义）', () => {
@@ -972,5 +1007,163 @@ describe('useKeyboardShortcuts —— 宫格焦点让路（issue #95 · PB-2）'
     expect(handlers.onTogglePinReference).toHaveBeenCalledTimes(1);
     expect(handlers.onPinLeft).toHaveBeenCalledTimes(1);
     expect(handlers.onPinRight).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('useKeyboardShortcuts —— 单键快捷键模式（WCAG 2.2 SC 2.1.4）', () => {
+  function setupMode(singleKeyShortcutMode: 'enabled' | 'require_alt' | 'disabled') {
+    const handlers = {
+      onPrev: vi.fn(),
+      onNext: vi.fn(),
+      onRate: vi.fn(),
+      onFlag: vi.fn(),
+      onLabel: vi.fn(),
+      onClear: vi.fn(),
+      onOpenExternal: vi.fn(),
+      onToggleCompare: vi.fn(),
+      onSwapCompare: vi.fn(),
+      onTogglePinReference: vi.fn(),
+      onPinLeft: vi.fn(),
+      onPinRight: vi.fn(),
+      onTogglePinCurrent: vi.fn(),
+      onOpenMetadataModal: vi.fn(),
+      onToggleBeforeAfter: vi.fn(),
+      onToggleTonalPanel: vi.fn(),
+      onToggleOneToOne: vi.fn(),
+      onHoldOriginalStart: vi.fn(),
+      onHoldOriginalEnd: vi.fn(),
+      onFocusSearch: vi.fn(),
+      onOpenShortcutHelp: vi.fn(),
+      onOpenExport: vi.fn(),
+      onUndo: vi.fn(),
+      onRedo: vi.fn(),
+      singleKeyShortcutMode,
+    };
+    renderHook(() => useKeyboardShortcuts(handlers));
+    return handlers;
+  }
+
+  it('disabled 模式：20 个单字符快捷键 + Shift+1..5 + Shift+Q 全部不触发', () => {
+    const h = setupMode('disabled');
+
+    const blockedEvents: KeyboardEventInit[] = [
+      { key: 'a', code: 'KeyA' },
+      { key: 'd', code: 'KeyD' },
+      { key: '1', code: 'Digit1' },
+      { key: '2', code: 'Digit2' },
+      { key: '3', code: 'Digit3' },
+      { key: '4', code: 'Digit4' },
+      { key: '5', code: 'Digit5' },
+      { key: 'r', code: 'KeyR' },
+      { key: 'f', code: 'KeyF' },
+      { key: 'x', code: 'KeyX' },
+      { key: 'z', code: 'KeyZ' },
+      { key: 'w', code: 'KeyW' },
+      { key: 'c', code: 'KeyC' },
+      { key: 's', code: 'KeyS' },
+      { key: 'b', code: 'KeyB' },
+      { key: 'q', code: 'KeyQ' },
+      { key: 'Q', code: 'KeyQ', shiftKey: true },
+      { key: 'g', code: 'KeyG' },
+      { key: 't', code: 'KeyT' },
+      { key: 'e', code: 'KeyE' },
+      { key: 'v', code: 'KeyV' },
+      { key: '!', code: 'Digit1', shiftKey: true },
+      { key: '@', code: 'Digit2', shiftKey: true },
+      { key: '#', code: 'Digit3', shiftKey: true },
+      { key: '$', code: 'Digit4', shiftKey: true },
+      { key: '%', code: 'Digit5', shiftKey: true },
+      // Alt 组合在 disabled 下同样不触发
+      { key: 'f', code: 'KeyF', altKey: true },
+      { key: 'v', code: 'KeyV', altKey: true },
+    ];
+
+    for (const ev of blockedEvents) {
+      expect(fireEvent.keyDown(document.body, ev)).toBe(true);
+    }
+
+    expect(h.onPrev).not.toHaveBeenCalled();
+    expect(h.onNext).not.toHaveBeenCalled();
+    expect(h.onRate).not.toHaveBeenCalled();
+    expect(h.onClear).not.toHaveBeenCalled();
+    expect(h.onFlag).not.toHaveBeenCalled();
+    expect(h.onToggleOneToOne).not.toHaveBeenCalled();
+    expect(h.onOpenExternal).not.toHaveBeenCalled();
+    expect(h.onToggleCompare).not.toHaveBeenCalled();
+    expect(h.onSwapCompare).not.toHaveBeenCalled();
+    expect(h.onTogglePinReference).not.toHaveBeenCalled();
+    expect(h.onPinLeft).not.toHaveBeenCalled();
+    expect(h.onPinRight).not.toHaveBeenCalled();
+    expect(h.onOpenMetadataModal).not.toHaveBeenCalled();
+    expect(h.onToggleBeforeAfter).not.toHaveBeenCalled();
+    expect(h.onToggleTonalPanel).not.toHaveBeenCalled();
+    expect(h.onHoldOriginalStart).not.toHaveBeenCalled();
+    expect(h.onLabel).not.toHaveBeenCalled();
+  });
+
+  it('disabled 模式：Ctrl+Z / Ctrl+Shift+Z / Ctrl+E / Ctrl+F / F1 / 空格 保持可用', () => {
+    const h = setupMode('disabled');
+
+    expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(false);
+    expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true, shiftKey: true })).toBe(false);
+    expect(fireEvent.keyDown(document.body, { key: 'e', ctrlKey: true })).toBe(false);
+    expect(fireEvent.keyDown(document.body, { key: 'f', ctrlKey: true })).toBe(false);
+    expect(fireEvent.keyDown(document.body, { key: 'F1' })).toBe(false);
+    expect(fireEvent.keyDown(document.body, { key: ' ' })).toBe(false);
+
+    expect(h.onUndo).toHaveBeenCalledTimes(1);
+    expect(h.onRedo).toHaveBeenCalledTimes(1);
+    expect(h.onOpenExport).toHaveBeenCalledTimes(1);
+    expect(h.onFocusSearch).toHaveBeenCalledTimes(1);
+    expect(h.onOpenShortcutHelp).toHaveBeenCalledTimes(1);
+    expect(h.onTogglePinCurrent).toHaveBeenCalledTimes(1);
+  });
+
+  it('require_alt 模式：裸字符键不触发，Alt + 物理 e.code（含 macOS Option 变音字符）正常触发并阻止默认', () => {
+    const h = setupMode('require_alt');
+
+    // 裸键不触发
+    expect(fireEvent.keyDown(document.body, { key: 'a', code: 'KeyA' })).toBe(true);
+    expect(fireEvent.keyDown(document.body, { key: '3', code: 'Digit3' })).toBe(true);
+    expect(fireEvent.keyDown(document.body, { key: 'f', code: 'KeyF' })).toBe(true);
+    expect(fireEvent.keyDown(document.body, { key: 'v', code: 'KeyV' })).toBe(true);
+    expect(fireEvent.keyDown(document.body, { key: '!', code: 'Digit1', shiftKey: true })).toBe(true);
+    expect(fireEvent.keyDown(document.body, { key: 'Q', code: 'KeyQ', shiftKey: true })).toBe(true);
+
+    expect(h.onPrev).not.toHaveBeenCalled();
+    expect(h.onRate).not.toHaveBeenCalled();
+    expect(h.onFlag).not.toHaveBeenCalled();
+    expect(h.onHoldOriginalStart).not.toHaveBeenCalled();
+    expect(h.onLabel).not.toHaveBeenCalled();
+    expect(h.onPinRight).not.toHaveBeenCalled();
+
+    // Alt + e.code（模拟 macOS Option+A='å'、Option+F='ƒ'、Option+V='√'）触发并 preventDefault
+    expect(fireEvent.keyDown(document.body, { key: 'å', code: 'KeyA', altKey: true })).toBe(false);
+    expect(fireEvent.keyDown(document.body, { key: 'ƒ', code: 'KeyF', altKey: true })).toBe(false);
+    expect(fireEvent.keyDown(document.body, { key: '£', code: 'Digit3', altKey: true })).toBe(false);
+    expect(
+      fireEvent.keyDown(document.body, { key: '⁄', code: 'Digit1', altKey: true, shiftKey: true }),
+    ).toBe(false);
+    expect(
+      fireEvent.keyDown(document.body, { key: 'Œ', code: 'KeyQ', altKey: true, shiftKey: true }),
+    ).toBe(false);
+    expect(fireEvent.keyDown(document.body, { key: '√', code: 'KeyV', altKey: true })).toBe(false);
+    fireEvent.keyUp(document.body, { key: '√', code: 'KeyV', altKey: true });
+
+    expect(h.onPrev).toHaveBeenCalledTimes(1);
+    expect(h.onFlag).toHaveBeenCalledWith('pick');
+    expect(h.onRate).toHaveBeenCalledWith(3);
+    expect(h.onLabel).toHaveBeenCalledWith('Red');
+    expect(h.onPinRight).toHaveBeenCalledTimes(1);
+    expect(h.onHoldOriginalStart).toHaveBeenCalledTimes(1);
+    expect(h.onHoldOriginalEnd).toHaveBeenCalledTimes(1);
+
+    // 组合键与 F1 仍可用
+    expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(false);
+    expect(fireEvent.keyDown(document.body, { key: 'f', ctrlKey: true })).toBe(false);
+    expect(fireEvent.keyDown(document.body, { key: 'F1' })).toBe(false);
+    expect(h.onUndo).toHaveBeenCalledTimes(1);
+    expect(h.onFocusSearch).toHaveBeenCalledTimes(1);
+    expect(h.onOpenShortcutHelp).toHaveBeenCalledTimes(1);
   });
 });

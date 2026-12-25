@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Settings, Save } from 'lucide-react';
-import { AboutSection, EditorPathSection, LumenSettingsSection, ThumbnailSection, ToneAutoSaveSection, type UpdateCheckState } from './SettingsSections';
+import { AboutSection, EditorPathSection, LumenSettingsSection, ShortcutSettingsSection, ThumbnailSection, ToneAutoSaveSection, type UpdateCheckState } from './SettingsSections';
 import { AppSettings, LumenCapabilities, LumenStatus } from '../types';
+import { DEFAULT_SINGLE_KEY_SHORTCUT_MODE } from '../utils/shortcutCatalog';
 import { api } from '../services/api';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Modal } from './Modal';
@@ -217,6 +218,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             enabled={settings.toneAutoSave ?? true}
             onChange={(v) =>
               setSettings({ ...settings, toneAutoSave: v })
+            }
+          />
+
+          <ShortcutSettingsSection
+            mode={settings.singleKeyShortcutMode ?? DEFAULT_SINGLE_KEY_SHORTCUT_MODE}
+            onChange={(mode) =>
+              setSettings({ ...settings, singleKeyShortcutMode: mode })
             }
           />
 

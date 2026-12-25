@@ -13,6 +13,10 @@ use serde::{Deserialize, Serialize};
 /// 宫格宽度是独立产品值（`ThumbnailGrid` 的 `GRID_THUMB_WIDTH`），数值巧合一致但不引用本常量。
 pub const DEFAULT_THUMBNAIL_WIDTH: u32 = 200;
 
+fn default_single_key_shortcut_mode() -> String {
+    "enabled".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -35,6 +39,10 @@ pub struct AppSettings {
     /// 工程。默认开启；settings 表**缺这个键**时也按开启（老库零迁移），
     /// 只有显式落盘 `"false"` 才是用户主动关闭。
     pub tone_auto_save: bool,
+    /// 单键快捷键模式（WCAG 2.2 SC 2.1.4）：`"enabled"` | `"require_alt"` | `"disabled"`。
+    /// 默认 `"enabled"`；settings 表缺键时保持默认（零迁移）。
+    #[serde(default = "default_single_key_shortcut_mode")]
+    pub single_key_shortcut_mode: String,
 }
 
 impl Default for AppSettings {
@@ -50,6 +58,7 @@ impl Default for AppSettings {
             lumen_cli_path: String::new(),
             lumen_expect_ai: false,
             tone_auto_save: true,
+            single_key_shortcut_mode: default_single_key_shortcut_mode(),
         }
     }
 }

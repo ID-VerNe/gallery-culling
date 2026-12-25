@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import type { ColorLabel } from '../types';
+import type { ColorLabel, SingleKeyShortcutMode } from '../types';
 
 /**
  * 左手色标（issue #61）：`Shift+1…5` = 红 / 黄 / 绿 / 蓝 / 紫。
@@ -15,6 +15,40 @@ const LABEL_BY_DIGIT_CODE: Record<string, ColorLabel> = {
   Digit4: 'Blue',
   Digit5: 'Purple',
 };
+
+/**
+ * `'require_alt'` 模式下的物理键位映射表（WCAG 2.2 SC 2.1.4）。
+ *
+ * macOS WebKit 下 `Option` + 字母会把 `e.key` 改成重音/特殊字符，按物理 `e.code`
+ * 匹配保证 Windows / macOS 一致；同时仍受 IME 合成守卫保护。
+ */
+const CODE_TO_SINGLE_KEY: Record<string, string> = {
+  KeyA: 'a',
+  KeyD: 'd',
+  Digit1: '1',
+  Digit2: '2',
+  Digit3: '3',
+  Digit4: '4',
+  Digit5: '5',
+  KeyR: 'r',
+  KeyF: 'f',
+  KeyX: 'x',
+  KeyZ: 'z',
+  KeyW: 'w',
+  KeyC: 'c',
+  KeyS: 's',
+  KeyB: 'b',
+  KeyG: 'g',
+  KeyT: 't',
+  KeyE: 'e',
+};
+
+/**
+ * 空格必须让位给原生激活的交互控件（WCAG 2.2 SC 2.1.1）。
+ * 不含 `[role="listbox"]` / `[role="option"]`，缩略图宫格聚焦时空格仍可钉基准。
+ */
+const INTERACTIVE_SPACE_SELECTOR =
+  'button, summary, a[href], [role="button"], [role="checkbox"], [role="switch"], [role="radio"], [role="tab"], [role="menuitem"]';
 
 interface KeyboardShortcutsProps {
   onPrev: () => void;
@@ -90,6 +124,11 @@ interface KeyboardShortcutsProps {
    * issue #61 删除了 `Ctrl+Y`：`Y` 在键盘右半区，不属于左手可达入口。
    */
   onRedo?: () => void;
+  /**
+   * 单键快捷键模式（WCAG 2.2 SC 2.1.4）：缺省 `'enabled'`。
+   * `'require_alt'` 需按住 Alt（按物理 `e.code` 匹配）；`'disabled'` 停用全部单字符快捷键。
+   */
+  singleKeyShortcutMode?: SingleKeyShortcutMode;
 }
 
 export function useKeyboardShortcuts({
@@ -118,6 +157,7 @@ export function useKeyboardShortcuts({
   onOpenExport,
   onUndo,
   onRedo,
+  singleKeyShortcutMode = 'enabled',
 }: KeyboardShortcutsProps) {
   /** `V` 是否处于按住态 —— 供 blur / visibilitychange 复位兜底判断，避免误复位。 */
   const holdActiveRef = useRef(false);
@@ -165,6 +205,9 @@ export function useKeyboardShortcuts({
       return !!active && active.closest('[role="listbox"]') !== null;
     };
 
+    const isInteractiveSpaceTarget = (el: Element | null): boolean =>
+      !!el && el.closest(INTERACTIVE_SPACE_SELECTOR) !== null;
+
     const handleKeyDown = (e: KeyboardEvent) => {
       // 1 模态对话框独占屏幕时，任何单键快捷键都失效（防止误改背后的照片）。
       if (isDialogOpen()) return;
@@ -178,8 +221,13 @@ export function useKeyboardShortcuts({
       //   文本/表单控件内让位，避免抢 `Ctrl+V` 粘贴或 SELECT 的首字母跳转。
       //
       //   issue #61：右手的 `\` 已删除，按住键只剩左手 `V`。
+      //   WCAG 2.2 SC 2.1.4：`'disabled'` 停用；`'require_alt'` 要求 Alt + 物理 KeyV。
       const isHoldOriginalKey =
-        (e.key === 'v' || e.key === 'V') && !e.ctrlKey && !e.metaKey && !e.altKey;
+        singleKeyShortcutMode === 'enabled'
+          ? (e.key === 'v' || e.key === 'V') && !e.ctrlKey && !e.metaKey && !e.altKey
+          : singleKeyShortcutMode === 'require_alt'
+          ? e.code === 'KeyV' && e.altKey && !e.ctrlKey && !e.metaKey
+          : false;
       if (isHoldOriginalKey) {
         if (isFormControlOrEditing(el)) return;
         if (!e.repeat && onHoldOriginalStart) {
@@ -194,13 +242,18 @@ export function useKeyboardShortcuts({
       //   这是 H-01 的核心修复：SELECT 曾被漏掉，导致聚焦下拉时按键改评级并写盘。
       if (isFormControlOrEditing(el)) return;
 
-      // 5 空格：**不再对可激活元素静默让位**（SH-03，issue #32）。
-      //   过去焦点停在底栏按钮/链接/role=option 上时，这里直接 return：空格
-      //   要么原生再次激活那个按钮（例如重开导出弹窗），要么什么也不发生，
-      //   既不设基准也没有任何反馈，与帮助弹窗「空格 = 设为基准」矛盾。
-      //   现在交给下面的 `case ' '` 统一处理（触发 + preventDefault + 通知）。
-      //   代价：BUTTON/SUMMARY 上空格不再触发原生激活（Enter 仍可激活）——
-      //   这是「空格不吞键」的取舍，写进 PR 影响面。
+      // 5 空格：焦点位于按钮 / summary / 链接 / ARIA 交互控件内时让位给原生激活
+      //   （WCAG 2.2 SC 2.1.1），不调用 preventDefault；焦点在 body 或宫格 listbox
+      //   上时继续切换当前照片的对比基准。
+      if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (isInteractiveSpaceTarget(el)) return;
+        if (onTogglePinCurrent) {
+          e.preventDefault();
+          const applied = onTogglePinCurrent();
+          if (applied !== false) onNotify?.('已切换对比基准。');
+        }
+        return;
+      }
 
       // 5.4 重做：Ctrl/Cmd+Shift+Z（issue #61 删除了右手 `Ctrl+Y`）。
       //     必须排在撤销分支**之前** —— 撤销只判 key，会连 Shift+Z 一起吞掉。
@@ -220,7 +273,6 @@ export function useKeyboardShortcuts({
 
       // 5.5 撤销：Ctrl/Cmd+Z（L-11，FR-04 起为多步）。刻意放在通用守卫**之后**——
       //     焦点在输入框/文本域里时，Ctrl+Z 必须留给原生「撤销输入」。
-      //     也不与步骤 6 的组合键让路冲突：这里先返回，不会落到那句 return。
       if (
         (e.ctrlKey || e.metaKey) &&
         !e.altKey &&
@@ -234,8 +286,6 @@ export function useKeyboardShortcuts({
       }
 
       // 5.6 打开导出弹窗：Ctrl/Cmd+E。
-      //     单独一档的原因：步骤 6 会把所有带修饰键的按键直接 return，
-      //     晚一步就永远收不到。也不与步骤 6 冲突 —— 这里先返回。
       if (
         (e.ctrlKey || e.metaKey) &&
         !e.altKey &&
@@ -248,8 +298,40 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      // 6 组合键让路（Ctrl+X/Ctrl+P 等不再误触评级/旗标并写盘）；Ctrl/Cmd+F 显式豁免。
-      if ((e.ctrlKey || e.metaKey || e.altKey) && e.key !== 'f') return;
+      // 5.7 聚焦宫格搜索框：Ctrl/Cmd+F（三种单键模式下始终生效）。
+      //     即使调用方没有接线 onFocusSearch，也必须在这里 return，避免落进保留分支。
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        (e.key === 'f' || e.key === 'F')
+      ) {
+        if (onFocusSearch) {
+          e.preventDefault();
+          onFocusSearch();
+        }
+        return;
+      }
+
+      // 5.8 F1 打开帮助（三种单键模式下始终生效）。
+      if (e.key === 'F1' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (onOpenShortcutHelp) {
+          e.preventDefault();
+          onOpenShortcutHelp();
+        }
+        return;
+      }
+
+      // 6 单字符快捷键门控（WCAG 2.2 SC 2.1.4）：
+      //   - 'disabled'：忽略全部 20 个单字符快捷键与 Shift+1..5 / Shift+Q；
+      //   - 'require_alt'：必须按住 Alt 且不含 Ctrl/Meta；
+      //   - 'enabled'：不得携带任何 Ctrl/Meta/Alt 修饰键。
+      if (singleKeyShortcutMode === 'disabled') return;
+      if (e.ctrlKey || e.metaKey) return;
+      if (singleKeyShortcutMode === 'require_alt') {
+        if (!e.altKey) return;
+      } else if (e.altKey) {
+        return;
+      }
 
       // 6.4 左手色标：Shift+1…5 = 红/黄/绿/蓝/紫（issue #61）。
       //     按物理键位判断（Shift+1 的 e.key 是 `!`）。右手 6–9 / Shift+6 已删除。
@@ -260,23 +342,6 @@ export function useKeyboardShortcuts({
         }
         return;
       }
-
-      // Focus the grid search field via Ctrl/Cmd+F（issue #61 删除了右手 `/`）。
-      //
-      // 即使调用方没有接线 onFocusSearch，也必须在这里 return；否则 Ctrl+F
-      // 会穿过第 6 步例外落进 `case 'f'`，误触「保留」。
-      if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
-        if (onFocusSearch) {
-          e.preventDefault();
-          onFocusSearch();
-        }
-        return;
-      }
-
-      // 6.6 Alt 组合键一律让路。第 6 步对 `e.key !== 'f'` 留了例外（为了放过
-      //     Ctrl/Cmd+F），Alt+F 也会穿过；issue #45 新增 `f` = 保留后，必须在
-      //     这里把 Alt+F 关掉，否则浏览器菜单键会误触保留。
-      if (e.altKey) return;
 
       // 6.7 钉左 / 钉右基准：Q / Shift+Q（issue #61，替代右手 `[` / `]`）。
       //     用物理键位 `e.code` 判定；Shift+Q 的 `e.key` 仍是 `Q`，靠 shiftKey 分流。
@@ -300,24 +365,20 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      // 6.8 F1 打开帮助（issue #61，替代右手 `?` = Shift+/）。
-      if (e.key === 'F1') {
-        if (onOpenShortcutHelp) {
-          e.preventDefault();
-          onOpenShortcutHelp();
-        }
-        return;
-      }
+      // 'require_alt' 模式按物理 e.code 匹配（兼容 macOS Option 变音字符）；
+      // 'enabled' 模式沿用 e.key 匹配。
+      const singleKey =
+        singleKeyShortcutMode === 'require_alt'
+          ? CODE_TO_SINGLE_KEY[e.code]
+          : e.key.toLowerCase();
 
-      switch (e.key) {
+      switch (singleKey) {
         // Navigation（issue #61：右手 `←` / `→` 已删除，只保留 A / D）
         case 'a':
-        case 'A':
           e.preventDefault();
           onPrev();
           break;
         case 'd':
-        case 'D':
           e.preventDefault();
           onNext();
           break;
@@ -345,7 +406,6 @@ export function useKeyboardShortcuts({
           break;
         // issue #61：清除只保留左手 `R`（右手 `0` / `U` 已删除）。
         case 'r':
-        case 'R':
           e.preventDefault();
           // B2：优先走合并后的单次清除（一次写盘）；未接线时保留旧的双回调。
           if (onClear) onClear();
@@ -357,12 +417,10 @@ export function useKeyboardShortcuts({
 
         // Pick / Reject（issue #61：保留只留左手 `F`，右手 `P` 已删除）
         case 'f':
-        case 'F':
           e.preventDefault();
           onFlag('pick');
           break;
         case 'x':
-        case 'X':
           e.preventDefault();
           onFlag('reject');
           break;
@@ -372,7 +430,6 @@ export function useKeyboardShortcuts({
         // 1:1 细节开关 (Z)。与 Ctrl+Z 撤销只差一个修饰键 —— 那两条已在
         // 更早的分支 return，这里到不了带修饰键的 z。
         case 'z':
-        case 'Z':
           if (onToggleOneToOne) {
             e.preventDefault();
             onToggleOneToOne();
@@ -381,21 +438,18 @@ export function useKeyboardShortcuts({
 
         // Open in Photoshop / External app（issue #61：W 替代右手 O）
         case 'w':
-        case 'W':
           e.preventDefault();
           onOpenExternal();
           break;
 
         // View mode toggles
         case 'c':
-        case 'C':
           e.preventDefault();
           onToggleCompare();
           break;
 
         // Compare Swap (S)
         case 's':
-        case 'S':
           if (onSwapCompare) {
             e.preventDefault();
             onSwapCompare();
@@ -406,7 +460,6 @@ export function useKeyboardShortcuts({
         // issue #95：切换语义 + 长按重复 = 基准不确定，只认首次 keydown；
         // PB-2：焦点在宫格内时让路（不 preventDefault，事件留给宫格导航）。
         case 'b':
-        case 'B':
           if (e.repeat) break;
           if (isFocusInsideGrid()) break;
           if (onTogglePinReference) {
@@ -415,26 +468,8 @@ export function useKeyboardShortcuts({
           }
           break;
 
-        // 空格 = 把**当前照片**设为对比基准（已钉住则取消）。
-        //
-        // 曾复用 onPinRight，但无基准时 deriveCompareGroups 总让 right = compareIndex
-        // 那张，于是单图视口下按空格会把**另一张**照片钉为基准，界面上完全看不出
-        // 发生了什么 —— 与 ShortcutHelpModal 承诺的「空格 = 设为基准」矛盾。
-        // `Shift+Q` 仍是"钉右窗格"（见上面的 KeyQ 分支），语义与空格不同。
-        case ' ':
-          if (onTogglePinCurrent) {
-            e.preventDefault();
-            // SH-03：无论焦点停在宫格、按钮还是链接，失败都不该是静默的。
-            // #35：但 no-op（无 currentGroup）并非失败，而是「什么都没发生」，
-            // 此时必须闭嘴 —— 否则用户会以为基准变了。
-            const applied = onTogglePinCurrent();
-            if (applied !== false) onNotify?.('已切换对比基准。');
-          }
-          break;
-
         // Metadata Editor（issue #61：G 替代右手 M）
         case 'g':
-        case 'G':
           if (onOpenMetadataModal) {
             e.preventDefault();
             onOpenMetadataModal();
@@ -444,7 +479,6 @@ export function useKeyboardShortcuts({
         // Before / After Intra-Photo View Toggle（issue #61：只留左手 T，
         // 右手 Y 已删除）。
         case 't':
-        case 'T':
           if (onToggleBeforeAfter) {
             e.preventDefault();
             onToggleBeforeAfter();
@@ -453,7 +487,6 @@ export function useKeyboardShortcuts({
 
         // Tonal Adjuster Panel Toggle (E)
         case 'e':
-        case 'E':
           if (onToggleTonalPanel) {
             e.preventDefault();
             onToggleTonalPanel();
@@ -474,8 +507,13 @@ export function useKeyboardShortcuts({
       //
       // issue #61：右手的 `\` 已删除；只有 holdActiveRef 为真时才复位，这样
       // `Ctrl+V` / 在文本框里键入 v 的松键不会误触；若按住期间弹窗抢走焦点，
-      // 仍能正常结束（不依赖 keyup 目标）。
-      if (e.key === 'v' || e.key === 'V') {
+      // 仍能正常结束（不依赖 keyup 目标）。`'require_alt'` 下松开 KeyV 或 Alt 均复位。
+      const isHoldRelease =
+        e.code === 'KeyV' ||
+        e.key === 'v' ||
+        e.key === 'V' ||
+        (singleKeyShortcutMode === 'require_alt' && e.key === 'Alt');
+      if (isHoldRelease) {
         if (!holdActiveRef.current) return;
         e.preventDefault();
         holdActiveRef.current = false;
@@ -530,5 +568,6 @@ export function useKeyboardShortcuts({
     onOpenExport,
     onUndo,
     onRedo,
+    singleKeyShortcutMode,
   ]);
 }

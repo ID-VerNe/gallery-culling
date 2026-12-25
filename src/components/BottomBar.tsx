@@ -1,5 +1,10 @@
-import React from 'react';
-import { PhotoGroupInfo, ToneAdjustments, type ColorLabel } from '../types';
+import React, { useRef } from 'react';
+import {
+  PhotoGroupInfo,
+  ToneAdjustments,
+  type ColorLabel,
+  type SingleKeyShortcutMode,
+} from '../types';
 import {
   Check,
   ExternalLink,
@@ -18,7 +23,13 @@ import {
   Maximize,
 } from 'lucide-react';
 // 键位表单一归属（issue #51）：速查行按 id 从目录取，不在此另写一份文案。
-import { BAR_SHORTCUT_IDS, findShortcut } from '../utils/shortcutCatalog';
+import {
+  BAR_SHORTCUT_IDS,
+  DEFAULT_SINGLE_KEY_SHORTCUT_MODE,
+  findShortcut,
+  formatAriaKeyShortcut,
+  formatShortcutKeys,
+} from '../utils/shortcutCatalog';
 import { LABEL_NAMES, isColorLabel } from '../utils/labels';
 import { LabelDots } from './LabelDots';
 import {
@@ -60,9 +71,10 @@ export interface StatusZoom {
   onReset: () => void;
 }
 
-/** 帮助 / 元数据入口的键帽也从目录派生（issue #61 起 `?` → `F1`、`M` → `G`）。 */
+/** 帮助入口的键帽也从目录派生（issue #61 起 `?` → `F1`）。 */
 const HELP_KEYS = findShortcut('help')?.keys ?? 'F1';
-const LENS_META_KEYS = findShortcut('lens-meta')?.keys ?? 'G';
+const LENS_META_ITEM = findShortcut('lens-meta') ?? { keys: 'G', singleKey: true };
+const HOLD_ORIGINAL_ITEM = findShortcut('hold-original') ?? { keys: 'V（按住）', singleKey: true };
 
 interface BottomBarProps {
   /** 一个或多个窗格；空数组 = 未加载照片。 */
@@ -104,11 +116,15 @@ interface BottomBarProps {
   isPinnedCurrent?: boolean;
   onTogglePinCurrent?: () => void;
   /**
-   * 按住看原片的指针入口（issue #32 / SH-06），与左半区 `V` 共用同一对
-   * action。只传 `isHoldOriginal` 不够——鼠标用户没有任何触发路径。
+   * 按住看原片的指针与键盘入口（issue #32 / SH-06 + WCAG 2.2 SC 2.1.1）。
+   * 指针按下/松开保持按住语义；键盘 Enter / Space 通过 `onClick` 切换，
+   * 状态由 `isHoldOriginal` 与 `aria-pressed` 同步暴露。
    */
+  isHoldOriginal?: boolean;
   onHoldOriginalStart?: () => void;
   onHoldOriginalEnd?: () => void;
+  /** 单键快捷键模式，用于更新底栏键帽提示与 `aria-keyshortcuts`。 */
+  singleKeyShortcutMode?: SingleKeyShortcutMode;
 }
 
 /**
@@ -142,9 +158,24 @@ export const BottomBar: React.FC<BottomBarProps> = ({
   redoSummary = '',
   isPinnedCurrent = false,
   onTogglePinCurrent,
+  isHoldOriginal = false,
   onHoldOriginalStart,
   onHoldOriginalEnd,
+  singleKeyShortcutMode = DEFAULT_SINGLE_KEY_SHORTCUT_MODE,
 }) => {
+  const pointerHoldRef = useRef(false);
+  const suppressNextClickRef = useRef(false);
+
+  const lensMetaKeys = formatShortcutKeys(LENS_META_ITEM, singleKeyShortcutMode);
+  const holdOriginalKeys = formatShortcutKeys(HOLD_ORIGINAL_ITEM, singleKeyShortcutMode);
+  const lensMetaTitle =
+    singleKeyShortcutMode === 'disabled'
+      ? '编辑镜头元数据'
+      : `编辑镜头元数据（${lensMetaKeys}）`;
+  const holdOriginalTitle =
+    singleKeyShortcutMode === 'disabled'
+      ? '按住或点击切换查看原片'
+      : `按住或点击切换查看原片（也可按住 ${holdOriginalKeys.replace('（按住）', '')}）`;
   const humanIndex = totalCount > 0 ? currentIndex + 1 : 0;
   const counterText = searchActive
     ? `宫格筛选 ${searchResultCount}/${totalCount} · 当前 ${humanIndex}/${totalCount}`
@@ -185,16 +216,27 @@ export const BottomBar: React.FC<BottomBarProps> = ({
           aria-label="常用快捷键提示"
         >
           {/* issue #51：文案来自 `src/utils/shortcutCatalog.ts`，这里只按 id 取。 */}
-          {BAR_SHORTCUT_IDS.map((id) => {
-            const item = findShortcut(id);
-            if (!item) return null;
-            return (
-              <React.Fragment key={id}>
-                <KeyHint keys={item.keys} label={item.barLabel ?? item.label} tone={item.tone} />
-                <Separator />
-              </React.Fragment>
-            );
-          })}
+          {singleKeyShortcutMode === 'disabled' ? (
+            <>
+              <span className="text-[10px] text-white/50">单键快捷键已停用</span>
+              <Separator />
+            </>
+          ) : (
+            BAR_SHORTCUT_IDS.map((id) => {
+              const item = findShortcut(id);
+              if (!item) return null;
+              return (
+                <React.Fragment key={id}>
+                  <KeyHint
+                    keys={formatShortcutKeys(item, singleKeyShortcutMode)}
+                    label={item.barLabel ?? item.label}
+                    tone={item.tone}
+                  />
+                  <Separator />
+                </React.Fragment>
+              );
+            })
+          )}
           <button
             onClick={onOpenShortcutHelp}
             className={`${STATUS_BUTTON} px-0.5`}
@@ -252,8 +294,9 @@ export const BottomBar: React.FC<BottomBarProps> = ({
           <button
             onClick={onOpenMetadataModal}
             className={`${STATUS_BUTTON} ${twoPane ? 'hidden 2xl:flex' : 'hidden lg:flex'}`}
-            title={`编辑镜头元数据（${LENS_META_KEYS}）`}
+            title={lensMetaTitle}
             aria-label="编辑镜头元数据"
+            aria-keyshortcuts={formatAriaKeyShortcut('G', singleKeyShortcutMode)}
           >
             <Sliders className="w-3 h-3 shrink-0" aria-hidden="true" />
             <span className="pb-[1px] hidden 2xl:inline">镜头信息</span>
@@ -281,21 +324,52 @@ export const BottomBar: React.FC<BottomBarProps> = ({
           </button>
         )}
 
-        {/* issue #32 / SH-06：按住看原片的鼠标入口，与 `V` 共用同一对 action。 */}
+        {/* issue #32 / SH-06 + WCAG 2.2 SC 2.1.1：按住看原片的指针与键盘切换入口。 */}
         {onHoldOriginalStart && onHoldOriginalEnd && (
           <button
             type="button"
             onPointerDown={(event) => {
               // 阻止按下后的文本选择/焦点抢走 pointerup。
               event.preventDefault();
+              pointerHoldRef.current = true;
+              suppressNextClickRef.current = true;
               onHoldOriginalStart();
             }}
-            onPointerUp={onHoldOriginalEnd}
-            onPointerLeave={onHoldOriginalEnd}
-            onPointerCancel={onHoldOriginalEnd}
-            className={`${STATUS_BUTTON} ${twoPane ? 'hidden 2xl:flex' : 'hidden lg:flex'}`}
-            title="按住查看原片（也可按住 V）"
+            onPointerUp={() => {
+              if (!pointerHoldRef.current) return;
+              pointerHoldRef.current = false;
+              onHoldOriginalEnd();
+              window.setTimeout(() => {
+                suppressNextClickRef.current = false;
+              }, 0);
+            }}
+            onPointerLeave={() => {
+              if (!pointerHoldRef.current) return;
+              pointerHoldRef.current = false;
+              suppressNextClickRef.current = false;
+              onHoldOriginalEnd();
+            }}
+            onPointerCancel={() => {
+              if (!pointerHoldRef.current) return;
+              pointerHoldRef.current = false;
+              suppressNextClickRef.current = false;
+              onHoldOriginalEnd();
+            }}
+            onClick={() => {
+              if (suppressNextClickRef.current) {
+                suppressNextClickRef.current = false;
+                return;
+              }
+              if (isHoldOriginal) onHoldOriginalEnd();
+              else onHoldOriginalStart();
+            }}
+            className={`${STATUS_BUTTON} ${
+              isHoldOriginal ? 'bg-amber-600/25 text-amber-300' : ''
+            } ${twoPane ? 'hidden 2xl:flex' : 'hidden lg:flex'}`}
+            title={holdOriginalTitle}
             aria-label="按住查看原片"
+            aria-pressed={isHoldOriginal}
+            aria-keyshortcuts={formatAriaKeyShortcut('V', singleKeyShortcutMode)}
           >
             <Eye className="w-3 h-3 shrink-0" aria-hidden="true" />
             <span className="pb-[1px] hidden 2xl:inline">看原片</span>
@@ -334,6 +408,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
             onClick={onOpenExternal}
             className={STATUS_BUTTON}
             aria-label="在修图或外部程序中打开当前照片"
+            aria-keyshortcuts={formatAriaKeyShortcut('W', singleKeyShortcutMode)}
           >
             <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
             <span className={`pb-[1px] ${twoPane ? 'hidden 2xl:inline' : 'hidden lg:inline'}`}>

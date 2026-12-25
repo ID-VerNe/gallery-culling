@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { FolderOpen, Zap } from 'lucide-react';
 import { probeLumen, pickLumenCliPath } from '../services/lumenApi';
 import { DEFAULT_THUMBNAIL_WIDTH } from '../types';
-import type { AppSettings, LumenCapabilities, LumenStatus } from '../types';
+import type { AppSettings, LumenCapabilities, LumenStatus, SingleKeyShortcutMode } from '../types';
 
 /**
  * 设置弹窗的三个领域区块（FE-10：SettingsModal 拆 section）。
@@ -135,6 +135,60 @@ export const ToneAutoSaveSection: React.FC<{
       </span>
     </label>
   </div>
+);
+
+const SHORTCUT_MODE_OPTIONS: ReadonlyArray<{
+  value: SingleKeyShortcutMode;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: 'enabled',
+    label: '开启单键快捷键（默认）',
+    description: '直接按 A/D、1-5、F/X、V 等单字符键执行选片操作。',
+  },
+  {
+    value: 'require_alt',
+    label: '需按住 Alt 键（Alt + 键）',
+    description: '单字符快捷键需配合 Alt 触发，防止语音输入或误触改写 XMP。',
+  },
+  {
+    value: 'disabled',
+    label: '关闭单键快捷键',
+    description: '停用所有单字符快捷键；Ctrl/⌘ 组合键、F1、Esc 与方向键仍可用。',
+  },
+];
+
+export const ShortcutSettingsSection: React.FC<{
+  mode: SingleKeyShortcutMode;
+  onChange: (mode: SingleKeyShortcutMode) => void;
+}> = ({ mode, onChange }) => (
+  <fieldset className="flex flex-col gap-2 border-0 p-0 m-0">
+    <legend className="text-white/80 font-medium mb-1">单键快捷键</legend>
+    <div className="flex flex-col gap-2">
+      {SHORTCUT_MODE_OPTIONS.map((option) => (
+        <label
+          key={option.value}
+          className="flex items-start gap-2.5 cursor-pointer select-none"
+        >
+          <input
+            type="radio"
+            name="single-key-shortcut-mode"
+            value={option.value}
+            checked={mode === option.value}
+            onChange={() => onChange(option.value)}
+            className="focus-ring mt-0.5 h-3.5 w-3.5 accent-white"
+          />
+          <span className="flex flex-col gap-0.5">
+            <span className="text-white/80 font-medium">{option.label}</span>
+            <span className="text-[10px] leading-[1.5] text-white/60">
+              {option.description}
+            </span>
+          </span>
+        </label>
+      ))}
+    </div>
+  </fieldset>
 );
 
 export const LumenSettingsSection: React.FC<{

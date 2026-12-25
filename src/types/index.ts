@@ -95,6 +95,8 @@ export interface PhotoGroupInfo {
   thumbnailPath?: string;
 }
 
+export type SingleKeyShortcutMode = 'enabled' | 'require_alt' | 'disabled';
+
 export interface AppSettings {
   defaultJpgFolder: string;
   defaultRawFolder: string;
@@ -112,6 +114,11 @@ export interface AppSettings {
    * 只有显式 `false` 才是用户主动关闭。判定口径统一走 `isToneAutoSaveEnabled`。
    */
   toneAutoSave?: boolean;
+  /**
+   * 单键快捷键模式（WCAG 2.2 SC 2.1.4）：缺省 = `'enabled'`。
+   * `'require_alt'` 要求按住 Alt 触发单字符快捷键；`'disabled'` 停用全部单字符快捷键。
+   */
+  singleKeyShortcutMode?: SingleKeyShortcutMode;
 }
 
 /**

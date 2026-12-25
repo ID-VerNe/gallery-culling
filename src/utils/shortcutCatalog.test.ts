@@ -14,6 +14,9 @@ import {
   MOUSE_SHORTCUTS,
   SHORTCUT_GROUPS,
   findShortcut,
+  formatAriaKeyShortcut,
+  formatShortcutKeys,
+  getSingleKeyShortcutMode,
 } from './shortcutCatalog';
 
 const allItems = [...SHORTCUT_GROUPS.flatMap((group) => group.items), ...MOUSE_SHORTCUTS];
@@ -129,5 +132,26 @@ describe('键位目录（issue #51 / #61）', () => {
     expect(findShortcut('batch-export')!.label).toContain('裸 E');
     // SH-07：三键 chord 的鼠标兜底要写在协助文案里，否则窄窗用户没有出路。
     expect(findShortcut('redo')!.label).toContain('状态栏');
+  });
+
+  it('WCAG 2.2 SC 2.1.4：formatShortcutKeys / formatAriaKeyShortcut / getSingleKeyShortcutMode', () => {
+    expect(getSingleKeyShortcutMode(null)).toBe('enabled');
+    expect(getSingleKeyShortcutMode(undefined)).toBe('enabled');
+    expect(getSingleKeyShortcutMode({ singleKeyShortcutMode: 'require_alt' } as never)).toBe('require_alt');
+    expect(getSingleKeyShortcutMode({ singleKeyShortcutMode: 'disabled' } as never)).toBe('disabled');
+
+    const pick = findShortcut('pick')!;
+    const undo = findShortcut('undo')!;
+    expect(formatShortcutKeys(pick, 'enabled')).toBe('F');
+    expect(formatShortcutKeys(pick, 'require_alt')).toBe('Alt + F');
+    expect(formatShortcutKeys(pick, 'disabled')).toBe('已停用');
+
+    // 组合键不受单键模式影响
+    expect(formatShortcutKeys(undo, 'require_alt')).toBe('Ctrl/⌘ + Z');
+    expect(formatShortcutKeys(undo, 'disabled')).toBe('Ctrl/⌘ + Z');
+
+    expect(formatAriaKeyShortcut('V', 'enabled')).toBe('V');
+    expect(formatAriaKeyShortcut('V', 'require_alt')).toBe('Alt+V');
+    expect(formatAriaKeyShortcut('V', 'disabled')).toBeUndefined();
   });
 });

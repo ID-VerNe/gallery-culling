@@ -242,3 +242,48 @@ describe('SettingsModal —— 评级同步', () => {
     expect(onError).toHaveBeenCalledWith(expect.stringContaining('同步 7 张'));
   });
 });
+
+describe('SettingsModal —— 单键快捷键模式（WCAG 2.2 SC 2.1.4）', () => {
+  it('使用语义化 fieldset/legend 渲染三个单选模式，默认选中「开启」', async () => {
+    setup();
+
+    const group = await screen.findByRole('group', { name: '单键快捷键' });
+    expect(group.tagName).toBe('FIELDSET');
+
+    const enabledRadio = screen.getByRole('radio', { name: /开启单键快捷键/ });
+    const altRadio = screen.getByRole('radio', { name: /需按住 Alt 键/ });
+    const disabledRadio = screen.getByRole('radio', { name: /关闭单键快捷键/ });
+
+    expect(enabledRadio).toBeChecked();
+    expect(altRadio).not.toBeChecked();
+    expect(disabledRadio).not.toBeChecked();
+  });
+
+  it('切换为「关闭单键快捷键」并保存时写入 singleKeyShortcutMode="disabled"', async () => {
+    const { user, onSettingsSaved } = setup();
+
+    const disabledRadio = await screen.findByRole('radio', { name: /关闭单键快捷键/ });
+    await user.click(disabledRadio);
+    expect(disabledRadio).toBeChecked();
+
+    await user.click(saveButton());
+
+    await waitFor(() => expect(onSettingsSaved).toHaveBeenCalled());
+    expect(onSettingsSaved.mock.calls[0][0]).toMatchObject({
+      singleKeyShortcutMode: 'disabled',
+    });
+  });
+
+  it('切换为「需按住 Alt 键」并保存时写入 singleKeyShortcutMode="require_alt"', async () => {
+    const { user, onSettingsSaved } = setup();
+
+    const altRadio = await screen.findByRole('radio', { name: /需按住 Alt 键/ });
+    await user.click(altRadio);
+    await user.click(saveButton());
+
+    await waitFor(() => expect(onSettingsSaved).toHaveBeenCalled());
+    expect(onSettingsSaved.mock.calls[0][0]).toMatchObject({
+      singleKeyShortcutMode: 'require_alt',
+    });
+  });
+});

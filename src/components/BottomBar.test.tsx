@@ -406,4 +406,106 @@ describe('issue #32 —— 状态栏里的鼠标入口与键位可达性', () =>
       'Control+Shift+Z',
     );
   });
+
+  it('WCAG 2.2 SC 2.1.1：看原片按钮支持键盘点击切换与 aria-pressed，指针按住松开不双重触发', () => {
+    const onHoldOriginalStart = vi.fn();
+    const onHoldOriginalEnd = vi.fn();
+    const { rerender } = render(
+      <BottomBar
+        currentIndex={0}
+        totalCount={10}
+        onOpenExternal={vi.fn()}
+        panes={[makePane()]}
+        isHoldOriginal={false}
+        onHoldOriginalStart={onHoldOriginalStart}
+        onHoldOriginalEnd={onHoldOriginalEnd}
+      />,
+    );
+
+    const button = screen.getByRole('button', { name: '按住查看原片' });
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+
+    // 键盘激活（Enter/Space 触发 click）切换开启
+    fireEvent.click(button);
+    expect(onHoldOriginalStart).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <BottomBar
+        currentIndex={0}
+        totalCount={10}
+        onOpenExternal={vi.fn()}
+        panes={[makePane()]}
+        isHoldOriginal={true}
+        onHoldOriginalStart={onHoldOriginalStart}
+        onHoldOriginalEnd={onHoldOriginalEnd}
+      />,
+    );
+    expect(button).toHaveAttribute('aria-pressed', 'true');
+
+    // 再次点击切换关闭
+    fireEvent.click(button);
+    expect(onHoldOriginalEnd).toHaveBeenCalledTimes(1);
+
+    // 指针按住 → 松开 → 浏览器紧跟的 click 必须被抑制，不得把原片再次打开
+    rerender(
+      <BottomBar
+        currentIndex={0}
+        totalCount={10}
+        onOpenExternal={vi.fn()}
+        panes={[makePane()]}
+        isHoldOriginal={false}
+        onHoldOriginalStart={onHoldOriginalStart}
+        onHoldOriginalEnd={onHoldOriginalEnd}
+      />,
+    );
+    fireEvent.pointerDown(button);
+    expect(onHoldOriginalStart).toHaveBeenCalledTimes(2);
+    fireEvent.pointerUp(button);
+    expect(onHoldOriginalEnd).toHaveBeenCalledTimes(2);
+    fireEvent.click(button);
+    expect(onHoldOriginalStart).toHaveBeenCalledTimes(2);
+  });
+
+  it('WCAG 2.2 SC 2.1.4：底栏键帽与 aria-keyshortcuts 随 singleKeyShortcutMode 更新', () => {
+    renderBar({
+      panes: [makePane()],
+      currentGroup: group,
+      onOpenMetadataModal: vi.fn(),
+      onHoldOriginalStart: vi.fn(),
+      onHoldOriginalEnd: vi.fn(),
+      singleKeyShortcutMode: 'require_alt',
+    });
+
+    const altKeys = barKeyCaps();
+    expect(altKeys).toContain('Alt + F');
+    expect(altKeys).toContain('Alt + 1 ~ 5');
+    expect(altKeys).toContain('Alt + V（按住）');
+    expect(screen.getByRole('button', { name: '按住查看原片' })).toHaveAttribute(
+      'aria-keyshortcuts',
+      'Alt+V',
+    );
+    expect(screen.getByRole('button', { name: '编辑镜头元数据' })).toHaveAttribute(
+      'aria-keyshortcuts',
+      'Alt+G',
+    );
+
+    cleanup();
+    renderBar({
+      panes: [makePane()],
+      currentGroup: group,
+      onOpenMetadataModal: vi.fn(),
+      onHoldOriginalStart: vi.fn(),
+      onHoldOriginalEnd: vi.fn(),
+      singleKeyShortcutMode: 'disabled',
+    });
+
+    expect(barKeyCaps()).toEqual([]);
+    expect(screen.getByText('单键快捷键已停用')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '按住查看原片' })).not.toHaveAttribute(
+      'aria-keyshortcuts',
+    );
+    expect(screen.getByRole('button', { name: '编辑镜头元数据' })).not.toHaveAttribute(
+      'aria-keyshortcuts',
+    );
+  });
 });

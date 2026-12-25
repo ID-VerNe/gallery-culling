@@ -11,6 +11,18 @@
  * 新增/修改键位只改本文件；`src/utils/shortcutCatalog.test.ts` 会核对底栏
  * 引用的 id 与 `keys` 是否与本表逐字一致。
  */
+import type { AppSettings, SingleKeyShortcutMode } from '../types';
+
+export const DEFAULT_SINGLE_KEY_SHORTCUT_MODE: SingleKeyShortcutMode = 'enabled';
+
+export function getSingleKeyShortcutMode(
+  settings?: AppSettings | null,
+): SingleKeyShortcutMode {
+  const mode = settings?.singleKeyShortcutMode;
+  if (mode === 'require_alt' || mode === 'disabled') return mode;
+  return DEFAULT_SINGLE_KEY_SHORTCUT_MODE;
+}
+
 export interface ShortcutItem {
   /** 全局唯一；底栏通过它引用条目，不得另写一份键位字符串。 */
   id: string;
@@ -20,6 +32,8 @@ export interface ShortcutItem {
   barLabel?: string;
   /** 底栏速查的颜色语义（保留 = 绿、淘汰 = 红）。 */
   tone?: 'emerald' | 'rose';
+  /** 是否受 `singleKeyShortcutMode` 控制的单字符快捷键（含 Shift+字符）。 */
+  singleKey?: boolean;
 }
 
 export interface ShortcutGroup {
@@ -33,29 +47,30 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: '浏览',
     items: [
-      { id: 'prev', keys: 'A', label: '上一张' },
-      { id: 'next', keys: 'D', label: '下一张' },
+      { id: 'prev', keys: 'A', label: '上一张', singleKey: true },
+      { id: 'next', keys: 'D', label: '下一张', singleKey: true },
       { id: 'search', keys: 'Ctrl/⌘ + F', label: '搜索宫格列表' },
       { id: 'select-all', keys: 'Ctrl/⌘ + A', label: '宫格内全选（多选路径）' },
       { id: 'grid-rows', keys: '↑ / ↓', label: '宫格内跨行移动（±当前列数）' },
       // issue #79：宫格连选。只加 Shift 分支，既有 A/D、↑/↓ 单张语义不变。
       { id: 'grid-extend-rows', keys: 'Shift + ↑ / ↓', label: '宫格内从锚点按行扩展选区' },
       { id: 'grid-extend-steps', keys: 'Shift + A / D', label: '宫格内从锚点逐张扩展选区' },
-      { id: 'open-external', keys: 'W', label: '在 Photoshop / 默认程序中打开' },
+      { id: 'open-external', keys: 'W', label: '在 Photoshop / 默认程序中打开', singleKey: true },
     ],
   },
   {
     title: '标记',
     items: [
-      { id: 'rating', keys: '1 ~ 5', label: '打 1-5 星（再按一次同星取消）', barLabel: '打分' },
-      { id: 'clear', keys: 'R', label: '清除星级与标记' },
-      { id: 'pick', keys: 'F', label: '标记保留 (Pick)', barLabel: '保留', tone: 'emerald' },
-      { id: 'reject', keys: 'X', label: '标记淘汰 (Reject)', barLabel: '淘汰', tone: 'rose' },
+      { id: 'rating', keys: '1 ~ 5', label: '打 1-5 星（再按一次同星取消）', barLabel: '打分', singleKey: true },
+      { id: 'clear', keys: 'R', label: '清除星级与标记', singleKey: true },
+      { id: 'pick', keys: 'F', label: '标记保留 (Pick)', barLabel: '保留', tone: 'emerald', singleKey: true },
+      { id: 'reject', keys: 'X', label: '标记淘汰 (Reject)', barLabel: '淘汰', tone: 'rose', singleKey: true },
       {
         id: 'label-left',
         keys: 'Shift + 1 ~ 5',
         label: '色标：红 / 黄 / 绿 / 蓝 / 紫（依次对应，再按一次取消）',
         barLabel: '色标',
+        singleKey: true,
       },
       {
         id: 'undo',
@@ -80,16 +95,17 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: '视图',
     items: [
-      { id: 'compare', keys: 'C', label: '切换单图 / 双图对比' },
-      { id: 'before-after', keys: 'T', label: '切换前后对照', barLabel: '前后' },
+      { id: 'compare', keys: 'C', label: '切换单图 / 双图对比', singleKey: true },
+      { id: 'before-after', keys: 'T', label: '切换前后对照', barLabel: '前后', singleKey: true },
       // issue #80（SH-08）：`E` / `Z` 与 `Ctrl+E` / `Ctrl+Z` 同字母，文案互指。
-      { id: 'tone', keys: 'E', label: '打开 / 关闭调色面板（裸 E；批量导出要按 Ctrl/⌘ + E）' },
+      { id: 'tone', keys: 'E', label: '打开 / 关闭调色面板（裸 E；批量导出要按 Ctrl/⌘ + E）', singleKey: true },
       {
         id: 'zoom-1to1',
         keys: 'Z',
         label: '1:1 细节（裸 Z，不是撤销；RAW-only 首次需 6–8 秒，再按回适应）',
+        singleKey: true,
       },
-      { id: 'hold-original', keys: 'V（按住）', label: '临时查看原片', barLabel: '看原片' },
+      { id: 'hold-original', keys: 'V（按住）', label: '临时查看原片', barLabel: '看原片', singleKey: true },
       { id: 'help', keys: 'F1', label: '打开 / 关闭快捷键帮助' },
       { id: 'escape', keys: 'Esc', label: '关闭弹窗 / 调色面板，或清空宫格搜索' },
     ],
@@ -100,12 +116,12 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       // issue #89：`Q`（钉左 / 再按取消）与 `B`（切换基准：有基准则取消，
       // 否则钉左）在「右侧已钉」时行为不同（useComparePin.ts:46-53 / :98-106），
       // 不能并成「Q / B」。帮助弹窗与底栏都按 id 从本表派生。
-      { id: 'base-left', keys: 'Q', label: '将左图设为基准（再按取消）' },
-      { id: 'base-right', keys: 'Shift + Q', label: '将右图设为新基准' },
-      { id: 'base-toggle', keys: 'B', label: '切换基准（有基准则取消，否则钉左）' },
+      { id: 'base-left', keys: 'Q', label: '将左图设为基准（再按取消）', singleKey: true },
+      { id: 'base-right', keys: 'Shift + Q', label: '将右图设为新基准', singleKey: true },
+      { id: 'base-toggle', keys: 'B', label: '切换基准（有基准则取消，否则钉左）', singleKey: true },
       { id: 'base-current', keys: '空格', label: '将当前照片设为基准（再按取消）' },
-      { id: 'swap', keys: 'S', label: '左右互换' },
-      { id: 'lens-meta', keys: 'G', label: '手动镜头元数据编辑' },
+      { id: 'swap', keys: 'S', label: '左右互换', singleKey: true },
+      { id: 'lens-meta', keys: 'G', label: '手动镜头元数据编辑', singleKey: true },
     ],
   },
   {
@@ -168,4 +184,32 @@ const SHORTCUT_BY_ID = new Map(
 /** 按 id 取条目；不存在返回 `undefined`（底栏与用例都会在缺失时显式报错）。 */
 export function findShortcut(id: string): ShortcutItem | undefined {
   return SHORTCUT_BY_ID.get(id);
+}
+
+/**
+ * 按当前 `singleKeyShortcutMode` 格式化展示用键位文案。
+ * - `'enabled'` 或非单键条目：原样返回 `item.keys`
+ * - `'require_alt'`：加 `Alt + ` 前缀
+ * - `'disabled'`：标记为 `已停用`
+ */
+export function formatShortcutKeys(
+  item: Pick<ShortcutItem, 'keys' | 'singleKey'>,
+  mode: SingleKeyShortcutMode = DEFAULT_SINGLE_KEY_SHORTCUT_MODE,
+): string {
+  if (!item.singleKey || mode === 'enabled') return item.keys;
+  if (mode === 'require_alt') return `Alt + ${item.keys}`;
+  return '已停用';
+}
+
+/**
+ * 按当前 `singleKeyShortcutMode` 格式化单字符快捷键的 `aria-keyshortcuts` 属性值。
+ * `'disabled'` 时返回 `undefined`（移除属性，避免读屏播报不可用的键位）。
+ */
+export function formatAriaKeyShortcut(
+  key: string,
+  mode: SingleKeyShortcutMode = DEFAULT_SINGLE_KEY_SHORTCUT_MODE,
+): string | undefined {
+  if (mode === 'disabled') return undefined;
+  if (mode === 'require_alt') return `Alt+${key}`;
+  return key;
 }

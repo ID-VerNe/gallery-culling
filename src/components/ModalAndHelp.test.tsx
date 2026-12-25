@@ -176,6 +176,25 @@ describe('issue #80 —— 帮助里显式并列 Z / E 的修饰键边界', () =
     // SH-07：重做三键 chord 的鼠标兜底写进帮助。
     expect(screen.getByText(/状态栏「重做」/)).toBeTruthy();
   });
+
+  it('WCAG 2.2 SC 2.1.4：require_alt 与 disabled 模式下帮助弹窗更新键位显示', () => {
+    const { rerender } = render(
+      <ShortcutHelpModal isOpen onClose={() => {}} singleKeyShortcutMode="require_alt" />,
+    );
+
+    expect(screen.getByText('Alt + F')).toBeTruthy();
+    expect(screen.getByText('Alt + 1 ~ 5')).toBeTruthy();
+    expect(screen.getByText('Alt + V（按住）')).toBeTruthy();
+    // 组合键与 F1 不加 Alt 前缀
+    expect(screen.getByText('Ctrl/⌘ + Z')).toBeTruthy();
+    expect(screen.getByText('F1')).toBeTruthy();
+
+    rerender(<ShortcutHelpModal isOpen onClose={() => {}} singleKeyShortcutMode="disabled" />);
+    expect(screen.getAllByText('已停用').length).toBeGreaterThanOrEqual(15);
+    expect(screen.getByText('Ctrl/⌘ + Z')).toBeTruthy();
+    expect(screen.getByText('F1')).toBeTruthy();
+    expect(screen.getByText('Esc')).toBeTruthy();
+  });
 });
 
 /**

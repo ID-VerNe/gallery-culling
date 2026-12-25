@@ -43,6 +43,10 @@ pub(crate) fn settings_pairs(settings: &AppSettings) -> Vec<(&'static str, Strin
         ("lumen_cli_path", settings.lumen_cli_path.clone()),
         ("lumen_expect_ai", settings.lumen_expect_ai.to_string()),
         ("tone_auto_save", settings.tone_auto_save.to_string()),
+        (
+            "single_key_shortcut_mode",
+            settings.single_key_shortcut_mode.clone(),
+        ),
     ]
 }
 
@@ -68,6 +72,11 @@ pub(crate) fn apply_setting(settings: &mut AppSettings, key: &str, value: &str) 
         "tone_auto_save" => {
             if let Ok(v) = value.parse::<bool>() {
                 settings.tone_auto_save = v;
+            }
+        }
+        "single_key_shortcut_mode" => {
+            if matches!(value, "enabled" | "require_alt" | "disabled") {
+                settings.single_key_shortcut_mode = value.to_string();
             }
         }
         _ => {}
@@ -1303,10 +1312,14 @@ mod tests {
         );
         // issue #67：调色自动保存默认开启，且必须与其它键一起落盘
         assert_eq!(map.get("tone_auto_save").map(String::as_str), Some("true"));
+        assert_eq!(
+            map.get("single_key_shortcut_mode").map(String::as_str),
+            Some("enabled")
+        );
         // 既有 5 键不回归
         assert!(map.contains_key("photoshop_path"));
         assert!(map.contains_key("thumbnail_width"));
-        assert_eq!(map.len(), 9);
+        assert_eq!(map.len(), 10);
     }
 
     #[test]
@@ -1385,6 +1398,48 @@ mod tests {
         let (db, path) = temp_db("tone_auto_save_missing");
         let loaded = db.load_settings().unwrap();
         assert!(loaded.tone_auto_save);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn single_key_shortcut_mode_defaults_and_ignores_invalid() {
+        let mut s = AppSettings::default();
+        assert_eq!(s.single_key_shortcut_mode, "enabled");
+
+        apply_setting(&mut s, "single_key_shortcut_mode", "require_alt");
+        assert_eq!(s.single_key_shortcut_mode, "require_alt");
+
+        apply_setting(&mut s, "single_key_shortcut_mode", "disabled");
+        assert_eq!(s.single_key_shortcut_mode, "disabled");
+
+        apply_setting(&mut s, "single_key_shortcut_mode", "invalid_mode");
+        assert_eq!(
+            s.single_key_shortcut_mode, "disabled",
+            "非法值不得覆盖已保存的合法模式"
+        );
+    }
+
+    #[test]
+    fn single_key_shortcut_mode_survives_reload() {
+        let (db, path) = temp_db("shortcut_mode_reload");
+        let mut s = AppSettings::default();
+        s.single_key_shortcut_mode = "disabled".to_string();
+        db.save_settings(&s).unwrap();
+        let loaded = db.load_settings().unwrap();
+        assert_eq!(loaded.single_key_shortcut_mode, "disabled");
+
+        s.single_key_shortcut_mode = "require_alt".to_string();
+        db.save_settings(&s).unwrap();
+        let loaded_alt = db.load_settings().unwrap();
+        assert_eq!(loaded_alt.single_key_shortcut_mode, "require_alt");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn single_key_shortcut_mode_missing_key_loads_as_enabled() {
+        let (db, path) = temp_db("shortcut_mode_missing");
+        let loaded = db.load_settings().unwrap();
+        assert_eq!(loaded.single_key_shortcut_mode, "enabled");
         let _ = std::fs::remove_file(&path);
     }
 

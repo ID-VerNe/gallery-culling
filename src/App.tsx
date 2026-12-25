@@ -49,6 +49,7 @@ import {
 } from './types';
 import { DEFAULT_TONE } from './utils/autoTone';
 import { isToneAutoSaveEnabled } from './utils/toneAutoSave';
+import { getSingleKeyShortcutMode } from './utils/shortcutCatalog';
 import { sortAlbumGroups, toAlbumItems } from './utils/albumGroups';
 import { isSameDir } from './utils/pathNormalize';
 import { usesExifField } from './utils/queryMatch';
@@ -641,6 +642,8 @@ function AppShell() {
     applyLabel,
   ]);
 
+  const singleKeyShortcutMode = getSingleKeyShortcutMode(settings);
+
   // Register single-handed keyboard shortcuts
   useKeyboardShortcuts({
     onPrev: guardedPrev,
@@ -672,6 +675,7 @@ function AppShell() {
     onOpenExport: () => setIsExportOpen(true),
     onUndo: () => void handleUndo(),
     onRedo: () => void handleRedo(),
+    singleKeyShortcutMode,
   });
 
   // Empty-state copy. "No folder loaded" and "filter matched nothing" are
@@ -949,10 +953,12 @@ function AppShell() {
         onTogglePinCurrent={
           external.viewMode !== 'split' ? handleTogglePinCurrent : undefined
         }
+        isHoldOriginal={external.viewMode !== 'split' ? isHoldOriginal : false}
         onHoldOriginalStart={
           external.viewMode !== 'split' ? handleHoldOriginalStart : undefined
         }
         onHoldOriginalEnd={external.viewMode !== 'split' ? handleHoldOriginalEnd : undefined}
+        singleKeyShortcutMode={singleKeyShortcutMode}
       />
 
       {/* Batch Export Modal */}
@@ -1034,6 +1040,7 @@ function AppShell() {
       <ShortcutHelpModal
         isOpen={isShortcutHelpOpen}
         onClose={() => setIsShortcutHelpOpen(false)}
+        singleKeyShortcutMode={singleKeyShortcutMode}
       />
 
       {updateDialog}

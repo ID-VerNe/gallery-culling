@@ -1,12 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import { Keyboard } from 'lucide-react';
 import { Modal } from './Modal';
+import type { SingleKeyShortcutMode } from '../types';
 // 键位表单一归属：帮助弹窗与底栏速查都引用 `src/utils/shortcutCatalog.ts`（issue #51）。
-import { MOUSE_SHORTCUTS, SHORTCUT_GROUPS } from '../utils/shortcutCatalog';
+import {
+  DEFAULT_SINGLE_KEY_SHORTCUT_MODE,
+  MOUSE_SHORTCUTS,
+  SHORTCUT_GROUPS,
+  formatShortcutKeys,
+} from '../utils/shortcutCatalog';
 
 interface ShortcutHelpModalProps {
   isOpen: boolean;
   onClose: () => void;
+  singleKeyShortcutMode?: SingleKeyShortcutMode;
 }
 
 /**
@@ -25,16 +32,34 @@ export function matchesShortcut(query: string, item: { keys: string; label: stri
 export const ShortcutHelpModal: React.FC<ShortcutHelpModalProps> = ({
   isOpen,
   onClose,
+  singleKeyShortcutMode = DEFAULT_SINGLE_KEY_SHORTCUT_MODE,
 }) => {
   // UX-18：~20 项快捷键原先只能靠扫描。记不住键位的人打开这个弹窗是为了
   // 找「打星是哪个键」，却必须逐行读 —— 加一个按 label/keys 子串过滤的输入框。
   const [query, setQuery] = useState('');
+  const formattedGroups = useMemo(
+    () =>
+      SHORTCUT_GROUPS.map((g) => ({
+        ...g,
+        items: g.items.map((item) => ({
+          ...item,
+          displayKeys: formatShortcutKeys(item, singleKeyShortcutMode),
+          isDisabled: singleKeyShortcutMode === 'disabled' && Boolean(item.singleKey),
+        })),
+      })),
+    [singleKeyShortcutMode],
+  );
   const filtered = useMemo(
     () =>
-      SHORTCUT_GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => matchesShortcut(query, i)) })).filter(
-        (g) => g.items.length > 0,
-      ),
-    [query],
+      formattedGroups
+        .map((g) => ({
+          ...g,
+          items: g.items.filter((i) =>
+            matchesShortcut(query, { keys: i.displayKeys, label: i.label }),
+          ),
+        }))
+        .filter((g) => g.items.length > 0),
+    [formattedGroups, query],
   );
   const mouseFiltered = useMemo(
     () => MOUSE_SHORTCUTS.filter((i) => matchesShortcut(query, i)),
@@ -58,6 +83,17 @@ export const ShortcutHelpModal: React.FC<ShortcutHelpModalProps> = ({
         </button>
       }
     >
+      {singleKeyShortcutMode !== 'enabled' && (
+        <p
+          className="mb-3 rounded-md border border-border-default bg-background-base px-3 py-2 text-[11px] text-white/70"
+          role="status"
+        >
+          {singleKeyShortcutMode === 'require_alt'
+            ? '当前模式：单键快捷键需配合 Alt 键使用（可在「设置」中切换）。'
+            : '当前模式：已停用单键快捷键；Ctrl/⌘ 组合键、F1、Esc 与方向键仍可用（可在「设置」中切换）。'}
+        </p>
+      )}
+
       <div className="mb-4">
         <input
           type="search"
@@ -88,12 +124,14 @@ export const ShortcutHelpModal: React.FC<ShortcutHelpModalProps> = ({
             <dl className="flex flex-col gap-1.5">
               {group.items.map((item) => (
                 <div
-                  key={item.keys}
-                  className="flex items-baseline justify-between gap-3"
+                  key={item.id}
+                  className={`flex items-baseline justify-between gap-3 ${
+                    item.isDisabled ? 'opacity-50' : ''
+                  }`}
                 >
                   <dt className="shrink-0">
                     <kbd className="bg-white/10 border border-white/15 px-1.5 py-0.5 rounded text-[10px] font-mono text-white/90 whitespace-nowrap">
-                      {item.keys}
+                      {item.displayKeys}
                     </kbd>
                   </dt>
                   <dd className="text-[11px] leading-snug text-white/80 text-right">
@@ -111,7 +149,7 @@ export const ShortcutHelpModal: React.FC<ShortcutHelpModalProps> = ({
           </h3>
           <dl className="flex flex-col gap-1.5 sm:grid sm:grid-cols-3 sm:gap-3">
             {mouseFiltered.map((item) => (
-              <div key={item.keys} className="flex items-center gap-2">
+              <div key={item.id} className="flex items-center gap-2">
                 <dt className="shrink-0">
                   <kbd className="bg-white/10 border border-white/15 px-1.5 py-0.5 rounded text-[10px] font-mono text-white/90 whitespace-nowrap">
                     {item.keys}
