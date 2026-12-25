@@ -687,8 +687,33 @@ function AppShell() {
     [groups.length, filteredGroups.length, handleBrowseAuto],
   );
 
+  const hasActiveLumenBanner =
+    lumenEngine.status !== null &&
+    lumenEngine.status.phase !== 'ready' &&
+    lumenEngine.status.phase !== 'missing';
+  const hasActiveStatusBanner =
+    hasActiveLumenBanner ||
+    scanTask.isRunning ||
+    batchProgress !== null ||
+    toneBatch.toneBatchProgress !== null;
+
   return (
     <div className="flex flex-col h-screen w-screen bg-background-base text-white overflow-hidden antialiased">
+      {/* 跳到主内容链接（WCAG 2.2 SC 2.4.1 / G1）：指针用户不可见，键盘 Tab 聚焦显现 */}
+      <a
+        href="#main-workspace"
+        onClick={(e) => {
+          const target = document.getElementById('main-workspace');
+          if (target) {
+            e.preventDefault();
+            target.focus();
+          }
+        }}
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus-ring focus:px-3 focus:py-1.5 rounded-md bg-white text-xs font-semibold text-black shadow-lg"
+      >
+        跳到照片检视工作区
+      </a>
+
       {/* Top Controls Bar */}
       <TopBar
         jpgFolder={jpgFolder}
@@ -731,101 +756,116 @@ function AppShell() {
         onImportLrcat={() => setIsLrcatOpen(true)}
       />
 
-      {/* 引擎下载状态（issue #75）：进度/失败常驻在顶栏下方，不阻塞任何操作 */}
-      <LumenEngineBanner
-        status={lumenEngine.status}
-        retrying={lumenEngine.retrying}
-        onRetry={lumenEngine.retry}
-      />
+      {/* 后台任务与引擎状态横幅：仅在有活动横幅或进度条时渲染地标，避免空闲空地标 */}
+      {hasActiveStatusBanner && (
+        <section aria-label="后台任务与引擎状态" className="shrink-0">
+          {/* 引擎下载状态（issue #75）：进度/失败常驻在顶栏下方，不阻塞任何操作 */}
+          <LumenEngineBanner
+            status={lumenEngine.status}
+            retrying={lumenEngine.retrying}
+            onRetry={lumenEngine.retry}
+          />
 
-      {/* Scan progress (M-05) — 空闲时不渲染，不留空白条 */}
-      <TaskProgressBar
-        className="px-4 py-2 border-b border-border-default bg-background-header shrink-0"
-        isRunning={scanTask.isRunning}
-        processed={scanTask.progress?.processed ?? 0}
-        total={scanTask.progress?.total ?? 0}
-        label="正在扫描照片"
-        onCancel={handleCancelScan}
-        cancelRequested={scanTask.cancelRequested}
-        cancelStalled={scanTask.cancelStalled}
-        onForceFinish={scanTask.finish}
-      />
+          {/* Scan progress (M-05) — 空闲时不渲染，不留空白条 */}
+          <TaskProgressBar
+            className="px-4 py-2 border-b border-border-default bg-background-header shrink-0"
+            isRunning={scanTask.isRunning}
+            processed={scanTask.progress?.processed ?? 0}
+            total={scanTask.progress?.total ?? 0}
+            label="正在扫描照片"
+            onCancel={handleCancelScan}
+            cancelRequested={scanTask.cancelRequested}
+            cancelStalled={scanTask.cancelStalled}
+            onForceFinish={scanTask.finish}
+          />
 
-      {/* B1：批量写盘进度（逐张写 XMP，可跳过剩余） */}
-      <TaskProgressBar
-        className="px-4 py-2 border-b border-border-default bg-background-header shrink-0"
-        isRunning={batchProgress !== null}
-        processed={batchProgress?.processed ?? 0}
-        total={batchProgress?.total ?? 0}
-        label="正在批量写入 XMP"
-        onCancel={skipRemaining}
-        cancelRequested={batchCancelling}
-      />
+          {/* B1：批量写盘进度（逐张写 XMP，可跳过剩余） */}
+          <TaskProgressBar
+            className="px-4 py-2 border-b border-border-default bg-background-header shrink-0"
+            isRunning={batchProgress !== null}
+            processed={batchProgress?.processed ?? 0}
+            total={batchProgress?.total ?? 0}
+            label="正在批量写入 XMP"
+            onCancel={skipRemaining}
+            cancelRequested={batchCancelling}
+          />
 
-      {/* FR-07：套用调色进度（逐张写 XMP / 可选 LUMEN 工程） */}
-      <TaskProgressBar
-        className="px-4 py-2 border-b border-border-default bg-background-header shrink-0"
-        isRunning={toneBatch.toneBatchProgress !== null}
-        processed={toneBatch.toneBatchProgress?.processed ?? 0}
-        total={toneBatch.toneBatchProgress?.total ?? 0}
-        label="正在套用调色"
-        onCancel={toneBatch.skipRemaining}
-        cancelRequested={toneBatch.toneBatchCancelling}
-      />
+          {/* FR-07：套用调色进度（逐张写 XMP / 可选 LUMEN 工程） */}
+          <TaskProgressBar
+            className="px-4 py-2 border-b border-border-default bg-background-header shrink-0"
+            isRunning={toneBatch.toneBatchProgress !== null}
+            processed={toneBatch.toneBatchProgress?.processed ?? 0}
+            total={toneBatch.toneBatchProgress?.total ?? 0}
+            label="正在套用调色"
+            onCancel={toneBatch.skipRemaining}
+            cancelRequested={toneBatch.toneBatchCancelling}
+          />
+        </section>
+      )}
 
       {/* Main Content Area */}
       <div className="flex-1 flex overflow-hidden">
         {/* Center Viewport */}
-        {external.viewMode === 'single' && (
-          <PreviewViewport
-            group={currentGroup}
-            tone={currentTone}
-            isHoldOriginal={isHoldOriginal}
-            lumenStatus={lumenStatus}
-            onPrev={guardedPrev}
-            onNext={guardedNext}
-            onZoomApi={setPreviewZoom}
-            emptyState={viewportEmptyState}
-            onImageElement={setPreviewImage}
-            oneToOneRef={oneToOneRef}
-          />
-        )}
+        <main
+          id="main-workspace"
+          tabIndex={-1}
+          aria-label="照片检视工作区"
+          className="flex-1 flex min-w-0 overflow-hidden focus:outline-none"
+        >
+          {external.viewMode === 'single' && (
+            <PreviewViewport
+              group={currentGroup}
+              tone={currentTone}
+              isHoldOriginal={isHoldOriginal}
+              lumenStatus={lumenStatus}
+              onPrev={guardedPrev}
+              onNext={guardedNext}
+              onZoomApi={setPreviewZoom}
+              emptyState={viewportEmptyState}
+              onImageElement={setPreviewImage}
+              oneToOneRef={oneToOneRef}
+            />
+          )}
 
-        {external.viewMode === 'before_after' && (
-          <BeforeAfterViewport
-            group={currentGroup}
-            tone={currentTone}
-            isHoldOriginal={isHoldOriginal}
-            onOpenLuminar={external.openLuminar}
-            onToggleTonalAdjuster={handleToggleTonalPanel}
-            isTonalPanelOpen={tonalPanelVisible}
-            isLuminarRunning={external.isLuminarRunning}
-            emptyState={viewportEmptyState}
-            lumenStatus={lumenStatus}
-          />
-        )}
+          {external.viewMode === 'before_after' && (
+            <BeforeAfterViewport
+              group={currentGroup}
+              tone={currentTone}
+              isHoldOriginal={isHoldOriginal}
+              onOpenLuminar={external.openLuminar}
+              onToggleTonalAdjuster={handleToggleTonalPanel}
+              isTonalPanelOpen={tonalPanelVisible}
+              isLuminarRunning={external.isLuminarRunning}
+              emptyState={viewportEmptyState}
+              lumenStatus={lumenStatus}
+            />
+          )}
 
-        {external.viewMode === 'split' && (
-          <SplitCompareViewport
-            leftGroup={leftCompareGroup}
-            rightGroup={rightCompareGroup}
-            isLeftPinned={isLeftPinned}
-            isRightPinned={isRightPinned}
-            onTogglePinLeft={handleTogglePinLeft}
-            onTogglePinRight={handleTogglePinRight}
-            onSwap={handleSwapCompare}
-            lumenStatus={lumenStatus}
-            getTone={(g) => toneMap[g.id] || g.tone}
-            /* C7：对比视图补翻页入口，与单图一致 */
-            onPrev={guardedPrev}
-            onNext={guardedNext}
-          />
-        )}        {/* Right Sidebar (Thumbnail Grid OR Tonal Adjuster) */}
+          {external.viewMode === 'split' && (
+            <SplitCompareViewport
+              leftGroup={leftCompareGroup}
+              rightGroup={rightCompareGroup}
+              isLeftPinned={isLeftPinned}
+              isRightPinned={isRightPinned}
+              onTogglePinLeft={handleTogglePinLeft}
+              onTogglePinRight={handleTogglePinRight}
+              onSwap={handleSwapCompare}
+              lumenStatus={lumenStatus}
+              getTone={(g) => toneMap[g.id] || g.tone}
+              /* C7：对比视图补翻页入口，与单图一致 */
+              onPrev={guardedPrev}
+              onNext={guardedNext}
+            />
+          )}
+        </main>
+
+        {/* Right Sidebar (Thumbnail Grid OR Tonal Adjuster) */}
         {/* PB-13：交叉淡入。容器相对定位，两面绝对叠放，opacity 过渡；退场面板
             在 EXIT_MS 内仍挂载并标 data-exiting，由 useSidebarCrossFade 管理。
             duration-200 与状态栏的过渡同速（issue #62：底栏不再有随悬停变化的几何）。 */}
-        <div
+        <aside
           data-testid="right-sidebar"
+          aria-label={tonalPanelVisible ? '调色面板' : '照片缩略图列表'}
           className="relative w-[390px] h-full shrink-0 bg-background-base overflow-hidden transition-opacity duration-200"
         >
           {sidebarFade.mounted.map((panel) => {
@@ -843,6 +883,7 @@ function AppShell() {
                   data-exiting={dataExiting}
                   className={layerClass}
                   aria-hidden={isExiting ? 'true' : undefined}
+                  inert={isExiting}
                 >
                   <TonalAdjuster
                     tone={currentTone || DEFAULT_TONE}
@@ -885,6 +926,7 @@ function AppShell() {
                 data-exiting={dataExiting}
                 className={layerClass}
                 aria-hidden={isExiting ? 'true' : undefined}
+                inert={isExiting}
               >
                 <ThumbnailGrid
                   groups={visibleGroups}
@@ -920,7 +962,7 @@ function AppShell() {
               </div>
             );
           })}
-        </div>
+        </aside>
       </div>
 
       {/* Bottom Status Bar（issue #62：常驻文档流，三视口共用） */}

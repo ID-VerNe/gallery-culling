@@ -118,17 +118,15 @@ export const SourceRow: React.FC<SourceRowProps> = ({
     <div className="flex items-center gap-2 min-w-0">
       {/* 应用标识（A11）：截图 / 切窗时能一眼答出"这是什么应用"。
           图标常显，应用名在窄窗口下让位给路径输入框。 */}
-      <div
-        role="img"
-        aria-label="Gallery Culling — 摄影选片工具"
-        className="flex items-center gap-1.5 pl-1 pr-0.5 shrink-0 select-none"
+      <h1
+        className="flex items-center gap-1.5 pl-1 pr-0.5 shrink-0 select-none tracking-normal text-[11px] font-semibold text-white/90"
         title="Gallery Culling — 摄影选片工具"
       >
         <Aperture className="w-4 h-4 text-white/80" aria-hidden="true" />
-        <span className="text-[11px] font-semibold text-white/90 whitespace-nowrap hidden xl:inline">
+        <span className="sr-only xl:not-sr-only whitespace-nowrap">
           Gallery Culling
         </span>
-      </div>
+      </h1>
 
       {/* #66 主入口：一个文件夹就够了。识别结果同时画在右侧常驻标记里，
           不做静默改写；要分开指两个目录时继续用下面两个输入框。 */}
