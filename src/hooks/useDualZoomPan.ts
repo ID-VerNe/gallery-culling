@@ -6,6 +6,8 @@ import {
   ZOOM_MAX,
   ZOOM_STEP,
   DOUBLE_CLICK_SCALE,
+  canPanPane,
+  canPanPanePair,
   clampScale,
   clampToPane,
   clampToPanePair,
@@ -14,11 +16,13 @@ import {
   dragGrab,
   dragTarget,
   isFitScale,
+  panActionForKey,
   paneMaxPan,
   paneMaxPanPair,
   type Vec2,
 } from '../utils/viewportZoom';
 import { GESTURE, SETTLE } from '../utils/viewportMotion';
+import { prefersReducedMotion } from '../utils/reducedMotion';
 import { useInertiaGesture } from './useInertiaGesture';
 
 const ORIGIN: Vec2 = { x: 0, y: 0 };
@@ -30,7 +34,7 @@ interface PaneState {
 
 const INIT_PANE: PaneState = { scale: 1, pos: ORIGIN };
 
-/** 绑到某一栏容器 div 的手全套 + ref。 */
+/** 绑到某一栏容器 div 的全套手势、焦点与键盘事件 + ref。 */
 export interface PaneBind {
   ref: (el: HTMLDivElement | null) => void;
   onWheel: (e: React.WheelEvent) => void;
@@ -38,6 +42,8 @@ export interface PaneBind {
   onPointerMove: (e: React.PointerEvent) => void;
   onPointerUp: (e: React.PointerEvent) => void;
   onDoubleClick: () => void;
+  onFocus: (e: React.FocusEvent) => void;
+  onKeyDown: (e: React.KeyboardEvent) => void;
 }
 
 /** useDualZoomPan 的全部对外面。 */
@@ -47,6 +53,8 @@ export interface DualZoomPan<P extends string> {
   /** `<img>` 的 transform；与单栏 hook 同格式（pan 测试按它解析）。 */
   transformOf: (pane: P) => string;
   isDragging: boolean;
+  /** 当前作用栏（联动时为双栏公共区间）是否允许平移。 */
+  canPan: boolean;
   /** 两栏共用的 `<img>` transition。语义同单栏 hook（见 viewportMotion.ts）。 */
   transition: string;
   /** 联动开关（Split 的 syncZoom / BeforeAfter 的 syncLock）。 */
@@ -58,6 +66,12 @@ export interface DualZoomPan<P extends string> {
   /** 联动时取第一栏；独立时取聚焦栏（± 禁用态与合并读数用）。 */
   effectiveScale: number;
   zoomBy: (factor: number) => void;
+  /** 程序化平移：联动时同步两栏并按公共边界夹紧，独立时作用于指定栏或 activePane。 */
+  panBy: (dx: number, dy: number, pane?: P) => void;
+  /** 仅将平移复位到中心（Home 键）：保留当前缩放比例并停惯性。 */
+  recenter: (pane?: P) => void;
+  /** 每次显式触发 recenter 递增，供 aria-live 礼貌播报。 */
+  recenterCount: number;
   reset: () => void;
   bindPane: (pane: P) => PaneBind;
   /** 绑到某一栏的 `<img>`（夹紧量测渲染尺寸用）。 */
@@ -88,6 +102,7 @@ export function useDualZoomPan<P extends string>(
   const [first, setFirst] = useState<PaneState>(INIT_PANE);
   const [second, setSecond] = useState<PaneState>(INIT_PANE);
   const [isDragging, setIsDragging] = useState(false);
+  const [recenterCount, setRecenterCount] = useState(0);
   // 动效通道（PB-1）：两栏共用一条 —— 联动变化本就同步，分开只会分叉。
   const [transition, setTransition] = useState(SETTLE);
   const [sync, setSync] = useState(true);
@@ -168,6 +183,94 @@ export function useDualZoomPan<P extends string>(
       }
     },
     [sync, first.scale, activePane, setPane, cancelInertia],
+  );
+
+  const canPan = sync
+    ? canPanPanePair(
+        paneEls.current[panes[0]],
+        imgEls.current[panes[0]],
+        first.scale,
+        paneEls.current[panes[1]],
+        imgEls.current[panes[1]],
+        second.scale,
+      )
+    : canPanPane(paneEls.current[activePane], imgEls.current[activePane], get(activePane).scale);
+
+  const panBy = useCallback(
+    (dx: number, dy: number, pane?: P) => {
+      if (sync) {
+        if (
+          !canPanPanePair(
+            paneEls.current[panes[0]],
+            imgEls.current[panes[0]],
+            first.scale,
+            paneEls.current[panes[1]],
+            imgEls.current[panes[1]],
+            second.scale,
+          )
+        ) {
+          return;
+        }
+        cancelInertia();
+        setTransition(prefersReducedMotion() ? GESTURE : SETTLE);
+        setFirst((prev) => ({
+          ...prev,
+          pos: clampToPanePair(
+            paneEls.current[panes[0]],
+            imgEls.current[panes[0]],
+            prev.scale,
+            paneEls.current[panes[1]],
+            imgEls.current[panes[1]],
+            second.scale,
+            { x: prev.pos.x + dx, y: prev.pos.y + dy },
+          ),
+        }));
+        setSecond((prev) => ({
+          ...prev,
+          pos: clampToPanePair(
+            paneEls.current[panes[0]],
+            imgEls.current[panes[0]],
+            first.scale,
+            paneEls.current[panes[1]],
+            imgEls.current[panes[1]],
+            prev.scale,
+            { x: prev.pos.x + dx, y: prev.pos.y + dy },
+          ),
+        }));
+      } else {
+        const target = pane ?? activePane;
+        const targetScale = panes[0] === target ? first.scale : second.scale;
+        if (!canPanPane(paneEls.current[target], imgEls.current[target], targetScale)) return;
+        cancelInertia();
+        setTransition(prefersReducedMotion() ? GESTURE : SETTLE);
+        setPane(target, (prev) => ({
+          ...prev,
+          pos: clampToPane(
+            paneEls.current[target],
+            imgEls.current[target],
+            { x: prev.pos.x + dx, y: prev.pos.y + dy },
+            prev.scale,
+          ),
+        }));
+      }
+    },
+    [sync, panes, first.scale, second.scale, activePane, setPane, cancelInertia],
+  );
+
+  const recenter = useCallback(
+    (pane?: P) => {
+      cancelInertia();
+      setTransition(prefersReducedMotion() ? GESTURE : SETTLE);
+      if (sync) {
+        setFirst((prev) => ({ ...prev, pos: ORIGIN }));
+        setSecond((prev) => ({ ...prev, pos: ORIGIN }));
+      } else {
+        const target = pane ?? activePane;
+        setPane(target, (prev) => ({ ...prev, pos: ORIGIN }));
+      }
+      setRecenterCount((c) => c + 1);
+    },
+    [sync, activePane, setPane, cancelInertia],
   );
 
   const reset = useCallback(() => {
@@ -268,6 +371,21 @@ export function useDualZoomPan<P extends string>(
     }
   };
 
+  const handleKeyDown = (p: P, e: React.KeyboardEvent) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const action = panActionForKey(e.key, e.shiftKey);
+    if (!action) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!sync) setActivePane(p);
+    if (action.type === 'recenter') {
+      recenter(p);
+    } else {
+      panBy(action.dx, action.dy, p);
+    }
+  };
+
   const bindPane = (p: P): PaneBind => ({
     ref: (el) => {
       paneEls.current[p] = el;
@@ -277,6 +395,10 @@ export function useDualZoomPan<P extends string>(
     onPointerMove: handlePointerMove,
     onPointerUp: handlePointerUp,
     onDoubleClick: () => handleDoubleClick(p),
+    onFocus: () => {
+      if (!sync) focusPane(p);
+    },
+    onKeyDown: (e) => handleKeyDown(p, e),
   });
 
   const imgRef = (p: P) => (el: HTMLImageElement | null) => {
@@ -291,6 +413,7 @@ export function useDualZoomPan<P extends string>(
       return `translate(${s.pos.x}px, ${s.pos.y}px) scale(${s.scale})`;
     },
     isDragging,
+    canPan,
     transition,
     sync,
     toggleSync,
@@ -298,6 +421,9 @@ export function useDualZoomPan<P extends string>(
     focusPane,
     effectiveScale: sync ? first.scale : get(activePane).scale,
     zoomBy,
+    panBy,
+    recenter,
+    recenterCount,
     reset,
     bindPane,
     imgRef,

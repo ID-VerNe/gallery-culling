@@ -130,13 +130,18 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
       <div
         ref={bind.ref}
         data-viewport-photo
+        tabIndex={0}
+        role="region"
+        aria-label={`${isLeft ? '左图对比区' : '右图对比区'}：${group.baseName}（放大后可用方向键平移，Home 键居中）`}
         onWheel={bind.onWheel}
         onPointerDown={bind.onPointerDown}
         onPointerMove={bind.onPointerMove}
         onPointerUp={bind.onPointerUp}
         onPointerCancel={bind.onPointerUp}
         onDoubleClick={bind.onDoubleClick}
-        className={`relative flex-1 bg-background-surface overflow-hidden flex items-center justify-center border-r border-border-subtle last:border-r-0 select-none ${
+        onFocus={bind.onFocus}
+        onKeyDown={bind.onKeyDown}
+        className={`focus-ring focus-visible:-outline-offset-2 relative flex-1 bg-background-surface overflow-hidden flex items-center justify-center border-r border-border-subtle last:border-r-0 select-none ${
           zoom.isDragging ? 'cursor-grabbing' : 'cursor-grab'
         } ${isPinned ? 'ring-2 ring-inset ring-amber-500/50' : ''}`}
       >

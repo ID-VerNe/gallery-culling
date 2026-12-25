@@ -30,6 +30,37 @@ export const ZOOM_MAX = 32;
 export const ZOOM_STEP = 1.25;
 /** 双击在「适应 ↔ 此比例」之间切换。 */
 export const DOUBLE_CLICK_SCALE = 2.5;
+/** 键盘方向键 / 方向按钮单步平移量（px）。 */
+export const PAN_STEP = 80;
+/** Shift + 方向键大步平移量（px）。 */
+export const PAN_STEP_COARSE = 240;
+
+export type PanKeyAction =
+  | { type: 'pan'; dx: number; dy: number }
+  | { type: 'recenter' }
+  | null;
+
+/**
+ * 将键盘按键解析为平移意图（单栏与双栏共用唯一真值）。
+ * 方向按视角移动语义：按右方向键查看右侧细节 → 图像向左偏移（dx < 0）。
+ */
+export function panActionForKey(key: string, shiftKey: boolean): PanKeyAction {
+  const step = shiftKey ? PAN_STEP_COARSE : PAN_STEP;
+  switch (key) {
+    case 'ArrowUp':
+      return { type: 'pan', dx: 0, dy: step };
+    case 'ArrowDown':
+      return { type: 'pan', dx: 0, dy: -step };
+    case 'ArrowLeft':
+      return { type: 'pan', dx: step, dy: 0 };
+    case 'ArrowRight':
+      return { type: 'pan', dx: -step, dy: 0 };
+    case 'Home':
+      return { type: 'recenter' };
+    default:
+      return null;
+  }
+}
 
 /** 夹到量程内。 */
 export function clampScale(s: number): number {
@@ -146,6 +177,39 @@ export function clampToPanePair(
 ): Vec2 {
   const max = paneMaxPanPair(paneA, imgA, scaleA, paneB, imgB, scaleB);
   return clampTo(pos, max.x, max.y);
+}
+
+/**
+ * 单栏当前是否可平移：适应窗口（含容差）或缩小时必为 false；
+ * 放大后基于 `paneMaxPan` 判断任一轴是否超出视口（refs 尚未挂载时保守返回 true）。
+ */
+export function canPanPane(
+  pane: HTMLElement | null,
+  img: HTMLElement | null,
+  scale: number,
+): boolean {
+  if (scale <= 1 || isFitScale(scale)) return false;
+  if (!pane || !img) return true;
+  const max = paneMaxPan(pane, img, scale);
+  return (Number.isFinite(max.x) && max.x > 0) || (Number.isFinite(max.y) && max.y > 0);
+}
+
+/**
+ * 联动双栏当前是否可平移：任一栏处于适应/缩小时为 false；
+ * 否则基于 `paneMaxPanPair` 判断公共可平移区间是否大于 0。
+ */
+export function canPanPanePair(
+  paneA: HTMLElement | null,
+  imgA: HTMLElement | null,
+  scaleA: number,
+  paneB: HTMLElement | null,
+  imgB: HTMLElement | null,
+  scaleB: number,
+): boolean {
+  if (scaleA <= 1 || isFitScale(scaleA) || scaleB <= 1 || isFitScale(scaleB)) return false;
+  if (!paneA || !imgA || !paneB || !imgB) return true;
+  const max = paneMaxPanPair(paneA, imgA, scaleA, paneB, imgB, scaleB);
+  return (Number.isFinite(max.x) && max.x > 0) || (Number.isFinite(max.y) && max.y > 0);
 }
 
 /**

@@ -6,6 +6,7 @@ import {
   ZOOM_MAX,
   ZOOM_STEP,
   DOUBLE_CLICK_SCALE,
+  canPanPane,
   clampScale,
   clampToPane,
   dampToPane,
@@ -13,10 +14,12 @@ import {
   dragTarget,
   isFitScale,
   oneToOneScale,
+  panActionForKey,
   paneMaxPan,
   type Vec2,
 } from '../utils/viewportZoom';
 import { GESTURE, SETTLE } from '../utils/viewportMotion';
+import { prefersReducedMotion } from '../utils/reducedMotion';
 import { useInertiaGesture } from './useInertiaGesture';
 
 /** useZoomPan 的全部对外面（单图视口在用；双栏视口用 useDualZoomPan）。 */
@@ -24,6 +27,8 @@ export interface ZoomPan {
   scale: number;
   pos: Vec2;
   isDragging: boolean;
+  /** 当前缩放与尺寸下是否允许平移（适应窗口或未超出视口时为 false）。 */
+  canPan: boolean;
   /** `<img>` 的 transform；三视口同格式（ViewportPanConsistency 按它解析）。 */
   transform: string;
   /**
@@ -36,6 +41,12 @@ export interface ZoomPan {
   /** 绑到 `<img>`；同时转发给宿主（单图视图的直方图采样）。 */
   imageRef: (el: HTMLImageElement | null) => void;
   zoomBy: (factor: number) => void;
+  /** 程序化平移（键盘方向键 / 方向按钮）：停惯性、走 SETTLE（降级动效走 GESTURE）、严格夹紧。 */
+  panBy: (dx: number, dy: number) => void;
+  /** 仅将平移复位到中心（Home 键）：保留当前缩放比例并停惯性。 */
+  recenter: () => void;
+  /** 每次显式触发 recenter 递增，供 aria-live 礼貌播报而不打扰连续方向键。 */
+  recenterCount: number;
   reset: () => void;
   /**
    * 切到真 1:1（一个图片像素 = 一个屏幕像素）。
@@ -54,13 +65,14 @@ export interface ZoomPan {
    * 按住不放的单击不触发：它没有改变任何东西，只是「可能开始拖」。
    */
   setOneToOneLeaveListener: (fn: () => void) => void;
-  /** 绑到视口容器的全套手势（滚轮 / 拖拽 / 双击）。 */
+  /** 绑到视口容器的全套手势与键盘事件（滚轮 / 拖拽 / 双击 / 方向键）。 */
   bind: {
     onWheel: (e: React.WheelEvent) => void;
     onPointerDown: (e: React.PointerEvent) => void;
     onPointerMove: (e: React.PointerEvent) => void;
     onPointerUp: (e: React.PointerEvent) => void;
     onDoubleClick: () => void;
+    onKeyDown: (e: React.KeyboardEvent) => void;
     /**
      * 双击该落到哪个比例：适应窗口 → `DOUBLE_CLICK_SCALE`，否则 → 1。
      * 读的是当前 `scale`，不是 setState 回调里的旧值。
@@ -90,8 +102,10 @@ export function useZoomPan(
   const [scale, setScale] = useState(1);
   const [pos, setPos] = useState<Vec2>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
+  const [recenterCount, setRecenterCount] = useState(0);
   // 动效通道（PB-1）：手势通道不补间，跳变通道补间。见 viewportMotion.ts。
   const [transition, setTransition] = useState(SETTLE);
+  const canPan = canPanPane(containerRef.current, imgRef.current, scale);
   // 绝对系抓取偏移：拖动期间恒定，故存 ref 而非 state —— 少一次 state
   // 更新，也从结构上排除「读到旧 dragStart」的可能。
   const grabRef = useRef<Vec2>({ x: 0, y: 0 });
@@ -132,6 +146,35 @@ export function useZoomPan(
     },
     [scale, leaveOneToOne, cancelInertia],
   );
+
+  const panBy = useCallback(
+    (dx: number, dy: number) => {
+      if (!canPan) return;
+      cancelInertia();
+      setTransition(prefersReducedMotion() ? GESTURE : SETTLE);
+      setPos((prev) => {
+        const next = clampToPane(
+          containerRef.current,
+          imgRef.current,
+          { x: prev.x + dx, y: prev.y + dy },
+          scale,
+        );
+        if (next.x !== prev.x || next.y !== prev.y) leaveOneToOne();
+        return next;
+      });
+    },
+    [canPan, scale, cancelInertia, leaveOneToOne],
+  );
+
+  const recenter = useCallback(() => {
+    cancelInertia();
+    setTransition(prefersReducedMotion() ? GESTURE : SETTLE);
+    setPos((prev) => {
+      if (prev.x !== 0 || prev.y !== 0) leaveOneToOne();
+      return { x: 0, y: 0 };
+    });
+    setRecenterCount((c) => c + 1);
+  }, [cancelInertia, leaveOneToOne]);
 
   /**
    * 回适应窗口。
@@ -238,6 +281,23 @@ export function useZoomPan(
     setPos({ x: 0, y: 0 });
   }, [leaveOneToOne, doubleClickScale, cancelInertia]);
 
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (e.target !== e.currentTarget) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const action = panActionForKey(e.key, e.shiftKey);
+      if (!action) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (action.type === 'recenter') {
+        recenter();
+      } else {
+        panBy(action.dx, action.dy);
+      }
+    },
+    [panBy, recenter],
+  );
+
   const imageRef = useCallback(
     (el: HTMLImageElement | null) => {
       imgRef.current = el;
@@ -250,11 +310,15 @@ export function useZoomPan(
     scale,
     pos,
     isDragging,
+    canPan,
     transition,
     transform: `translate(${pos.x}px, ${pos.y}px) scale(${scale})`,
     containerRef,
     imageRef,
     zoomBy,
+    panBy,
+    recenter,
+    recenterCount,
     reset,
     oneToOne,
     setOneToOneLeaveListener,
@@ -264,6 +328,7 @@ export function useZoomPan(
       onPointerMove: handlePointerMove,
       onPointerUp: handlePointerUp,
       onDoubleClick: handleDoubleClick,
+      onKeyDown: handleKeyDown,
       // 双击的落点由宿主决定：Preview 的落点里可能要先等细节图（Z 同构），
       // 单栏视口自己算不出来，所以只把「该落在哪」暴露出去。
       doubleClickScale,

@@ -18,7 +18,7 @@ import barSource from './ViewportZoomBar.tsx?raw';
 import beforeSource from './BeforeAfterViewport.tsx?raw';
 import splitSource from './SplitCompareViewport.tsx?raw';
 import { ViewportZoomBar } from './ViewportZoomBar';
-import { ZOOM_MIN, ZOOM_MAX } from '../utils/viewportZoom';
+import { ZOOM_MIN, ZOOM_MAX, PAN_STEP } from '../utils/viewportZoom';
 import type { DualZoomPan } from '../hooks/useDualZoomPan';
 
 type P = 'before' | 'after';
@@ -33,6 +33,7 @@ function makeZoom(overrides: ZoomOverrides = {}): DualZoomPan<P> {
     posOf: () => ({ x: 0, y: 0 }),
     transformOf: () => 'translate(0px, 0px) scale(1)',
     isDragging: false,
+    canPan: false,
     transition: '',
     sync: true,
     toggleSync: vi.fn(),
@@ -40,6 +41,9 @@ function makeZoom(overrides: ZoomOverrides = {}): DualZoomPan<P> {
     focusPane: vi.fn(),
     effectiveScale: 1,
     zoomBy: vi.fn(),
+    panBy: vi.fn(),
+    recenter: vi.fn(),
+    recenterCount: 0,
     reset: vi.fn(),
     bindPane: () => ({
       ref: () => {},
@@ -48,6 +52,8 @@ function makeZoom(overrides: ZoomOverrides = {}): DualZoomPan<P> {
       onPointerMove: () => {},
       onPointerUp: () => {},
       onDoubleClick: () => {},
+      onFocus: () => {},
+      onKeyDown: () => {},
     }),
     imgRef: () => () => {},
     ...rest,
@@ -164,6 +170,80 @@ describe('ViewportZoomBar —— disabled 跟随聚焦栏而非首栏（issue #1
     const dim = screen.getByText('后 适应');
     expect(active.className).toContain('text-white');
     expect(dim.className).toContain('text-white/45');
+  });
+
+  it('独立模式下窗格读数是原生 button，带 aria-pressed，点击调用 focusPane', () => {
+    const zoom = makeZoom({
+      sync: false,
+      activePane: 'after',
+      effectiveScale: 1,
+      __scales: { before: 1, after: 2 },
+    });
+    renderBar(zoom);
+
+    const firstBtn = screen.getByRole('button', { name: '前 适应' });
+    const secondBtn = screen.getByRole('button', { name: '后 200%' });
+    expect(firstBtn).toHaveAttribute('type', 'button');
+    expect(firstBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(secondBtn).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(firstBtn);
+    expect(zoom.focusPane).toHaveBeenCalledWith('before');
+    fireEvent.click(secondBtn);
+    expect(zoom.focusPane).toHaveBeenCalledWith('after');
+  });
+
+  it('方向平移按钮在 canPan=false 时禁用，canPan=true 时单击转发 panBy', () => {
+    const disabledZoom = makeZoom({ sync: true, canPan: false });
+    const { rerender } = renderBar(disabledZoom);
+
+    expect(screen.getByRole('button', { name: '向左平移' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '向上平移' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '向下平移' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '向右平移' })).toBeDisabled();
+
+    const enabledZoom = makeZoom({ sync: true, canPan: true, effectiveScale: 2 });
+    rerender(
+      <ViewportZoomBar zoom={enabledZoom} panes={PANES} zoomOutLabel="缩小" zoomInLabel="放大" />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '向左平移' }));
+    fireEvent.click(screen.getByRole('button', { name: '向上平移' }));
+    fireEvent.click(screen.getByRole('button', { name: '向下平移' }));
+    fireEvent.click(screen.getByRole('button', { name: '向右平移' }));
+
+    expect(enabledZoom.panBy).toHaveBeenNthCalledWith(1, PAN_STEP, 0);
+    expect(enabledZoom.panBy).toHaveBeenNthCalledWith(2, 0, PAN_STEP);
+    expect(enabledZoom.panBy).toHaveBeenNthCalledWith(3, 0, -PAN_STEP);
+    expect(enabledZoom.panBy).toHaveBeenNthCalledWith(4, -PAN_STEP, 0);
+  });
+
+  it('独立模式切换窗格或触发居中时，礼貌 live region 播报状态', () => {
+    const initial = makeZoom({ sync: false, activePane: 'before', recenterCount: 0 });
+    const { container, rerender } = renderBar(initial);
+    const live = container.querySelector('[aria-live="polite"]') as HTMLElement;
+    expect(live).not.toBeNull();
+    expect(live.textContent).toBe('');
+
+    rerender(
+      <ViewportZoomBar
+        zoom={makeZoom({ sync: false, activePane: 'after', recenterCount: 0 })}
+        panes={PANES}
+        zoomOutLabel="缩小"
+        zoomInLabel="放大"
+      />,
+    );
+    expect(live.textContent).toBe('已聚焦后图');
+
+    rerender(
+      <ViewportZoomBar
+        zoom={makeZoom({ sync: false, activePane: 'after', recenterCount: 1 })}
+        panes={PANES}
+        zoomOutLabel="缩小"
+        zoomInLabel="放大"
+      />,
+    );
+    expect(live.textContent).toBe('已居中照片');
   });
 });
 

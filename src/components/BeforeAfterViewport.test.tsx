@@ -67,8 +67,8 @@ describe('BeforeAfterViewport —— 联动/独立缩放', () => {
     const { imgs } = renderBA();
     unlock();
 
-    // 在 before 窗格按下鼠标即把 activePane 切到 before（与拖拽/滚轮同一入口）。
-    fireEvent.mouseDown(imgs[0].parentElement as HTMLElement, { button: 0 });
+    // 聚焦 before 窗格（键盘 Tab 或点击均可触发 onFocus）即把 activePane 切到 before。
+    fireEvent.focus(imgs[0].parentElement as HTMLElement);
     fireEvent.click(screen.getByLabelText('放大'));
 
     expect(imgs[0].style.transform).toContain('scale(1.25)'); // before 变

@@ -1,5 +1,5 @@
 import React from 'react';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Sparkles, Wand2 } from 'lucide-react';
 import { PhotoGroupInfo, ToneAdjustments, LumenStatus } from '../types';
 import { getToneFilterString } from '../utils/autoTone';
@@ -9,6 +9,7 @@ import { useViewportImage } from '../hooks/useViewportImage';
 import { useLumenDetail } from '../hooks/useLumenDetail';
 import { LUMEN_UNAVAILABLE } from '../hooks/useLumenStatus';
 import { ViewportEmptyStateView } from './ViewportEmptyState';
+import { ViewportPanControls } from './ViewportPanControls';
 import { ExifCapsule } from './ExifCapsule';
 import { RawRenderingBanner } from './RawRenderingBanner';
 import { rawOnlyEmptyState } from '../utils/viewportRawCopy';
@@ -79,6 +80,13 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
 }) => {
   // 缩放/平移机器（绝对系拖拽、命中光标缩放、夹紧、换图复位）。
   const zoom = useZoomPan(group?.id, onImageElement);
+  const [liveMessage, setLiveMessage] = useState('');
+  const prevRecenterCountRef = useRef(zoom.recenterCount);
+  useEffect(() => {
+    if (prevRecenterCountRef.current === zoom.recenterCount) return;
+    prevRecenterCountRef.current = zoom.recenterCount;
+    setLiveMessage('已居中照片');
+  }, [zoom.recenterCount]);
 
   /**
    * 把缩放面交给宿主状态栏（issue #62）。
@@ -312,13 +320,17 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
     <div
       ref={zoom.containerRef}
       data-viewport-photo
+      tabIndex={0}
+      role="region"
+      aria-label={`照片预览区：${group.baseName}（放大后可用方向键平移，Home 键居中）`}
       onWheel={zoom.bind.onWheel}
       onPointerDown={zoom.bind.onPointerDown}
       onPointerMove={zoom.bind.onPointerMove}
       onPointerUp={zoom.bind.onPointerUp}
       onPointerCancel={zoom.bind.onPointerUp}
       onDoubleClick={handleDoubleClick}
-      className={`relative flex-1 bg-background-base overflow-hidden flex items-center justify-center select-none ${
+      onKeyDown={zoom.bind.onKeyDown}
+      className={`focus-ring focus-visible:-outline-offset-2 relative flex-1 bg-background-base overflow-hidden flex items-center justify-center select-none ${
         zoom.isDragging ? 'cursor-grabbing' : 'cursor-grab'
       }`}
     >
@@ -465,6 +477,13 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
       >
         <ChevronRight className="w-6 h-6" aria-hidden="true" />
       </button>
+
+      {zoom.canPan && (
+        <ViewportPanControls canPan={zoom.canPan} onPanBy={zoom.panBy} variant="overlay" />
+      )}
+      <span className="sr-only" aria-live="polite" aria-atomic="true">
+        {liveMessage}
+      </span>
 
       {/* 选片动词（星级 / 旗标 / 色标）已迁到窗口底部常驻状态栏
           （issue #62）：视口里不再有悬浮底板、手柄或 hover 才显现的分组。 */}

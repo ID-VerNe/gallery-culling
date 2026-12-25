@@ -191,14 +191,18 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
         <div
           ref={beforeBind.ref}
           data-viewport-photo
+          tabIndex={0}
+          role="region"
+          aria-label={`调色前原片区：${group.baseName}（放大后可用方向键平移，Home 键居中）`}
           onWheel={beforeBind.onWheel}
-          onMouseDown={() => zoom.focusPane('before')}
           onPointerDown={beforeBind.onPointerDown}
           onPointerMove={beforeBind.onPointerMove}
           onPointerUp={beforeBind.onPointerUp}
           onPointerCancel={beforeBind.onPointerUp}
           onDoubleClick={beforeBind.onDoubleClick}
-          className={`relative flex-1 bg-background-surface overflow-hidden flex items-center justify-center border-r border-border-subtle ${
+          onFocus={beforeBind.onFocus}
+          onKeyDown={beforeBind.onKeyDown}
+          className={`focus-ring focus-visible:-outline-offset-2 relative flex-1 bg-background-surface overflow-hidden flex items-center justify-center border-r border-border-subtle ${
             zoom.isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
         >
@@ -244,14 +248,18 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
         <div
           ref={afterBind.ref}
           data-viewport-photo
+          tabIndex={0}
+          role="region"
+          aria-label={`调色后效果区：${group.baseName}（放大后可用方向键平移，Home 键居中）`}
           onWheel={afterBind.onWheel}
-          onMouseDown={() => zoom.focusPane('after')}
           onPointerDown={afterBind.onPointerDown}
           onPointerMove={afterBind.onPointerMove}
           onPointerUp={afterBind.onPointerUp}
           onPointerCancel={afterBind.onPointerUp}
           onDoubleClick={afterBind.onDoubleClick}
-          className={`relative flex-1 bg-background-surface overflow-hidden flex items-center justify-center ${
+          onFocus={afterBind.onFocus}
+          onKeyDown={afterBind.onKeyDown}
+          className={`focus-ring focus-visible:-outline-offset-2 relative flex-1 bg-background-surface overflow-hidden flex items-center justify-center ${
             zoom.isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
         >
