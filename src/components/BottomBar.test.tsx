@@ -252,15 +252,15 @@ describe('常驻状态栏（issue #62）', () => {
       zoom: { label: '400%', atMin: false, atMax: true, onZoomOut: vi.fn(), onZoomIn: vi.fn(), onReset: vi.fn() },
     });
 
-    expect(screen.getByRole('button', { name: '撤销（没有可撤销的改动）' }).textContent).toContain('：无');
-    expect(screen.getByRole('button', { name: '重做（没有可重做的改动）' }).textContent).toContain('：无');
+    expect(screen.getByRole('button', { name: '撤销：无，没有可撤销的改动' }).textContent).toContain('：无');
+    expect(screen.getByRole('button', { name: '重做：无，没有可重做的改动' }).textContent).toContain('：无');
     expect(screen.getByText('400%·最大')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '放大' })).toBeDisabled();
   });
 
   it('禁用态解释不依赖 hover：可见文字里有原因', () => {
     renderBar({ panes: [makePane()], canUndo: false, canRedo: false });
-    const undo = screen.getByRole('button', { name: '撤销（没有可撤销的改动）' });
+    const undo = screen.getByRole('button', { name: '撤销：无，没有可撤销的改动' });
     expect(undo.className).not.toContain('group-hover');
     expect(undo.textContent).toContain('：无');
   });
@@ -337,7 +337,7 @@ describe('issue #32 —— 状态栏里的鼠标入口与键位可达性', () =>
       onTogglePinCurrent,
     });
 
-    const button = screen.getByRole('button', { name: '将当前照片设为对比基准' });
+    const button = screen.getByRole('button', { name: '设为基准，将当前照片设为对比基准' });
     expect(button).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(button);
     expect(onTogglePinCurrent).toHaveBeenCalledTimes(1);
@@ -349,7 +349,7 @@ describe('issue #32 —— 状态栏里的鼠标入口与键位可达性', () =>
       isPinnedCurrent: true,
       onTogglePinCurrent,
     });
-    const pinned = screen.getByRole('button', { name: '取消将当前照片设为对比基准' });
+    const pinned = screen.getByRole('button', { name: '基准参考，取消将当前照片设为对比基准' });
     expect(pinned).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(pinned);
     expect(onTogglePinCurrent).toHaveBeenCalledTimes(2);

@@ -138,7 +138,7 @@ describe('SplitCompareViewport —— 命中光标缩放（M-08）', () => {
     const rightPane = imgs[1].parentElement as HTMLElement;
 
     // 关闭联动（真开关）
-    fireEvent.click(screen.getByLabelText('切换双图联动同步缩放'));
+    fireEvent.click(screen.getByLabelText('联动同步开启，切换双图联动同步缩放'));
 
     fireEvent.wheel(rightPane, { clientX: 1200, clientY: 800, deltaY: -100 });
 
@@ -226,10 +226,10 @@ describe('SplitCompareViewport —— 基准键位提示（issue #89）', () => 
     renderSplit({ leftGroup: withJpg('left'), rightGroup: withJpg('right') });
 
     expect(
-      screen.getByRole('button', { name: '将 left 锁定为对比基准（Q）' }),
+      screen.getByRole('button', { name: '设为基准 (Q)，将 left 锁定为对比基准' }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: '将 right 锁定为对比基准（Shift + Q）' }),
+      screen.getByRole('button', { name: '设为基准 (Shift + Q)，将 right 锁定为对比基准' }),
     ).toBeInTheDocument();
     // 合并文案一旦回潮，上面两条精确断言即红；这条兜住「换别处再写 B」。
     expect(screen.queryByRole('button', { name: /（Q 或 B）/ })).toBeNull();

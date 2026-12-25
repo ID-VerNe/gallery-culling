@@ -268,7 +268,8 @@ export const LumenSettingsSection: React.FC<{
               disabled={isProbing}
               className="focus-ring flex items-center gap-1.5 px-3 py-1.5 bg-background-surface-hover hover:bg-white/10 active:scale-[0.96] text-white rounded-md text-xs press disabled:opacity-40 disabled:cursor-not-allowed"
               title="用当前输入框里的路径探测引擎是否可用"
-              aria-label="测试 LUMEN RAW 连接"
+              aria-label={isProbing ? '测试中…' : '测试连接，探测 LUMEN RAW 引擎'}
+              aria-busy={isProbing || undefined}
             >
               <Zap className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{isProbing ? '测试中…' : '测试连接'}</span>

@@ -114,7 +114,7 @@ export const AlbumDialog: React.FC<AlbumDialogProps> = ({
               onClick={onSave}
               disabled={!canSave}
               className="focus-ring w-full flex items-center gap-2 px-3 py-2 bg-white text-black hover:bg-white/90 disabled:bg-white/10 disabled:text-white/40 disabled:cursor-not-allowed rounded-md font-medium active:scale-[0.99] transition-transform"
-              aria-label={`存为选片集，共 ${saveCount} 张`}
+              aria-busy={saving || undefined}
             >
               <FolderPlus className="w-4 h-4" aria-hidden="true" />
               <span>
@@ -131,7 +131,7 @@ export const AlbumDialog: React.FC<AlbumDialogProps> = ({
               onClick={onOpen}
               disabled={busy}
               className="focus-ring w-full flex items-center gap-2 px-3 py-2 bg-background-surface-hover hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-md font-medium active:scale-[0.99] press"
-              aria-label="打开选片集"
+              aria-busy={opening || undefined}
             >
               <FolderOpen className="w-4 h-4" aria-hidden="true" />
               <span>{opening ? '打开中…' : '打开选片集…'}</span>

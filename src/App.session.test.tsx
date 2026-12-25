@@ -166,11 +166,11 @@ describe('App —— 扫描会话防抖保存 (N-14b)', () => {
     await flush(1);
 
     // 把左图（DSC_1001）设为基准
-    fireEvent.click(screen.getByLabelText('将 DSC_1001 锁定为对比基准（Q）'));
+    fireEvent.click(screen.getByLabelText('设为基准 (Q)，将 DSC_1001 锁定为对比基准'));
     await flush(1);
-    // 基准态：按钮文案翻转为「取消将 … 锁定为对比基准」
+    // 基准态：按钮文案翻转为「基准参考，取消将 … 锁定为对比基准」
     expect(
-      screen.getByLabelText('取消将 DSC_1001 锁定为对比基准'),
+      screen.getByLabelText('基准参考，取消将 DSC_1001 锁定为对比基准'),
     ).toBeInTheDocument();
 
     // 重新扫描 → handleScan 里 setPinnedId(null) 静默清基准
@@ -179,9 +179,9 @@ describe('App —— 扫描会话防抖保存 (N-14b)', () => {
     expect(screen.getByText(/扫描完成/)).toBeInTheDocument();
     await flush(1);
 
-    // 基准已清：不再存在「取消将 … 锁定为对比基准」的按钮。
+    // 基准已清：不再存在「基准参考，取消将 … 锁定为对比基准」的按钮。
     expect(
-      screen.queryByLabelText('取消将 DSC_1001 锁定为对比基准'),
+      screen.queryByLabelText('基准参考，取消将 DSC_1001 锁定为对比基准'),
     ).toBeNull();
   });
 });

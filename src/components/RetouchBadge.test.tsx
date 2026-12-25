@@ -110,7 +110,7 @@ describe('已精修筛选 —— 格头快捷入口（issue #200）', () => {
 
   it('点「未修」往查询串里加 -retouched', () => {
     const { onSearchQueryChange } = setup();
-    fireEvent.click(screen.getByRole('button', { name: '只看未精修的照片' }));
+    fireEvent.click(screen.getByRole('button', { name: '未修，只看未精修的照片' }));
     expect(onSearchQueryChange).toHaveBeenCalledWith('-retouched');
     // 产出的查询串必须真的能解析成这个条件，而不是一句没人认得的字面量。
     expect(parseQuery('-retouched').terms[0]).toMatchObject({
@@ -121,7 +121,7 @@ describe('已精修筛选 —— 格头快捷入口（issue #200）', () => {
 
   it('点「已修」加 retouched / 再点一次撤销', () => {
     const { onSearchQueryChange } = setup('rating>=3');
-    fireEvent.click(screen.getByRole('button', { name: '只看已精修的照片' }));
+    fireEvent.click(screen.getByRole('button', { name: '已修，只看已精修的照片' }));
     expect(onSearchQueryChange).toHaveBeenCalledWith('rating>=3 retouched');
 
     onSearchQueryChange.mockClear();
@@ -136,14 +136,14 @@ describe('已精修筛选 —— 格头快捷入口（issue #200）', () => {
         onSearchOpenChange={() => {}}
       />,
     );
-    const buttons = screen.getAllByRole('button', { name: '只看已精修的照片' });
+    const buttons = screen.getAllByRole('button', { name: '已修，只看已精修的照片' });
     fireEvent.click(buttons[buttons.length - 1]);
     expect(onSearchQueryChange).toHaveBeenCalledWith('rating>=3');
   });
 
   it('两个筛选互斥：从「未修」切到「已修」不会同时留着两个词条', () => {
     const { onSearchQueryChange } = setup('-retouched');
-    fireEvent.click(screen.getByRole('button', { name: '只看已精修的照片' }));
+    fireEvent.click(screen.getByRole('button', { name: '已修，只看已精修的照片' }));
     expect(onSearchQueryChange).toHaveBeenCalledWith('retouched');
   });
 
@@ -162,18 +162,18 @@ describe('已精修筛选 —— 格头快捷入口（issue #200）', () => {
     // 比报错更让人怀疑应用坏了。
     expect(
       screen
-        .getByRole('button', { name: '只看已精修的照片' })
+        .getByRole('button', { name: '已修，只看已精修的照片' })
         .getAttribute('aria-pressed'),
     ).toBe('true');
   });
 
   it('手写 `retouched:no` / `-retouched:no` 也各自对到正确的按钮上', () => {
-    const cases: Array<[string, '只看已精修的照片' | '只看未精修的照片']> = [
-      ['retouched:yes', '只看已精修的照片'],
-      ['retouched:no', '只看未精修的照片'],
+    const cases: Array<[string, '已修，只看已精修的照片' | '未修，只看未精修的照片']> = [
+      ['retouched:yes', '已修，只看已精修的照片'],
+      ['retouched:no', '未修，只看未精修的照片'],
       // 双重否定 = 肯定，与解析器的异或语义一致
-      ['-retouched:no', '只看已精修的照片'],
-      ['-retouched:yes', '只看未精修的照片'],
+      ['-retouched:no', '已修，只看已精修的照片'],
+      ['-retouched:yes', '未修，只看未精修的照片'],
     ];
     for (const [query, active] of cases) {
       const { unmount } = render(
@@ -190,7 +190,7 @@ describe('已精修筛选 —— 格头快捷入口（issue #200）', () => {
         .getAllByRole('button')
         .filter((b) => b.getAttribute('aria-pressed') === 'true')
         .map((b) => b.getAttribute('aria-label'))
-        .filter((name) => name?.startsWith('只看'));
+        .filter((name) => name?.includes('只看'));
       expect(pressed, query).toEqual([active]);
       unmount();
     }
@@ -198,7 +198,7 @@ describe('已精修筛选 —— 格头快捷入口（issue #200）', () => {
 
   it('筛选生效时自动展开搜索框，让用户看得见为什么少了照片', () => {
     const { onSearchOpenChange } = setup();
-    fireEvent.click(screen.getByRole('button', { name: '只看未精修的照片' }));
+    fireEvent.click(screen.getByRole('button', { name: '未修，只看未精修的照片' }));
     expect(onSearchOpenChange).toHaveBeenCalledWith(true);
   });
 });

@@ -105,7 +105,7 @@ export const LrcatDialog: React.FC<LrcatDialogProps> = ({
               onClick={() => onApply(overwrite)}
               disabled={busy || writeCount === 0}
               className="focus-ring px-3 py-1.5 bg-white text-black hover:bg-white/90 disabled:bg-white/10 disabled:text-white/40 disabled:cursor-not-allowed rounded-md text-sm font-medium"
-              aria-label={`导入 ${writeCount} 张`}
+              aria-busy={applying || undefined}
             >
               {applying ? '导入中…' : `导入 ${writeCount} 张`}
             </button>

@@ -136,7 +136,10 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
             disabled={isLuminarRunning}
             className="focus-ring flex items-center gap-1.5 px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white border border-border-default rounded text-[11px] font-semibold press active:scale-[0.96] disabled:opacity-40 disabled:cursor-not-allowed"
             title="Luminar AI 修图"
-            aria-label="在 Luminar AI 中修图当前照片"
+            aria-label={
+              isLuminarRunning ? '运行中…' : 'Luminar AI 修图，在 Luminar AI 中修图当前照片'
+            }
+            aria-busy={isLuminarRunning || undefined}
           >
             <Sparkles
               className={`w-3.5 h-3.5 ${isLuminarRunning ? 'animate-spin' : ''}`}
@@ -172,7 +175,9 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
                 ? '两图同步缩放与平移（点击解锁独立对照）'
                 : '两图独立缩放与平移（点击恢复联动）'
             }
-            aria-label="切换前后两图联动缩放"
+            aria-label={
+              zoom.sync ? '联动锁焦，切换前后两图联动缩放' : '独立对照，切换前后两图联动缩放'
+            }
             aria-pressed={zoom.sync}
           >
             {zoom.sync ? (

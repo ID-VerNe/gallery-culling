@@ -1031,10 +1031,10 @@ async function scenarioUiContract(
   );
 
   const onlyNo = document.querySelector<HTMLButtonElement>(
-    'button[aria-label="只看未精修的照片"]',
+    'button[aria-label="未修，只看未精修的照片"]',
   );
   const onlyYes = document.querySelector<HTMLButtonElement>(
-    'button[aria-label="只看已精修的照片"]',
+    'button[aria-label="已修，只看已精修的照片"]',
   );
   const filterHitOk = [onlyNo, onlyYes].every((btn) => {
     if (!btn) return false;
@@ -1287,8 +1287,8 @@ async function scenarioUiContract(
       '按条件筛选照片',
       '切换为一行 3 张缩略图',
       '切换为一行 4 张缩略图',
-      '只看未精修的照片',
-      '只看已精修的照片',
+      '未修，只看未精修的照片',
+      '已修，只看已精修的照片',
     ];
     const ctrls = CTRL_LABELS.map(
       (l) => headerRow?.querySelector<HTMLButtonElement>(`button[aria-label="${l}"]`) ?? null,

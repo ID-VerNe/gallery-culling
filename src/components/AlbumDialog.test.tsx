@@ -90,15 +90,15 @@ describe('AlbumDialog —— 保存范围', () => {
   it('点击保存/打开分别落到各自回调', async () => {
     const { onSave, onOpen } = setup();
     await userEvent.click(screen.getByRole('button', { name: /存为选片集/ }));
-    await userEvent.click(screen.getByRole('button', { name: '打开选片集' }));
+    await userEvent.click(screen.getByRole('button', { name: '打开选片集…' }));
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
   it('进行中时两个按钮都禁用（避免重复写盘/重复开文件对话框）', () => {
     setup({ saving: true });
-    expect(screen.getByRole('button', { name: /存为选片集/ })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '打开选片集' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '保存中…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '打开选片集…' })).toBeDisabled();
   });
 });
 

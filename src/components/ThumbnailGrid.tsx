@@ -330,7 +330,7 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
                     : 'text-white/60 hover:text-white hover:bg-white/10'
                 }`}
                 title="只看还没进 Photoshop / ACR 精修的照片（查询语法：-retouched）"
-                aria-label="只看未精修的照片"
+                aria-label="未修，只看未精修的照片"
                 aria-pressed={activeRetouchFilter === 'no'}
               >
                 未修
@@ -343,7 +343,7 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
                     : 'text-white/60 hover:text-white hover:bg-white/10'
                 }`}
                 title="只看已进 Photoshop / ACR 精修的照片（查询语法：retouched）"
-                aria-label="只看已精修的照片"
+                aria-label="已修，只看已精修的照片"
                 aria-pressed={activeRetouchFilter === 'yes'}
               >
                 已修

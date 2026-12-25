@@ -201,7 +201,9 @@ export const BottomBar: React.FC<BottomBarProps> = ({
             title={`查看全部快捷键（${HELP_KEYS}）`}
             aria-label="查看全部快捷键"
           >
-            <KeyCap>{HELP_KEYS}</KeyCap>
+            <span aria-hidden="true">
+              <KeyCap>{HELP_KEYS}</KeyCap>
+            </span>
             <span>全部快捷键</span>
           </button>
         </div>
@@ -253,7 +255,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
             onClick={onOpenMetadataModal}
             className={`${STATUS_BUTTON} ${twoPane ? 'hidden 2xl:flex' : 'hidden lg:flex'}`}
             title={`编辑镜头元数据（${LENS_META_KEYS}）`}
-            aria-label="编辑镜头元数据"
+            aria-label="镜头信息，编辑镜头元数据"
           >
             <Sliders className="w-3 h-3 shrink-0" aria-hidden="true" />
             <span className="pb-[1px] hidden 2xl:inline">镜头信息</span>
@@ -269,7 +271,9 @@ export const BottomBar: React.FC<BottomBarProps> = ({
             } ${twoPane ? 'hidden 2xl:flex' : 'hidden lg:flex'}`}
             title={isPinnedCurrent ? '取消基准（空格）' : '将当前照片设为对比基准（空格）'}
             aria-label={
-              isPinnedCurrent ? '取消将当前照片设为对比基准' : '将当前照片设为对比基准'
+              isPinnedCurrent
+                ? '基准参考，取消将当前照片设为对比基准'
+                : '设为基准，将当前照片设为对比基准'
             }
             aria-pressed={isPinnedCurrent}
             aria-keyshortcuts="Space"
@@ -307,7 +311,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
           disabled={!canUndo}
           className={`${STATUS_BUTTON} ${twoPane ? 'hidden 2xl:flex' : 'hidden xl:flex'}`}
           title={canUndo ? `撤销：${undoSummary} (Ctrl+Z)` : '没有可撤销的改动'}
-          aria-label={canUndo ? `撤销：${undoSummary}` : '撤销（没有可撤销的改动）'}
+          aria-label={canUndo ? `撤销：${undoSummary}` : '撤销：无，没有可撤销的改动'}
           aria-keyshortcuts="Control+Z"
         >
           <Undo2 className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -321,7 +325,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
           disabled={!canRedo}
           className={`${STATUS_BUTTON} ${twoPane ? 'hidden 2xl:flex' : 'hidden xl:flex'}`}
           title={canRedo ? `重做：${redoSummary} (Ctrl+Shift+Z)` : '没有可重做的改动'}
-          aria-label={canRedo ? `重做：${redoSummary}` : '重做（没有可重做的改动）'}
+          aria-label={canRedo ? `重做：${redoSummary}` : '重做：无，没有可重做的改动'}
           aria-keyshortcuts="Control+Shift+Z"
         >
           <Redo2 className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -333,7 +337,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
           <button
             onClick={onOpenExternal}
             className={STATUS_BUTTON}
-            aria-label="在修图或外部程序中打开当前照片"
+            aria-label="外部打开，在修图或外部程序中打开当前照片"
           >
             <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
             <span className={`pb-[1px] ${twoPane ? 'hidden 2xl:inline' : 'hidden lg:inline'}`}>

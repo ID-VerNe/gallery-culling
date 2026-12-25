@@ -36,7 +36,7 @@ function setup(overrides: Partial<AppSettings> = {}, user = userEvent.setup()) {
 }
 
 const lumenPathInput = () => screen.findByLabelText('lumen-cli.exe 路径');
-const testButton = () => screen.findByRole('button', { name: '测试 LUMEN RAW 连接' });
+const testButton = () => screen.findByRole('button', { name: '测试连接，探测 LUMEN RAW 引擎' });
 
 describe('SettingsModal —— lumen-cli 路径浏览（M-15）', () => {
   it('点击浏览后把所选路径写回输入框', async () => {

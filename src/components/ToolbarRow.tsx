@@ -255,7 +255,8 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
             disabled={isLuminarRunning}
             className="focus-ring flex items-center gap-1.5 px-3 py-1 bg-background-surface-hover hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-md active:scale-[0.96] press font-medium whitespace-nowrap"
             title="在 Luminar AI 中精修当前照片"
-            aria-label="Luminar AI 精修"
+            aria-label={isLuminarRunning ? '运行中…' : 'Luminar AI 精修'}
+            aria-busy={isLuminarRunning || undefined}
           >
             <Sparkles
               className={`w-3.5 h-3.5 ${isLuminarRunning ? 'animate-spin' : ''}`}
@@ -274,7 +275,8 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
             disabled={isRefreshingXmp}
             className="focus-ring flex items-center gap-1.5 px-3 py-1 bg-background-surface-hover hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-md active:scale-[0.96] press font-medium whitespace-nowrap"
             title="从 XMP 重新读取外部改动（切回窗口时会自动读取）"
-            aria-label="从 XMP 重新读取"
+            aria-label={isRefreshingXmp ? '读取中…' : '读 XMP，从 XMP 重新读取'}
+            aria-busy={isRefreshingXmp || undefined}
           >
             <RefreshCw
               className={`w-3.5 h-3.5 ${isRefreshingXmp ? 'animate-spin' : ''}`}
@@ -303,7 +305,7 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
             onClick={onImportLrcat}
             className="focus-ring flex items-center gap-1.5 px-3 py-1 bg-background-surface-hover hover:bg-white/10 text-white rounded-md active:scale-[0.96] press font-medium whitespace-nowrap"
             title="导入 Lightroom 目录（.lrcat）：把 LR 里的评级、旗标、色标对齐到当前文件夹"
-            aria-label="导入 Lightroom 目录"
+            aria-label="导入 LR，导入 Lightroom 目录"
           >
             <Database className="w-3.5 h-3.5" aria-hidden="true" />
             <span className="pb-[1px]">导入 LR</span>

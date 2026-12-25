@@ -218,8 +218,8 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
             }
             aria-label={
               isPinned
-                ? `取消将 ${group.baseName} 锁定为对比基准`
-                : `将 ${group.baseName} 锁定为对比基准（${shortcutHint}）`
+                ? `基准参考，取消将 ${group.baseName} 锁定为对比基准`
+                : `设为基准 (${shortcutHint})，将 ${group.baseName} 锁定为对比基准`
             }
             aria-pressed={isPinned}
           >
@@ -261,7 +261,7 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
             onClick={onSwap}
             className="focus-ring flex items-center gap-1.5 px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white/80 hover:text-white rounded text-[11px] font-medium transition-colors"
             title="对调左右两张照片 (快捷键 S)"
-            aria-label="对调左右两张照片（快捷键 S）"
+            aria-label="左右互换 (S)，对调左右两张照片"
           >
             <ArrowLeftRight className="w-3.5 h-3.5" aria-hidden="true" />
             <span className="pb-[1px]">左右互换 (S)</span>
@@ -291,7 +291,9 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
                 : 'bg-background-surface-hover text-white/70 hover:text-white hover:bg-white/10'
             }`}
             title="开启后双图同步缩放和平移；关闭后滚轮/拖拽/± 只作用于聚焦窗格"
-            aria-label="切换双图联动同步缩放"
+            aria-label={
+              zoom.sync ? '联动同步开启，切换双图联动同步缩放' : '独立缩放，切换双图联动同步缩放'
+            }
             aria-pressed={zoom.sync}
           >
             {zoom.sync ? (

@@ -144,7 +144,7 @@ describe('SplitCompareViewport —— 双击缩放与复位', () => {
 
   it('独立缩放下双击只作用于被点的那一栏', () => {
     const { host, imgs } = renderSplit();
-    fireEvent.click(screen.getByLabelText('切换双图联动同步缩放'));
+    fireEvent.click(screen.getByLabelText('联动同步开启，切换双图联动同步缩放'));
 
     fireEvent.doubleClick(host);
 
@@ -176,7 +176,7 @@ describe('BeforeAfterViewport —— 双击缩放、滚轮与复位', () => {
 
   it('独立对照下双击只作用于被点的窗格', () => {
     const { beforeHost, imgs } = renderBA();
-    fireEvent.click(screen.getByLabelText('切换前后两图联动缩放'));
+    fireEvent.click(screen.getByLabelText('联动锁焦，切换前后两图联动缩放'));
 
     fireEvent.doubleClick(beforeHost);
     expect(readTransform(imgs[0]).scale).toBe(2.5); // before 被点
@@ -195,7 +195,7 @@ describe('BeforeAfterViewport —— 双击缩放、滚轮与复位', () => {
 
   it('独立对照下滚轮只作用于被悬停的窗格', () => {
     const { beforeHost, imgs } = renderBA();
-    fireEvent.click(screen.getByLabelText('切换前后两图联动缩放'));
+    fireEvent.click(screen.getByLabelText('联动锁焦，切换前后两图联动缩放'));
 
     fireEvent.wheel(beforeHost, { clientX: 1200, clientY: 800, deltaY: -100 });
 

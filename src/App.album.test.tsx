@@ -78,7 +78,7 @@ async function openAlbum(path = 'D:/shoot/pick.galleryalbum') {
 
   fireEvent.click(screen.getByRole('button', { name: '选片集' }));
   openMock.mockResolvedValueOnce(path);
-  fireEvent.click(await screen.findByRole('button', { name: '打开选片集' }));
+  fireEvent.click(await screen.findByRole('button', { name: '打开选片集…' }));
 }
 
 describe('App —— 选片集', () => {

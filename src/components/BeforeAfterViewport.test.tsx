@@ -36,7 +36,7 @@ function renderBA(props: Partial<ComponentProps<typeof BeforeAfterViewport>> = {
 }
 
 /** 关闭联动锁焦，进入「独立对照」。 */
-const unlock = () => fireEvent.click(screen.getByLabelText('切换前后两图联动缩放'));
+const unlock = () => fireEvent.click(screen.getByLabelText('联动锁焦，切换前后两图联动缩放'));
 
 describe('BeforeAfterViewport —— 联动/独立缩放', () => {
   it('联动开启（默认）时，放大按钮让两侧同步缩放', () => {

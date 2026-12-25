@@ -161,7 +161,7 @@ describe('PB-1 · 手势通道与跳变通道必须分开', () => {
 
   it('Split 独立模式下滚轮只改手势通道，不影响同步语义', () => {
     const { imgs, host } = renderSplit();
-    fireEvent.click(screen.getByLabelText('切换双图联动同步缩放'));
+    fireEvent.click(screen.getByLabelText('联动同步开启，切换双图联动同步缩放'));
     fireEvent.wheel(host, { clientX: 600, clientY: 400, deltaY: -100 });
 
     expect(readScale(imgs[0])).toBe(1.25);

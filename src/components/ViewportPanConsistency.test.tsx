@@ -255,7 +255,7 @@ describe('issue #22 · 双栏视口的收尾口径', () => {
         onSwap={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByLabelText('切换双图联动同步缩放'));
+    fireEvent.click(screen.getByLabelText('联动同步开启，切换双图联动同步缩放'));
     const imgs = viewportImages();
     flick(imgs[0].parentElement as HTMLElement);
 
