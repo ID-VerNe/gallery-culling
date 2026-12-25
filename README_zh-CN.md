@@ -44,7 +44,7 @@
 ## 架构技术栈
 
 *   **桌面框架：** Tauri 2.0 (`tauri`, `protocol-asset`)
-*   **后端核心：** Rust (`image`, `fast_image_resize`, `kamadak-exif`, `rusqlite`, `trash`, `rayon`, `tokio`)
+*   **后端核心：** Rust (`image`, `fast_image_resize`, `kamadak-exif`, `rusqlite`, `rayon`, `tokio`)
 *   **前端框架：** React 19, TypeScript, Vite 6, Tailwind CSS
 *   **包管理器：** `npm`
 *   **旧版归档：** 原 Python Flask 实现已完整归档在 `legacy_flask/` 目录下。

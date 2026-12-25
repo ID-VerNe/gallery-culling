@@ -44,7 +44,7 @@ A high-performance desktop photo culling application built with **Tauri 2.0 + Ru
 ## Tech Stack
 
 *   **Desktop Shell:** Tauri 2.0 (`tauri`, `protocol-asset`)
-*   **Backend Core:** Rust (`image`, `fast_image_resize`, `kamadak-exif`, `rusqlite`, `trash`, `rayon`, `tokio`)
+*   **Backend Core:** Rust (`image`, `fast_image_resize`, `kamadak-exif`, `rusqlite`, `rayon`, `tokio`)
 *   **Frontend:** React 19, TypeScript, Vite 6, Tailwind CSS
 *   **Package Manager:** `npm`
 *   **Legacy Archive:** The original Python Flask version is safely archived in `legacy_flask/`.

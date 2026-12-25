@@ -1,10 +1,10 @@
-//! 把照片交给外部程序：Photoshop、系统默认程序、回收站。
+//! 把照片交给外部程序：Photoshop、系统默认程序。
 
 use std::path::Path;
 
 use tauri::State;
 
-use super::{blocking, AppState};
+use super::AppState;
 
 /// 「外部打开」的落点（issue #199 · #106 遗留诉求）。
 ///
@@ -223,21 +223,6 @@ pub async fn open_folder_cmd(app: tauri::AppHandle, path: String) -> Result<(), 
     app.opener()
         .open_path(trimmed.to_string(), None::<&str>)
         .map_err(|e| format!("无法打开目录: {}", e))
-}
-
-#[tauri::command]
-pub async fn trash_photos_cmd(file_paths: Vec<String>) -> Result<usize, String> {
-    blocking("移动至回收站失败", move || {
-        let mut count = 0;
-        for path_str in file_paths {
-            let path = Path::new(&path_str);
-            if path.exists() && trash::delete(path).is_ok() {
-                count += 1;
-            }
-        }
-        Ok::<_, String>(count)
-    })
-    .await
 }
 
 /// 在 Luminar AI 里打开照片并等用户编辑完回传路径（roundtrip）。

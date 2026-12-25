@@ -36,7 +36,6 @@ fast_image_resize = "6.1"
 ab_glyph = "0.2"
 kamadak-exif = "0.6"
 rusqlite = { version = "0.33", features = ["bundled"] }
-trash = "5.2"
 rayon = "1.10"
 sha2 = "0.10"
 walkdir = "2.5"

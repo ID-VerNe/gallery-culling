@@ -173,15 +173,6 @@ export const api = {
   },
 
   /**
-   * Move photos to OS Recycle Bin
-   */
-  trashPhotos: async (filePaths: string[]): Promise<number> => {
-    return await invoke<number>('trash_photos_cmd', {
-      filePaths,
-    });
-  },
-
-  /**
    * Batch copy/export selected photos.
    * 返回成功 / 跳过 / 失败明细（后端对每项显式累计结果，不再静默失败）。
    *
