@@ -270,15 +270,15 @@ mod win32 {
     use std::os::windows::ffi::OsStrExt;
     use std::ptr;
 
-    type HANDLE = *mut c_void;
+    type Handle = *mut c_void;
 
     /// 复制得到的主令牌句柄。用 `usize` 包装：裸指针不是 `Send`，而命令 future 要求
     /// `Send`；内核句柄进程内共享、可安全在线程间移动，存数值即可。
     pub struct Token(usize);
 
     impl Token {
-        fn as_handle(&self) -> HANDLE {
-            self.0 as HANDLE
+        fn as_handle(&self) -> Handle {
+            self.0 as Handle
         }
 
         /// 关闭令牌句柄（复制令牌在进程创建完成后即可关闭）。
@@ -318,15 +318,15 @@ mod win32 {
         w_show_window: u16,
         cb_reserved2: u16,
         lp_reserved2: *mut u8,
-        h_std_input: HANDLE,
-        h_std_output: HANDLE,
-        h_std_error: HANDLE,
+        h_std_input: Handle,
+        h_std_output: Handle,
+        h_std_error: Handle,
     }
 
     #[repr(C)]
     struct ProcessInformation {
-        h_process: HANDLE,
-        h_thread: HANDLE,
+        h_process: Handle,
+        h_thread: Handle,
         dw_process_id: u32,
         dw_thread_id: u32,
     }
@@ -375,20 +375,20 @@ mod win32 {
         fn CheckTokenMembership(token: *mut c_void, sid: *mut c_void, is_member: *mut i32) -> i32;
         fn FreeSid(sid: *mut c_void) -> *mut c_void;
         fn OpenProcessToken(
-            process_handle: HANDLE,
+            process_handle: Handle,
             desired_access: u32,
-            token_handle: *mut HANDLE,
+            token_handle: *mut Handle,
         ) -> i32;
         fn DuplicateTokenEx(
-            existing_token: HANDLE,
+            existing_token: Handle,
             desired_access: u32,
             token_attributes: *mut c_void,
             impersonation_level: u32,
             token_type: u32,
-            new_token: *mut HANDLE,
+            new_token: *mut Handle,
         ) -> i32;
         fn CreateProcessWithTokenW(
-            token: HANDLE,
+            token: Handle,
             logon_flags: u32,
             application_name: *const u16,
             command_line: *mut u16,
@@ -408,8 +408,8 @@ mod win32 {
 
     #[link(name = "kernel32")]
     extern "system" {
-        fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> HANDLE;
-        fn CloseHandle(handle: HANDLE) -> i32;
+        fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> Handle;
+        fn CloseHandle(handle: Handle) -> i32;
         fn GetLastError() -> u32;
     }
 
@@ -513,7 +513,7 @@ mod win32 {
                 return Err(TokenFailure::OpenProcessFailed(GetLastError()));
             }
 
-            let mut token: HANDLE = ptr::null_mut();
+            let mut token: Handle = ptr::null_mut();
             let ok = OpenProcessToken(process, TOKEN_DUPLICATE | TOKEN_QUERY, &mut token);
             if ok == 0 || token.is_null() {
                 let err = GetLastError();
@@ -521,7 +521,7 @@ mod win32 {
                 return Err(TokenFailure::OpenProcessTokenFailed(err));
             }
 
-            let mut duplicated: HANDLE = ptr::null_mut();
+            let mut duplicated: Handle = ptr::null_mut();
             let ok = DuplicateTokenEx(
                 token,
                 MAXIMUM_ALLOWED,
