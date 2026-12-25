@@ -248,22 +248,36 @@ pub fn refresh(
         .map(|t| xmp::get_xmp_path(Path::new(&t.path)))
         .collect();
     let mtimes = probe_mtimes(probe, &sidecars);
+    let sidecar_keys: Vec<String> = sidecars
+        .iter()
+        .map(|s| s.to_string_lossy().to_string())
+        .collect();
+
+    // 一次性分片预取全部游标（只持一次连接锁）；读失败时不得伪造首次见到或外部删除。
+    let cursors = match db.lookup_xmp_cursors(&sidecar_keys) {
+        Ok(map) => map,
+        Err(e) => {
+            eprintln!("读取 XMP 游标失败（已跳过）: {}", e);
+            report.failed.extend(targets.into_iter().map(|t| t.path));
+            return report;
+        }
+    };
 
     // 旗标存储按文件夹缓存：一次刷新只读一次 `.gallerycull.json`。
     let mut stores: HashMap<PathBuf, cullstore::Store> = HashMap::new();
+    // pending 懒加载：全量未变化时不碰 pending_xmp；首次有目标穿过 mtime 预筛时一次性读入。
+    let mut pending_cache: Option<Result<HashMap<String, CullState>, ()>> = None;
 
-    for ((target, sidecar), mtime) in targets.iter().zip(&sidecars).zip(mtimes) {
-        let cursor = match db.lookup_xmp_cursor(&sidecar.to_string_lossy()) {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!("读取 XMP 游标失败（已跳过）: {}", e);
-                report.failed.push(target.path.clone());
-                continue;
-            }
-        };
+    // 所有库写操作在无锁评估阶段先缓冲，循环结束后单事务提交。
+    let mut pending_deletes: Vec<String> = Vec::new();
+    let mut cursor_upserts: Vec<XmpCursor> = Vec::new();
+    let mut cursor_deletes: Vec<String> = Vec::new();
+
+    for ((target, sidecar_key), mtime) in targets.iter().zip(&sidecar_keys).zip(mtimes) {
+        let cursor = cursors.get(sidecar_key);
 
         // 核心：mtime 与游标一致 → 零读取。10k 张的增量全靠这一条。
-        if let (Some(m), Some(c)) = (mtime, cursor.as_ref()) {
+        if let (Some(m), Some(c)) = (mtime, cursor) {
             if m == c.mtime_ms {
                 report.unchanged += 1;
                 continue;
@@ -314,32 +328,44 @@ pub fn refresh(
             }
         };
 
-        let pending = match db.lookup_pending(&target.path) {
-            Ok(p) => p,
+        let pending_map = match pending_cache.get_or_insert_with(|| match db.list_pending() {
+            Ok(rows) => Ok(rows
+                .into_iter()
+                .map(|p| (p.photo_path, CullState::new(p.rating, &p.flag, &p.label)))
+                .collect()),
             Err(e) => {
                 eprintln!("读取待写盘意图失败（已跳过）: {}", e);
+                Err(())
+            }
+        }) {
+            Ok(map) => map,
+            Err(()) => {
                 report.failed.push(target.path.clone());
                 continue;
             }
         };
-        let local = pending.as_ref().map(|p| {
-            CullState::new(p.rating, &p.flag, &p.label)
-        });
+        let local = pending_map.get(&target.path);
 
-        match decide(local.as_ref(), &disk) {
+        match decide(local, &disk) {
             Decision::Conflict => {
                 // 冲突时不推进游标：下次刷新还要继续判，直到用户裁决。
                 report.conflicts.push(RefreshConflict {
                     path: target.path.clone(),
-                    local: local.expect("冲突必然有本地意图"),
+                    local: local.cloned().expect("冲突必然有本地意图"),
                     external: disk,
                     jpg_path: target.jpg_path.clone(),
                 });
             }
             Decision::AlreadySynced => {
                 // 意图与磁盘一致 = 上次其实写成功了，只是记录没删干净。
-                let _ = db.delete_pending(&target.path);
-                advance_cursor(db, sidecar, mtime, &disk, disk_retouched);
+                pending_deletes.push(target.path.clone());
+                push_cursor_upsert(
+                    &mut cursor_upserts,
+                    sidecar_key,
+                    mtime,
+                    &disk,
+                    disk_retouched,
+                );
                 if !sidecar_removed {
                     report.adopted.push(RefreshItem {
                         path: target.path.clone(),
@@ -350,11 +376,17 @@ pub fn refresh(
                 }
             }
             Decision::Adopt => {
-                advance_cursor(db, sidecar, mtime, &disk, disk_retouched);
+                push_cursor_upsert(
+                    &mut cursor_upserts,
+                    sidecar_key,
+                    mtime,
+                    &disk,
+                    disk_retouched,
+                );
                 if first_seen {
                     report.baselined += 1;
                 } else if sidecar_removed {
-                    let _ = db.delete_xmp_cursor(&sidecar.to_string_lossy());
+                    cursor_deletes.push(sidecar_key.clone());
                     report.adopted.push(RefreshItem {
                         path: target.path.clone(),
                         state: disk,
@@ -363,10 +395,8 @@ pub fn refresh(
                         retouched: disk_retouched,
                         sidecar_removed: true,
                     });
-                } else if cursor.as_ref().map(state_of) == Some(disk.clone())
-                    && cursor
-                        .as_ref()
-                        .is_some_and(|c| c.retouched == disk_retouched)
+                } else if cursor.map(state_of) == Some(disk.clone())
+                    && cursor.is_some_and(|c| c.retouched == disk_retouched)
                 {
                     // mtime 变了但内容没变（外部只是重新保存）→ 不打扰界面。
                     report.unchanged += 1;
@@ -383,6 +413,10 @@ pub fn refresh(
         }
     }
 
+    if let Err(e) = db.apply_xmp_refresh_batch(&pending_deletes, &cursor_upserts, &cursor_deletes) {
+        eprintln!("批量写入 XMP 刷新状态失败（已忽略）: {}", e);
+    }
+
     report
 }
 
@@ -391,29 +425,26 @@ fn state_of(cursor: &XmpCursor) -> CullState {
     CullState::new(cursor.rating, &cursor.flag, &cursor.label)
 }
 
-/// 把「这一张现在长什么样」记进游标。
-fn advance_cursor(
-    db: &Database,
-    sidecar: &Path,
+/// 把「这一张现在长什么样」放进待写游标缓冲。
+fn push_cursor_upsert(
+    cursor_upserts: &mut Vec<XmpCursor>,
+    sidecar_key: &str,
     mtime: Option<i64>,
     state: &CullState,
     retouched: bool,
 ) {
-    let Some(mtime) = mtime else {
+    let Some(mtime_ms) = mtime else {
         // 文件已不在：由调用方决定要不要删游标，这里不写。
         return;
     };
-    let cursor = XmpCursor {
-        sidecar_path: sidecar.to_string_lossy().to_string(),
-        mtime_ms: mtime,
+    cursor_upserts.push(XmpCursor {
+        sidecar_path: sidecar_key.to_string(),
+        mtime_ms,
         rating: state.rating,
         flag: state.flag.clone(),
         label: state.label.clone(),
         retouched,
-    };
-    if let Err(e) = db.upsert_xmp_cursor(&cursor) {
-        eprintln!("记录 XMP 游标失败（已忽略）: {}", e);
-    }
+    });
 }
 
 /// 算磁盘侧的旗标：本地 store 优先（与扫描的 `store_entry` 同一条规则），
@@ -1475,5 +1506,277 @@ mod tests {
         assert!(cursors[0].retouched, "基线要带上已精修");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 基准回归测试：10,000 张未变化聚焦刷新 + 1,000 张首次建基线刷新。
+    ///
+    /// 批量游标预取 + 单事务写回落地后，两条路径在 10k / 1k 规模下都应迅速完成，
+    /// 且结果计数与游标落库完全一致。
+    #[test]
+    fn benchmark_10k_unchanged_and_1k_baseline_refresh() {
+        use std::time::Instant;
+
+        // 1) 10,000 张未变化聚焦刷新
+        let (db_unchanged, path_unchanged) = temp_db("bench_10k_unchanged");
+        let probe_unchanged = FakeProbe::new();
+        let mut unchanged_targets = Vec::with_capacity(10_000);
+        let mut seed_cursors = Vec::with_capacity(10_000);
+        for i in 0..10_000 {
+            let photo = format!("C:/bench/u_{:05}.ARW", i);
+            let sidecar = format!("C:/bench/u_{:05}.xmp", i);
+            probe_unchanged.file(&photo, 1000, 3, false, "");
+            seed_cursors.push(cursor(&sidecar, 1000, 3, "none", ""));
+            unchanged_targets.push(target(&photo));
+        }
+        db_unchanged
+            .upsert_xmp_cursors(&seed_cursors)
+            .expect("预置 10k 游标");
+
+        let t0 = Instant::now();
+        let unchanged_report = refresh(&db_unchanged, &probe_unchanged, unchanged_targets);
+        let unchanged_elapsed = t0.elapsed();
+
+        assert_eq!(unchanged_report.checked, 10_000);
+        assert_eq!(unchanged_report.unchanged, 10_000);
+        assert_eq!(probe_unchanged.read_calls(), 0);
+        assert!(unchanged_report.adopted.is_empty());
+        assert!(unchanged_report.failed.is_empty());
+
+        // 2) 1,000 张首次建基线刷新
+        let (db_baseline, path_baseline) = temp_db("bench_1k_baseline");
+        let probe_baseline = FakeProbe::new();
+        let mut baseline_targets = Vec::with_capacity(1_000);
+        for i in 0..1_000 {
+            let photo = format!("C:/bench/b_{:05}.ARW", i);
+            probe_baseline.file(&photo, 2000, 4, false, "Blue");
+            baseline_targets.push(target(&photo));
+        }
+
+        let t1 = Instant::now();
+        let baseline_report = refresh(&db_baseline, &probe_baseline, baseline_targets);
+        let baseline_elapsed = t1.elapsed();
+
+        assert_eq!(baseline_report.checked, 1_000);
+        assert_eq!(baseline_report.baselined, 1_000);
+        assert_eq!(probe_baseline.read_calls(), 1_000);
+        assert!(baseline_report.adopted.is_empty());
+        assert!(baseline_report.failed.is_empty());
+        assert_eq!(
+            db_baseline
+                .lookup_xmp_cursor("C:/bench/b_00999.xmp")
+                .unwrap()
+                .unwrap()
+                .rating,
+            4
+        );
+
+        eprintln!(
+            "[bench] 10k unchanged: {:?}, 1k baseline: {:?}",
+            unchanged_elapsed, baseline_elapsed
+        );
+
+        let _ = std::fs::remove_file(&path_unchanged);
+        let _ = std::fs::remove_file(&path_baseline);
+    }
+
+    /// 混合批次行为一致性：同一次刷新同时涵盖 unchanged / baselined / adopted /
+    /// conflicts / failed / sidecar_removed / retouched / AlreadySynced。
+    #[test]
+    fn mixed_batch_parity_covers_all_refresh_outcomes() {
+        let (db, db_path) = temp_db("mixed_parity");
+        let probe = FakeProbe::new();
+
+        // 1. unchanged（mtime 一致，零读取）
+        probe.file("C:/m/unchanged.ARW", 1000, 3, false, "");
+        // 2. unchanged（mtime 变了但内容与 retouched 没变，静默推进游标）
+        probe.file("C:/m/silent_bump.ARW", 2000, 2, false, "");
+        // 3. unchanged（从未见过且无 sidecar）
+        probe.missing("C:/m/never_seen.ARW");
+        // 4. baselined（首次见到）
+        probe.file("C:/m/baseline.ARW", 1500, 4, false, "Green");
+        // 5. adopted（内容变化）
+        probe.file("C:/m/adopted.ARW", 2000, 5, false, "Blue");
+        // 6. adopted（仅 retouched 变化：配对 JPG 旁出现 .acr）
+        probe.file("C:/m/retouched.ARW", 2000, 3, false, "");
+        probe.acr_file("C:/m_jpg/retouched.JPG");
+        // 7. adopted（sidecar_removed，清游标）
+        probe.missing("C:/m/removed.ARW");
+        // 8. AlreadySynced（pending 与磁盘一致 → 删 pending、推游标、入 adopted）
+        probe.file("C:/m/synced.ARW", 2000, 4, false, "Blue");
+        // 9. conflict（pending 与磁盘不一致 → 保留 pending、不推游标）
+        probe.file("C:/m/conflict.ARW", 2000, 5, false, "");
+        // 10. failed（mtime 存在但读失败 → 不推游标）
+        probe.unreadable("C:/m/unreadable.ARW", 2000);
+
+        db.upsert_xmp_cursors(&[
+            cursor("C:/m/unchanged.xmp", 1000, 3, "none", ""),
+            cursor("C:/m/silent_bump.xmp", 1000, 2, "none", ""),
+            cursor("C:/m/adopted.xmp", 1000, 1, "none", ""),
+            cursor("C:/m/retouched.xmp", 1000, 3, "none", ""),
+            cursor("C:/m/removed.xmp", 1000, 4, "pick", "Red"),
+            cursor("C:/m/synced.xmp", 1000, 1, "none", ""),
+            cursor("C:/m/conflict.xmp", 1000, 2, "none", ""),
+            cursor("C:/m/unreadable.xmp", 1000, 3, "none", ""),
+        ])
+        .unwrap();
+
+        db.enqueue_pending("C:/m/synced.ARW", 4, "none", "Blue", 1500, None)
+            .unwrap();
+        db.enqueue_pending("C:/m/conflict.ARW", 3, "pick", "", 1500, None)
+            .unwrap();
+
+        let batch = vec![
+            target("C:/m/unchanged.ARW"),
+            target("C:/m/silent_bump.ARW"),
+            target("C:/m/never_seen.ARW"),
+            target("C:/m/baseline.ARW"),
+            target("C:/m/adopted.ARW"),
+            RefreshTarget {
+                path: "C:/m/retouched.ARW".to_string(),
+                jpg_path: Some("C:/m_jpg/retouched.JPG".to_string()),
+            },
+            target("C:/m/removed.ARW"),
+            target("C:/m/synced.ARW"),
+            target("C:/m/conflict.ARW"),
+            target("C:/m/unreadable.ARW"),
+        ];
+
+        let report = refresh(&db, &probe, batch);
+
+        assert_eq!(report.checked, 10);
+        assert_eq!(report.unchanged, 3);
+        assert_eq!(report.baselined, 1);
+        assert_eq!(report.failed, vec!["C:/m/unreadable.ARW".to_string()]);
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.conflicts[0].path, "C:/m/conflict.ARW");
+        assert_eq!(report.conflicts[0].local, CullState::new(3, "pick", ""));
+        assert_eq!(report.conflicts[0].external, CullState::new(5, "none", ""));
+
+        let adopted_by_path: HashMap<&str, &RefreshItem> = report
+            .adopted
+            .iter()
+            .map(|item| (item.path.as_str(), item))
+            .collect();
+        assert_eq!(adopted_by_path.len(), 4);
+        assert_eq!(
+            adopted_by_path["C:/m/adopted.ARW"].state,
+            CullState::new(5, "none", "Blue")
+        );
+        assert!(adopted_by_path["C:/m/retouched.ARW"].retouched);
+        assert!(adopted_by_path["C:/m/removed.ARW"].sidecar_removed);
+        assert_eq!(
+            adopted_by_path["C:/m/synced.ARW"].state,
+            CullState::new(4, "none", "Blue")
+        );
+
+        // 验证单事务落盘结果
+        assert_eq!(
+            db.lookup_xmp_cursor("C:/m/silent_bump.xmp")
+                .unwrap()
+                .unwrap()
+                .mtime_ms,
+            2000
+        );
+        assert_eq!(
+            db.lookup_xmp_cursor("C:/m/baseline.xmp")
+                .unwrap()
+                .unwrap()
+                .rating,
+            4
+        );
+        assert!(db.lookup_xmp_cursor("C:/m/removed.xmp").unwrap().is_none());
+        assert!(db.lookup_pending("C:/m/synced.ARW").unwrap().is_none());
+        assert!(db.lookup_pending("C:/m/conflict.ARW").unwrap().is_some());
+        assert_eq!(
+            db.lookup_xmp_cursor("C:/m/conflict.xmp")
+                .unwrap()
+                .unwrap()
+                .mtime_ms,
+            1000
+        );
+        assert_eq!(
+            db.lookup_xmp_cursor("C:/m/unreadable.xmp")
+                .unwrap()
+                .unwrap()
+                .mtime_ms,
+            1000
+        );
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    /// 错误语义回归：游标读失败不伪造状态；pending 读失败只影响过筛目标；写提交失败不丢报告。
+    #[test]
+    fn db_read_and_write_error_semantics_preserved() {
+        // 1) 游标批量读失败 → 所有目标记入 failed，不得伪造 baselined / sidecar_removed
+        {
+            let (db, db_path) = temp_db("err_cursor_read");
+            let probe = FakeProbe::new();
+            probe.file("C:/e/a.ARW", 1000, 3, false, "");
+            probe.missing("C:/e/b.ARW");
+            let raw = rusqlite::Connection::open(&db_path).unwrap();
+            raw.execute("DROP TABLE xmp_cursor", []).unwrap();
+            drop(raw);
+
+            let report = refresh(&db, &probe, targets(&["C:/e/a.ARW", "C:/e/b.ARW"]));
+
+            assert_eq!(
+                report.failed,
+                vec!["C:/e/a.ARW".to_string(), "C:/e/b.ARW".to_string()]
+            );
+            assert_eq!(report.baselined, 0);
+            assert_eq!(report.unchanged, 0);
+            assert!(report.adopted.is_empty());
+            assert!(report.conflicts.is_empty());
+            let _ = std::fs::remove_file(&db_path);
+        }
+
+        // 2) pending 读失败 → 未变化目标仍计入 unchanged（验证懒加载未碰 pending），变化目标记入 failed
+        {
+            let (db, db_path) = temp_db("err_pending_read");
+            let probe = FakeProbe::new();
+            probe.file("C:/e/same.ARW", 1000, 3, false, "");
+            probe.file("C:/e/changed.ARW", 2000, 5, false, "");
+            db.upsert_xmp_cursors(&[
+                cursor("C:/e/same.xmp", 1000, 3, "none", ""),
+                cursor("C:/e/changed.xmp", 1000, 3, "none", ""),
+            ])
+            .unwrap();
+            let raw = rusqlite::Connection::open(&db_path).unwrap();
+            raw.execute("DROP TABLE pending_xmp", []).unwrap();
+            drop(raw);
+
+            let report = refresh(&db, &probe, targets(&["C:/e/same.ARW", "C:/e/changed.ARW"]));
+
+            assert_eq!(report.unchanged, 1);
+            assert_eq!(report.failed, vec!["C:/e/changed.ARW".to_string()]);
+            assert!(report.adopted.is_empty());
+            let _ = std::fs::remove_file(&db_path);
+        }
+
+        // 3) 批量写回失败 → 记录日志但不崩溃、不丢失已构造的 RefreshReport
+        {
+            let (db, db_path) = temp_db("err_batch_write");
+            let probe = FakeProbe::new();
+            probe.file("C:/e/adopted.ARW", 2000, 5, false, "Blue");
+            db.upsert_xmp_cursor(&cursor("C:/e/adopted.xmp", 1000, 2, "none", ""))
+                .unwrap();
+            let raw = rusqlite::Connection::open(&db_path).unwrap();
+            raw.execute_batch(
+                "CREATE TRIGGER fail_cursor_update BEFORE UPDATE ON xmp_cursor
+                 BEGIN
+                     SELECT RAISE(ABORT, 'simulated write failure');
+                 END;",
+            )
+            .unwrap();
+            drop(raw);
+
+            let report = refresh(&db, &probe, targets(&["C:/e/adopted.ARW"]));
+
+            assert_eq!(report.adopted.len(), 1);
+            assert_eq!(report.adopted[0].state.rating, 5);
+            assert!(report.failed.is_empty());
+            let _ = std::fs::remove_file(&db_path);
+        }
     }
 }

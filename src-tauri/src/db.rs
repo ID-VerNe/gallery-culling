@@ -1,5 +1,6 @@
 use crate::models::{builtin_lens_presets, AppSettings, LensPreset};
-use rusqlite::{params, Connection};
+use rusqlite::{params, params_from_iter, Connection};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -524,6 +525,50 @@ impl Database {
         Ok(rows.next().and_then(|r| r.ok()))
     }
 
+    /// 批量查询多个侧边栏的游标：只持一次连接锁，按 500 条分片执行 `IN` 查询。
+    ///
+    /// 供 `xmprefresh::refresh` 在进入主循环前一次性预取，消除 10k 张时的 N+1 锁竞争与
+    /// 重复 `prepare` 开销。
+    pub fn lookup_xmp_cursors<S: AsRef<str>>(
+        &self,
+        sidecar_paths: &[S],
+    ) -> Result<HashMap<String, XmpCursor>, String> {
+        if sidecar_paths.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut cursors = HashMap::new();
+
+        for chunk in sidecar_paths.chunks(XMP_CURSOR_LOOKUP_CHUNK_SIZE) {
+            let placeholders = vec!["?"; chunk.len()].join(", ");
+            let sql = format!(
+                "SELECT sidecar_path, mtime_ms, rating, flag, label, retouched
+                 FROM xmp_cursor WHERE sidecar_path IN ({})",
+                placeholders
+            );
+            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params_from_iter(chunk.iter().map(AsRef::as_ref)), |row| {
+                    Ok(XmpCursor {
+                        sidecar_path: row.get::<_, String>(0)?,
+                        mtime_ms: row.get::<_, i64>(1)?,
+                        rating: row.get::<_, i64>(2)?.max(0) as u8,
+                        flag: row.get::<_, String>(3)?,
+                        label: row.get::<_, String>(4)?,
+                        retouched: row.get::<_, i64>(5).unwrap_or(0) != 0,
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+
+            for row in rows {
+                let cursor = row.map_err(|e| e.to_string())?;
+                cursors.insert(cursor.sidecar_path.clone(), cursor);
+            }
+        }
+
+        Ok(cursors)
+    }
+
     /// 侧边栏已消失时清掉游标：留着会让每次刷新都重复判一次「外部删除」。
     pub fn delete_xmp_cursor(&self, sidecar_path: &str) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
@@ -532,6 +577,75 @@ impl Database {
             params![sidecar_path],
         )
         .map_err(|e| format!("删除 XMP 游标失败: {}", e))?;
+        Ok(())
+    }
+
+    /// 批量提交一次 XMP 刷新的全部库改动（删 pending + 写游标 + 删游标）：**单事务 + 预编译语句**。
+    ///
+    /// 与 `upsert_xmp_cursors` 同理：刷新主循环里逐行自动提交会在首刷或批量改动时触发
+    /// 数百/数千次 fsync，卡住主流程且长时间争抢连接锁。全部先在无锁评估阶段收集，
+    /// 最后一次性落盘。
+    pub fn apply_xmp_refresh_batch(
+        &self,
+        pending_deletes: &[String],
+        cursor_upserts: &[XmpCursor],
+        cursor_deletes: &[String],
+    ) -> Result<(), String> {
+        if pending_deletes.is_empty() && cursor_upserts.is_empty() && cursor_deletes.is_empty() {
+            return Ok(());
+        }
+
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| format!("开启刷新批次事务失败: {}", e))?;
+
+        if !pending_deletes.is_empty() {
+            let mut stmt = tx
+                .prepare("DELETE FROM pending_xmp WHERE photo_path = ?1")
+                .map_err(|e| format!("准备删除待写盘语句失败: {}", e))?;
+            for photo_path in pending_deletes {
+                stmt.execute(params![photo_path])
+                    .map_err(|e| format!("删除待写盘记录失败（{}）: {}", photo_path, e))?;
+            }
+        }
+
+        if !cursor_upserts.is_empty() {
+            let now = now_secs();
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO xmp_cursor (sidecar_path, mtime_ms, rating, flag, label, retouched, seen_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                     ON CONFLICT(sidecar_path) DO UPDATE SET
+                        mtime_ms = ?2, rating = ?3, flag = ?4, label = ?5, retouched = ?6, seen_at = ?7",
+                )
+                .map_err(|e| format!("准备写入 XMP 游标语句失败: {}", e))?;
+            for cursor in cursor_upserts {
+                stmt.execute(params![
+                    cursor.sidecar_path,
+                    cursor.mtime_ms,
+                    cursor.rating as i64,
+                    cursor.flag,
+                    cursor.label,
+                    cursor.retouched as i64,
+                    now
+                ])
+                .map_err(|e| format!("写入 XMP 游标失败（{}）: {}", cursor.sidecar_path, e))?;
+            }
+        }
+
+        if !cursor_deletes.is_empty() {
+            let mut stmt = tx
+                .prepare("DELETE FROM xmp_cursor WHERE sidecar_path = ?1")
+                .map_err(|e| format!("准备删除 XMP 游标语句失败: {}", e))?;
+            for sidecar_path in cursor_deletes {
+                stmt.execute(params![sidecar_path])
+                    .map_err(|e| format!("删除 XMP 游标失败（{}）: {}", sidecar_path, e))?;
+            }
+        }
+
+        tx.commit()
+            .map_err(|e| format!("提交刷新批次事务失败: {}", e))?;
         Ok(())
     }
 
@@ -621,6 +735,10 @@ fn ensure_column(conn: &Connection, table: &str, column: &str, decl: &str) -> Re
     .map_err(|e| format!("为 {}.{} 补列失败: {}", table, column, e))?;
     Ok(())
 }
+
+/// 批量 `IN (...)` 游标查询的单片上限：远低于 SQLite 默认 999 / 32766 变量上限，
+/// 跨平台安全，同时把 10,000 张压缩到 20 次查询且只持一次锁。
+const XMP_CURSOR_LOOKUP_CHUNK_SIZE: usize = 500;
 
 /// 数据目录覆盖口子（issue #81，issue #98 沿用）。
 ///
@@ -1463,6 +1581,124 @@ mod tests {
         assert_eq!(a.mtime_ms, 11);
         assert_eq!(a.rating, 4);
         assert_eq!(a.flag, "reject");
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 批量查游标必须跨 500 条分片边界（> 1,000 条）完整返回，不撞 SQLite 变量上限。
+    #[test]
+    fn lookup_xmp_cursors_chunks_over_1000_paths() {
+        let (db, path) = temp_db("cursor_lookup_chunks");
+
+        assert!(
+            db.lookup_xmp_cursors::<&str>(&[]).unwrap().is_empty(),
+            "空切片直接返回空 map"
+        );
+
+        let total = 1_250usize;
+        let seed: Vec<XmpCursor> = (0..total)
+            .map(|i| XmpCursor {
+                sidecar_path: format!("C:/p/chunk_{:04}.xmp", i),
+                mtime_ms: 1000 + i as i64,
+                rating: (i % 6) as u8,
+                flag: if i % 3 == 0 { "pick" } else { "none" }.to_string(),
+                label: if i % 2 == 0 { "Blue" } else { "" }.to_string(),
+                retouched: i % 5 == 0,
+            })
+            .collect();
+        db.upsert_xmp_cursors(&seed).unwrap();
+
+        let mut query_paths: Vec<String> = seed.iter().map(|c| c.sidecar_path.clone()).collect();
+        for i in 0..100 {
+            query_paths.push(format!("C:/p/missing_{:04}.xmp", i));
+        }
+
+        let got = db.lookup_xmp_cursors(&query_paths).unwrap();
+        assert_eq!(got.len(), total, "应恰好命中全部 1,250 条已存在游标");
+        for expected in &seed {
+            assert_eq!(got.get(&expected.sidecar_path), Some(expected));
+        }
+        assert!(!got.contains_key("C:/p/missing_0000.xmp"));
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 刷新批次提交：单事务同时完成 pending 删除、游标 upsert 与游标删除；任一步失败全量回滚。
+    #[test]
+    fn apply_xmp_refresh_batch_commits_and_rolls_back_atomically() {
+        let (db, path) = temp_db("refresh_batch_atomic");
+
+        // 空批次是空操作
+        db.apply_xmp_refresh_batch(&[], &[], &[])
+            .expect("空批次应直接返回");
+
+        db.enqueue_pending("C:/p/synced.ARW", 4, "pick", "Red", 100, None)
+            .unwrap();
+        db.enqueue_pending("C:/p/keep.ARW", 2, "none", "", 101, None)
+            .unwrap();
+        db.upsert_xmp_cursors(&[
+            cursor("C:/p/update.xmp", 1000, 2, "none", ""),
+            cursor("C:/p/remove.xmp", 1000, 3, "pick", ""),
+        ])
+        .unwrap();
+
+        let mut updated = cursor("C:/p/update.xmp", 2000, 5, "pick", "Blue");
+        updated.retouched = true;
+        let inserted = cursor("C:/p/new.xmp", 3000, 1, "none", "");
+
+        db.apply_xmp_refresh_batch(
+            &["C:/p/synced.ARW".to_string()],
+            &[updated.clone(), inserted.clone()],
+            &["C:/p/remove.xmp".to_string()],
+        )
+        .expect("混合批次应提交成功");
+
+        assert!(db.lookup_pending("C:/p/synced.ARW").unwrap().is_none());
+        assert!(db.lookup_pending("C:/p/keep.ARW").unwrap().is_some());
+        assert_eq!(
+            db.lookup_xmp_cursor("C:/p/update.xmp").unwrap(),
+            Some(updated)
+        );
+        assert_eq!(
+            db.lookup_xmp_cursor("C:/p/new.xmp").unwrap(),
+            Some(inserted)
+        );
+        assert!(db.lookup_xmp_cursor("C:/p/remove.xmp").unwrap().is_none());
+
+        // 原子性验证：触发器在最后一步 delete_xmp_cursor 报错时，前面的 pending 删除与 cursor 写入必须全部回滚
+        db.upsert_xmp_cursor(&cursor("C:/p/fail_del.xmp", 500, 3, "none", ""))
+            .unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute_batch(
+                "CREATE TRIGGER fail_cursor_delete BEFORE DELETE ON xmp_cursor
+                 BEGIN
+                     SELECT RAISE(ABORT, 'simulated delete failure');
+                 END;",
+            )
+            .unwrap();
+        }
+
+        let err = db.apply_xmp_refresh_batch(
+            &["C:/p/keep.ARW".to_string()],
+            &[cursor("C:/p/rolled_back.xmp", 999, 5, "none", "")],
+            &["C:/p/fail_del.xmp".to_string()],
+        );
+        assert!(err.is_err(), "触发器应导致批次失败");
+        assert!(
+            db.lookup_pending("C:/p/keep.ARW").unwrap().is_some(),
+            "事务回滚后 pending 删除必须撤销"
+        );
+        assert!(
+            db.lookup_xmp_cursor("C:/p/rolled_back.xmp")
+                .unwrap()
+                .is_none(),
+            "事务回滚后新游标写入必须撤销"
+        );
+        assert!(
+            db.lookup_xmp_cursor("C:/p/fail_del.xmp").unwrap().is_some(),
+            "被中止的游标删除必须保留原行"
+        );
 
         let _ = std::fs::remove_file(&path);
     }
