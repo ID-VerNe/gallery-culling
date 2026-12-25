@@ -61,13 +61,15 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
     const targetPath = group.jpg?.path || group.raw?.path;
     if (!targetPath) return;
 
+    const controller = new AbortController();
+
     // 宫格缩略图**恒走相机内嵌图**（issue #192）：LUMEN 真实解码那张要 1.2s/张，
     // 且引擎侧单实例互斥，宫格只能一张一张排队；内嵌图 8–18ms，够「看个大概」。
     // 走带去重/缓存的 loader：并发与滚动回来的重复请求共享同一 Promise，不再重复 IPC。
     // 兜住失败的错误：磁盘/权限问题会让读取失败，没有 catch 的话格子会永远停在
     // "加载中"（这正是本模块要避免的整屏空洞）。失败态用 undefined。
     loader
-      .thumbnail(targetPath, GRID_THUMB_WIDTH)
+      .thumbnail(targetPath, GRID_THUMB_WIDTH, controller.signal)
       .then((url) => {
         if (active) setThumbSrc(url);
       })
@@ -77,6 +79,7 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [group.jpg?.path, group.raw?.path, loader]);
 
