@@ -2,8 +2,8 @@
  * 批量导出的结果呈现（数据安全护栏）。
  *
  * 契约：导出的写入路径是本轮最高危项，**部分失败绝不能伪装成成功**。
- * - `failed.length > 0` → 琥珀色 + AlertTriangle + role="alert"，Toast 走 onError；
- * - `failed.length === 0` → 绿色 + CheckCircle2 + role="status"，**不弹 Toast**
+ * - `failed.length > 0` → 琥珀色 + TriangleAlert + role="alert"，Toast 走 onError；
+ * - `failed.length === 0` → 绿色 + CircleCheck + role="status"，**不弹 Toast**
  *   （结果条与用户视线同一屏，再弹一条同义句是噪音）。
  */
 import { describe, it, expect, vi } from 'vitest';
@@ -44,7 +44,7 @@ async function runExport(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('BatchExportModal —— 结果呈现', () => {
-  it('部分失败：amber + AlertTriangle + role=alert，Toast 走 onError，不出绿色成功态', async () => {
+  it('部分失败：amber + TriangleAlert + role=alert，Toast 走 onError，不出绿色成功态', async () => {
     mockInvokeCommand('batch_export_cmd', {
       exported: 2,
       skipped: 1,
@@ -68,13 +68,13 @@ describe('BatchExportModal —— 结果呈现', () => {
     // 琥珀色（非绿色）
     expect(alert.className).toContain('text-amber-200');
     expect(alert.className).not.toContain('emerald');
-    // 图标是 AlertTriangle，不是 CheckCircle2
+    // 图标是 TriangleAlert，不是 CircleCheck
     const iconClass = alert.querySelector('svg')?.getAttribute('class') ?? '';
     expect(iconClass).toContain('lucide-triangle-alert');
     expect(iconClass).not.toContain('circle-check');
   });
 
-  it('全部成功：绿色 + CheckCircle2 + role=status，且不弹任何 Toast', async () => {
+  it('全部成功：绿色 + CircleCheck + role=status，且不弹任何 Toast', async () => {
     mockInvokeCommand('batch_export_cmd', { exported: 3, skipped: 0, failed: [] });
     const { user, onError } = setup();
 

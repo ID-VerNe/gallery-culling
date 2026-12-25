@@ -11,7 +11,7 @@
  * 就一个字节都不写，取消/关窗都只是关掉。
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { TriangleAlert } from 'lucide-react';
 import { Modal } from './Modal';
 import { isColorLabel, LABEL_DOT_CLASS, labelName } from '../utils/labels';
 import { fileNameOf } from '../utils/pathNormalize';
@@ -119,7 +119,7 @@ export const XmpConflictDialog: React.FC<XmpConflictDialogProps> = ({
       title="XMP 已被其他程序修改"
       maxWidth="max-w-2xl"
       disableClose={busy}
-      icon={<AlertTriangle className="w-4 h-4 text-amber-400" aria-hidden="true" />}
+      icon={<TriangleAlert className="w-4 h-4 text-amber-400" aria-hidden="true" />}
       subtitle={
         '这些照片本地还有没写进磁盘的标记，磁盘上的内容也变了。' +
         '选一边，另一边会被丢弃 —— 不点「应用」不会写入任何东西。'

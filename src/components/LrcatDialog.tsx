@@ -13,7 +13,7 @@
  *   无法回答「我明明在 LR 里标了」。
  */
 import React, { useState } from 'react';
-import { AlertTriangle, Database } from 'lucide-react';
+import { TriangleAlert, Database } from 'lucide-react';
 import { Modal } from './Modal';
 import { fileNameOf } from '../utils/pathNormalize';
 import { selectLrcatWrites } from '../utils/lrcatMatch';
@@ -224,7 +224,7 @@ export const LrcatDialog: React.FC<LrcatDialogProps> = ({
                   className="focus-ring flex items-center gap-1 text-[11px] text-white/50 hover:text-white underline"
                   aria-expanded={showUnmatched}
                 >
-                  <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                  <TriangleAlert className="w-3 h-3" aria-hidden="true" />
                   {showUnmatched ? '收起' : '查看'} Lightroom 有、当前目录没有的{' '}
                   {plan.unmatched.length} 张
                 </button>

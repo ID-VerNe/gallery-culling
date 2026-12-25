@@ -1,5 +1,5 @@
 import React, { createContext, useContext } from 'react';
-import { AlertCircle, CheckCircle2, Info } from 'lucide-react';
+import { CircleAlert, CircleCheck, Info } from 'lucide-react';
 import { useToastQueue } from '../hooks/useToastQueue';
 import { ToastRegion } from './ToastViewport';
 
@@ -53,12 +53,12 @@ export const VARIANT_STYLES: Record<
 > = {
   success: {
     wrap: 'border-emerald-500/40 bg-emerald-950/90 text-emerald-100',
-    icon: <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />,
+    icon: <CircleCheck className="w-4 h-4 shrink-0 text-emerald-400" />,
     label: '成功',
   },
   error: {
     wrap: 'border-rose-500/40 bg-rose-950/90 text-rose-100',
-    icon: <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />,
+    icon: <CircleAlert className="w-4 h-4 shrink-0 text-rose-400" />,
     label: '错误',
   },
   info: {

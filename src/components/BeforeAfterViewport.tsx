@@ -4,7 +4,7 @@ import {
   Link,
   Unlink,
   Sparkles,
-  Sliders,
+  SlidersVertical,
 } from 'lucide-react';
 import { PhotoGroupInfo, ToneAdjustments, LumenStatus } from '../types';
 import { api } from '../services/api';
@@ -155,7 +155,7 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
             aria-expanded={isTonalPanelOpen}
             aria-controls="tonal-adjuster-panel"
           >
-            <Sliders className="w-3.5 h-3.5" aria-hidden="true" />
+            <SlidersVertical className="w-3.5 h-3.5" aria-hidden="true" />
             <span>调色面板</span>
           </button>
 
@@ -297,7 +297,7 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
               </span>
             ) : hasTone ? (
               <span className="font-semibold flex items-center gap-1 text-white">
-                <Sliders className="w-3.5 h-3.5" aria-hidden="true" />
+                <SlidersVertical className="w-3.5 h-3.5" aria-hidden="true" />
                 调色预检 (After)
                 {tone && tone.exposure !== 0 && (
                   <span className="font-mono text-[11px] text-white/70 ml-1">
@@ -311,7 +311,7 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
               </span>
             ) : (
               <span className="font-semibold flex items-center gap-1 text-white">
-                <Sliders className="w-3.5 h-3.5" aria-hidden="true" />
+                <SlidersVertical className="w-3.5 h-3.5" aria-hidden="true" />
                 未调色 (After)
               </span>
             )}

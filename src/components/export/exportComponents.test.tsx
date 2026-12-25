@@ -25,7 +25,7 @@ describe('ExportResultPanel', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('失败：amber + AlertTriangle + role=alert', () => {
+  it('失败：amber + TriangleAlert + role=alert', () => {
     render(<ExportResultPanel result={{ ...base, message: '失败 1 个', failed: true }} />);
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('失败 1 个');
@@ -36,7 +36,7 @@ describe('ExportResultPanel', () => {
     );
   });
 
-  it('成功：emerald + CheckCircle2 + role=status', () => {
+  it('成功：emerald + CircleCheck + role=status', () => {
     render(<ExportResultPanel result={{ ...base, message: '已导出 3 个' }} />);
     const status = screen.getByRole('status');
     expect(status).toHaveTextContent('已导出 3 个');

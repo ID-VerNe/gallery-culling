@@ -12,7 +12,7 @@
  * 选中还是筛选 —— 存错范围的选片集要重新选一遍才知道。
  */
 import React from 'react';
-import { FolderPlus, FolderOpen, AlertTriangle, BookMarked } from 'lucide-react';
+import { FolderPlus, FolderOpen, TriangleAlert, BookMarked } from 'lucide-react';
 import { Modal } from './Modal';
 import { fileNameOf } from '../utils/pathNormalize';
 import type { AlbumOpenResult } from '../types';
@@ -158,7 +158,7 @@ export const AlbumDialog: React.FC<AlbumDialogProps> = ({
             className="rounded-md border border-amber-400/30 bg-amber-400/5 px-3 py-2 space-y-2"
           >
             <div className="flex items-start gap-2">
-              <AlertTriangle
+              <TriangleAlert
                 className="w-4 h-4 text-amber-300 shrink-0 mt-0.5"
                 aria-hidden="true"
               />

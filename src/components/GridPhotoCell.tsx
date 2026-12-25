@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Star, Check, X, Pin, Target, Wand2 } from 'lucide-react';
+import { Star, Check, X, Pin, Target, WandSparkles } from 'lucide-react';
 import { PhotoGroupInfo } from '../types';
 import { LABEL_DOT_CLASS, LABEL_NAMES, isColorLabel } from '../utils/labels';
 import { GRID_THUMB_WIDTH, type ThumbnailLoader } from './thumbnailLoader';
@@ -231,7 +231,7 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
             aria-label="已进 Photoshop / Camera Raw 精修"
             title="已进 Photoshop / Camera Raw 精修"
           >
-            <Wand2 className="w-2.5 h-2.5" aria-hidden="true" />
+            <WandSparkles className="w-2.5 h-2.5" aria-hidden="true" />
             <span>已修</span>
           </div>
         )}

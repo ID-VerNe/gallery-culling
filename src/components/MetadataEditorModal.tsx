@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useId } from 'react';
-import { Sliders, CheckCircle2 } from 'lucide-react';
+import { SlidersVertical, CircleCheck } from 'lucide-react';
 import { PhotoGroupInfo } from '../types';
 import { api } from '../services/api';
 import { Modal } from './Modal';
@@ -139,7 +139,7 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
       maxWidth="max-w-lg"
       // D6：写盘进行中禁用 X / Esc，避免误关后失去写入反馈。
       disableClose={isSaving}
-      icon={<Sliders className="w-4 h-4" aria-hidden="true" />}
+      icon={<SlidersVertical className="w-4 h-4" aria-hidden="true" />}
       footer={
         <>
           <span className="mr-auto text-white/70 text-[11px]">
@@ -304,7 +304,7 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
           className="flex items-center gap-2 text-emerald-300 bg-emerald-950/40 border border-emerald-800/50 p-3 rounded-xl"
           role="status"
         >
-          <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <CircleCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span className="text-xs">{saveResult}</span>
         </div>
       )}
@@ -319,7 +319,7 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
         void performSave();
       }}
       destructive
-      icon={<Sliders className="w-4 h-4" aria-hidden="true" />}
+      icon={<SlidersVertical className="w-4 h-4" aria-hidden="true" />}
       title={`将覆盖 ${targetGroups.length} 张照片的镜头信息`}
       message={`这会重写 ${targetGroups.length} 个 XMP 侧边栏里的镜头型号 / 焦段 / 光圈，且无法撤销。建议改用「仅当前照片」或「当前筛选集」缩小范围。`}
       confirmLabel={`仍然覆盖 ${targetGroups.length} 张`}

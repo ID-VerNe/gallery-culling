@@ -15,7 +15,7 @@
  * 会命中错误元素，读屏也会同时播两条互不相关的进度。
  */
 import React from 'react';
-import { AlertTriangle, Loader2, Settings2 } from 'lucide-react';
+import { TriangleAlert, LoaderCircle, Settings2 } from 'lucide-react';
 
 export type LumenGateStatus = 'probing' | 'unavailable' | 'available';
 
@@ -42,7 +42,7 @@ export const LumenGateNotice: React.FC<LumenGateNoticeProps> = ({
         role="status"
         className="p-2.5 bg-background-base border border-border-default rounded flex items-center gap-2 text-white/60"
       >
-        <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" aria-hidden="true" />
+        <LoaderCircle className="w-3.5 h-3.5 shrink-0 animate-spin" aria-hidden="true" />
         <span>正在检测 LUMEN RAW 引擎…</span>
       </div>
     );
@@ -53,7 +53,7 @@ export const LumenGateNotice: React.FC<LumenGateNoticeProps> = ({
       role="alert"
       className="p-2.5 bg-amber-950/40 border border-amber-800/50 rounded flex items-start gap-2 text-amber-200"
     >
-      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+      <TriangleAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
       <div className="flex-1 min-w-0 flex flex-col gap-1.5">
         <span className="break-words">
           LUMEN RAW 引擎不可用，暂时无法生成成片：

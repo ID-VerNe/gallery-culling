@@ -1,6 +1,6 @@
 import React from 'react';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { ChevronLeft, ChevronRight, Sparkles, Wand2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Sparkles, WandSparkles } from 'lucide-react';
 import { PhotoGroupInfo, ToneAdjustments, LumenStatus } from '../types';
 import { getToneFilterString } from '../utils/autoTone';
 import { isFitScale } from '../utils/viewportZoom';
@@ -414,7 +414,7 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
               aria-label="已进 Photoshop / Camera Raw 精修"
               title="已进 Photoshop / Camera Raw 精修"
             >
-              <Wand2 className="w-3 h-3" aria-hidden="true" />
+              <WandSparkles className="w-3 h-3" aria-hidden="true" />
               <span>已修</span>
             </div>
           )}

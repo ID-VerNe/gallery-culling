@@ -1,9 +1,9 @@
 import React, { useRef, useState } from 'react';
 import {
-  Wand2,
+  WandSparkles,
   RotateCcw,
   Save,
-  Sliders,
+  SlidersVertical,
   CloudSun,
   Copy,
   X,
@@ -207,7 +207,7 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
       {/* Header */}
       <div className="flex items-center justify-between border-b border-border-default pb-3">
         <div className="flex items-center gap-2 font-medium text-white">
-          <Sliders className="w-4 h-4 text-white/60" aria-hidden="true" />
+          <SlidersVertical className="w-4 h-4 text-white/60" aria-hidden="true" />
           <span>调色</span>
           {/* issue #67：自动保存开启时，头部常驻「保存中 / 已保存 / 失败」，
               而不是只在 400ms 窗口内闪一下 dirty 徽标。 */}
@@ -448,7 +448,7 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
           aria-label="智能自动调色"
           aria-busy={autoTonePending || undefined}
         >
-          <Wand2 className="w-3.5 h-3.5 text-white/60" aria-hidden="true" />
+          <WandSparkles className="w-3.5 h-3.5 text-white/60" aria-hidden="true" />
           {/* UX-12：RAW-only 时要先渲染 LUMEN 预览才能采样，全程可达数秒。
               原先按钮毫无变化，用户无从判断是没生效还是还在算。 */}
           <span>{autoTonePending ? '计算中…' : '自动'}</span>

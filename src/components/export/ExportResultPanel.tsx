@@ -2,8 +2,8 @@
  * 导出结果条 —— **纯呈现**。
  *
  * 文案由 `exportMessages.buildOutcomeMessage` 产出，这里只决定用哪种视觉：
- *  - `failed` → 琥珀色 + AlertTriangle + `role="alert"`（打断式，必须立即知晓）
- *  - 否则 → 绿色 + CheckCircle2 + `role="status"`（温和播报）
+ *  - `failed` → 琥珀色 + TriangleAlert + `role="alert"`（打断式，必须立即知晓）
+ *  - 否则 → 绿色 + CircleCheck + `role="status"`（温和播报）
  *
  * 为什么两种角色必须分开：读屏对 `alert` 是断言式播报、对 `status` 是礼貌播报。
  * 部分失败被当成 status 念出来，是数据安全层面的失误，不是样式偏好。
@@ -14,7 +14,7 @@
  *    桌面上这是标准动作，不该让用户自己去地址栏拼路径。
  */
 import React from 'react';
-import { CheckCircle2, AlertTriangle, FolderOpen } from 'lucide-react';
+import { CircleCheck, TriangleAlert, FolderOpen } from 'lucide-react';
 import type { ExportFailure } from '../../types';
 import { EXPORT_MANIFEST_NAME, FAILURE_DETAIL_LIMIT } from './exportMessages';
 
@@ -83,7 +83,7 @@ export const ExportResultPanel: React.FC<ExportResultPanelProps> = ({
         className="p-3 bg-amber-950/40 border border-amber-800/50 rounded flex items-start gap-2 text-amber-200 select-text"
         role="alert"
       >
-        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+        <TriangleAlert className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
         <div className="flex-1 min-w-0 flex flex-col gap-2">
           <span>{result.message}</span>
           <FailureDetails failures={result.failures} />
@@ -98,7 +98,7 @@ export const ExportResultPanel: React.FC<ExportResultPanelProps> = ({
       className="p-3 bg-emerald-950/40 border border-emerald-800/50 rounded flex items-center gap-2 text-emerald-300 select-text"
       role="status"
     >
-      <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+      <CircleCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
       <span className="flex-1 min-w-0">{result.message}</span>
       {openButton}
     </div>

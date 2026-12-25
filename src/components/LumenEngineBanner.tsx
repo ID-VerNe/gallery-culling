@@ -9,7 +9,7 @@
  * **常驻画在屏幕上**（禁用按钮不可聚焦，title 对键盘/读屏都拿不到）。
  */
 import React from 'react';
-import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react';
+import { TriangleAlert, LoaderCircle, RefreshCw } from 'lucide-react';
 import type { LumenEngineStatus } from '../types';
 
 interface LumenEngineBannerProps {
@@ -32,7 +32,7 @@ export const LumenEngineBanner: React.FC<LumenEngineBannerProps> = ({
         data-engine-banner="failed"
         className="px-4 py-2 border-b border-amber-800/50 bg-amber-950/40 flex items-start gap-2 text-amber-200 shrink-0"
       >
-        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+        <TriangleAlert className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
         <div className="flex-1 min-w-0 flex flex-col gap-1.5">
           <span className="break-words">LUMEN RAW 引擎下载失败：{status.detail}</span>
           <div className="flex items-center gap-3">
@@ -69,7 +69,7 @@ export const LumenEngineBanner: React.FC<LumenEngineBannerProps> = ({
       data-engine-banner={status.phase}
       className="px-4 py-2 border-b border-border-default bg-background-header flex items-center gap-2 text-white/70 shrink-0"
     >
-      <Loader2 className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
+      <LoaderCircle className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
       <span className="flex-1 min-w-0 truncate">{status.detail}</span>
       {percent !== null && <span className="tabular-nums text-white/50">{percent}%</span>}
     </div>

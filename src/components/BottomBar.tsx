@@ -9,7 +9,7 @@ import {
   Pin,
   Redo2,
   Search,
-  Sliders,
+  SlidersVertical,
   Star,
   Undo2,
   X,
@@ -255,7 +255,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
             title={`编辑镜头元数据（${LENS_META_KEYS}）`}
             aria-label="编辑镜头元数据"
           >
-            <Sliders className="w-3 h-3 shrink-0" aria-hidden="true" />
+            <SlidersVertical className="w-3 h-3 shrink-0" aria-hidden="true" />
             <span className="pb-[1px] hidden 2xl:inline">镜头信息</span>
           </button>
         )}
