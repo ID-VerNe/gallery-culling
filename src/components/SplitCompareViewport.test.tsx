@@ -235,3 +235,74 @@ describe('SplitCompareViewport —— 基准键位提示（issue #89）', () => 
     expect(screen.queryByRole('button', { name: /（Q 或 B）/ })).toBeNull();
   });
 });
+
+describe('SplitCompareViewport —— 键盘目标窗格与自动前进开关', () => {
+  it('activeComparePane=right 时右窗格显示键盘目标边框与徽章，左窗格不显示', () => {
+    const { container } = renderSplit({
+      leftGroup: withJpg('left'),
+      rightGroup: withJpg('right'),
+      isLeftPinned: true,
+      activeComparePane: 'right',
+    });
+
+    const leftPane = container.querySelector('[data-compare-pane="left"]') as HTMLElement;
+    const rightPane = container.querySelector('[data-compare-pane="right"]') as HTMLElement;
+
+    expect(leftPane.getAttribute('data-compare-active')).toBe('false');
+    expect(rightPane.getAttribute('data-compare-active')).toBe('true');
+    expect(leftPane.querySelector('[data-compare-target-badge]')).toBeNull();
+    expect(rightPane.querySelector('[data-compare-target-badge]')?.textContent).toContain(
+      '键盘目标 · Tab',
+    );
+  });
+
+  it('点击左/右窗格时触发 onActiveComparePaneChange', () => {
+    const onActiveComparePaneChange = vi.fn();
+    const { container } = renderSplit({
+      leftGroup: withJpg('left'),
+      rightGroup: withJpg('right'),
+      activeComparePane: 'right',
+      onActiveComparePaneChange,
+    });
+
+    const leftPane = container.querySelector('[data-compare-pane="left"]') as HTMLElement;
+    fireEvent.click(leftPane);
+    expect(onActiveComparePaneChange).toHaveBeenCalledWith('left');
+  });
+
+  it('顶部栏渲染自动前进开关并反映开启/关闭状态', () => {
+    const onToggleAutoAdvance = vi.fn();
+    const { rerender } = renderSplit({
+      leftGroup: withJpg('left'),
+      rightGroup: withJpg('right'),
+      autoAdvance: false,
+      onToggleAutoAdvance,
+    });
+
+    const btn = screen.getByRole('button', { name: '切换自动前进' });
+    expect(btn).toHaveAttribute('aria-pressed', 'false');
+    expect(btn).toHaveTextContent('自动前进：关');
+
+    fireEvent.click(btn);
+    expect(onToggleAutoAdvance).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <SplitCompareViewport
+        leftGroup={withJpg('left')}
+        rightGroup={withJpg('right')}
+        isLeftPinned={false}
+        isRightPinned={false}
+        onTogglePinLeft={vi.fn()}
+        onTogglePinRight={vi.fn()}
+        onSwap={vi.fn()}
+        autoAdvance={true}
+        onToggleAutoAdvance={onToggleAutoAdvance}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '切换自动前进' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: '切换自动前进' })).toHaveTextContent('自动前进：开');
+  });
+});

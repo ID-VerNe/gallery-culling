@@ -43,6 +43,7 @@ pub(crate) fn settings_pairs(settings: &AppSettings) -> Vec<(&'static str, Strin
         ("lumen_cli_path", settings.lumen_cli_path.clone()),
         ("lumen_expect_ai", settings.lumen_expect_ai.to_string()),
         ("tone_auto_save", settings.tone_auto_save.to_string()),
+        ("auto_advance", settings.auto_advance.to_string()),
     ]
 }
 
@@ -70,6 +71,7 @@ pub(crate) fn apply_setting(settings: &mut AppSettings, key: &str, value: &str) 
                 settings.tone_auto_save = v;
             }
         }
+        "auto_advance" => settings.auto_advance = value == "true",
         _ => {}
     }
 }
@@ -1303,10 +1305,12 @@ mod tests {
         );
         // issue #67：调色自动保存默认开启，且必须与其它键一起落盘
         assert_eq!(map.get("tone_auto_save").map(String::as_str), Some("true"));
+        // 自动前进默认关闭，且与其它键一起落盘
+        assert_eq!(map.get("auto_advance").map(String::as_str), Some("false"));
         // 既有 5 键不回归
         assert!(map.contains_key("photoshop_path"));
         assert!(map.contains_key("thumbnail_width"));
-        assert_eq!(map.len(), 9);
+        assert_eq!(map.len(), 10);
     }
 
     #[test]
@@ -1385,6 +1389,20 @@ mod tests {
         let (db, path) = temp_db("tone_auto_save_missing");
         let loaded = db.load_settings().unwrap();
         assert!(loaded.tone_auto_save);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn auto_advance_defaults_off_and_survives_reload() {
+        let (db, path) = temp_db("auto_advance_reload");
+        let default_loaded = db.load_settings().unwrap();
+        assert!(!default_loaded.auto_advance, "缺键时默认关闭");
+
+        let mut s = AppSettings::default();
+        s.auto_advance = true;
+        db.save_settings(&s).unwrap();
+        let reloaded = db.load_settings().unwrap();
+        assert!(reloaded.auto_advance, "显式开启后重启必须保持");
         let _ = std::fs::remove_file(&path);
     }
 

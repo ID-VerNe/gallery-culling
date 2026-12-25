@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useRef } from 'react';
+import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import { TopBar } from './components/TopBar';
 import { ThumbnailGrid } from './components/ThumbnailGrid';
 import { PreviewViewport, type PreviewZoomApi } from './components/PreviewViewport';
@@ -49,6 +49,13 @@ import {
 } from './types';
 import { DEFAULT_TONE } from './utils/autoTone';
 import { isToneAutoSaveEnabled } from './utils/toneAutoSave';
+import { isAutoAdvanceEnabled } from './utils/autoAdvance';
+import {
+  defaultComparePane,
+  isFocusedPanePinned,
+  resolveKeyboardTargetGroup,
+  type ComparePane,
+} from './utils/compareGroups';
 import { sortAlbumGroups, toAlbumItems } from './utils/albumGroups';
 import { isSameDir } from './utils/pathNormalize';
 import { usesExifField } from './utils/queryMatch';
@@ -70,7 +77,7 @@ function AppShell() {
   // 暂存 startupHistoryRef，扫描完成时作兜底（扫描时读回为空才用），
   // 与 userMovedDuringScan 的“用户优先”不冲突。经由回调异步触发，
   // 此时后面声明的 startupHistoryRef 已初始化（与 setJpgFolder 同模式）。
-  const { settings, applySettings, persistFolders, lumenRefreshToken } =
+  const { settings, applySettings, persistFolders, setAutoAdvance, lumenRefreshToken } =
     useAppSettings((s) => {
       if (s.defaultJpgFolder) {
         setJpgFolder(s.defaultJpgFolder);
@@ -174,6 +181,87 @@ function AppShell() {
     [],
   );
 
+  // 外部应用交互与视图模式（FE-06）：提前到 useRatingFlagSync 之前，供双图键盘焦点路由读取 viewMode。
+  const external = useExternalApps({
+    currentGroup,
+    photoshopPath: settings?.photoshopPath,
+    onGroupPatched: patchGroup,
+  });
+
+  const swapIndices = useCallback(() => {
+    const temp = selectedIndex;
+    setSelectedIndex(compareIndex);
+    setCompareIndex(temp);
+  }, [selectedIndex, compareIndex]);
+
+  const pin = useComparePin({
+    filteredGroups,
+    selectedIndex,
+    compareIndex,
+    currentGroup,
+    onSwapIndices: swapIndices,
+  });
+  const {
+    pinnedId,
+    isPinnedOnLeft,
+    isLeftPinned,
+    isRightPinned,
+    leftCompareGroup,
+    rightCompareGroup,
+    togglePinLeft: handleTogglePinLeft,
+    togglePinRight: handleTogglePinRight,
+    togglePinCurrent: handleTogglePinCurrent,
+    togglePinBenchmark: handleTogglePinBenchmark,
+    swap: handleSwapCompare,
+    setPinnedId,
+  } = pin;
+
+  // 双图对比键盘焦点模型：钉左自动聚焦右图候选、钉右自动聚焦左图候选；Tab 或点击窗格可手动切换。
+  const [activeComparePane, setActiveComparePane] = useState<ComparePane>('left');
+  useEffect(() => {
+    if (external.viewMode !== 'split') return;
+    const nextPane = defaultComparePane(isLeftPinned, isRightPinned);
+    if (nextPane) setActiveComparePane(nextPane);
+  }, [external.viewMode, isLeftPinned, isRightPinned]);
+
+  const handleSwitchComparePane = useCallback(() => {
+    setActiveComparePane((prev) => (prev === 'left' ? 'right' : 'left'));
+  }, []);
+
+  const autoAdvanceEnabled = isAutoAdvanceEnabled(settings);
+  const handleToggleAutoAdvance = useCallback(() => {
+    setAutoAdvance(!autoAdvanceEnabled);
+  }, [setAutoAdvance, autoAdvanceEnabled]);
+
+  const keyboardTargetGroup = resolveKeyboardTargetGroup({
+    viewMode: external.viewMode,
+    currentGroup,
+    leftCompareGroup,
+    rightCompareGroup,
+    activeComparePane,
+  });
+
+  const guardedNextRef = useRef<() => void>(() => {});
+  const callAutoAdvance = useCallback(() => guardedNextRef.current(), []);
+  const canAutoAdvanceTarget = useCallback(
+    (targetGroup: PhotoGroupInfo) => {
+      if (external.viewMode !== 'split') return true;
+      if (
+        isFocusedPanePinned({
+          viewMode: external.viewMode,
+          activeComparePane,
+          isLeftPinned,
+          isRightPinned,
+        })
+      ) {
+        return false;
+      }
+      if (pinnedId && targetGroup.id === pinnedId) return false;
+      return true;
+    },
+    [external.viewMode, activeComparePane, isLeftPinned, isRightPinned, pinnedId],
+  );
+
   /**
    * 扫描成功后的集合/对比状态更新。
    *
@@ -181,9 +269,12 @@ function AppShell() {
    * handleScan 的 identity 抖动，进而触发重扫 effect。
    */
   const rating = useRatingFlagSync({
-    currentGroup,
+    currentGroup: keyboardTargetGroup,
     onGroupPatched: patchGroup,
     selectedCount: selectedIds.size,
+    autoAdvance: autoAdvanceEnabled,
+    canAutoAdvance: canAutoAdvanceTarget,
+    onAutoAdvance: callAutoAdvance,
   });
   const {
     unsyncedIds,
@@ -322,12 +413,6 @@ function AppShell() {
     onRescan: handleScan,
     jpgFolder,
   });
-  // 外部应用交互与视图模式（FE-06）：Luminar 往返的终点就是切视图，同单元。
-  const external = useExternalApps({
-    currentGroup,
-    photoshopPath: settings?.photoshopPath,
-    onGroupPatched: patchGroup,
-  });
 
   const tone = useToneEditing({
     currentGroup,
@@ -395,33 +480,6 @@ function AppShell() {
   useActivity('batch-write', batchProgress !== null);
   useActivity('apply-tone', toneBatch.toneBatchProgress !== null);
 
-  const swapIndices = useCallback(() => {
-    const temp = selectedIndex;
-    setSelectedIndex(compareIndex);
-    setCompareIndex(temp);
-  }, [selectedIndex, compareIndex]);
-
-  const pin = useComparePin({
-    filteredGroups,
-    selectedIndex,
-    compareIndex,
-    currentGroup,
-    onSwapIndices: swapIndices,
-  });
-  const {
-    pinnedId,
-    isPinnedOnLeft,
-    isLeftPinned,
-    isRightPinned,
-    leftCompareGroup,
-    rightCompareGroup,
-    togglePinLeft: handleTogglePinLeft,
-    togglePinRight: handleTogglePinRight,
-    togglePinCurrent: handleTogglePinCurrent,
-    togglePinBenchmark: handleTogglePinBenchmark,
-    swap: handleSwapCompare,
-    setPinnedId,
-  } = pin;
   setPinnedIdRef.current = setPinnedId;
 
   /**
@@ -573,6 +631,7 @@ function AppShell() {
     () => guardToneLeave(handleNext),
     [guardToneLeave, handleNext],
   );
+  guardedNextRef.current = guardedNext;
   const guardedSelect = useCallback(
     (i: number) => guardToneLeave(() => handleSelectPhoto(i)),
     [guardToneLeave, handleSelectPhoto],
@@ -616,6 +675,7 @@ function AppShell() {
         viewMode: external.viewMode,
         leftCompareGroup,
         rightCompareGroup,
+        activeComparePane,
         toneMap,
         currentGroup,
         currentTone,
@@ -630,6 +690,7 @@ function AppShell() {
     external.viewMode,
     leftCompareGroup,
     rightCompareGroup,
+    activeComparePane,
     toneMap,
     currentGroup,
     currentTone,
@@ -655,6 +716,8 @@ function AppShell() {
     onOpenExternal: external.openExternal,
     onToggleCompare: external.toggleCompare,
     onSwapCompare: handleSwapCompare,
+    onSwitchComparePane:
+      external.viewMode === 'split' ? handleSwitchComparePane : undefined,
     onTogglePinReference: handleTogglePinBenchmark,
     onPinLeft: handleTogglePinLeft,
     onPinRight: handleTogglePinRight,
@@ -819,6 +882,10 @@ function AppShell() {
             /* C7：对比视图补翻页入口，与单图一致 */
             onPrev={guardedPrev}
             onNext={guardedNext}
+            activeComparePane={activeComparePane}
+            onActiveComparePaneChange={setActiveComparePane}
+            autoAdvance={autoAdvanceEnabled}
+            onToggleAutoAdvance={handleToggleAutoAdvance}
           />
         )}        {/* Right Sidebar (Thumbnail Grid OR Tonal Adjuster) */}
         {/* PB-13：交叉淡入。容器相对定位，两面绝对叠放，opacity 过渡；退场面板
@@ -953,6 +1020,7 @@ function AppShell() {
           external.viewMode !== 'split' ? handleHoldOriginalStart : undefined
         }
         onHoldOriginalEnd={external.viewMode !== 'split' ? handleHoldOriginalEnd : undefined}
+        autoAdvance={autoAdvanceEnabled}
       />
 
       {/* Batch Export Modal */}

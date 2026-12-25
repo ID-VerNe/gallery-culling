@@ -133,4 +133,33 @@ describe('selectStatusPanes', () => {
     expect(() => panes[0].onRate(3)).not.toThrow();
     expect(h.handleRate).not.toHaveBeenCalled();
   });
+
+  it('split 窗格根据 activeComparePane 标记 isActive', () => {
+    const h = handlers();
+    const panesRight = selectStatusPanes({
+      viewMode: 'split',
+      leftCompareGroup: g('left'),
+      rightCompareGroup: g('right'),
+      activeComparePane: 'right',
+      toneMap: {},
+      currentGroup: g('left'),
+      currentTone: { ...DEFAULT_TONE },
+      ...h,
+    });
+    expect(panesRight[0].isActive).toBe(false);
+    expect(panesRight[1].isActive).toBe(true);
+
+    const panesLeft = selectStatusPanes({
+      viewMode: 'split',
+      leftCompareGroup: g('left'),
+      rightCompareGroup: g('right'),
+      activeComparePane: 'left',
+      toneMap: {},
+      currentGroup: g('left'),
+      currentTone: { ...DEFAULT_TONE },
+      ...h,
+    });
+    expect(panesLeft[0].isActive).toBe(true);
+    expect(panesLeft[1].isActive).toBe(false);
+  });
 });

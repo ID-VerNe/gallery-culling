@@ -35,6 +35,10 @@ pub struct AppSettings {
     /// 工程。默认开启；settings 表**缺这个键**时也按开启（老库零迁移），
     /// 只有显式落盘 `"false"` 才是用户主动关闭。
     pub tone_auto_save: bool,
+    /// 自动前进：单张打分（1–5）或标记保留/淘汰（F/X）后自动跳到下一张。
+    /// 默认关闭；旧前端或旧库缺键时回落 `false`。
+    #[serde(default)]
+    pub auto_advance: bool,
 }
 
 impl Default for AppSettings {
@@ -50,6 +54,7 @@ impl Default for AppSettings {
             lumen_cli_path: String::new(),
             lumen_expect_ai: false,
             tone_auto_save: true,
+            auto_advance: false,
         }
     }
 }

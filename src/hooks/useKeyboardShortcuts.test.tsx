@@ -974,3 +974,52 @@ describe('useKeyboardShortcuts —— 宫格焦点让路（issue #95 · PB-2）'
     expect(handlers.onPinRight).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('useKeyboardShortcuts —— Tab 双图焦点切换', () => {
+  function setupWithTab(withHandler = true) {
+    const onSwitchComparePane = vi.fn();
+    renderHook(() =>
+      useKeyboardShortcuts({
+        onPrev: vi.fn(),
+        onNext: vi.fn(),
+        onRate: vi.fn(),
+        onFlag: vi.fn(),
+        onOpenExternal: vi.fn(),
+        onToggleCompare: vi.fn(),
+        onSwitchComparePane: withHandler ? onSwitchComparePane : undefined,
+      }),
+    );
+    return { onSwitchComparePane };
+  }
+
+  it('Split Compare 接入回调且焦点不在控件上时，Tab 切换焦点并阻止默认行为', () => {
+    const { onSwitchComparePane } = setupWithTab(true);
+    const notPrevented = fireEvent.keyDown(document.body, { key: 'Tab' });
+    expect(notPrevented).toBe(false);
+    expect(onSwitchComparePane).toHaveBeenCalledTimes(1);
+  });
+
+  it('未接入回调（非双图模式）时，Tab 不拦截浏览器默认焦点移动', () => {
+    const { onSwitchComparePane } = setupWithTab(false);
+    const notPrevented = fireEvent.keyDown(document.body, { key: 'Tab' });
+    expect(notPrevented).toBe(true);
+    expect(onSwitchComparePane).not.toHaveBeenCalled();
+  });
+
+  it('焦点在按钮、输入框或弹窗内时，Tab 让路给浏览器原生焦点导航', () => {
+    const { onSwitchComparePane } = setupWithTab(true);
+
+    const btn = mount(document.createElement('button'));
+    expect(fireEvent.keyDown(btn, { key: 'Tab' })).toBe(true);
+
+    const input = mount(document.createElement('input'));
+    expect(fireEvent.keyDown(input, { key: 'Tab' })).toBe(true);
+
+    const dialog = mount(document.createElement('div'));
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    expect(fireEvent.keyDown(document.body, { key: 'Tab' })).toBe(true);
+
+    expect(onSwitchComparePane).not.toHaveBeenCalled();
+  });
+});

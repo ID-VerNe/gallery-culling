@@ -70,5 +70,23 @@ export function useAppSettings(onFoldersLoaded?: (s: AppSettings) => void) {
     [settings],
   );
 
-  return { settings, applySettings, persistFolders, lumenRefreshToken };
+  /**
+   * 快捷切换「自动前进」并即时落盘（供双图对比顶栏开关调用，与设置弹窗共享真值）。
+   */
+  const setAutoAdvance = useCallback(
+    (enabled: boolean) => {
+      setSettings((prev) => {
+        if (!prev) return prev;
+        const next: AppSettings = { ...prev, autoAdvance: enabled };
+        api.saveSettings(next).catch((err) => {
+          console.error('Failed to persist autoAdvance setting:', err);
+          toast.error(`保存自动前进设置失败：${String(err)}`);
+        });
+        return next;
+      });
+    },
+    [toast],
+  );
+
+  return { settings, applySettings, persistFolders, setAutoAdvance, lumenRefreshToken };
 }

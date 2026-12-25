@@ -1,10 +1,59 @@
-import type { PhotoGroupInfo } from '../types';
+import type { PhotoGroupInfo, ViewMode } from '../types';
+
+export type ComparePane = 'left' | 'right';
 
 export interface CompareGroups {
   leftCompareGroup: PhotoGroupInfo | undefined;
   rightCompareGroup: PhotoGroupInfo | undefined;
   isLeftPinned: boolean;
   isRightPinned: boolean;
+}
+
+/**
+ * 根据左右基准锁定状态推导默认键盘焦点窗格：
+ * - 仅左图钉为基准 → 自动聚焦右图候选；
+ * - 仅右图钉为基准 → 自动聚焦左图候选；
+ * - 两侧均未钉或同时钉住 → 返回 `null`（保持当前焦点不变）。
+ */
+export function defaultComparePane(
+  isLeftPinned: boolean,
+  isRightPinned: boolean,
+): ComparePane | null {
+  if (isLeftPinned && !isRightPinned) return 'right';
+  if (isRightPinned && !isLeftPinned) return 'left';
+  return null;
+}
+
+/**
+ * 推导键盘选片快捷键（1-5 / F / X / Shift+1-5 / R）的目标照片组：
+ * - 单图 / 前后对照视图：始终作用于 `currentGroup`；
+ * - 双图对比视图：作用于 `activeComparePane` 所在窗格的照片（该侧为空时回退另一侧）。
+ */
+export function resolveKeyboardTargetGroup(opts: {
+  viewMode: ViewMode;
+  currentGroup: PhotoGroupInfo | undefined;
+  leftCompareGroup: PhotoGroupInfo | undefined;
+  rightCompareGroup: PhotoGroupInfo | undefined;
+  activeComparePane: ComparePane;
+}): PhotoGroupInfo | undefined {
+  if (opts.viewMode !== 'split') return opts.currentGroup;
+  return opts.activeComparePane === 'right'
+    ? opts.rightCompareGroup ?? opts.leftCompareGroup
+    : opts.leftCompareGroup ?? opts.rightCompareGroup;
+}
+
+/**
+ * 判断双图对比下当前键盘焦点是否停在已钉住的基准图上。
+ * 焦点停在基准图上时，自动前进必须抑制，避免误翻动另一侧候选。
+ */
+export function isFocusedPanePinned(opts: {
+  viewMode: ViewMode;
+  activeComparePane: ComparePane;
+  isLeftPinned: boolean;
+  isRightPinned: boolean;
+}): boolean {
+  if (opts.viewMode !== 'split') return false;
+  return opts.activeComparePane === 'left' ? opts.isLeftPinned : opts.isRightPinned;
 }
 
 /**

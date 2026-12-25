@@ -242,3 +242,19 @@ describe('SettingsModal —— 评级同步', () => {
     expect(onError).toHaveBeenCalledWith(expect.stringContaining('同步 7 张'));
   });
 });
+
+describe('SettingsModal —— 自动前进开关', () => {
+  it('默认关闭，勾选并保存后透传 autoAdvance: true', async () => {
+    const { user, onSettingsSaved } = setup();
+
+    const checkbox = await screen.findByLabelText(/自动前进/);
+    expect(checkbox).not.toBeChecked();
+
+    await user.click(checkbox);
+    expect(checkbox).toBeChecked();
+
+    await user.click(saveButton());
+    await waitFor(() => expect(onSettingsSaved).toHaveBeenCalled());
+    expect(onSettingsSaved.mock.calls[0][0]).toMatchObject({ autoAdvance: true });
+  });
+});

@@ -8,8 +8,11 @@ import {
   Sparkles,
   ChevronLeft,
   ChevronRight,
+  FastForward,
+  Keyboard,
 } from 'lucide-react';
 import { PhotoGroupInfo, ToneAdjustments, LumenStatus } from '../types';
+import type { ComparePane } from '../utils/compareGroups';
 import { getToneFilterString } from '../utils/autoTone';
 import { useViewportImage, type ViewportImage } from '../hooks/useViewportImage';
 import { useDualZoomPan } from '../hooks/useDualZoomPan';
@@ -34,6 +37,12 @@ interface SplitCompareViewportProps {
   /** 翻页回调（C7）：仅当传入时渲染左右翻页覆盖层按钮；由宿主接线。 */
   onPrev?: () => void;
   onNext?: () => void;
+  /** 当前键盘选片目标窗格（`left` | `right`）；点击窗格或按 `Tab` 切换。 */
+  activeComparePane?: ComparePane;
+  onActiveComparePaneChange?: (pane: ComparePane) => void;
+  /** 自动前进开关状态及切换回调（与 SettingsModal 共享持久化设置）。 */
+  autoAdvance?: boolean;
+  onToggleAutoAdvance?: () => void;
 }
 
 /** 窗格级 LUMEN 渲染宽边（与单图视图一致）。 */
@@ -54,7 +63,12 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
   getTone,
   onPrev,
   onNext,
+  activeComparePane,
+  onActiveComparePaneChange,
+  autoAdvance = false,
+  onToggleAutoAdvance,
 }) => {
+  const effectiveActivePane: ComparePane = activeComparePane ?? 'left';
   // 缩放/平移机器（联动/独立、绝对系拖拽、命中光标缩放、夹紧、换图复位）。
   // 两栏 id 任一变化都算换图（F-03：不复位会 zoom 进新图的空白里）。
   const zoom = useDualZoomPan(PANES, `${leftGroup?.id ?? ''}|${rightGroup?.id ?? ''}`);
@@ -69,12 +83,16 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
     LUMEN_PANE_WIDTH,
   );
 
-  // 翻页/钉基准后，把焦点指向「当前会变的那一侧」，
-  // 避免独立模式下 ± 去动一张静止的基准图（M-01 风险项）。
+  // 独立缩放焦点与键盘目标窗格保持同步；未传 activeComparePane 时保留原有按基准推导行为。
   useEffect(() => {
-    if (isLeftPinned && !isRightPinned) zoom.focusPane('right');
-    else if (isRightPinned && !isLeftPinned) zoom.focusPane('left');
-  }, [isLeftPinned, isRightPinned, zoom]);
+    if (activeComparePane) {
+      zoom.focusPane(activeComparePane);
+    } else if (isLeftPinned && !isRightPinned) {
+      zoom.focusPane('right');
+    } else if (isRightPinned && !isLeftPinned) {
+      zoom.focusPane('left');
+    }
+  }, [activeComparePane, isLeftPinned, isRightPinned, zoom]);
 
   const renderPane = (
     group: PhotoGroupInfo | undefined,
@@ -124,27 +142,42 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
     const shortcutHint = isLeft ? 'Q' : 'Shift + Q';
     const pane = isLeft ? 'left' : 'right';
     const bind = zoom.bindPane(pane);
-    const isFocused = !zoom.sync && zoom.activePane === pane;
+    const isKeyboardTarget = effectiveActivePane === pane;
+    const isZoomFocused = !zoom.sync && zoom.activePane === pane;
 
     return (
       <div
         ref={bind.ref}
         data-viewport-photo
-        onWheel={bind.onWheel}
-        onPointerDown={bind.onPointerDown}
+        data-compare-pane={pane}
+        data-compare-active={isKeyboardTarget ? 'true' : 'false'}
+        onClick={() => onActiveComparePaneChange?.(pane)}
+        onWheel={(e) => {
+          onActiveComparePaneChange?.(pane);
+          bind.onWheel(e);
+        }}
+        onPointerDown={(e) => {
+          if (e.button === 0 && e.target === e.currentTarget) {
+            onActiveComparePaneChange?.(pane);
+          }
+          bind.onPointerDown(e);
+        }}
         onPointerMove={bind.onPointerMove}
         onPointerUp={bind.onPointerUp}
         onPointerCancel={bind.onPointerUp}
-        onDoubleClick={bind.onDoubleClick}
+        onDoubleClick={() => {
+          onActiveComparePaneChange?.(pane);
+          bind.onDoubleClick();
+        }}
         className={`relative flex-1 bg-background-surface overflow-hidden flex items-center justify-center border-r border-border-subtle last:border-r-0 select-none ${
           zoom.isDragging ? 'cursor-grabbing' : 'cursor-grab'
         } ${isPinned ? 'ring-2 ring-inset ring-amber-500/50' : ''}`}
       >
-        {/* 当前聚焦窗格的可见提示（独立模式下 ± / 滚轮作用于它）。
-            用叠加描边而非 hover，窄屏/触控下依然可靠。 */}
-        {isFocused && (
+        {/* 当前键盘目标 / 独立缩放聚焦窗格的可见描边提示。 */}
+        {(isKeyboardTarget || isZoomFocused) && (
           <div
-            className="absolute inset-0 border-2 border-sky-400/60 pointer-events-none z-10"
+            data-compare-active-border
+            className="absolute inset-0 border-2 border-sky-400/80 pointer-events-none z-10"
             aria-hidden="true"
           />
         )}
@@ -231,6 +264,16 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
               {isPinned ? '基准参考' : `设为基准 (${shortcutHint})`}
             </span>
           </button>
+
+          {isKeyboardTarget && (
+            <div
+              data-compare-target-badge
+              className="bg-sky-500/20 text-sky-300 border border-sky-400/40 backdrop-blur px-2 py-1.5 rounded-md text-xs font-medium flex items-center gap-1 pointer-events-none"
+            >
+              <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="pb-[1px] whitespace-nowrap">键盘目标 · Tab</span>
+            </div>
+          )}
         </div>
 
         {/* 评级 / 旗标 / 色标已迁到窗口底部常驻状态栏（issue #62）：
@@ -244,18 +287,35 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
       {/* Top Sync & Compare Control Bar */}
       <div className="h-9 bg-background-base border-b border-border-default flex items-center justify-between gap-2 px-3 text-xs text-white/80 select-none">
         <div className="flex items-center gap-2 font-medium min-w-0">
-          <Columns2 className="w-4 h-4 text-white shrink-0" aria-hidden="true" />
+          <Columns2 className="w-4 h-4 text-sky-300 shrink-0" aria-hidden="true" />
           <span className="whitespace-nowrap">双图对比视图</span>
+          <span className="h-3.5 w-px bg-white/15 shrink-0 hidden lg:inline-block" aria-hidden="true" />
           <span className="text-[11px] text-white/60 truncate hidden lg:inline">
-            {isLeftPinned
-              ? '左图为基准，流动切换右图'
-              : isRightPinned
-              ? '右图为基准，流动切换左图'
-              : '点击“设为基准”固定任意一张对比'}
+            按 Tab 切换左右键盘焦点
           </span>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {onToggleAutoAdvance && (
+            <button
+              type="button"
+              onClick={onToggleAutoAdvance}
+              className={`focus-ring flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium active:scale-[0.96] press ${
+                autoAdvance
+                  ? 'bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 hover:bg-emerald-500/25'
+                  : 'bg-white/10 border border-border-default text-white/70 hover:text-white hover:bg-white/20'
+              }`}
+              title="开启后，单张打分（1-5）或标记保留/淘汰（F/X）会自动跳到下一张"
+              aria-label="切换自动前进"
+              aria-pressed={autoAdvance}
+            >
+              <FastForward className="w-3 h-3" aria-hidden="true" />
+              <span className="pb-[1px] whitespace-nowrap">
+                {autoAdvance ? '自动前进：开' : '自动前进：关'}
+              </span>
+            </button>
+          )}
+
           {/* Swap A/B button */}
           <button
             onClick={onSwap}

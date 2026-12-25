@@ -41,8 +41,21 @@ export function useRatingFlagSync(opts: {
   /** 乐观更新落回集合。 */
   onGroupPatched: (id: string, patch: Partial<PhotoGroupInfo>) => void;
   selectedCount: number;
+  /** 单张打分（nextRating > 0）或标记保留/淘汰后是否自动前进到下一张。默认关闭。 */
+  autoAdvance?: boolean;
+  /** 额外守卫（例如双图下目标为已钉住的基准图时返回 false 以抑制前进）。 */
+  canAutoAdvance?: (targetGroup: PhotoGroupInfo) => boolean;
+  /** 触发自动前进的回调（宿主传 guardedNext，避免绕过未保存调色守卫）。 */
+  onAutoAdvance?: () => void;
 }) {
-  const { currentGroup, onGroupPatched, selectedCount } = opts;
+  const {
+    currentGroup,
+    onGroupPatched,
+    selectedCount,
+    autoAdvance = false,
+    canAutoAdvance,
+    onAutoAdvance,
+  } = opts;
   const toast = useToast();
 
   /**
@@ -162,6 +175,15 @@ export function useRatingFlagSync(opts: {
 
       onGroupPatched(targetGroup.id, { rating: nextRating, flag: nextFlag });
 
+      if (
+        autoAdvance &&
+        selectedCount <= 1 &&
+        nextRating > 0 &&
+        (canAutoAdvance ? canAutoAdvance(targetGroup) : true)
+      ) {
+        onAutoAdvance?.();
+      }
+
       // Sync to XMP in background
       try {
         // 色标整组透传：只改星级不能顺手把用户设的色标清掉。
@@ -179,7 +201,17 @@ export function useRatingFlagSync(opts: {
         reportRatingFlagError(err, targetGroup.id);
       }
     },
-    [currentGroup, reportRatingFlagError, pushSingle, markSynced, onGroupPatched],
+    [
+      currentGroup,
+      reportRatingFlagError,
+      pushSingle,
+      markSynced,
+      onGroupPatched,
+      autoAdvance,
+      selectedCount,
+      canAutoAdvance,
+      onAutoAdvance,
+    ],
   );
 
   const setFlag = useCallback(
@@ -199,6 +231,15 @@ export function useRatingFlagSync(opts: {
 
       onGroupPatched(targetGroup.id, { flag });
 
+      if (
+        autoAdvance &&
+        selectedCount <= 1 &&
+        (flag === 'pick' || flag === 'reject') &&
+        (canAutoAdvance ? canAutoAdvance(targetGroup) : true)
+      ) {
+        onAutoAdvance?.();
+      }
+
       try {
         await api.updateRatingFlag(
           targetPath,
@@ -214,7 +255,17 @@ export function useRatingFlagSync(opts: {
         reportRatingFlagError(err, targetGroup.id);
       }
     },
-    [currentGroup, reportRatingFlagError, pushSingle, markSynced, onGroupPatched],
+    [
+      currentGroup,
+      reportRatingFlagError,
+      pushSingle,
+      markSynced,
+      onGroupPatched,
+      autoAdvance,
+      selectedCount,
+      canAutoAdvance,
+      onAutoAdvance,
+    ],
   );
 
   /**

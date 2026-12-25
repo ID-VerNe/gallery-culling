@@ -130,4 +130,13 @@ describe('键位目录（issue #51 / #61）', () => {
     // SH-07：三键 chord 的鼠标兜底要写在协助文案里，否则窄窗用户没有出路。
     expect(findShortcut('redo')!.label).toContain('状态栏');
   });
+
+  it('对比组登记了 Tab 切换双图左右键盘焦点', () => {
+    const compareGroup = SHORTCUT_GROUPS.find((g) => g.title === '对比');
+    expect(compareGroup).toBeDefined();
+    const item = compareGroup!.items.find((i) => i.id === 'compare-focus');
+    expect(item).toBeDefined();
+    expect(item!.keys).toBe('Tab');
+    expect(item!.label).toContain('焦点');
+  });
 });

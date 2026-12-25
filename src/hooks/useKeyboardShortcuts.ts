@@ -37,6 +37,11 @@ interface KeyboardShortcutsProps {
   onOpenExternal: () => void;
   onToggleCompare: () => void;
   onSwapCompare?: () => void;
+  /**
+   * 双图对比下按 `Tab` 切换左右键盘焦点窗格。
+   * 仅由宿主在 Split Compare 视图下传入；焦点在弹窗、输入控件或按钮上时不拦截。
+   */
+  onSwitchComparePane?: () => void;
   onTogglePinReference?: () => void;
   onPinLeft?: () => void;
   onPinRight?: () => void;
@@ -102,6 +107,7 @@ export function useKeyboardShortcuts({
   onOpenExternal,
   onToggleCompare,
   onSwapCompare,
+  onSwitchComparePane,
   onTogglePinReference,
   onPinLeft,
   onPinRight,
@@ -148,6 +154,18 @@ export function useKeyboardShortcuts({
         el.tagName === 'TEXTAREA' ||
         (el as HTMLElement).isContentEditable ||
         el.tagName === 'SELECT');
+
+    /**
+     * `Tab` 专用守卫：焦点在按钮/链接/菜单项等可交互控件上时保留浏览器原生 Tab
+     * 焦点移动，避免破坏工具栏与弹窗的键盘可访问性。
+     */
+    const isInteractiveControl = (el: Element | null): boolean =>
+      !!el &&
+      (el.tagName === 'BUTTON' ||
+        el.tagName === 'A' ||
+        el.tagName === 'SUMMARY' ||
+        el.closest('button, a, summary, [role="button"], [role="menuitem"], [role="tab"]') !==
+          null);
 
     /**
      * issue #95 · PB-2：焦点是否落在宫格 listbox 内。
@@ -305,6 +323,16 @@ export function useKeyboardShortcuts({
         if (onOpenShortcutHelp) {
           e.preventDefault();
           onOpenShortcutHelp();
+        }
+        return;
+      }
+
+      // 6.9 双图对比左右键盘焦点切换（Tab）：仅在传入 onSwitchComparePane（即 Split
+      //     Compare 视图）且焦点不在交互按钮/链接内时拦截，避免破坏标准 Tab 导航。
+      if (e.key === 'Tab') {
+        if (onSwitchComparePane && !isInteractiveControl(el)) {
+          e.preventDefault();
+          onSwitchComparePane();
         }
         return;
       }
@@ -515,6 +543,7 @@ export function useKeyboardShortcuts({
     onOpenExternal,
     onToggleCompare,
     onSwapCompare,
+    onSwitchComparePane,
     onTogglePinReference,
     onPinLeft,
     onPinRight,

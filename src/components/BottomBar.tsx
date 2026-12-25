@@ -42,6 +42,8 @@ import {
 export interface StatusPane {
   /** 双图窗格标识；单图 / 前后对照留空。 */
   slot?: 'L' | 'R';
+  /** 双图对比下是否为当前键盘焦点目标窗格。 */
+  isActive?: boolean;
   group?: PhotoGroupInfo;
   /** 当前生效的调色（只用于曝光补偿读数）。 */
   tone?: ToneAdjustments;
@@ -109,6 +111,8 @@ interface BottomBarProps {
    */
   onHoldOriginalStart?: () => void;
   onHoldOriginalEnd?: () => void;
+  /** 自动前进开关开启时在状态栏右侧显示紧凑提示胶囊。 */
+  autoAdvance?: boolean;
 }
 
 /**
@@ -144,6 +148,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
   onTogglePinCurrent,
   onHoldOriginalStart,
   onHoldOriginalEnd,
+  autoAdvance = false,
 }) => {
   const humanIndex = totalCount > 0 ? currentIndex + 1 : 0;
   const counterText = searchActive
@@ -237,6 +242,15 @@ export const BottomBar: React.FC<BottomBarProps> = ({
           >
             <Search className="w-3 h-3" aria-hidden="true" />
             <span>宫格筛选中</span>
+          </span>
+        )}
+        {autoAdvance && (
+          <span
+            data-auto-advance-pill
+            className="hidden xl:inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-[10px] text-emerald-300 shrink-0 whitespace-nowrap"
+            title="已开启自动前进：单张打分（1-5）或标记保留/淘汰（F/X）后自动跳到下一张"
+          >
+            打分/标记后自动下一张
           </span>
         )}
         <div
@@ -380,7 +394,7 @@ function formatMb(size: number): string {
  * 双图状态文字 `xl`；旗标文字 `2xl`，以下只留图标但保留 `aria-label`。
  */
 const StatusPaneView: React.FC<{ pane: StatusPane; twoPane: boolean }> = ({ pane, twoPane }) => {
-  const { group, tone, slot, onRate, onFlag, onLabel } = pane;
+  const { group, tone, slot, isActive = false, onRate, onFlag, onLabel } = pane;
   const paneName = slot ? (slot === 'L' ? '左窗格' : '右窗格') : '当前照片';
   const prefix = slot ? `${paneName}：` : '';
   const hasExif = Boolean(group?.exif);
@@ -388,7 +402,13 @@ const StatusPaneView: React.FC<{ pane: StatusPane; twoPane: boolean }> = ({ pane
 
   if (!group) {
     return (
-      <div data-status-pane={slot ?? 'single'} className={STATUS_PANE}>
+      <div
+        data-status-pane={slot ?? 'single'}
+        data-status-active={twoPane && isActive ? 'true' : undefined}
+        className={`${STATUS_PANE} ${
+          twoPane && isActive ? 'h-full border-b-2 border-sky-400' : ''
+        }`}
+      >
         <span className="text-white/50">未选择</span>
       </div>
     );
@@ -409,14 +429,23 @@ const StatusPaneView: React.FC<{ pane: StatusPane; twoPane: boolean }> = ({ pane
   return (
     <div
       data-status-pane={slot ?? 'single'}
-      className={STATUS_PANE}
+      data-status-active={twoPane && isActive ? 'true' : undefined}
+      className={`${STATUS_PANE} ${
+        twoPane && isActive ? 'h-full border-b-2 border-sky-400' : ''
+      }`}
       role="group"
       aria-label={slot ? `${paneName} ${group.baseName}` : '当前照片'}
     >
       {/* A. 身份 */}
       <div data-status-group="identity" className={`flex ${STATUS_GROUP_TEXT}`}>
         {slot && (
-          <span className="shrink-0 rounded bg-white/10 px-1 py-0.5 text-[10px] font-semibold text-white/80">
+          <span
+            className={`shrink-0 rounded px-1 py-0.5 text-[10px] font-semibold ${
+              isActive
+                ? 'bg-sky-500/20 text-sky-300 border border-sky-400/40'
+                : 'bg-white/10 text-white/80'
+            }`}
+          >
             {slot}
           </span>
         )}

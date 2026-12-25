@@ -8,6 +8,7 @@
 import type { StatusPane, StatusZoom } from '../components/BottomBar';
 import type { PreviewZoomApi } from '../components/PreviewViewport';
 import type { ColorLabel, PhotoGroupInfo, ToneAdjustments, ViewMode } from '../types';
+import type { ComparePane } from './compareGroups';
 import { ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, scaleLabel } from './viewportZoom';
 
 export interface SelectStatusZoomInput {
@@ -39,6 +40,7 @@ export interface SelectStatusPanesInput {
   viewMode: ViewMode;
   leftCompareGroup: PhotoGroupInfo | undefined;
   rightCompareGroup: PhotoGroupInfo | undefined;
+  activeComparePane?: ComparePane;
   toneMap: Record<string, ToneAdjustments>;
   currentGroup: PhotoGroupInfo | undefined;
   currentTone: ToneAdjustments | undefined;
@@ -54,18 +56,24 @@ export interface SelectStatusPanesInput {
 
 export function selectStatusPanes(input: SelectStatusPanesInput): StatusPane[] {
   if (input.viewMode === 'split') {
+    const activePane: ComparePane = input.activeComparePane ?? 'left';
     const pane = (
       slot: 'L' | 'R',
       group: PhotoGroupInfo | undefined,
+      isActive: boolean,
     ): StatusPane => ({
       slot,
       group,
+      isActive,
       tone: group ? input.toneMap[group.id] || group.tone : undefined,
       onRate: (rating) => group && input.handleRate(rating, group),
       onFlag: (flag) => group && input.handleFlag(flag, group),
       onLabel: (label) => group && void input.setLabel(label, group),
     });
-    return [pane('L', input.leftCompareGroup), pane('R', input.rightCompareGroup)];
+    return [
+      pane('L', input.leftCompareGroup, activePane === 'left'),
+      pane('R', input.rightCompareGroup, activePane === 'right'),
+    ];
   }
   return [{
     group: input.currentGroup,

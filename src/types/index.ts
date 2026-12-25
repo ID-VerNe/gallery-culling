@@ -112,6 +112,11 @@ export interface AppSettings {
    * 只有显式 `false` 才是用户主动关闭。判定口径统一走 `isToneAutoSaveEnabled`。
    */
   toneAutoSave?: boolean;
+  /**
+   * 自动前进：单张打分（1–5）或标记保留/淘汰（F/X）后自动跳到下一张。
+   * 默认关闭（`false`），避免老用户遇到意外跳图；判定口径统一走 `isAutoAdvanceEnabled`。
+   */
+  autoAdvance?: boolean;
 }
 
 /**

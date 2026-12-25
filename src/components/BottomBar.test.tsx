@@ -406,4 +406,28 @@ describe('issue #32 —— 状态栏里的鼠标入口与键位可达性', () =>
       'Control+Shift+Z',
     );
   });
+
+  it('双图模式下高亮当前键盘目标窗格，并在 autoAdvance 开启时显示提示胶囊', () => {
+    renderBar({
+      panes: [
+        makePane({ slot: 'L', isActive: false }),
+        makePane({
+          slot: 'R',
+          isActive: true,
+          group: { ...group, id: 'g2', baseName: 'DSC_0002' },
+        }),
+      ],
+      autoAdvance: true,
+    });
+
+    const leftStrip = document.querySelector('[data-status-pane="L"]') as HTMLElement;
+    const rightStrip = document.querySelector('[data-status-pane="R"]') as HTMLElement;
+    expect(leftStrip.getAttribute('data-status-active')).toBeNull();
+    expect(rightStrip.getAttribute('data-status-active')).toBe('true');
+    expect(rightStrip.className).toContain('border-sky-400');
+
+    const pill = document.querySelector('[data-auto-advance-pill]') as HTMLElement;
+    expect(pill).not.toBeNull();
+    expect(pill.textContent).toContain('打分/标记后自动下一张');
+  });
 });

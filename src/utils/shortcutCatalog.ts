@@ -104,6 +104,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { id: 'base-right', keys: 'Shift + Q', label: '将右图设为新基准' },
       { id: 'base-toggle', keys: 'B', label: '切换基准（有基准则取消，否则钉左）' },
       { id: 'base-current', keys: '空格', label: '将当前照片设为基准（再按取消）' },
+      { id: 'compare-focus', keys: 'Tab', label: '切换双图左右键盘焦点' },
       { id: 'swap', keys: 'S', label: '左右互换' },
       { id: 'lens-meta', keys: 'G', label: '手动镜头元数据编辑' },
     ],

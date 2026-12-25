@@ -97,3 +97,90 @@ describe('星级 toggle（issue #65）', () => {
     expect(lastArgs()).toMatchObject({ rating: 2, flag: 'none' });
   });
 });
+
+describe('自动前进（autoAdvance）守卫契约', () => {
+  function setupAutoAdvance(
+    g: PhotoGroupInfo,
+    opts: {
+      autoAdvance?: boolean;
+      selectedCount?: number;
+      canAutoAdvance?: (target: PhotoGroupInfo) => boolean;
+    } = {},
+  ) {
+    mockInvokeCommand('update_rating_flag_cmd', true);
+    const onGroupPatched = vi.fn();
+    const onAutoAdvance = vi.fn();
+    const { result } = renderHook(() =>
+      useRatingFlagSync({
+        currentGroup: g,
+        onGroupPatched,
+        selectedCount: opts.selectedCount ?? 1,
+        autoAdvance: opts.autoAdvance ?? true,
+        canAutoAdvance: opts.canAutoAdvance,
+        onAutoAdvance,
+      }),
+    );
+    return { result, onAutoAdvance };
+  }
+
+  it('开启 autoAdvance 时，单张打 1–5 星或设 pick / reject 后触发自动前进', async () => {
+    const { result, onAutoAdvance } = setupAutoAdvance(group({ rating: 0, flag: 'none' }));
+
+    await act(async () => {
+      await result.current.rate(4);
+    });
+    expect(onAutoAdvance).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await result.current.setFlag('pick');
+    });
+    expect(onAutoAdvance).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      await result.current.setFlag('reject');
+    });
+    expect(onAutoAdvance).toHaveBeenCalledTimes(3);
+  });
+
+  it('autoAdvance 默认关闭时不自动前进', async () => {
+    const { result, onAutoAdvance } = setupAutoAdvance(group({ rating: 0 }), {
+      autoAdvance: false,
+    });
+    await act(async () => {
+      await result.current.rate(5);
+      await result.current.setFlag('pick');
+    });
+    expect(onAutoAdvance).not.toHaveBeenCalled();
+  });
+
+  it('取消同星（nextRating === 0）、清除（R）、色标（Shift+1–5）、取消旗标均不自动前进', async () => {
+    const { result, onAutoAdvance } = setupAutoAdvance(group({ rating: 3, flag: 'pick' }));
+
+    await act(async () => {
+      await result.current.rate(3); // toggle off -> 0
+      await result.current.clearRatingFlag();
+      await result.current.setLabel('Red');
+      await result.current.setFlag('none');
+    });
+
+    expect(onAutoAdvance).not.toHaveBeenCalled();
+  });
+
+  it('多选批量（selectedCount > 1）与 canAutoAdvance=false（基准窗格）不自动前进', async () => {
+    const multi = setupAutoAdvance(group({ rating: 0 }), { selectedCount: 2 });
+    act(() => {
+      multi.result.current.applyRating(4);
+      multi.result.current.applyFlag('pick');
+    });
+    expect(multi.onAutoAdvance).not.toHaveBeenCalled();
+
+    const pinned = setupAutoAdvance(group({ rating: 0 }), {
+      canAutoAdvance: () => false,
+    });
+    await act(async () => {
+      await pinned.result.current.rate(5);
+      await pinned.result.current.setFlag('reject');
+    });
+    expect(pinned.onAutoAdvance).not.toHaveBeenCalled();
+  });
+});

@@ -6,7 +6,12 @@
  * 所以推导被抽到 `deriveCompareGroups` 纯函数，这里逐个组合断言。
  */
 import { describe, it, expect } from 'vitest';
-import { deriveCompareGroups } from './compareGroups';
+import {
+  deriveCompareGroups,
+  defaultComparePane,
+  resolveKeyboardTargetGroup,
+  isFocusedPanePinned,
+} from './compareGroups';
 import { makeGroup } from '../test/factories';
 
 const g = (id: string, baseName: string) => makeGroup(id, { baseName, jpg: undefined });
@@ -106,5 +111,81 @@ describe('deriveCompareGroups —— 退化输入', () => {
     expect(r.isLeftPinned).toBe(false);
     expect(r.isRightPinned).toBe(false);
     expect(r.leftCompareGroup?.id).toBe('a');
+  });
+});
+
+describe('Split Compare 键盘焦点纯函数', () => {
+  it('defaultComparePane：仅左钉→right，仅右钉→left，其余→null', () => {
+    expect(defaultComparePane(true, false)).toBe('right');
+    expect(defaultComparePane(false, true)).toBe('left');
+    expect(defaultComparePane(false, false)).toBeNull();
+    expect(defaultComparePane(true, true)).toBeNull();
+  });
+
+  it('resolveKeyboardTargetGroup：单图/前后对照回落 currentGroup，双图按 activeComparePane 路由', () => {
+    const [a, b] = three;
+    expect(
+      resolveKeyboardTargetGroup({
+        viewMode: 'single',
+        currentGroup: a,
+        leftCompareGroup: a,
+        rightCompareGroup: b,
+        activeComparePane: 'right',
+      })?.id,
+    ).toBe('a');
+    expect(
+      resolveKeyboardTargetGroup({
+        viewMode: 'before_after',
+        currentGroup: a,
+        leftCompareGroup: a,
+        rightCompareGroup: b,
+        activeComparePane: 'right',
+      })?.id,
+    ).toBe('a');
+    expect(
+      resolveKeyboardTargetGroup({
+        viewMode: 'split',
+        currentGroup: a,
+        leftCompareGroup: a,
+        rightCompareGroup: b,
+        activeComparePane: 'right',
+      })?.id,
+    ).toBe('b');
+    expect(
+      resolveKeyboardTargetGroup({
+        viewMode: 'split',
+        currentGroup: a,
+        leftCompareGroup: a,
+        rightCompareGroup: b,
+        activeComparePane: 'left',
+      })?.id,
+    ).toBe('a');
+  });
+
+  it('isFocusedPanePinned：仅双图下焦点落在已钉基准窗格时为 true', () => {
+    expect(
+      isFocusedPanePinned({
+        viewMode: 'split',
+        activeComparePane: 'left',
+        isLeftPinned: true,
+        isRightPinned: false,
+      }),
+    ).toBe(true);
+    expect(
+      isFocusedPanePinned({
+        viewMode: 'split',
+        activeComparePane: 'right',
+        isLeftPinned: true,
+        isRightPinned: false,
+      }),
+    ).toBe(false);
+    expect(
+      isFocusedPanePinned({
+        viewMode: 'single',
+        activeComparePane: 'left',
+        isLeftPinned: true,
+        isRightPinned: false,
+      }),
+    ).toBe(false);
   });
 });
