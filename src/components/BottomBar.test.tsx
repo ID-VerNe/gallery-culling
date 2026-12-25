@@ -407,3 +407,214 @@ describe('issue #32 —— 状态栏里的鼠标入口与键位可达性', () =>
     );
   });
 });
+
+/* -------------------------------------------------------------------------- */
+/* 图标按钮 tooltip / shortcutCatalog 对齐 + 窄窗溢出菜单                        */
+/* -------------------------------------------------------------------------- */
+
+describe('底栏快捷键 tooltip 与窄窗溢出菜单', () => {
+  it('保留 / 淘汰 / 外部打开 / 单图缩放按钮全部带 title 且键位与 shortcutCatalog 一致', () => {
+    renderBar({
+      panes: [makePane()],
+      currentGroup: group,
+      zoom: {
+        label: '150%',
+        atMin: false,
+        atMax: false,
+        onZoomOut: vi.fn(),
+        onZoomIn: vi.fn(),
+        onReset: vi.fn(),
+      },
+    });
+
+    const pickKeys = findShortcut('pick')!.keys;
+    const rejectKeys = findShortcut('reject')!.keys;
+    const externalKeys = findShortcut('open-external')!.keys;
+    const zoom1to1Keys = findShortcut('zoom-1to1')!.keys;
+
+    const pickBtn = screen.getByRole('button', { name: '标记保留 (Pick)' });
+    expect(pickBtn).toHaveAttribute('title', `保留（${pickKeys}）`);
+    expect(pickBtn).toHaveAttribute('aria-keyshortcuts', pickKeys);
+
+    const rejectBtn = screen.getByRole('button', { name: '标记淘汰 (Reject)' });
+    expect(rejectBtn).toHaveAttribute('title', `淘汰（${rejectKeys}）`);
+    expect(rejectBtn).toHaveAttribute('aria-keyshortcuts', rejectKeys);
+
+    const externalBtn = screen.getByRole('button', { name: '在修图或外部程序中打开当前照片' });
+    expect(externalBtn).toHaveAttribute('title', `外部打开（${externalKeys}）`);
+    expect(externalBtn).toHaveAttribute('aria-keyshortcuts', externalKeys);
+
+    expect(screen.getByRole('button', { name: '缩小' })).toHaveAttribute('title', '缩小');
+    expect(screen.getByRole('button', { name: '放大' })).toHaveAttribute('title', '放大');
+    const resetBtn = screen.getByRole('button', { name: '重置缩放' });
+    expect(resetBtn).toHaveAttribute('title', `重置缩放与平移（当前 150%，${zoom1to1Keys}）`);
+    expect(resetBtn).toHaveAttribute('aria-keyshortcuts', zoom1to1Keys);
+  });
+
+  it('双图模式下左右窗格的保留 / 淘汰 tooltip 区分窗格前缀', () => {
+    renderBar({
+      panes: [makePane({ slot: 'L' }), makePane({ slot: 'R' })],
+      currentGroup: group,
+    });
+
+    const pickKeys = findShortcut('pick')!.keys;
+    const rejectKeys = findShortcut('reject')!.keys;
+
+    expect(screen.getByRole('button', { name: '左窗格：标记保留 (Pick)' })).toHaveAttribute(
+      'title',
+      `左窗格：保留（${pickKeys}）`,
+    );
+    expect(screen.getByRole('button', { name: '右窗格：标记淘汰 (Reject)' })).toHaveAttribute(
+      'title',
+      `右窗格：淘汰（${rejectKeys}）`,
+    );
+  });
+
+  it('溢出触发器在单图用 xl:hidden、双图用 2xl:hidden，并带 aria-haspopup / aria-expanded', () => {
+    renderBar({ panes: [makePane()], currentGroup: group });
+    const singleTrigger = screen.getByRole('button', { name: '更多操作' });
+    expect(singleTrigger).toHaveAttribute('aria-haspopup', 'menu');
+    expect(singleTrigger).toHaveAttribute('aria-expanded', 'false');
+    expect(singleTrigger.className).toContain('xl:hidden');
+    cleanup();
+
+    renderBar({
+      panes: [makePane({ slot: 'L' }), makePane({ slot: 'R' })],
+      currentGroup: group,
+    });
+    const splitTrigger = screen.getByRole('button', { name: '更多操作' });
+    expect(splitTrigger.className).toContain('2xl:hidden');
+  });
+
+  it('双图模式打开溢出菜单：包含镜头信息、撤销、禁用重做（重做：无）与外部打开，且位于 footer 外不被裁切', () => {
+    const onOpenMetadataModal = vi.fn();
+    const onUndo = vi.fn();
+    const onOpenExternal = vi.fn();
+    renderBar({
+      panes: [makePane({ slot: 'L' }), makePane({ slot: 'R' })],
+      currentGroup: group,
+      onOpenMetadataModal,
+      onOpenExternal,
+      canUndo: true,
+      undoSummary: '淘汰 2 张',
+      onUndo,
+      canRedo: false,
+      onRedo: vi.fn(),
+    });
+
+    const trigger = screen.getByRole('button', { name: '更多操作' });
+    fireEvent.click(trigger);
+
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    const menu = screen.getByRole('menu', { name: '更多操作' });
+    // 通过 portal 挂到 body，不落在带 overflow-hidden 的 footer 内部。
+    expect(bar().contains(menu)).toBe(false);
+
+    expect(menu.textContent).toContain('镜头信息');
+    expect(menu.textContent).toContain(findShortcut('lens-meta')!.keys);
+    expect(menu.textContent).toContain('撤销：淘汰 2 张');
+    expect(menu.textContent).toContain(findShortcut('undo')!.keys);
+    expect(menu.textContent).toContain('重做：无');
+    expect(menu.textContent).toContain(findShortcut('redo')!.keys);
+    expect(menu.textContent).toContain('外部打开');
+    expect(menu.textContent).toContain(findShortcut('open-external')!.keys);
+
+    const redoItem = screen.getByRole('menuitem', { name: /重做：无/ });
+    expect(redoItem).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('menuitem', { name: /镜头信息/ }));
+    expect(onOpenMetadataModal).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('menu', { name: '更多操作' })).toBeNull();
+  });
+
+  it('单图模式打开溢出菜单：包含单图缩放控制、基准状态、按住看原片、镜头信息与撤销/重做', () => {
+    const onZoomOut = vi.fn();
+    const onZoomIn = vi.fn();
+    const onReset = vi.fn();
+    const onTogglePinCurrent = vi.fn();
+    const onHoldOriginalStart = vi.fn();
+    const onHoldOriginalEnd = vi.fn();
+
+    renderBar({
+      panes: [makePane()],
+      currentGroup: group,
+      zoom: {
+        label: '200%',
+        atMin: false,
+        atMax: false,
+        onZoomOut,
+        onZoomIn,
+        onReset,
+      },
+      onOpenMetadataModal: vi.fn(),
+      isPinnedCurrent: true,
+      onTogglePinCurrent,
+      onHoldOriginalStart,
+      onHoldOriginalEnd,
+      canUndo: false,
+      canRedo: false,
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+    const menu = screen.getByRole('menu', { name: '更多操作' });
+
+    expect(menu.textContent).toContain('200%');
+    expect(menu.textContent).toContain('撤销：无');
+    expect(menu.textContent).toContain('重做：无');
+
+    // 缩放按钮可点且点击后保持菜单展开方便连续缩放
+    const zoomButtons = menu.querySelectorAll('button');
+    const zoomInBtn = Array.from(zoomButtons).find((b) => b.getAttribute('aria-label') === '放大')!;
+    const zoomOutBtn = Array.from(zoomButtons).find((b) => b.getAttribute('aria-label') === '缩小')!;
+    const resetBtn = Array.from(zoomButtons).find((b) => b.getAttribute('aria-label') === '重置缩放')!;
+    fireEvent.click(zoomInBtn);
+    fireEvent.click(zoomOutBtn);
+    fireEvent.click(resetBtn);
+    expect(onZoomIn).toHaveBeenCalledTimes(1);
+    expect(onZoomOut).toHaveBeenCalledTimes(1);
+    expect(onReset).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('menu', { name: '更多操作' })).toBeInTheDocument();
+
+    // 基准项展示激活态
+    const pinItem = screen.getByRole('menuitemcheckbox', { name: /基准参考/ });
+    expect(pinItem).toHaveAttribute('aria-checked', 'true');
+
+    // 看原片支持按住/松开
+    const holdItem = screen.getByRole('menuitem', { name: /看原片/ });
+    fireEvent.pointerDown(holdItem);
+    expect(onHoldOriginalStart).toHaveBeenCalledTimes(1);
+    fireEvent.pointerUp(holdItem);
+    expect(onHoldOriginalEnd).toHaveBeenCalledTimes(1);
+
+    // 点击基准项触发回调并关闭菜单
+    fireEvent.click(pinItem);
+    expect(onTogglePinCurrent).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('menu', { name: '更多操作' })).toBeNull();
+  });
+
+  it('按 Escape 或点击菜单外部关闭溢出菜单并将焦点归还到触发按钮', () => {
+    renderBar({
+      panes: [makePane()],
+      currentGroup: group,
+      onOpenMetadataModal: vi.fn(),
+    });
+
+    const trigger = screen.getByRole('button', { name: '更多操作' });
+
+    // Escape 关闭并归还焦点
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menu', { name: '更多操作' })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('menu', { name: '更多操作' })).toBeNull();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(document.activeElement).toBe(trigger);
+
+    // 点击外部关闭并归还焦点
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menu', { name: '更多操作' })).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('menu', { name: '更多操作' })).toBeNull();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(document.activeElement).toBe(trigger);
+  });
+});
