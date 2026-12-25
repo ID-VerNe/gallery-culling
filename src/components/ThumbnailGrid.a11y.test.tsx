@@ -42,3 +42,32 @@ describe('UX-02 —— aria-multiselectable', () => {
     expect(listbox().getAttribute('aria-multiselectable')).not.toBe('true');
   });
 });
+
+describe('WCAG 2.2 SC 2.5.8 —— 查询示例芯片最小触控目标', () => {
+  it('每个 QUERY_EXAMPLES 按钮复用 .tap-target 且容器间距为 gap-1.5', () => {
+    mockInvokeCommand('get_thumbnail_cmd', 'thumb.jpg');
+    render(
+      <ThumbnailGrid
+        groups={GROUPS}
+        selectedIndex={0}
+        onSelect={() => {}}
+        searchOpen={true}
+        searchQuery=""
+        onSearchQueryChange={() => {}}
+      />,
+    );
+
+    const hint = document.getElementById('grid-query-hint') as HTMLElement;
+    expect(hint).not.toBeNull();
+    const chips = Array.from(hint.querySelectorAll('button'));
+    expect(chips.length).toBeGreaterThan(0);
+
+    for (const chip of chips) {
+      expect(chip.className).toContain('tap-target');
+      expect(chip.getAttribute('type')).toBe('button');
+    }
+
+    const chipContainer = chips[0].parentElement as HTMLElement;
+    expect(chipContainer.className).toContain('gap-1.5');
+  });
+});

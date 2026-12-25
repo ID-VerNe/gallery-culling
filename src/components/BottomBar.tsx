@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { PhotoGroupInfo, ToneAdjustments, type ColorLabel } from '../types';
 import {
   Check,
@@ -6,6 +6,7 @@ import {
   Eye,
   HardDrive,
   Keyboard,
+  MoreHorizontal,
   Pin,
   Redo2,
   Search,
@@ -155,6 +156,115 @@ export const BottomBar: React.FC<BottomBarProps> = ({
     ? `宫格筛选 ${searchResultCount}/${totalCount} 张，当前第 ${humanIndex} 张，共 ${totalCount} 张`
     : `当前第 ${humanIndex} 张，共 ${totalCount} 张`;
   const twoPane = panes.length > 1;
+  const [overflowOpen, setOverflowOpen] = useState(false);
+  const overflowMenuId = useId();
+  const overflowContainerRef = useRef<HTMLDivElement>(null);
+  const overflowTriggerRef = useRef<HTMLButtonElement>(null);
+  const overflowMenuRef = useRef<HTMLDivElement>(null);
+  const pendingFocusEdgeRef = useRef<'first' | 'last'>('first');
+  const holdingOriginalInMenuRef = useRef(false);
+
+  const endMenuHoldOriginal = useCallback(() => {
+    if (holdingOriginalInMenuRef.current) {
+      holdingOriginalInMenuRef.current = false;
+      onHoldOriginalEnd?.();
+    }
+  }, [onHoldOriginalEnd]);
+
+  const closeOverflow = useCallback(
+    (restoreFocus = false) => {
+      endMenuHoldOriginal();
+      setOverflowOpen(false);
+      if (restoreFocus) {
+        overflowTriggerRef.current?.focus();
+      }
+    },
+    [endMenuHoldOriginal],
+  );
+
+  const getEnabledMenuItems = useCallback(() => {
+    const menu = overflowMenuRef.current;
+    if (!menu) return [];
+    return Array.from(
+      menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'),
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!overflowOpen) return;
+    const items = getEnabledMenuItems();
+    if (items.length > 0) {
+      const target =
+        pendingFocusEdgeRef.current === 'last' ? items[items.length - 1] : items[0];
+      target.focus();
+    }
+    pendingFocusEdgeRef.current = 'first';
+  }, [overflowOpen, getEnabledMenuItems]);
+
+  useEffect(() => {
+    if (!overflowOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        overflowContainerRef.current &&
+        !overflowContainerRef.current.contains(event.target as Node)
+      ) {
+        closeOverflow(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+    };
+  }, [overflowOpen, closeOverflow]);
+
+  const handleTriggerKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      pendingFocusEdgeRef.current = event.key === 'ArrowUp' ? 'last' : 'first';
+      setOverflowOpen(true);
+    } else if (event.key === 'Escape' && overflowOpen) {
+      event.preventDefault();
+      closeOverflow(true);
+    }
+  };
+
+  const handleMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeOverflow(true);
+      return;
+    }
+    const items = getEnabledMenuItems();
+    if (items.length === 0) return;
+    const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      const nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % items.length;
+      items[nextIdx].focus();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      const prevIdx = currentIdx <= 0 ? items.length - 1 : currentIdx - 1;
+      items[prevIdx].focus();
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      items[0].focus();
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      items[items.length - 1].focus();
+    }
+  };
+
+  const handleMenuBlur = (event: React.FocusEvent<HTMLDivElement>) => {
+    if (!overflowContainerRef.current?.contains(event.relatedTarget as Node | null)) {
+      closeOverflow(false);
+    }
+  };
+
+  const menuItemClass =
+    'focus-ring w-full flex items-center gap-2 px-2.5 py-1.5 min-h-6 rounded text-left text-xs ' +
+    'text-white/85 hover:text-white hover:bg-white/10 ' +
+    'disabled:text-white/40 disabled:cursor-not-allowed transition-colors';
 
   return (
     <footer
@@ -208,7 +318,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
       )}
 
       {/* 右：缩放（单图）+ 计数 + 全局动作 */}
-      <div className="flex items-center gap-2 select-none shrink-0">
+      <div className="flex flex-wrap items-center gap-2 select-none shrink-0">
         {zoom && (
           <div className="hidden xl:flex items-center gap-1" role="group" aria-label="缩放控制">
             <button type="button" onClick={zoom.onZoomOut} disabled={zoom.atMin} className={STATUS_ICON_BUTTON} aria-label="缩小">
@@ -341,6 +451,188 @@ export const BottomBar: React.FC<BottomBarProps> = ({
             </span>
           </button>
         )}
+
+        {/* 窄窗溢出菜单（WCAG 2.2 SC 1.4.10 / F102）：在 lg/xl/2xl 隐藏动作时提供键盘与鼠标可达入口 */}
+        <div
+          ref={overflowContainerRef}
+          onBlur={handleMenuBlur}
+          className={`relative ${twoPane ? '2xl:hidden' : 'xl:hidden'}`}
+        >
+          <button
+            ref={overflowTriggerRef}
+            type="button"
+            onClick={() => {
+              if (overflowOpen) {
+                closeOverflow(false);
+              } else {
+                pendingFocusEdgeRef.current = 'first';
+                setOverflowOpen(true);
+              }
+            }}
+            onKeyDown={handleTriggerKeyDown}
+            className={STATUS_ICON_BUTTON}
+            title="更多操作"
+            aria-label="更多操作"
+            aria-haspopup="menu"
+            aria-expanded={overflowOpen}
+            aria-controls={overflowOpen ? overflowMenuId : undefined}
+          >
+            <MoreHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+
+          {overflowOpen && (
+            <div
+              ref={overflowMenuRef}
+              id={overflowMenuId}
+              role="menu"
+              aria-label="更多操作"
+              onKeyDown={handleMenuKeyDown}
+              className="absolute right-0 bottom-full mb-1.5 z-[70] min-w-[13rem] max-w-[calc(100vw-1rem)] p-1 rounded-lg border border-border-default bg-background-toast/95 shadow-2xl backdrop-blur-md flex flex-col gap-0.5"
+            >
+              {zoom && (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={zoom.atMin}
+                    onClick={() => {
+                      zoom.onZoomOut();
+                      closeOverflow(true);
+                    }}
+                    className={menuItemClass}
+                  >
+                    <ZoomOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>缩小</span>
+                    {zoom.atMin && <span className="ml-auto text-white/40">已最小</span>}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={zoom.atMax}
+                    onClick={() => {
+                      zoom.onZoomIn();
+                      closeOverflow(true);
+                    }}
+                    className={menuItemClass}
+                  >
+                    <ZoomIn className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>放大</span>
+                    {zoom.atMax && <span className="ml-auto text-white/40">已最大</span>}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      zoom.onReset();
+                      closeOverflow(true);
+                    }}
+                    className={menuItemClass}
+                  >
+                    <Maximize className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>重置缩放（{zoom.label}）</span>
+                  </button>
+                </>
+              )}
+
+              {currentGroup && onOpenMetadataModal && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onOpenMetadataModal();
+                    closeOverflow(true);
+                  }}
+                  className={menuItemClass}
+                >
+                  <Sliders className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>编辑镜头元数据</span>
+                </button>
+              )}
+
+              {onTogglePinCurrent && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onTogglePinCurrent();
+                    closeOverflow(true);
+                  }}
+                  className={`${menuItemClass} ${isPinnedCurrent ? 'text-amber-300' : ''}`}
+                >
+                  <Pin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    {isPinnedCurrent ? '取消将当前照片设为对比基准' : '将当前照片设为对比基准'}
+                  </span>
+                </button>
+              )}
+
+              {onHoldOriginalStart && onHoldOriginalEnd && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onPointerDown={(event) => {
+                    event.preventDefault();
+                    holdingOriginalInMenuRef.current = true;
+                    onHoldOriginalStart();
+                  }}
+                  onPointerUp={endMenuHoldOriginal}
+                  onPointerLeave={endMenuHoldOriginal}
+                  onPointerCancel={endMenuHoldOriginal}
+                  onKeyDown={(event) => {
+                    if (event.key === ' ' || event.key === 'Enter') {
+                      event.preventDefault();
+                      if (!event.repeat && !holdingOriginalInMenuRef.current) {
+                        holdingOriginalInMenuRef.current = true;
+                        onHoldOriginalStart();
+                      }
+                    }
+                  }}
+                  onKeyUp={(event) => {
+                    if (event.key === ' ' || event.key === 'Enter') {
+                      event.preventDefault();
+                      endMenuHoldOriginal();
+                    }
+                  }}
+                  onBlur={endMenuHoldOriginal}
+                  className={menuItemClass}
+                >
+                  <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>按住查看原片</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!canUndo}
+                onClick={() => {
+                  onUndo?.();
+                  closeOverflow(true);
+                }}
+                className={menuItemClass}
+                aria-keyshortcuts="Control+Z"
+              >
+                <Undo2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{canUndo && undoSummary ? `撤销：${undoSummary}` : canUndo ? '撤销' : '撤销：无'}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!canRedo}
+                onClick={() => {
+                  onRedo?.();
+                  closeOverflow(true);
+                }}
+                className={menuItemClass}
+                aria-keyshortcuts="Control+Shift+Z"
+              >
+                <Redo2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{canRedo && redoSummary ? `重做：${redoSummary}` : canRedo ? '重做' : '重做：无'}</span>
+              </button>
+            </div>
+          )}
+        </div>
 
         <button
           onClick={onOpenShortcutHelp}

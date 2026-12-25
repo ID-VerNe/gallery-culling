@@ -36,8 +36,8 @@
  * 兜底，不使用 `overflow-x-auto`（横滚与本单的「一眼读到」冲突）。
  */
 export const STATUS_BAR =
-  'h-9 shrink-0 w-full overflow-hidden ' +
-  'flex items-center gap-3 px-3 ' +
+  'min-h-9 shrink-0 w-full ' +
+  'flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1 ' +
   'border-t border-border-default bg-background-base ' +
   'text-[11px] leading-none text-white/70';
 
@@ -47,7 +47,7 @@ export const STATUS_BAR =
  * `overflow-hidden` 是 issue #99 的兜底：分组内部再怎么压缩，内容也不许溢出到
  * 相邻区域 —— 文件头注释要求「不横向滚动」「宁可少显示」，宁可裁掉尾部也不叠字。
  */
-export const STATUS_PANE = 'flex items-center gap-3 min-w-0 overflow-hidden';
+export const STATUS_PANE = 'flex flex-wrap md:flex-nowrap items-center gap-x-3 gap-y-1 min-w-0 overflow-hidden';
 
 /**
  * 承载可变长文本（文件名 / 状态 / 体积 / EXIF）的分组几何契约（issue #99）。
@@ -75,7 +75,7 @@ export const STATUS_HINT = 'text-white/50 whitespace-nowrap';
  * 聚焦，`title` 键盘与读屏都拿不到（WCAG 2.1 AA / 导出域既有规则）。
  */
 export const STATUS_BUTTON =
-  'focus-ring flex items-center gap-1 h-6 px-1.5 rounded ' +
+  'focus-ring flex items-center gap-1 min-h-6 px-1.5 rounded ' +
   'text-[11px] font-medium text-white/70 hover:text-white hover:bg-white/10 ' +
   'disabled:text-white/40 disabled:cursor-not-allowed ' +
   'transition-colors';

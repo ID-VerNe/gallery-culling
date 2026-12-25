@@ -10,12 +10,14 @@
  */
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { useToastQueue } from './useToastQueue';
+import { useToastQueue, TOAST_AUTO_DISMISS_DISABLED_KEY } from './useToastQueue';
 
 beforeEach(() => {
   vi.useFakeTimers();
+  window.localStorage.removeItem(TOAST_AUTO_DISMISS_DISABLED_KEY);
 });
 afterEach(() => {
+  window.localStorage.removeItem(TOAST_AUTO_DISMISS_DISABLED_KEY);
   vi.useRealTimers();
 });
 
@@ -103,5 +105,70 @@ describe('自动消失', () => {
     const id = result.current.toasts[0].id;
     act(() => result.current.dismiss(id));
     expect(result.current.toasts).toHaveLength(0);
+  });
+});
+
+describe('WCAG 2.2 SC 2.2.1 —— 暂停、恢复与常驻偏好', () => {
+  it('pause 冻结剩余时长，resume 仅按剩余时长继续倒计时', () => {
+    const { result } = mount();
+    act(() => result.current.api.success('批量保存完成'));
+    const id = result.current.toasts[0].id;
+
+    // 已经过去 1500ms，还剩 2500ms
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    act(() => result.current.pause(id));
+
+    // 暂停期间即使推进 20s 也不会消失
+    act(() => {
+      vi.advanceTimersByTime(20_000);
+    });
+    expect(result.current.toasts).toHaveLength(1);
+
+    // 恢复后，2499ms 仍在，第 2500ms 消失
+    act(() => result.current.resume(id));
+    act(() => {
+      vi.advanceTimersByTime(2499);
+    });
+    expect(result.current.toasts).toHaveLength(1);
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(result.current.toasts).toHaveLength(0);
+  });
+
+  it('autoDismissDisabled 持久化到 localStorage，并阻止已有与新入队通知自动消失', () => {
+    const { result, unmount } = mount();
+    act(() => result.current.api.info('第一条通知'));
+    act(() => result.current.setAutoDismissDisabled(true));
+
+    expect(result.current.autoDismissDisabled).toBe(true);
+    expect(window.localStorage.getItem(TOAST_AUTO_DISMISS_DISABLED_KEY)).toBe('true');
+
+    act(() => result.current.api.success('第二条通知'));
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(result.current.toasts).toHaveLength(2);
+
+    // 重新挂载 hook 时应从 localStorage 读回该偏好
+    unmount();
+    const remounted = mount();
+    expect(remounted.result.current.autoDismissDisabled).toBe(true);
+    act(() => remounted.result.current.api.success('重挂后的通知'));
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(remounted.result.current.toasts).toHaveLength(1);
+
+    // 关闭常驻偏好后恢复自动消失
+    act(() => remounted.result.current.setAutoDismissDisabled(false));
+    expect(window.localStorage.getItem(TOAST_AUTO_DISMISS_DISABLED_KEY)).toBe('false');
+    act(() => {
+      vi.advanceTimersByTime(4000);
+    });
+    expect(remounted.result.current.toasts).toHaveLength(0);
   });
 });

@@ -407,3 +407,147 @@ describe('issue #32 —— 状态栏里的鼠标入口与键位可达性', () =>
     );
   });
 });
+
+describe('200% 字号放大与窄窗溢出菜单（WCAG 2.2 SC 1.4.4 / 1.4.10 F102）', () => {
+  it('状态栏与状态按钮使用 min-h 与 flex-wrap，避免 200% 字号放大时裁切', () => {
+    renderBar({ panes: [makePane()] });
+    const el = bar();
+    expect(el.className).toContain('min-h-9');
+    expect(el.className).toContain('flex-wrap');
+    expect(el.className).toContain('py-1');
+    expect(el.className).not.toMatch(/(?:^|\s)h-9(?:\s|$)/);
+    expect(el.className).not.toMatch(/(?:^|\s)overflow-hidden(?:\s|$)/);
+
+    const pickBtn = screen.getByRole('button', { name: '标记保留 (Pick)' });
+    expect(pickBtn.className).toContain('min-h-6');
+    expect(pickBtn.className).not.toMatch(/(?:^|\s)h-6(?:\s|$)/);
+  });
+
+  it('单图溢出触发按钮在 xl 以下可见，双图在 2xl 以下可见，且带 menu ARIA 契约', () => {
+    renderBar({ panes: [makePane()] });
+    const trigger = screen.getByRole('button', { name: '更多操作' });
+    expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger.parentElement?.className).toContain('xl:hidden');
+
+    cleanup();
+    renderBar({ panes: [makePane({ slot: 'L' }), makePane({ slot: 'R' })] });
+    const twoPaneTrigger = screen.getByRole('button', { name: '更多操作' });
+    expect(twoPaneTrigger.parentElement?.className).toContain('2xl:hidden');
+  });
+
+  it('溢出菜单暴露所有断点隐藏动作：缩放、镜头元数据、设为基准、按住看原片、撤销、重做', () => {
+    const onZoomOut = vi.fn();
+    const onZoomIn = vi.fn();
+    const onReset = vi.fn();
+    const onOpenMetadataModal = vi.fn();
+    const onTogglePinCurrent = vi.fn();
+    const onHoldOriginalStart = vi.fn();
+    const onHoldOriginalEnd = vi.fn();
+    const onUndo = vi.fn();
+    const onRedo = vi.fn();
+
+    renderBar({
+      panes: [makePane()],
+      currentGroup: group,
+      zoom: { label: '150%', atMin: false, atMax: false, onZoomOut, onZoomIn, onReset },
+      onOpenMetadataModal,
+      isPinnedCurrent: false,
+      onTogglePinCurrent,
+      onHoldOriginalStart,
+      onHoldOriginalEnd,
+      canUndo: true,
+      undoSummary: '评 3 星',
+      onUndo,
+      canRedo: true,
+      redoSummary: '标保留',
+      onRedo,
+    });
+
+    const trigger = screen.getByRole('button', { name: '更多操作' });
+    const openMenu = () => {
+      fireEvent.click(trigger);
+      expect(trigger).toHaveAttribute('aria-expanded', 'true');
+      return screen.getByRole('menu', { name: '更多操作' });
+    };
+
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: '缩小' }));
+    expect(onZoomOut).toHaveBeenCalledTimes(1);
+
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: '放大' }));
+    expect(onZoomIn).toHaveBeenCalledTimes(1);
+
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: '重置缩放（150%）' }));
+    expect(onReset).toHaveBeenCalledTimes(1);
+
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: '编辑镜头元数据' }));
+    expect(onOpenMetadataModal).toHaveBeenCalledTimes(1);
+
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: '将当前照片设为对比基准' }));
+    expect(onTogglePinCurrent).toHaveBeenCalledTimes(1);
+
+    openMenu();
+    const holdItem = screen.getByRole('menuitem', { name: '按住查看原片' });
+    fireEvent.pointerDown(holdItem);
+    expect(onHoldOriginalStart).toHaveBeenCalledTimes(1);
+    fireEvent.pointerUp(holdItem);
+    expect(onHoldOriginalEnd).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(holdItem, { key: ' ' });
+    expect(onHoldOriginalStart).toHaveBeenCalledTimes(2);
+    fireEvent.keyUp(holdItem, { key: ' ' });
+    expect(onHoldOriginalEnd).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(holdItem, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: '撤销：评 3 星' }));
+    expect(onUndo).toHaveBeenCalledTimes(1);
+
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: '重做：标保留' }));
+    expect(onRedo).toHaveBeenCalledTimes(1);
+  });
+
+  it('溢出菜单支持方向键导航与 Escape 关闭并归还焦点', () => {
+    renderBar({
+      panes: [makePane()],
+      currentGroup: group,
+      onOpenMetadataModal: vi.fn(),
+      onTogglePinCurrent: vi.fn(),
+      canUndo: true,
+      undoSummary: '改星级',
+      onUndo: vi.fn(),
+      canRedo: false,
+    });
+
+    const trigger = screen.getByRole('button', { name: '更多操作' });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+
+    const menu = screen.getByRole('menu', { name: '更多操作' });
+    const metaItem = screen.getByRole('menuitem', { name: '编辑镜头元数据' });
+    const pinItem = screen.getByRole('menuitem', { name: '将当前照片设为对比基准' });
+    const undoItem = screen.getByRole('menuitem', { name: '撤销：改星级' });
+
+    expect(document.activeElement).toBe(metaItem);
+
+    fireEvent.keyDown(menu, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(pinItem);
+
+    fireEvent.keyDown(menu, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(undoItem);
+
+    fireEvent.keyDown(menu, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(pinItem);
+
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(document.activeElement).toBe(trigger);
+  });
+});

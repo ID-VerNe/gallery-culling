@@ -688,7 +688,10 @@ function AppShell() {
   );
 
   return (
-    <div className="flex flex-col h-screen w-screen bg-background-base text-white overflow-hidden antialiased">
+    <div
+      data-testid="app-shell"
+      className="flex flex-col min-h-screen w-full overflow-x-hidden overflow-y-auto md:h-screen md:w-screen md:overflow-hidden bg-background-base text-white antialiased"
+    >
       {/* Top Controls Bar */}
       <TopBar
         jpgFolder={jpgFolder}
@@ -774,9 +777,13 @@ function AppShell() {
       />
 
       {/* Main Content Area */}
-      <div className="flex-1 flex overflow-hidden">
+      <div
+        data-testid="main-content"
+        className="flex-1 flex flex-col md:flex-row md:overflow-hidden min-w-0"
+      >
         {/* Center Viewport */}
-        {external.viewMode === 'single' && (
+        <div className="flex-1 flex min-w-0 min-h-[200px] md:min-h-0 md:overflow-hidden">
+          {external.viewMode === 'single' && (
           <PreviewViewport
             group={currentGroup}
             tone={currentTone}
@@ -820,13 +827,16 @@ function AppShell() {
             onPrev={guardedPrev}
             onNext={guardedNext}
           />
-        )}        {/* Right Sidebar (Thumbnail Grid OR Tonal Adjuster) */}
+        )}
+        </div>
+
+        {/* Right Sidebar (Thumbnail Grid OR Tonal Adjuster) */}
         {/* PB-13：交叉淡入。容器相对定位，两面绝对叠放，opacity 过渡；退场面板
             在 EXIT_MS 内仍挂载并标 data-exiting，由 useSidebarCrossFade 管理。
             duration-200 与状态栏的过渡同速（issue #62：底栏不再有随悬停变化的几何）。 */}
         <div
           data-testid="right-sidebar"
-          className="relative w-[390px] h-full shrink-0 bg-background-base overflow-hidden transition-opacity duration-200"
+          className="relative w-full min-h-[320px] md:w-[390px] md:h-full md:min-h-0 shrink-0 bg-background-base overflow-hidden transition-opacity duration-200"
         >
           {sidebarFade.mounted.map((panel) => {
             const isExiting = panel.exiting;

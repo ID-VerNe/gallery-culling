@@ -13,6 +13,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, act, fireEvent } from '@testing-library/react';
 import { ToastProvider, useToast } from './Toast';
 import { TOAST_EXIT_MS } from './ToastViewport';
+import { TOAST_AUTO_DISMISS_DISABLED_KEY } from '../hooks/useToastQueue';
 
 type ToastApi = ReturnType<typeof useToast>;
 
@@ -249,5 +250,111 @@ describe('issue #41 —— Toast 退场 presence', () => {
       fireEvent.click(screen.getByLabelText('关闭此提示'));
       expect(screen.queryByText('写盘失败')).toBeNull();
     });
+  });
+});
+
+describe('WCAG 2.2 SC 2.2.1 —— 悬停/聚焦暂停与常驻开关', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    window.localStorage.removeItem(TOAST_AUTO_DISMISS_DISABLED_KEY);
+  });
+  afterEach(() => {
+    window.localStorage.removeItem(TOAST_AUTO_DISMISS_DISABLED_KEY);
+    vi.useRealTimers();
+  });
+
+  const exitMarkOf = (text: string) =>
+    (screen.getByText(text).parentElement as HTMLElement).getAttribute('data-exiting');
+
+  it('悬停在 success 提示上会暂停计时，移出后按剩余时间继续消失', () => {
+    renderToasts();
+    act(() => api.success('批量导出已保存'));
+    const row = screen.getByText('批量导出已保存').parentElement as HTMLElement;
+
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    fireEvent.mouseEnter(row);
+
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(screen.getByText('批量导出已保存')).toBeInTheDocument();
+    expect(exitMarkOf('批量导出已保存')).toBeNull();
+
+    fireEvent.mouseLeave(row);
+    act(() => {
+      vi.advanceTimersByTime(1999);
+    });
+    expect(exitMarkOf('批量导出已保存')).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(exitMarkOf('批量导出已保存')).toBe('true');
+  });
+
+  it('键盘聚焦在通知按钮上会暂停计时，同时悬停移出时不误恢复，失焦后才恢复', () => {
+    renderToasts();
+    act(() => api.info('已更新 12 张照片'));
+    const row = screen.getByText('已更新 12 张照片').parentElement as HTMLElement;
+    const closeBtn = screen.getByLabelText('关闭此提示');
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    fireEvent.mouseEnter(row);
+    fireEvent.focus(closeBtn);
+    // 鼠标离开但键盘焦点仍在行内，应保持暂停
+    fireEvent.mouseLeave(row);
+
+    act(() => {
+      vi.advanceTimersByTime(15_000);
+    });
+    expect(exitMarkOf('已更新 12 张照片')).toBeNull();
+
+    // 失焦到行外后，按剩余 3000ms 继续计时
+    fireEvent.blur(closeBtn, { relatedTarget: document.body });
+    act(() => {
+      vi.advanceTimersByTime(2999);
+    });
+    expect(exitMarkOf('已更新 12 张照片')).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(exitMarkOf('已更新 12 张照片')).toBe('true');
+  });
+
+  it('通知提供常驻开关按钮，开启后不自动消失且错误提示不渲染该按钮', () => {
+    renderToasts();
+    act(() => {
+      api.success('保存成功');
+      api.error('磁盘空间不足');
+    });
+
+    const pinButtons = screen.getAllByRole('button', { name: '保持提示常驻（关闭自动消失）' });
+    // 仅通知级（success）有常驻开关，error 本身就是手动关闭
+    expect(pinButtons).toHaveLength(1);
+    expect(pinButtons[0]).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(pinButtons[0]);
+    const activePin = screen.getByRole('button', { name: '取消保持提示常驻（恢复自动关闭）' });
+    expect(activePin).toHaveAttribute('aria-pressed', 'true');
+
+    // 即使失焦且经过 60s，通知也不自动消失
+    fireEvent.blur(activePin, { relatedTarget: document.body });
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(screen.getByText('保存成功')).toBeInTheDocument();
+
+    // 手动关闭仍正常工作
+    const closeButtons = screen.getAllByLabelText('关闭此提示');
+    fireEvent.click(closeButtons[0]);
+    act(() => {
+      vi.advanceTimersByTime(TOAST_EXIT_MS);
+    });
+    expect(screen.queryByText('保存成功')).toBeNull();
   });
 });

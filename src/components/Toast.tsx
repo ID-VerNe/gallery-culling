@@ -100,12 +100,27 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({
   // FE-04：队列（状态/去重/截断/定时器）抽到 useToastQueue，渲染抽到
   // ToastRegion。Provider 现在只做胶水 —— 不持有任何队列状态，
   // toastsRef 那套影子 state 也随之变成 hook 的私事。
-  const { toasts, dismiss, api } = useToastQueue();
+  const {
+    toasts,
+    dismiss,
+    api,
+    pause,
+    resume,
+    autoDismissDisabled,
+    toggleAutoDismissDisabled,
+  } = useToastQueue();
 
   return (
     <ToastContext.Provider value={api}>
       {children}
-      <ToastRegion toasts={toasts} onDismiss={dismiss} />
+      <ToastRegion
+        toasts={toasts}
+        onDismiss={dismiss}
+        onPause={pause}
+        onResume={resume}
+        autoDismissDisabled={autoDismissDisabled}
+        onToggleAutoDismiss={toggleAutoDismissDisabled}
+      />
     </ToastContext.Provider>
   );
 };

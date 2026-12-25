@@ -436,13 +436,14 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
                 {queryErrors.length > 1 && `（另有 ${queryErrors.length - 1} 处）`}
               </span>
             ) : searchQuery.trim() === '' ? (
-              <span className="flex items-center gap-1 flex-wrap text-white/35">
+              <span className="flex items-center gap-1.5 flex-wrap text-white/35">
                 <span>试试：</span>
                 {QUERY_EXAMPLES.map((example) => (
                   <button
                     key={example}
+                    type="button"
                     onClick={() => onSearchQueryChange?.(example)}
-                    className="focus-ring font-mono px-1.5 rounded bg-white/5 hover:bg-white/10 text-white/60 transition-colors"
+                    className="focus-ring tap-target inline-flex items-center justify-center font-mono px-1.5 rounded bg-white/5 hover:bg-white/10 text-white/60 transition-colors"
                   >
                     {example}
                   </button>

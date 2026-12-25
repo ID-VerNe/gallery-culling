@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
-import { VARIANT_STYLES } from './Toast';
+import { Pin, X } from 'lucide-react';
+import { DISMISS_MS, VARIANT_STYLES } from './Toast';
 import type { Toast } from './Toast';
 import { prefersReducedMotion } from '../utils/reducedMotion';
 
@@ -28,10 +28,56 @@ export const TOAST_EXIT_MS = 150;
 const ToastRow: React.FC<{
   toast: Toast;
   onDismiss: (id: number) => void;
+  onPause?: (id: number) => void;
+  onResume?: (id: number) => void;
+  autoDismissDisabled?: boolean;
+  onToggleAutoDismiss?: () => void;
   /** 正在退场：淡出 + 位移，且不再是可操作目标。 */
   exiting?: boolean;
-}> = ({ toast, onDismiss, exiting = false }) => {
+}> = ({
+  toast,
+  onDismiss,
+  onPause,
+  onResume,
+  autoDismissDisabled = false,
+  onToggleAutoDismiss,
+  exiting = false,
+}) => {
   const style = VARIANT_STYLES[toast.variant];
+  const isAutoDismissible = DISMISS_MS[toast.variant] > 0;
+  const isHoveredRef = useRef(false);
+  const isFocusedRef = useRef(false);
+
+  const handleMouseEnter = () => {
+    if (exiting || !isAutoDismissible) return;
+    isHoveredRef.current = true;
+    onPause?.(toast.id);
+  };
+
+  const handleMouseLeave = () => {
+    if (exiting || !isAutoDismissible) return;
+    isHoveredRef.current = false;
+    if (!isFocusedRef.current) {
+      onResume?.(toast.id);
+    }
+  };
+
+  const handleFocus = () => {
+    if (exiting || !isAutoDismissible) return;
+    isFocusedRef.current = true;
+    onPause?.(toast.id);
+  };
+
+  const handleBlur = (event: React.FocusEvent<HTMLDivElement>) => {
+    if (exiting || !isAutoDismissible) return;
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      isFocusedRef.current = false;
+      if (!isHoveredRef.current) {
+        onResume?.(toast.id);
+      }
+    }
+  };
+
   return (
     /* 该行的过渡现在是活的：`opacity-0/100` + `-translate-y-1` 就是它自己的变体
        （PB-11 曾把这里挂着的死 `transition-opacity` 删掉，issue #41 把它复活成
@@ -42,6 +88,10 @@ const ToastRow: React.FC<{
       data-exiting={exiting ? 'true' : undefined}
       // 退场中的条目已从队列移除，读屏不该再把它当新内容播报
       aria-hidden={exiting ? 'true' : undefined}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+      onFocus={handleFocus}
+      onBlur={handleBlur}
     >
       {style.icon}
       <span className="sr-only">{style.label}：</span>
@@ -56,9 +106,29 @@ const ToastRow: React.FC<{
           ×{toast.count}
         </span>
       )}
+      {isAutoDismissible && onToggleAutoDismiss && (
+        <button
+          type="button"
+          onClick={onToggleAutoDismiss}
+          className={`focus-ring tap-target -mt-0.5 p-1 rounded inline-flex items-center justify-center transition-colors shrink-0 ${
+            autoDismissDisabled
+              ? 'bg-amber-600/25 text-amber-300'
+              : 'opacity-60 hover:opacity-100'
+          }`}
+          aria-pressed={autoDismissDisabled}
+          aria-label={
+            autoDismissDisabled ? '取消保持提示常驻（恢复自动关闭）' : '保持提示常驻（关闭自动消失）'
+          }
+          title={autoDismissDisabled ? '已关闭自动消失，点击恢复' : '保持常驻，不自动关闭'}
+          tabIndex={exiting ? -1 : undefined}
+        >
+          <Pin className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
+      )}
       <button
+        type="button"
         onClick={() => onDismiss(toast.id)}
-        className="focus-ring -mr-1 -mt-0.5 p-1 rounded opacity-60 hover:opacity-100 transition-opacity shrink-0"
+        className="focus-ring tap-target -mr-1 -mt-0.5 p-1 rounded inline-flex items-center justify-center opacity-60 hover:opacity-100 transition-opacity shrink-0"
         aria-label="关闭此提示"
         tabIndex={exiting ? -1 : undefined}
       >
@@ -71,7 +141,18 @@ const ToastRow: React.FC<{
 export const ToastRegion: React.FC<{
   toasts: Toast[];
   onDismiss: (id: number) => void;
-}> = ({ toasts, onDismiss }) => {
+  onPause?: (id: number) => void;
+  onResume?: (id: number) => void;
+  autoDismissDisabled?: boolean;
+  onToggleAutoDismiss?: () => void;
+}> = ({
+  toasts,
+  onDismiss,
+  onPause,
+  onResume,
+  autoDismissDisabled = false,
+  onToggleAutoDismiss,
+}) => {
   /**
    * 正在退场、但还没到点的条目。来源只有一个：`toasts` 里**消失**的那些。
    * 用本地 state 而不是改 `Toast` 类型 —— `Toast` 的形状是队列的公共契约
@@ -134,7 +215,16 @@ export const ToastRegion: React.FC<{
     return [...pick(toasts), ...pick(exiting)]
       .sort((a, b) => a.at - b.at || a.id - b.id)
       .map((t) => (
-        <ToastRow key={t.id} toast={t} onDismiss={onDismiss} exiting={fadingIds.has(t.id)} />
+        <ToastRow
+          key={t.id}
+          toast={t}
+          onDismiss={onDismiss}
+          onPause={onPause}
+          onResume={onResume}
+          autoDismissDisabled={autoDismissDisabled}
+          onToggleAutoDismiss={onToggleAutoDismiss}
+          exiting={fadingIds.has(t.id)}
+        />
       ));
   };
 

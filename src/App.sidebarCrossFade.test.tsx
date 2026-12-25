@@ -138,3 +138,37 @@ describe('App 右侧栏交叉淡入（PB-13）', () => {
     expect(document.querySelector('[data-testid="sidebar-tonal"]')).not.toBeNull();
   });
 });
+
+describe('App 响应式堆叠重排（WCAG 2.2 SC 1.4.10 Reflow）', () => {
+  it('根容器在 md 以下允许纵向滚动，md 及以上保持桌面全屏锁口', async () => {
+    mockStartup();
+    await scanPhotos();
+
+    const shell = document.querySelector('[data-testid="app-shell"]') as HTMLElement;
+    expect(shell).not.toBeNull();
+    expect(shell.className).toContain('min-h-screen');
+    expect(shell.className).toContain('w-full');
+    expect(shell.className).toContain('overflow-x-hidden');
+    expect(shell.className).toContain('overflow-y-auto');
+    expect(shell.className).toContain('md:h-screen');
+    expect(shell.className).toContain('md:w-screen');
+    expect(shell.className).toContain('md:overflow-hidden');
+  });
+
+  it('主内容区使用 flex-col md:flex-row，侧栏在 md 以下全宽堆叠、md 及以上保持 390px', async () => {
+    mockStartup();
+    await scanPhotos();
+
+    const mainContent = document.querySelector('[data-testid="main-content"]') as HTMLElement;
+    expect(mainContent).not.toBeNull();
+    expect(mainContent.className).toContain('flex-col');
+    expect(mainContent.className).toContain('md:flex-row');
+
+    const sidebar = document.querySelector('[data-testid="right-sidebar"]') as HTMLElement;
+    expect(sidebar).not.toBeNull();
+    expect(sidebar.className).toContain('w-full');
+    expect(sidebar.className).toContain('min-h-[320px]');
+    expect(sidebar.className).toContain('md:w-[390px]');
+    expect(sidebar.className).toContain('md:h-full');
+  });
+});
