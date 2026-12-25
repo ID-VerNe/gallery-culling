@@ -54,44 +54,78 @@ pub(crate) fn is_raw_extension(ext: &str) -> bool {
         .any(|x| x.eq_ignore_ascii_case(ext.trim_start_matches('.')))
 }
 
-fn find_edited_version(base_dir: &Path, stem: &str) -> Option<PhotoFileInfo> {
-    let candidates = [
-        // Luminar 插件模式实际落盘：TIFF 成果 + 给 WebView2 的 JPEG 预览（issue #233）。
-        // 必须排在旧 `_Luminar.tif` 前面：2.0.19 之前的占位文件可能还在用户目录里。
-        format!("{}_LuminarAI-edit.jpg", stem),
-        format!("{}_LuminarAI-edit.jpeg", stem),
-        format!("{}_LuminarAI-edit.tif", stem),
-        format!("{}_LuminarAI-edit.tiff", stem),
-        format!("{}_Luminar.tif", stem),
-        format!("{}_Luminar.jpg", stem),
-        format!("{}_Luminar.jpeg", stem),
-        format!("{}_Luminar.tiff", stem),
-        format!("{}_edit.tif", stem),
-        format!("{}_edit.jpg", stem),
-        format!("{}_edit.jpeg", stem),
-        format!("{}_edit.tiff", stem),
-    ];
-    for filename in candidates {
-        let p = base_dir.join(&filename);
-        if p.is_file() {
-            let metadata = p.metadata().ok();
-            let size = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
-            let mtime = secs_from_meta(metadata.as_ref());
-            let ext = p
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("jpg")
-                .to_lowercase();
-            return Some(PhotoFileInfo {
-                name: filename,
-                extension: ext,
-                path: p.to_string_lossy().to_string(),
-                size,
-                mtime,
-            });
+/// 按固定 12 级优先级解析已编辑变体文件名（stem 与 ext 均已小写化）。
+///
+/// 返回 `(base_stem_lower, rank)`，`rank` 越小优先级越高（`0..=11`）：
+/// Luminar 插件模式实际落盘（TIFF 成果 + 给 WebView2 的 JPEG 预览，issue #233）
+/// 必须排在旧 `_Luminar.tif` 前面：2.0.19 之前的占位文件可能还在用户目录里。
+fn parse_edited_candidate<'a>(stem_lower: &'a str, ext_lower: &str) -> Option<(&'a str, u8)> {
+    if let Some(base) = stem_lower.strip_suffix("_luminarai-edit") {
+        if base.is_empty() {
+            return None;
         }
+        let rank = match ext_lower {
+            "jpg" => 0,
+            "jpeg" => 1,
+            "tif" => 2,
+            "tiff" => 3,
+            _ => return None,
+        };
+        return Some((base, rank));
+    }
+    if let Some(base) = stem_lower.strip_suffix("_luminar") {
+        if base.is_empty() {
+            return None;
+        }
+        let rank = match ext_lower {
+            "tif" => 4,
+            "jpg" => 5,
+            "jpeg" => 6,
+            "tiff" => 7,
+            _ => return None,
+        };
+        return Some((base, rank));
+    }
+    if let Some(base) = stem_lower.strip_suffix("_edit") {
+        if base.is_empty() {
+            return None;
+        }
+        let rank = match ext_lower {
+            "tif" => 8,
+            "jpg" => 9,
+            "jpeg" => 10,
+            "tiff" => 11,
+            _ => return None,
+        };
+        return Some((base, rank));
     }
     None
+}
+
+/// 若当前目录项命中已编辑变体且优先级高于已记录项，则更新索引。
+/// 仅在胜出时调用 `build_photo_file_info`，避免为被覆盖的低优先级候选做多余元数据构造。
+fn record_edited_candidate(
+    edited_ranked: &mut HashMap<String, (u8, PhotoFileInfo)>,
+    entry: &fs::DirEntry,
+    path: &Path,
+    stem_lower: &str,
+    ext_lower: &str,
+) {
+    let Some((base_stem, rank)) = parse_edited_candidate(stem_lower, ext_lower) else {
+        return;
+    };
+    let should_insert = match edited_ranked.get(base_stem) {
+        Some((existing_rank, _)) => rank < *existing_rank,
+        None => true,
+    };
+    if should_insert {
+        let info = build_photo_file_info(entry, path, ext_lower);
+        edited_ranked.insert(base_stem.to_string(), (rank, info));
+    }
+}
+
+fn is_edited_candidate_ext(ext_lower: &str) -> bool {
+    matches!(ext_lower, "jpg" | "jpeg" | "tif" | "tiff")
 }
 
 /// XMP 调色读取的显式分歧（issue #144）：「没调过」与「调过但全零」是两个真
@@ -234,22 +268,40 @@ fn for_each_photo_file(
     }
 }
 
-/// Scan a directory and collect file info.
+/// Scan a directory and collect file info along with an edited-variant index keyed by lowercased base stem.
 fn scan_directory(
     dir_path: &Path,
     allowed_exts: &[&str],
     cancel: &AtomicBool,
-) -> HashMap<String, PhotoFileInfo> {
+) -> (
+    HashMap<String, PhotoFileInfo>,
+    HashMap<String, PhotoFileInfo>,
+) {
     let mut map = HashMap::new();
+    let mut edited_ranked: HashMap<String, (u8, PhotoFileInfo)> = HashMap::new();
     for_each_photo_file(dir_path, cancel, |entry, path, ext_lower| {
-        if allowed_exts.contains(&ext_lower) {
-            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                let info = build_photo_file_info(entry, path, ext_lower);
-                map.insert(stem.to_lowercase(), info);
-            }
+        let is_allowed = allowed_exts.contains(&ext_lower);
+        let is_edited_ext = is_edited_candidate_ext(ext_lower);
+        if !is_allowed && !is_edited_ext {
+            return;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            return;
+        };
+        let stem_lower = stem.to_lowercase();
+        if is_edited_ext {
+            record_edited_candidate(&mut edited_ranked, entry, path, &stem_lower, ext_lower);
+        }
+        if is_allowed {
+            let info = build_photo_file_info(entry, path, ext_lower);
+            map.insert(stem_lower, info);
         }
     });
-    map
+    let edited_map = edited_ranked
+        .into_iter()
+        .map(|(k, (_, info))| (k, info))
+        .collect();
+    (map, edited_map)
 }
 
 /// 由目录项构造 `PhotoFileInfo`；单表扫描与双表扫描共用，避免两套文件名/元数据规则漂移。
@@ -281,25 +333,36 @@ fn scan_directory_dual(
 ) -> (
     HashMap<String, PhotoFileInfo>,
     HashMap<String, PhotoFileInfo>,
+    HashMap<String, PhotoFileInfo>,
 ) {
     let mut jpg_map = HashMap::new();
     let mut raw_map = HashMap::new();
+    let mut edited_ranked: HashMap<String, (u8, PhotoFileInfo)> = HashMap::new();
     for_each_photo_file(dir_path, cancel, |entry, path, ext_lower| {
-        let target = if JPG_EXTENSIONS.contains(&ext_lower) {
-            &mut jpg_map
-        } else if RAW_EXTENSIONS.contains(&ext_lower) {
-            &mut raw_map
-        } else {
+        let is_jpg = JPG_EXTENSIONS.contains(&ext_lower);
+        let is_raw = !is_jpg && RAW_EXTENSIONS.contains(&ext_lower);
+        let is_edited_ext = is_edited_candidate_ext(ext_lower);
+        if !is_jpg && !is_raw && !is_edited_ext {
+            return;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
             return;
         };
-        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-            target.insert(
-                stem.to_lowercase(),
-                build_photo_file_info(entry, path, ext_lower),
-            );
+        let stem_lower = stem.to_lowercase();
+        if is_edited_ext {
+            record_edited_candidate(&mut edited_ranked, entry, path, &stem_lower, ext_lower);
+        }
+        if is_jpg {
+            jpg_map.insert(stem_lower, build_photo_file_info(entry, path, ext_lower));
+        } else if is_raw {
+            raw_map.insert(stem_lower, build_photo_file_info(entry, path, ext_lower));
         }
     });
-    (jpg_map, raw_map)
+    let edited_map = edited_ranked
+        .into_iter()
+        .map(|(k, (_, info))| (k, info))
+        .collect();
+    (jpg_map, raw_map, edited_map)
 }
 
 /// 两个路径是否指向同一个目录。Windows 路径大小写不敏感、`/` 与 `\` 可混用，
@@ -418,6 +481,8 @@ fn assemble_group(
     is_viewer: bool,
     raw_store: &Store,
     jpg_store: &Store,
+    jpg_edited: &HashMap<String, PhotoFileInfo>,
+    raw_edited: &HashMap<String, PhotoFileInfo>,
 ) -> Option<PhotoGroupInfo> {
     let status = if is_viewer {
         if jpg_opt.is_none() {
@@ -587,11 +652,13 @@ fn assemble_group(
     let group_has_acr = jpg_opt
         .as_ref()
         .is_some_and(|j| crate::xmp::acr_sidecar_exists(Path::new(&j.path)));
-    let edited = jpg_opt
-        .as_ref()
-        .and_then(|j| Path::new(&j.path).parent())
-        .or_else(|| raw_opt.as_ref().and_then(|r| Path::new(&r.path).parent()))
-        .and_then(|p| find_edited_version(p, &base_name));
+    let edited = if jpg_opt.is_some() {
+        jpg_edited.get(stem_lower).cloned()
+    } else if raw_opt.is_some() {
+        raw_edited.get(stem_lower).cloned()
+    } else {
+        None
+    };
 
     Some(PhotoGroupInfo {
         id: base_name.clone(),
@@ -663,16 +730,18 @@ pub fn scan_folders(
         None => true,
         Some(p) => dirs_are_same(jpg_path, p),
     };
-    let (mut jpg_files, raw_files) = if scan_single_dir {
-        scan_directory_dual(jpg_path, cancel)
+    let (mut jpg_files, raw_files, jpg_edited, raw_edited_opt) = if scan_single_dir {
+        let (jpg_files, raw_files, edited_files) = scan_directory_dual(jpg_path, cancel);
+        (jpg_files, raw_files, edited_files, None)
     } else {
-        let jpg_files = scan_directory(jpg_path, JPG_EXTENSIONS, cancel);
+        let (jpg_files, jpg_edited) = scan_directory(jpg_path, JPG_EXTENSIONS, cancel);
         if cancel.load(Ordering::Relaxed) {
             return Err(TASK_CANCELLED.to_string());
         }
-        let raw_files = scan_directory(raw_path_buf.unwrap(), RAW_EXTENSIONS, cancel);
-        (jpg_files, raw_files)
+        let (raw_files, raw_edited) = scan_directory(raw_path_buf.unwrap(), RAW_EXTENSIONS, cancel);
+        (jpg_files, raw_files, jpg_edited, Some(raw_edited))
     };
+    let raw_edited_ref = raw_edited_opt.as_ref().unwrap_or(&jpg_edited);
     if cancel.load(Ordering::Relaxed) {
         return Err(TASK_CANCELLED.to_string());
     }
@@ -710,6 +779,8 @@ pub fn scan_folders(
                 true,
                 &raw_store,
                 &jpg_store,
+                &jpg_edited,
+                raw_edited_ref,
             ) {
                 groups.push(group);
                 report("read", groups.len(), viewer_total);
@@ -735,6 +806,8 @@ pub fn scan_folders(
                 false,
                 &raw_store,
                 &jpg_store,
+                &jpg_edited,
+                raw_edited_ref,
             ) {
                 groups.push(group);
                 report("read", groups.len(), pair_total);
@@ -1098,6 +1171,7 @@ mod tests {
             mtime: 0,
         });
 
+        let empty_edited = HashMap::new();
         let g = assemble_group(
             "z0001",
             None,
@@ -1105,6 +1179,8 @@ mod tests {
             true,
             &Store::default(),
             &Store::default(),
+            &empty_edited,
+            &empty_edited,
         );
         assert!(g.is_none(), "viewer 模式不得产出 RAW-only 组");
 
@@ -1116,6 +1192,8 @@ mod tests {
             false,
             &Store::default(),
             &Store::default(),
+            &empty_edited,
+            &empty_edited,
         );
         assert!(g2.is_none(), "pairing (None, None) 不得产出组");
     }
@@ -1788,7 +1866,9 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("DSC05212_LuminarAI-edit.tif"), b"edited").unwrap();
 
-        let info = find_edited_version(&dir, "DSC05212").expect("必须识别 Luminar 成果");
+        let cancel = AtomicBool::new(false);
+        let (_, _, edited_map) = scan_directory_dual(&dir, &cancel);
+        let info = edited_map.get("dsc05212").expect("必须识别 Luminar 成果");
         assert_eq!(info.name, "DSC05212_LuminarAI-edit.tif");
         assert_eq!(info.extension, "tif");
 
@@ -1806,13 +1886,269 @@ mod tests {
         // 2.0.19 之前的占位文件可能还躺在目录里，不能让旧名字抢在新成果前面。
         fs::write(dir.join("DSC05212_Luminar.tif"), b"old").unwrap();
 
-        let info = find_edited_version(&dir, "DSC05212").expect("必须识别 Luminar 成果");
+        let cancel = AtomicBool::new(false);
+        let (_, _, edited_map) = scan_directory_dual(&dir, &cancel);
+        let info = edited_map.get("dsc05212").expect("必须识别 Luminar 成果");
         assert_eq!(
             info.name, "DSC05212_LuminarAI-edit.jpg",
             "界面应优先用 JPEG 预览，TIFF 留给外部使用"
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 校验全部 12 级已编辑变体优先级与大小写无关匹配，且与 `read_dir` 顺序无关。
+    #[test]
+    fn edited_index_preserves_all_12_precedence_ranks_regardless_of_dir_order() {
+        let ordered = [
+            ("_LuminarAI-edit", "jpg", 0u8),
+            ("_LuminarAI-edit", "jpeg", 1),
+            ("_LuminarAI-edit", "tif", 2),
+            ("_LuminarAI-edit", "tiff", 3),
+            ("_Luminar", "tif", 4),
+            ("_Luminar", "jpg", 5),
+            ("_Luminar", "jpeg", 6),
+            ("_Luminar", "tiff", 7),
+            ("_edit", "tif", 8),
+            ("_edit", "jpg", 9),
+            ("_edit", "jpeg", 10),
+            ("_edit", "tiff", 11),
+        ];
+
+        // 1. 纯函数逐级校验 rank 0..=11，同时校验空 base stem 被拒绝
+        for (suffix, ext, expected_rank) in ordered {
+            let stem_lower = format!("img_0001{}", suffix).to_lowercase();
+            assert_eq!(
+                parse_edited_candidate(&stem_lower, ext),
+                Some(("img_0001", expected_rank)),
+                "suffix={suffix} ext={ext} 应映射到 rank={expected_rank}"
+            );
+            assert_eq!(
+                parse_edited_candidate(&suffix.to_lowercase(), ext),
+                None,
+                "空 base stem 不得被当成已编辑变体"
+            );
+        }
+        assert_eq!(parse_edited_candidate("img_0001_edit", "png"), None);
+        assert_eq!(parse_edited_candidate("img_0001", "jpg"), None);
+
+        // 2. 逐对（相邻等级）在真实目录中验证高优先级始终胜出，无论文件系统返回顺序如何
+        let cancel = AtomicBool::new(false);
+        for i in 0..ordered.len() {
+            let dir = unique_dir(&format!("edited_rank_{i}"));
+            // 写入从 rank i 到 rank 11 的全部文件，且交替使用大写扩展名验证大小写无关
+            for &(suffix, ext, rank) in &ordered[i..] {
+                let ext_written = if rank % 2 == 0 {
+                    ext.to_uppercase()
+                } else {
+                    ext.to_string()
+                };
+                let filename = format!("DSC0001{suffix}.{ext_written}");
+                fs::write(dir.join(filename), b"edited").unwrap();
+            }
+
+            let (_, _, edited_map) = scan_directory_dual(&dir, &cancel);
+            let winner = edited_map
+                .get("dsc0001")
+                .unwrap_or_else(|| panic!("rank {i} 应命中已编辑文件"));
+            let (win_suffix, win_ext, _) = ordered[i];
+            let expected_ext = if i % 2 == 0 {
+                win_ext.to_uppercase()
+            } else {
+                win_ext.to_string()
+            };
+            assert_eq!(
+                winner.name,
+                format!("DSC0001{win_suffix}.{expected_ext}"),
+                "rank {i} 必须压过所有更低优先级候选"
+            );
+            assert_eq!(winner.extension, win_ext);
+
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// 孤儿 `_LuminarAI-edit.jpg` 预览保留为独立组时，不得把自己匹配成自己的 `edited`。
+    #[test]
+    fn orphan_luminar_preview_does_not_match_itself_as_edited() {
+        let dir = unique_dir("orphan_luminar_preview");
+        fs::write(dir.join("IMG_0001_LuminarAI-edit.jpg"), b"preview").unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let res = scan_folders(
+            dir.to_str().unwrap(),
+            None,
+            "filename",
+            &cancel,
+            |_, _, _| {},
+        )
+        .expect("扫描应成功");
+
+        assert_eq!(res.groups.len(), 1);
+        let g = &res.groups[0];
+        assert_eq!(g.base_name, "IMG_0001_LuminarAI-edit");
+        assert!(
+            g.edited.is_none(),
+            "孤儿预览组不得把自身匹配成 edited，实际: {:?}",
+            g.edited
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 双目录配对模式下：Complete/JpgOnly 读 JPG 目录已编辑索引，RawOnly 读 RAW 目录已编辑索引；
+    /// 单目录模式下 RawOnly 同样能从共享目录索引命中已编辑文件。
+    #[test]
+    fn dual_and_single_folder_raw_only_edited_lookup() {
+        let root = unique_dir("dual_edited_lookup");
+        let jpg_dir = root.join("JPG");
+        let raw_dir = root.join("RAW");
+        fs::create_dir_all(&jpg_dir).unwrap();
+        fs::create_dir_all(&raw_dir).unwrap();
+
+        // Complete 组：JPG 与 RAW 目录各有不同已编辑文件，应优先 JPG 目录（与原行为一致）
+        fs::write(jpg_dir.join("A001.jpg"), b"jpg").unwrap();
+        fs::write(raw_dir.join("A001.ARW"), b"raw").unwrap();
+        fs::write(jpg_dir.join("A001_edit.jpg"), b"jpg-edit").unwrap();
+        fs::write(raw_dir.join("A001_LuminarAI-edit.jpg"), b"raw-edit").unwrap();
+
+        // RawOnly 组：仅 RAW 目录有原图与已编辑 TIFF（大写扩展名）
+        fs::write(raw_dir.join("R001.ARW"), b"raw").unwrap();
+        fs::write(raw_dir.join("R001_LuminarAI-edit.TIF"), b"raw-tif-edit").unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let res = scan_folders(
+            jpg_dir.to_str().unwrap(),
+            Some(raw_dir.to_str().unwrap()),
+            "filename",
+            &cancel,
+            |_, _, _| {},
+        )
+        .expect("双目录扫描应成功");
+
+        let by_name = |name: &str| {
+            res.groups
+                .iter()
+                .find(|g| g.base_name == name)
+                .unwrap_or_else(|| panic!("缺少组 {name}"))
+        };
+        let a001 = by_name("A001");
+        assert_eq!(a001.status, PhotoGroupStatus::Complete);
+        assert_eq!(
+            a001.edited.as_ref().map(|e| e.name.as_str()),
+            Some("A001_edit.jpg"),
+            "Complete 组应从 JPG 目录索引查找已编辑版本"
+        );
+
+        let r001 = by_name("R001");
+        assert_eq!(r001.status, PhotoGroupStatus::RawOnly);
+        assert_eq!(
+            r001.edited.as_ref().map(|e| e.name.as_str()),
+            Some("R001_LuminarAI-edit.TIF"),
+            "双目录 RawOnly 组应从 RAW 目录索引查找已编辑版本"
+        );
+        assert_eq!(
+            r001.edited.as_ref().map(|e| e.extension.as_str()),
+            Some("tif")
+        );
+
+        // 单目录模式下的 RawOnly 组也必须命中同一目录的已编辑索引
+        let single_res = scan_folders(
+            raw_dir.to_str().unwrap(),
+            None,
+            "filename",
+            &cancel,
+            |_, _, _| {},
+        )
+        .expect("单目录扫描应成功");
+        let single_r001 = single_res
+            .groups
+            .iter()
+            .find(|g| g.base_name == "R001")
+            .expect("单目录应产出 R001");
+        assert_eq!(single_r001.status, PhotoGroupStatus::RawOnly);
+        assert_eq!(
+            single_r001.edited.as_ref().map(|e| e.name.as_str()),
+            Some("R001_LuminarAI-edit.TIF"),
+            "单目录 RawOnly 组应从共享目录索引命中已编辑版本"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 回归锁：`assemble_group` 必须纯粹从预构建的 edited 索引解析已编辑版本，不触碰磁盘。
+    #[test]
+    fn assemble_group_resolves_edited_from_prebuilt_index_without_disk_probes() {
+        let non_existent_dir = "/tmp/gallery_nonexistent_dir_for_index_only_test_99999";
+        let jpg = PhotoFileInfo {
+            name: "IMG_42.JPG".to_string(),
+            extension: "jpg".to_string(),
+            path: format!("{non_existent_dir}/IMG_42.JPG"),
+            size: 123,
+            mtime: 1000,
+        };
+        let raw = PhotoFileInfo {
+            name: "IMG_43.ARW".to_string(),
+            extension: "arw".to_string(),
+            path: format!("{non_existent_dir}/IMG_43.ARW"),
+            size: 456,
+            mtime: 1001,
+        };
+        let jpg_edited_info = PhotoFileInfo {
+            name: "IMG_42_LuminarAI-edit.jpg".to_string(),
+            extension: "jpg".to_string(),
+            path: format!("{non_existent_dir}/IMG_42_LuminarAI-edit.jpg"),
+            size: 789,
+            mtime: 2000,
+        };
+        let raw_edited_info = PhotoFileInfo {
+            name: "IMG_43_edit.tif".to_string(),
+            extension: "tif".to_string(),
+            path: format!("{non_existent_dir}/IMG_43_edit.tif"),
+            size: 987,
+            mtime: 2001,
+        };
+
+        let mut jpg_edited = HashMap::new();
+        jpg_edited.insert("img_42".to_string(), jpg_edited_info.clone());
+        let mut raw_edited = HashMap::new();
+        raw_edited.insert("img_43".to_string(), raw_edited_info.clone());
+
+        let g_jpg = assemble_group(
+            "img_42",
+            Some(jpg),
+            None,
+            true,
+            &Store::default(),
+            &Store::default(),
+            &jpg_edited,
+            &raw_edited,
+        )
+        .expect("应组装 JPG 组");
+        assert_eq!(
+            g_jpg.edited.as_ref().map(|e| e.name.as_str()),
+            Some("IMG_42_LuminarAI-edit.jpg"),
+            "即使磁盘路径不存在，也必须从预构建 JPG 索引解析 edited"
+        );
+        assert_eq!(g_jpg.edited.as_ref().map(|e| e.size), Some(789));
+
+        let g_raw = assemble_group(
+            "img_43",
+            None,
+            Some(raw),
+            false,
+            &Store::default(),
+            &Store::default(),
+            &jpg_edited,
+            &raw_edited,
+        )
+        .expect("应组装 RAW 组");
+        assert_eq!(
+            g_raw.edited.as_ref().map(|e| e.name.as_str()),
+            Some("IMG_43_edit.tif"),
+            "即使磁盘路径不存在，也必须从预构建 RAW 索引解析 edited"
+        );
+        assert_eq!(g_raw.edited.as_ref().map(|e| e.size), Some(987));
     }
 
     /// issue #233：写回照片目录的 JPEG 预览不能被当成一张独立照片。
