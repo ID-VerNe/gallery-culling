@@ -55,6 +55,7 @@ function setup(opts: SetupOpts) {
   const source = opts.source === undefined ? groups[0] : opts.source;
   // `tone: undefined` 是**显式**用例（验证不猜默认值），不能被解构默认值吞掉。
   const tone = 'tone' in opts ? opts.tone : TONE;
+  const flushes: ReadonlyMap<string, Partial<PhotoGroupInfo>>[] = [];
   const patched: Array<{ id: string; patch: Partial<PhotoGroupInfo> }> = [];
   const discarded: string[][] = [];
   mockInvokeCommand('apply_tone_cmd', okReport);
@@ -64,11 +65,14 @@ function setup(opts: SetupOpts) {
       selectedIds: new Set(opts.selectedIds),
       sourceGroup: source,
       tone,
-      onGroupPatched: (id, patch) => patched.push({ id, patch }),
+      onGroupsPatched: (patches) => {
+        flushes.push(patches);
+        patches.forEach((patch, id) => patched.push({ id, patch }));
+      },
       onToneDiscarded: (ids) => discarded.push(ids),
     }),
   );
-  return { ...hook, patched, discarded };
+  return { ...hook, flushes, patched, discarded };
 }
 
 const toneCalls = () => invokeCalls('apply_tone_cmd');
@@ -263,6 +267,37 @@ describe('useToneBatch —— 取消与重入', () => {
     expect(patched.map((p) => p.id)).toEqual(['A']);
     expect(discarded).toEqual([['A']]);
     expect(result.current.toneBatchProgress).toBeNull();
+  });
+
+  it('大批量套用调色合并刷新，中途取消只刷新已成功项且不触碰未处理照片', async () => {
+    const source = group('S');
+    const targets = Array.from({ length: 80 }, (_, i) => group(`T_${String(i).padStart(3, '0')}`));
+    let writes = 0;
+    let hook: { current: ReturnType<typeof useToneBatch> } | null = null;
+    setInvokeHandler(async (command) => {
+      if (command === 'apply_tone_cmd') {
+        writes++;
+        if (writes === 40) hook?.current.skipRemaining();
+      }
+      return okReport;
+    });
+
+    const { result, flushes, patched, discarded } = setup({
+      groups: [source, ...targets],
+      selectedIds: targets.map((t) => t.id),
+      source,
+    });
+    hook = result;
+
+    await act(async () => {
+      await result.current.runApplyTone();
+    });
+
+    expect(writes).toBe(40);
+    expect(patched.map((p) => p.id)).toEqual(targets.slice(0, 40).map((t) => t.id));
+    expect(discarded).toEqual([targets.slice(0, 40).map((t) => t.id)]);
+    expect(flushes.length).toBeGreaterThanOrEqual(2);
+    expect(flushes.length).toBeLessThan(40);
   });
 
   it('进行中再次触发被忽略：不会两批同时写同一张照片', async () => {

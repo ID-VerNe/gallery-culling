@@ -95,18 +95,22 @@ interface SetupOpts {
 }
 
 function setup(opts: SetupOpts) {
+  const flushes: ReadonlyMap<string, Partial<PhotoGroupInfo>>[] = [];
   const patched: Array<{ id: string; patch: Partial<PhotoGroupInfo> }> = [];
   const synced: string[] = [];
   const hook = renderHook(
     () =>
       useXmpRefresh({
         groups: opts.groups,
-        onGroupPatched: (id, patch) => patched.push({ id, patch }),
+        onGroupsPatched: (patches) => {
+          flushes.push(patches);
+          patches.forEach((patch, id) => patched.push({ id, patch }));
+        },
         onSynced: (id) => synced.push(id),
       }),
     { wrapper },
   );
-  return { ...hook, patched, synced };
+  return { ...hook, flushes, patched, synced };
 }
 
 const refreshCalls = () => invokeCalls('refresh_from_xmp_cmd');
@@ -285,7 +289,7 @@ describe('useXmpRefresh —— 触发与去重', () => {
     const first = [group('A')];
     const { rerender } = renderHook(
       ({ groups }: { groups: PhotoGroupInfo[] }) =>
-        useXmpRefresh({ groups, onGroupPatched: () => {}, onSynced: () => {} }),
+        useXmpRefresh({ groups, onGroupsPatched: () => {}, onSynced: () => {} }),
       { wrapper, initialProps: { groups: first } },
     );
     rerender({ groups: [group('A'), group('B')] });
@@ -511,6 +515,30 @@ describe('useXmpRefresh —— 结果落地', () => {
     const { result, patched } = setup({ groups: [group('A')] });
     await manualRefresh(result);
     expect(patched).toHaveLength(0);
+  });
+
+  it('500 条 adopted 只触发 1 次 onGroupsPatched（避免 500 次整数组克隆）', async () => {
+    const count = 500;
+    const groups = Array.from({ length: count }, (_, i) => group(`P_${String(i).padStart(4, '0')}`));
+    const adopted = groups.map((g, i) => ({
+      path: g.raw!.path,
+      state: state((i % 5) + 1, i % 2 === 0 ? 'pick' : 'none', i % 3 === 0 ? 'Red' : ''),
+      retouched: i % 4 === 0,
+      sidecarRemoved: false,
+    }));
+    mockInvokeCommand('refresh_from_xmp_cmd', {
+      ...emptyReport(),
+      checked: count,
+      adopted,
+    });
+
+    const { result, flushes, patched, synced } = setup({ groups });
+    await manualRefresh(result);
+
+    expect(flushes).toHaveLength(1);
+    expect(flushes[0].size).toBe(count);
+    expect(patched).toHaveLength(count);
+    expect(synced).toHaveLength(count);
   });
 });
 

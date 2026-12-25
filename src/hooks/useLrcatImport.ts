@@ -18,6 +18,7 @@ import { api } from '../services/api';
 import { useToast } from '../components/Toast';
 import { useTaskMutex } from './useTaskMutex';
 import { groupPath } from '../utils/groupPath';
+import { createPatchBatcher } from '../utils/groupPatches';
 import { parentDirOf } from '../utils/pathNormalize';
 import {
   planLrcatImport,
@@ -41,8 +42,8 @@ export interface LrcatFailure {
 export interface UseLrcatImportOptions {
   /** 当前集合（匹配用）。 */
   groups: PhotoGroupInfo[];
-  /** 写盘成功后的乐观更新（与手动评级同一条路径）。 */
-  onGroupPatched: (id: string, patch: Partial<PhotoGroupInfo>) => void;
+  /** 写盘成功后的批量乐观更新（与手动评级同一条路径）。 */
+  onGroupsPatched: (patches: ReadonlyMap<string, Partial<PhotoGroupInfo>>) => void;
 }
 
 export interface LrcatApi {
@@ -65,7 +66,7 @@ export interface LrcatApi {
 
 export function useLrcatImport({
   groups,
-  onGroupPatched,
+  onGroupsPatched,
 }: UseLrcatImportOptions): LrcatApi {
   const toast = useToast();
   const mutex = useTaskMutex();
@@ -86,8 +87,8 @@ export function useLrcatImport({
 
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
-  const onGroupPatchedRef = useRef(onGroupPatched);
-  onGroupPatchedRef.current = onGroupPatched;
+  const onGroupsPatchedRef = useRef(onGroupsPatched);
+  onGroupsPatchedRef.current = onGroupsPatched;
 
   const pick = useCallback(async (): Promise<boolean> => {
     if (busyRef.current) return false;
@@ -172,6 +173,7 @@ export function useLrcatImport({
 
       const failed: LrcatFailure[] = [];
       let written = 0;
+      const batcher = createPatchBatcher((patches) => onGroupsPatchedRef.current(patches));
       try {
         for (let i = 0; i < writes.length; i += 1) {
           if (cancelledRef.current) break;
@@ -197,7 +199,7 @@ export function useLrcatImport({
               photo.label,
             );
             written += 1;
-            onGroupPatchedRef.current(group.id, {
+            batcher.add(group.id, {
               rating: photo.rating,
               flag: photo.flag as PhotoGroupInfo['flag'],
               label: photo.label,
@@ -212,6 +214,7 @@ export function useLrcatImport({
           setProgress({ processed: i + 1, total: writes.length });
         }
       } finally {
+        batcher.flush();
         release();
         busyRef.current = false;
         setApplying(false);

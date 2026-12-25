@@ -53,6 +53,7 @@ import { sortAlbumGroups, toAlbumItems } from './utils/albumGroups';
 import { isSameDir } from './utils/pathNormalize';
 import { usesExifField } from './utils/queryMatch';
 import { fileNameOf } from './utils/pathNormalize';
+import { applyGroupPatches, applyMetadataBatch } from './utils/groupPatches';
 
 
 function AppShell() {
@@ -166,12 +167,21 @@ function AppShell() {
    */
   const albumClearRef = useRef<() => void>(() => {});
 
+  /** 批量乐观更新：一次 O(N) 扫描落回多张改动，避免循环逐张克隆整数组。 */
+  const patchGroups = useCallback(
+    (patches: ReadonlyMap<string, Partial<PhotoGroupInfo>>) => {
+      if (patches.size === 0) return;
+      setGroups((prev) => applyGroupPatches(prev, patches));
+    },
+    [],
+  );
+
   /** 乐观更新落回集合：评级、调色保存、AI 蒙版三处共用同一入口。 */
   const patchGroup = useCallback(
     (id: string, patch: Partial<PhotoGroupInfo>) => {
-      setGroups((prev) => prev.map((g) => (g.id === id ? { ...g, ...patch } : g)));
+      patchGroups(new Map([[id, patch]]));
     },
-    [],
+    [patchGroups],
   );
 
   /**
@@ -183,6 +193,7 @@ function AppShell() {
   const rating = useRatingFlagSync({
     currentGroup,
     onGroupPatched: patchGroup,
+    onGroupsPatched: patchGroups,
     selectedCount: selectedIds.size,
   });
   const {
@@ -220,7 +231,7 @@ function AppShell() {
    */
   const xmpRefresh = useXmpRefresh({
     groups,
-    onGroupPatched: patchGroup,
+    onGroupsPatched: patchGroups,
     onSynced: markSynced,
   });
   const handleRefreshXmp = useCallback(() => {
@@ -230,7 +241,7 @@ function AppShell() {
   const batch = useBatchOps({
     filteredGroups,
     selectedIds,
-    onGroupPatched: patchGroup,
+    onGroupsPatched: patchGroups,
     markSynced,
     markUnsynced,
     pushCommand,
@@ -385,7 +396,7 @@ function AppShell() {
     selectedIds,
     sourceGroup: currentGroup,
     tone: currentTone,
-    onGroupPatched: patchGroup,
+    onGroupsPatched: patchGroups,
     onToneDiscarded: discardToneEditsFor,
   });
 
@@ -454,7 +465,7 @@ function AppShell() {
    * —— 每张只改一次，没必要等合并窗口。互斥用 `batch-write`：导入写的就是
    * 批量评级，不该另开一个活动。
    */
-  const lrcat = useLrcatImport({ groups, onGroupPatched: patchGroup });
+  const lrcat = useLrcatImport({ groups, onGroupsPatched: patchGroups });
   const [isLrcatOpen, setIsLrcatOpen] = useState(false);
 
   /**
@@ -543,22 +554,9 @@ function AppShell() {
       focalLength: string,
       aperture: string,
     ) => {
+      if (targetIds.length === 0) return;
       setGroups((prev) =>
-        prev.map((g) => {
-          if (targetIds.includes(g.id)) {
-            return {
-              ...g,
-              hasXmp: true,
-              exif: {
-                ...g.exif,
-                lensModel: lensModel || g.exif?.lensModel,
-                focalLength: focalLength || g.exif?.focalLength,
-                aperture: aperture || g.exif?.aperture,
-              },
-            };
-          }
-          return g;
-        }),
+        applyMetadataBatch(prev, targetIds, lensModel, focalLength, aperture),
       );
     },
     [],

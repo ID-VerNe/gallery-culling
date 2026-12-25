@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { api } from '../services/api';
 import { useToast } from '../components/Toast';
 import { groupPath } from '../utils/groupPath';
+import { createPatchBatcher } from '../utils/groupPatches';
 import { LABEL_NAMES } from '../utils/labels';
 import { FLAG_NAMES, type CullCommand, type CullItem } from '../utils/cullCommand';
 import type { ColorLabel, CullFlag, PhotoGroupInfo } from '../types';
@@ -38,7 +39,7 @@ function summarizeBatch(action: BatchAction, count: number): string {
 export function useBatchOps(opts: {
   filteredGroups: PhotoGroupInfo[];
   selectedIds: Set<string>;
-  onGroupPatched: (id: string, patch: Partial<PhotoGroupInfo>) => void;
+  onGroupsPatched: (patches: ReadonlyMap<string, Partial<PhotoGroupInfo>>) => void;
   markSynced: (id: string) => void;
   markUnsynced: (id: string) => void;
   /**
@@ -52,7 +53,7 @@ export function useBatchOps(opts: {
   const {
     filteredGroups,
     selectedIds,
-    onGroupPatched,
+    onGroupsPatched,
     markSynced,
     markUnsynced,
     pushCommand,
@@ -95,57 +96,62 @@ export function useBatchOps(opts: {
        * 一个它们从未改变过的旧值。
        */
       const items: CullItem[] = [];
-      for (let i = 0; i < targets.length; i++) {
-        if (batchCancelRef.current) break;
-        const g = targets[i];
-        const targetPath = groupPath(g);
-        if (!targetPath) {
-          failed++;
+      const batcher = createPatchBatcher(onGroupsPatched);
+      try {
+        for (let i = 0; i < targets.length; i++) {
+          if (batchCancelRef.current) break;
+          const g = targets[i];
+          const targetPath = groupPath(g);
+          if (!targetPath) {
+            failed++;
+            setBatchProgress({ processed: i + 1, total: targets.length });
+            continue;
+          }
+          const nextRating =
+            action.kind === 'rate' ? action.value : action.kind === 'clear' ? 0 : g.rating;
+          const nextFlag =
+            action.kind === 'flag'
+              ? action.value
+              : action.kind === 'clear'
+                ? 'none'
+                : g.flag;
+          // 批量色标是"设为"而不是"切换"：20 张里有 3 张已是红标时，
+          // 逐张切换会让结果取决于各自原值，用户无法预期。
+          const nextLabel = action.kind === 'label' ? action.value : g.label;
+
+          items.push({
+            id: g.id,
+            path: targetPath,
+            before: { rating: g.rating, flag: g.flag, label: g.label },
+            after: { rating: nextRating, flag: nextFlag, label: nextLabel },
+          });
+          batcher.add(g.id, {
+            rating: nextRating,
+            flag: nextFlag,
+            label: nextLabel,
+          });
+
+          try {
+            // 每张只改一次，没有「后续改动」需要等：关掉合并，直接落盘。
+            await api.updateRatingFlag(
+              targetPath,
+              nextRating,
+              nextFlag,
+              true,
+              false,
+              nextLabel,
+            );
+            markSynced(g.id);
+            ok++;
+          } catch (err) {
+            console.error('Batch XMP update error:', err);
+            markUnsynced(g.id);
+            failed++;
+          }
           setBatchProgress({ processed: i + 1, total: targets.length });
-          continue;
         }
-        const nextRating =
-          action.kind === 'rate' ? action.value : action.kind === 'clear' ? 0 : g.rating;
-        const nextFlag =
-          action.kind === 'flag'
-            ? action.value
-            : action.kind === 'clear'
-              ? 'none'
-              : g.flag;
-        // 批量色标是"设为"而不是"切换"：20 张里有 3 张已是红标时，
-        // 逐张切换会让结果取决于各自原值，用户无法预期。
-        const nextLabel = action.kind === 'label' ? action.value : g.label;
-
-        items.push({
-          id: g.id,
-          path: targetPath,
-          before: { rating: g.rating, flag: g.flag, label: g.label },
-          after: { rating: nextRating, flag: nextFlag, label: nextLabel },
-        });
-        onGroupPatched(g.id, {
-          rating: nextRating,
-          flag: nextFlag,
-          label: nextLabel,
-        });
-
-        try {
-          // 每张只改一次，没有「后续改动」需要等：关掉合并，直接落盘。
-          await api.updateRatingFlag(
-            targetPath,
-            nextRating,
-            nextFlag,
-            true,
-            false,
-            nextLabel,
-          );
-          markSynced(g.id);
-          ok++;
-        } catch (err) {
-          console.error('Batch XMP update error:', err);
-          markUnsynced(g.id);
-          failed++;
-        }
-        setBatchProgress({ processed: i + 1, total: targets.length });
+      } finally {
+        batcher.flush();
       }
 
       // 整批一条命令：撤销一次回到批量之前，而不是退一张。
@@ -167,7 +173,7 @@ export function useBatchOps(opts: {
         toast.success(`已批量写入 ${ok} 张的星级/标记/色标到 XMP 侧边栏。`);
       }
     },
-    [filteredGroups, selectedIds, onGroupPatched, markSynced, markUnsynced, pushCommand, toast],
+    [filteredGroups, selectedIds, onGroupsPatched, markSynced, markUnsynced, pushCommand, toast],
   );
 
   const pendingBatchSummary = useMemo(() => {

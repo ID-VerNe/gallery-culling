@@ -16,6 +16,7 @@ import { useCallback, useRef, useState } from 'react';
 import { api } from '../services/api';
 import { useToast } from '../components/Toast';
 import { groupPath } from '../utils/groupPath';
+import { createPatchBatcher } from '../utils/groupPatches';
 import { normalizeFilePath } from '../utils/pathNormalize';
 import type { PhotoGroupInfo, ToneAdjustments } from '../types';
 
@@ -41,8 +42,8 @@ export interface UseToneBatchOptions {
   sourceGroup: PhotoGroupInfo | undefined;
   /** 要套用的调色值（面板当前显示值，可能含未保存编辑）。 */
   tone: ToneAdjustments | undefined;
-  /** 写盘成功后的乐观更新。 */
-  onGroupPatched: (id: string, patch: Partial<PhotoGroupInfo>) => void;
+  /** 写盘成功后的批量乐观更新。 */
+  onGroupsPatched: (patches: ReadonlyMap<string, Partial<PhotoGroupInfo>>) => void;
   /**
    * 丢弃这些目标照片的未保存编辑（`toneMap` 条目）。
    *
@@ -74,7 +75,7 @@ export function useToneBatch({
   selectedIds,
   sourceGroup,
   tone,
-  onGroupPatched,
+  onGroupsPatched,
   onToneDiscarded,
 }: UseToneBatchOptions): ToneBatchResult {
   const toast = useToast();
@@ -128,6 +129,7 @@ export function useToneBatch({
       const warnCounts = new Map<string, number>();
       const succeeded: string[] = [];
       let ok = 0;
+      const batcher = createPatchBatcher(onGroupsPatched);
 
       try {
         for (let i = 0; i < targets.length; i++) {
@@ -145,7 +147,7 @@ export function useToneBatch({
           }
           try {
             const report = await api.applyTone(path, tone, writeLumen);
-            onGroupPatched(g.id, { tone, hasXmp: report.xmpWritten });
+            batcher.add(g.id, { tone, hasXmp: report.xmpWritten });
             succeeded.push(g.id);
             ok++;
             // XMP 成功但引擎侧没成：不算失败（互操作底线已达成），但必须留档。
@@ -165,6 +167,7 @@ export function useToneBatch({
           setProgress({ processed: i + 1, total: targets.length });
         }
       } finally {
+        batcher.flush();
         runningRef.current = false;
         setProgress(null);
         setCancelling(false);
@@ -202,7 +205,7 @@ export function useToneBatch({
         );
       }
     },
-    [filteredGroups, selectedIds, sourceGroup, tone, onGroupPatched, onToneDiscarded, toast],
+    [filteredGroups, selectedIds, sourceGroup, tone, onGroupsPatched, onToneDiscarded, toast],
   );
 
   return {

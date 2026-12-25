@@ -45,8 +45,8 @@ export const XMP_REFRESH_DEBOUNCE_MS = 600;
 export interface UseXmpRefreshOptions {
   /** 当前集合。目标 = 每个分组的主路径（RAW 优先），与写盘路径同源。 */
   groups: PhotoGroupInfo[];
-  /** 采用外部值后的界面回填。 */
-  onGroupPatched: (id: string, patch: Partial<PhotoGroupInfo>) => void;
+  /** 采用外部值后的批量界面回填。 */
+  onGroupsPatched: (patches: ReadonlyMap<string, Partial<PhotoGroupInfo>>) => void;
   /**
    * 磁盘已成为真值 → 清掉「未同步」角标。
    *
@@ -83,7 +83,7 @@ function indexByPath(groups: PhotoGroupInfo[]): Map<string, string> {
 
 export function useXmpRefresh({
   groups,
-  onGroupPatched,
+  onGroupsPatched,
   onSynced,
 }: UseXmpRefreshOptions): XmpRefreshApi {
   const toast = useToast();
@@ -106,8 +106,8 @@ export function useXmpRefresh({
   mutexRef.current = mutex;
   const toastRef = useRef(toast);
   toastRef.current = toast;
-  const patchedRef = useRef(onGroupPatched);
-  patchedRef.current = onGroupPatched;
+  const patchedRef = useRef(onGroupsPatched);
+  patchedRef.current = onGroupsPatched;
   const syncedRef = useRef(onSynced);
   syncedRef.current = onSynced;
 
@@ -121,16 +121,24 @@ export function useXmpRefresh({
   const applyItems = useCallback((items: XmpRefreshItem[]) => {
     if (items.length === 0) return;
     const index = indexByPath(groupsRef.current);
+    const patches = new Map<string, Partial<PhotoGroupInfo>>();
+    const syncedIds: string[] = [];
     for (const item of items) {
       const id = index.get(normalizeFilePath(item.path));
       if (!id) continue;
-      patchedRef.current(id, {
+      patches.set(id, {
         rating: item.state.rating,
         flag: toCullFlag(item.state.flag),
         label: item.state.label,
         // issue #200：三项标记没变、只有它变时，漏传这行就要等整盘重扫才亮标。
         retouched: item.retouched,
       });
+      syncedIds.push(id);
+    }
+    if (patches.size > 0) {
+      patchedRef.current(patches);
+    }
+    for (const id of syncedIds) {
       // 界面已与磁盘一致，未同步角标必须撤掉。
       syncedRef.current(id);
     }

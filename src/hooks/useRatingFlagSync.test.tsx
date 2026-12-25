@@ -97,3 +97,63 @@ describe('星级 toggle（issue #65）', () => {
     expect(lastArgs()).toMatchObject({ rating: 2, flag: 'none' });
   });
 });
+
+describe('批量撤销/重做合并刷新（onGroupsPatched）', () => {
+  it('500 张批量撤销与重做各只触发 1 次 onGroupsPatched，不再逐张调 onGroupPatched', async () => {
+    mockInvokeCommand('update_rating_flag_cmd', true);
+    mockInvokeCommand('check_cull_state_cmd', []);
+    const onGroupPatched = vi.fn();
+    const onGroupsPatched = vi.fn();
+
+    const { result } = renderHook(() =>
+      useRatingFlagSync({
+        currentGroup: group(),
+        onGroupPatched,
+        onGroupsPatched,
+        selectedCount: 500,
+      }),
+    );
+
+    const count = 500;
+    const items = Array.from({ length: count }, (_, i) => ({
+      id: `G_${String(i).padStart(4, '0')}`,
+      path: `D:/shoot/G_${String(i).padStart(4, '0')}.ARW`,
+      before: { rating: 1, flag: 'none' as const, label: '' as const },
+      after: { rating: 5, flag: 'pick' as const, label: 'Red' as const },
+    }));
+
+    act(() => {
+      result.current.pushCommand({ summary: '设为 5 星（500 张）', items });
+    });
+
+    await act(async () => {
+      await result.current.undo();
+    });
+
+    expect(onGroupsPatched).toHaveBeenCalledTimes(1);
+    expect(onGroupPatched).toHaveBeenCalledTimes(0);
+    const undoPatches = onGroupsPatched.mock.calls[0][0] as ReadonlyMap<
+      string,
+      Partial<PhotoGroupInfo>
+    >;
+    expect(undoPatches.size).toBe(count);
+    expect(undoPatches.get('G_0000')).toEqual({ rating: 1, flag: 'none', label: '' });
+    expect(undoPatches.get('G_0499')).toEqual({ rating: 1, flag: 'none', label: '' });
+    expect(invokeCalls('update_rating_flag_cmd')).toHaveLength(count);
+
+    onGroupsPatched.mockClear();
+    await act(async () => {
+      await result.current.redo();
+    });
+
+    expect(onGroupsPatched).toHaveBeenCalledTimes(1);
+    expect(onGroupPatched).toHaveBeenCalledTimes(0);
+    const redoPatches = onGroupsPatched.mock.calls[0][0] as ReadonlyMap<
+      string,
+      Partial<PhotoGroupInfo>
+    >;
+    expect(redoPatches.size).toBe(count);
+    expect(redoPatches.get('G_0000')).toEqual({ rating: 5, flag: 'pick', label: 'Red' });
+    expect(redoPatches.get('G_0499')).toEqual({ rating: 5, flag: 'pick', label: 'Red' });
+  });
+});

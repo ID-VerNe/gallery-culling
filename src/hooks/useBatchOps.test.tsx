@@ -14,20 +14,29 @@ import { makeGroup, rawFile } from '../test/factories';
 const group = (id: string) =>
   makeGroup(id, { status: 'RAW_ONLY', raw: rawFile(id, 'ARW', 'D:/shoot'), jpg: undefined });
 
-const setup = (ids: string[], pushCommand: (c: CullCommand) => void = () => {}) => {
+const setup = (
+  ids: string[],
+  pushCommand: (c: CullCommand) => void = () => {},
+) => {
   mockInvokeCommand('update_rating_flag_cmd', true);
   const groups = ids.map(group);
-  return renderHook(() =>
+  const flushes: ReadonlyMap<string, Partial<ReturnType<typeof makeGroup>>>[] = [];
+  const patched: Array<{ id: string; patch: Partial<ReturnType<typeof makeGroup>> }> = [];
+  const hook = renderHook(() =>
     useBatchOps({
       filteredGroups: groups,
       selectedIds: new Set(ids),
-      onGroupPatched: () => {},
+      onGroupsPatched: (patches) => {
+        flushes.push(patches);
+        patches.forEach((patch, id) => patched.push({ id, patch }));
+      },
       markSynced: () => {},
       markUnsynced: () => {},
       pushCommand,
       pendingBatch: null,
     }),
   );
+  return { ...hook, flushes, patched };
 };
 
 describe('useBatchOps —— 写盘合并', () => {
@@ -133,5 +142,32 @@ describe('useBatchOps —— 撤销命令（FR-04）', () => {
     expect(pushed).toHaveLength(1);
     expect(pushed[0].items).toHaveLength(1);
     expect(pushed[0].items[0].id).toBe('A');
+  });
+
+  it('批量写入合并刷新，中途取消只刷新已处理项且不触碰未处理照片', async () => {
+    const ids = Array.from({ length: 100 }, (_, i) => `P_${String(i).padStart(3, '0')}`);
+    let writes = 0;
+    let hook: { current: ReturnType<typeof useBatchOps> } | null = null;
+
+    setInvokeHandler(async (command) => {
+      if (command === 'update_rating_flag_cmd') {
+        writes++;
+        // 处理完第 40 张后取消：前 32 张已随阈值刷出，第 33..40 张由 finally 刷出，其余 60 张绝不被 patch。
+        if (writes === 40) hook?.current.skipRemaining();
+      }
+      return true;
+    });
+
+    const { result, flushes, patched } = setup(ids);
+    hook = result;
+
+    await act(async () => {
+      await result.current.runBatch({ kind: 'rate', value: 4 });
+    });
+
+    expect(writes).toBe(40);
+    expect(patched.map((p) => p.id)).toEqual(ids.slice(0, 40));
+    expect(flushes.length).toBeGreaterThanOrEqual(2);
+    expect(flushes.length).toBeLessThan(40);
   });
 });

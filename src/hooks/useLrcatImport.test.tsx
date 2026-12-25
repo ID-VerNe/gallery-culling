@@ -76,16 +76,20 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 );
 
 function setup(groups: PhotoGroupInfo[] = [group('A'), group('B', { rating: 3 })]) {
+  const flushes: ReadonlyMap<string, Partial<PhotoGroupInfo>>[] = [];
   const patched: { id: string; patch: Partial<PhotoGroupInfo> }[] = [];
   const hook = renderHook(
     () =>
       useLrcatImport({
         groups,
-        onGroupPatched: (id, patch) => patched.push({ id, patch }),
+        onGroupsPatched: (patches) => {
+          flushes.push(patches);
+          patches.forEach((patch, id) => patched.push({ id, patch }));
+        },
       }),
     { wrapper },
   );
-  return { ...hook, patched };
+  return { ...hook, flushes, patched };
 }
 
 const lastToast = () => toastCalls[toastCalls.length - 1];
@@ -349,5 +353,48 @@ describe('useLrcatImport —— 写盘', () => {
 
     expect(writeCalls()).toHaveLength(1);
     expect(lastToast()?.message).toContain('已取消');
+  });
+
+  it('大批量导入合并刷新，中途取消只刷新已写入的照片', async () => {
+    const count = 80;
+    const groups = Array.from({ length: count }, (_, i) => group(`P_${String(i).padStart(3, '0')}`));
+    const photos = groups.map((g) => photo({ path: g.raw!.path, rating: 4, flag: 'pick' }));
+    const { result, flushes, patched } = setup(groups);
+
+    let writes = 0;
+    let resolveFortieth: ((v: boolean) => void) | null = null;
+    mockInvokeCommand('update_rating_flag_cmd', () => {
+      writes += 1;
+      if (writes === 40) {
+        return new Promise<boolean>((r) => {
+          resolveFortieth = r;
+        });
+      }
+      return true;
+    });
+
+    openMock.mockResolvedValueOnce('D:/LR/Lightroom Catalog.lrcat');
+    mockInvokeCommand('read_lrcat_cmd', readResult(photos));
+    await act(async () => {
+      await result.current.pick();
+    });
+
+    let done: Promise<number> | null = null;
+    act(() => {
+      done = result.current.apply(true);
+    });
+    await waitFor(() => expect(resolveFortieth).not.toBeNull());
+
+    let written = 0;
+    await act(async () => {
+      result.current.cancel();
+      resolveFortieth!(true);
+      written = await done!;
+    });
+
+    expect(written).toBe(40);
+    expect(patched.map((p) => p.id)).toEqual(groups.slice(0, 40).map((g) => g.id));
+    expect(flushes.length).toBeGreaterThanOrEqual(2);
+    expect(flushes.length).toBeLessThan(40);
   });
 });

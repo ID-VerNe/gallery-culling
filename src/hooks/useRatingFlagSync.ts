@@ -38,11 +38,13 @@ export interface UndoConflict {
  */
 export function useRatingFlagSync(opts: {
   currentGroup: PhotoGroupInfo | undefined;
-  /** 乐观更新落回集合。 */
+  /** 单张乐观更新落回集合。 */
   onGroupPatched: (id: string, patch: Partial<PhotoGroupInfo>) => void;
+  /** 批量撤销/重做的一次性乐观更新。未传时回落到逐条 `onGroupPatched`。 */
+  onGroupsPatched?: (patches: ReadonlyMap<string, Partial<PhotoGroupInfo>>) => void;
   selectedCount: number;
 }) {
-  const { currentGroup, onGroupPatched, selectedCount } = opts;
+  const { currentGroup, onGroupPatched, onGroupsPatched, selectedCount } = opts;
   const toast = useToast();
 
   /**
@@ -379,9 +381,20 @@ export function useRatingFlagSync(opts: {
       let firstError: unknown = null;
       let firstErrorId: string | undefined;
 
+      if (command.items.length > 0) {
+        const patches = new Map<string, Partial<PhotoGroupInfo>>();
+        for (const item of command.items) {
+          patches.set(item.id, item[key]);
+        }
+        if (onGroupsPatched) {
+          onGroupsPatched(patches);
+        } else {
+          patches.forEach((patch, id) => onGroupPatched(id, patch));
+        }
+      }
+
       for (const item of command.items) {
         const state = item[key];
-        onGroupPatched(item.id, state);
         try {
           await api.updateRatingFlag(
             item.path,
@@ -412,7 +425,7 @@ export function useRatingFlagSync(opts: {
       }
       return failed;
     },
-    [markSynced, markUnsynced, onGroupPatched, reportRatingFlagError, toast],
+    [markSynced, markUnsynced, onGroupPatched, onGroupsPatched, reportRatingFlagError, toast],
   );
 
   /**
