@@ -796,10 +796,6 @@ function AppShell() {
             group={currentGroup}
             tone={currentTone}
             isHoldOriginal={isHoldOriginal}
-            onOpenLuminar={external.openLuminar}
-            onToggleTonalAdjuster={handleToggleTonalPanel}
-            isTonalPanelOpen={tonalPanelVisible}
-            isLuminarRunning={external.isLuminarRunning}
             emptyState={viewportEmptyState}
             lumenStatus={lumenStatus}
           />

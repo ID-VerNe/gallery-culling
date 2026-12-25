@@ -173,3 +173,17 @@ describe('BeforeAfterViewport —— 浮层胶囊圆角定档（issue #40）', (
     expect(badge?.[1]).toBe('rounded-md');
   });
 });
+
+describe('BeforeAfterViewport —— 顶栏去重（不重复渲染顶栏已有的 Luminar AI / 调色按钮）', () => {
+  it('顶栏只保留标题、状态说明、缩放条与联动锁焦开关', () => {
+    renderBA();
+
+    expect(screen.getByText('本张照片前后对照 (Before / After)')).toBeInTheDocument();
+    expect(screen.getByLabelText('缩小')).toBeInTheDocument();
+    expect(screen.getByLabelText('放大')).toBeInTheDocument();
+    expect(screen.getByLabelText('切换前后两图联动缩放')).toBeInTheDocument();
+
+    expect(screen.queryByRole('button', { name: /Luminar AI/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '调色面板' })).not.toBeInTheDocument();
+  });
+});

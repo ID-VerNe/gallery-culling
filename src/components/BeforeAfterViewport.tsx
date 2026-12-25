@@ -23,10 +23,6 @@ interface BeforeAfterViewportProps {
   group?: PhotoGroupInfo;
   tone?: ToneAdjustments;
   isHoldOriginal?: boolean;
-  onOpenLuminar?: () => void;
-  onToggleTonalAdjuster?: () => void;
-  isLuminarRunning?: boolean;
-  isTonalPanelOpen?: boolean;
   /** LUMEN RAW 引擎握手状态；可用时 RAW-only 分组走真实解码（M-02）。 */
   lumenStatus?: LumenStatus;
   /** Copy and action for the "nothing to show" state, decided by the shell. */
@@ -42,10 +38,6 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
   group,
   tone,
   isHoldOriginal = false,
-  onOpenLuminar,
-  onToggleTonalAdjuster,
-  isLuminarRunning = false,
-  isTonalPanelOpen = false,
   lumenStatus,
   emptyState = {
     title: '未加载照片',
@@ -129,35 +121,6 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
             zoomOutLabel="缩小"
             zoomInLabel="放大"
           />
-
-          {/* Quick open Luminar AI */}
-          <button
-            onClick={onOpenLuminar}
-            disabled={isLuminarRunning}
-            className="focus-ring flex items-center gap-1.5 px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white border border-border-default rounded text-[11px] font-semibold press active:scale-[0.96] disabled:opacity-40 disabled:cursor-not-allowed"
-            title="Luminar AI 修图"
-            aria-label="在 Luminar AI 中修图当前照片"
-          >
-            <Sparkles
-              className={`w-3.5 h-3.5 ${isLuminarRunning ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-            <span>{isLuminarRunning ? '运行中…' : 'Luminar AI 修图'}</span>
-          </button>
-
-          {/* Toggle Tonal Adjuster */}
-          <button
-            onClick={onToggleTonalAdjuster}
-            className="focus-ring flex items-center gap-1.5 px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white/80 hover:text-white rounded text-[11px] font-medium press active:scale-[0.96]"
-            title="调色面板 (快捷键 E)"
-            aria-label="调色面板"
-            aria-pressed={isTonalPanelOpen}
-            aria-expanded={isTonalPanelOpen}
-            aria-controls="tonal-adjuster-panel"
-          >
-            <Sliders className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>调色面板</span>
-          </button>
 
           {/* Sync-zoom lock toggle (L-01): a real, keyboard-operable switch. */}
           <button

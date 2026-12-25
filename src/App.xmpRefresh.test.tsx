@@ -252,7 +252,8 @@ describe('FR-08 —— 手动入口', () => {
     mockStartup();
     await scanOne();
 
-    fireEvent.click(screen.getByRole('button', { name: '从 XMP 重新读取' }));
+    fireEvent.click(screen.getByRole('button', { name: '更多工具' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '从 XMP 重新读取' }));
     await expectOneRefresh();
   });
 
@@ -267,7 +268,8 @@ describe('FR-08 —— 手动入口', () => {
     fireEvent.click(scanBtn);
     await waitFor(() => expect(scanBtn).toBeDisabled());
 
-    fireEvent.click(screen.getByRole('button', { name: '从 XMP 重新读取' }));
+    fireEvent.click(screen.getByRole('button', { name: '更多工具' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '从 XMP 重新读取' }));
 
     expect(
       await screen.findByText('正在扫描照片，暂时不能读取 XMP。'),

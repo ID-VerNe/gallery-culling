@@ -69,7 +69,8 @@ describe('App —— Lightroom 导入', () => {
     mockStartup();
     await renderApp();
 
-    fireEvent.click(screen.getByRole('button', { name: '导入 Lightroom 目录' }));
+    fireEvent.click(screen.getByRole('button', { name: '更多工具' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '导入 Lightroom 目录' }));
     expect(await screen.findByText(/导入 Lightroom 目录/)).toBeInTheDocument();
 
     // 还没扫描：按钮点下去应该被挡住并解释，而不是弹文件对话框。
@@ -83,7 +84,8 @@ describe('App —— Lightroom 导入', () => {
     fireEvent.click(scanBtn);
     await screen.findAllByText('IMG_0001');
 
-    fireEvent.click(screen.getByRole('button', { name: '导入 Lightroom 目录' }));
+    fireEvent.click(screen.getByRole('button', { name: '更多工具' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '导入 Lightroom 目录' }));
     openMock.mockResolvedValueOnce('D:/LR/Lightroom Catalog.lrcat');
     fireEvent.click(await screen.findByRole('button', { name: /选择目录/ }));
 

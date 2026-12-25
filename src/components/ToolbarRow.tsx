@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   SlidersHorizontal,
   Download,
@@ -10,6 +10,7 @@ import {
   Library,
   BookMarked,
   Database,
+  MoreHorizontal,
 } from 'lucide-react';
 import type { FilterMode, SortOrder, ViewMode } from '../types';
 import { FILTER_OPTIONS } from '../utils/filterMatch';
@@ -136,6 +137,93 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
   const tonalVisible = tonalPanelVisible;
   const tonalDisabled = !!tonalToggleDisabled;
 
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuWrapperRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const initialFocusRef = useRef<'first' | 'last'>('first');
+
+  const hasMoreTools = Boolean(onOpenLuminar || onRefreshXmp || onImportLrcat);
+  const hasRunningUtility = Boolean(isLuminarRunning || isRefreshingXmp);
+
+  const getEnabledMenuItems = () =>
+    Array.from(
+      menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [],
+    );
+
+  useEffect(() => {
+    if (!menuOpen) return;
+
+    const items = getEnabledMenuItems();
+    if (items.length > 0) {
+      const target = initialFocusRef.current === 'last' ? items[items.length - 1] : items[0];
+      target.focus();
+    } else {
+      menuRef.current?.focus();
+    }
+
+    const handleOutsideMouseDown = (e: MouseEvent) => {
+      if (menuWrapperRef.current && !menuWrapperRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+
+    const handleDocKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenuOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+
+    document.addEventListener('mousedown', handleOutsideMouseDown);
+    document.addEventListener('keydown', handleDocKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideMouseDown);
+      document.removeEventListener('keydown', handleDocKeyDown, true);
+    };
+  }, [menuOpen]);
+
+  const handleTriggerKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      initialFocusRef.current = 'first';
+      setMenuOpen(true);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      initialFocusRef.current = 'last';
+      setMenuOpen(true);
+    }
+  };
+
+  const handleMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Tab') {
+      setMenuOpen(false);
+      return;
+    }
+
+    const items = getEnabledMenuItems();
+    if (items.length === 0) return;
+
+    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      const next = currentIndex >= 0 ? (currentIndex + 1) % items.length : 0;
+      items[next].focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const prev = currentIndex >= 0 ? (currentIndex - 1 + items.length) % items.length : items.length - 1;
+      items[prev].focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      items[0].focus();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      items[items.length - 1].focus();
+    }
+  };
+
   return (
     <div className="flex items-center gap-2 flex-wrap min-w-0">
       {/* Filter */}
@@ -248,42 +336,6 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
           </button>
         )}
 
-        {/* Luminar AI Roundtrip */}
-        {onOpenLuminar && (
-          <button
-            onClick={onOpenLuminar}
-            disabled={isLuminarRunning}
-            className="focus-ring flex items-center gap-1.5 px-3 py-1 bg-background-surface-hover hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-md active:scale-[0.96] press font-medium whitespace-nowrap"
-            title="在 Luminar AI 中精修当前照片"
-            aria-label="Luminar AI 精修"
-          >
-            <Sparkles
-              className={`w-3.5 h-3.5 ${isLuminarRunning ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-            <span className="pb-[1px]">{isLuminarRunning ? '运行中…' : 'Luminar AI'}</span>
-          </button>
-        )}
-
-        {/* A6：镜头元数据入口唯一收敛到底栏，撤掉顶栏这处第三入口。 */}
-
-        {/* FR-08：从 XMP 重新读取（切回窗口时会自动读，这里给手动入口） */}
-        {onRefreshXmp && (
-          <button
-            onClick={onRefreshXmp}
-            disabled={isRefreshingXmp}
-            className="focus-ring flex items-center gap-1.5 px-3 py-1 bg-background-surface-hover hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-md active:scale-[0.96] press font-medium whitespace-nowrap"
-            title="从 XMP 重新读取外部改动（切回窗口时会自动读取）"
-            aria-label="从 XMP 重新读取"
-          >
-            <RefreshCw
-              className={`w-3.5 h-3.5 ${isRefreshingXmp ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-            <span className="pb-[1px]">{isRefreshingXmp ? '读取中…' : '读 XMP'}</span>
-          </button>
-        )}
-
         {/* FR-10：选片集（存为 / 打开 / 缺失报告） */}
         {onOpenAlbum && (
           <button
@@ -294,19 +346,6 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
           >
             <Library className="w-3.5 h-3.5" aria-hidden="true" />
             <span className="pb-[1px]">选片集</span>
-          </button>
-        )}
-
-        {/* FR-11 导入 Lightroom 目录 */}
-        {onImportLrcat && (
-          <button
-            onClick={onImportLrcat}
-            className="focus-ring flex items-center gap-1.5 px-3 py-1 bg-background-surface-hover hover:bg-white/10 text-white rounded-md active:scale-[0.96] press font-medium whitespace-nowrap"
-            title="导入 Lightroom 目录（.lrcat）：把 LR 里的评级、旗标、色标对齐到当前文件夹"
-            aria-label="导入 Lightroom 目录"
-          >
-            <Database className="w-3.5 h-3.5" aria-hidden="true" />
-            <span className="pb-[1px]">导入 LR</span>
           </button>
         )}
 
@@ -321,6 +360,137 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
           <Download className="w-3.5 h-3.5" aria-hidden="true" />
           <span className="pb-[1px]">导出</span>
         </button>
+
+        {/* 低频外部工具收敛到「更多工具」溢出菜单：避免顶栏与高频选片动作平铺折行 */}
+        {hasMoreTools && (
+          <div className="relative" ref={menuWrapperRef}>
+            <button
+              ref={triggerRef}
+              type="button"
+              onClick={() => {
+                initialFocusRef.current = 'first';
+                setMenuOpen((prev) => !prev);
+              }}
+              onKeyDown={handleTriggerKeyDown}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              aria-controls={menuOpen ? 'toolbar-more-tools-menu' : undefined}
+              aria-label="更多工具"
+              title={hasRunningUtility ? '更多工具（后台任务运行中）' : '更多工具'}
+              data-running={hasRunningUtility ? 'true' : undefined}
+              className={`focus-ring flex items-center gap-1.5 px-3 py-1 rounded-md active:scale-[0.96] press font-medium whitespace-nowrap ${
+                menuOpen
+                  ? 'bg-white/15 text-white'
+                  : 'bg-background-surface-hover hover:bg-white/10 text-white'
+              }`}
+            >
+              <span className="pb-[1px]">更多工具</span>
+              {hasRunningUtility && (
+                <span
+                  className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0"
+                  data-testid="more-tools-running-indicator"
+                  aria-hidden="true"
+                />
+              )}
+              <MoreHorizontal className="w-3.5 h-3.5 text-white/70" aria-hidden="true" />
+            </button>
+
+            {menuOpen && (
+              <div
+                id="toolbar-more-tools-menu"
+                ref={menuRef}
+                role="menu"
+                aria-label="更多工具"
+                tabIndex={-1}
+                onKeyDown={handleMenuKeyDown}
+                className="absolute right-0 top-full mt-1.5 w-60 rounded-lg bg-background-toast border border-border-default shadow-[0_12px_32px_rgba(0,0,0,0.65)] py-1.5 z-50 outline-none"
+              >
+                {/* Luminar AI Roundtrip */}
+                {onOpenLuminar && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenLuminar();
+                    }}
+                    disabled={isLuminarRunning}
+                    className="focus-ring w-full px-3 py-2 flex items-center gap-2.5 text-left hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    title="在 Luminar AI 中精修当前照片"
+                    aria-label="Luminar AI 精修"
+                  >
+                    <Sparkles
+                      className={`w-4 h-4 shrink-0 ${
+                        isLuminarRunning ? 'animate-spin text-amber-300' : 'text-white/60'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span className="text-xs font-medium text-white/90">Luminar AI 精修</span>
+                    {isLuminarRunning && (
+                      <span className="ml-auto text-[11px] text-amber-300 shrink-0">运行中…</span>
+                    )}
+                  </button>
+                )}
+
+                {/* FR-08：从 XMP 重新读取（切回窗口时会自动读，这里给手动入口） */}
+                {onRefreshXmp && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onRefreshXmp();
+                    }}
+                    disabled={isRefreshingXmp}
+                    className="focus-ring w-full px-3 py-2 flex items-start gap-2.5 text-left hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    title="从 XMP 重新读取外部改动（切回窗口时会自动读取）"
+                    aria-label="从 XMP 重新读取"
+                  >
+                    <RefreshCw
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        isRefreshingXmp ? 'animate-spin text-amber-300' : 'text-white/60'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <div className="flex flex-col min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-medium text-white/90 leading-tight">
+                          从 XMP 重新读取
+                        </span>
+                        {isRefreshingXmp && (
+                          <span className="ml-auto text-[11px] text-amber-300 shrink-0">
+                            读取中…
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] text-white/50 mt-0.5 leading-tight">
+                        切回窗口时自动同步
+                      </span>
+                    </div>
+                  </button>
+                )}
+
+                {/* FR-11 导入 Lightroom 目录 */}
+                {onImportLrcat && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onImportLrcat();
+                    }}
+                    className="focus-ring w-full px-3 py-2 flex items-center gap-2.5 text-left hover:bg-white/10 transition-colors"
+                    title="导入 Lightroom 目录（.lrcat）：把 LR 里的评级、旗标、色标对齐到当前文件夹"
+                    aria-label="导入 Lightroom 目录"
+                  >
+                    <Database className="w-4 h-4 text-white/60 shrink-0" aria-hidden="true" />
+                    <span className="text-xs font-medium text-white/90">导入 Lightroom 目录</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
