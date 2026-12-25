@@ -1,0 +1,248 @@
+import React, { useEffect, useRef } from 'react';
+import type { HistogramData } from '../utils/imageAnalysis';
+import type { HistogramStatus } from '../hooks/useHistogramAnalysis';
+
+export interface HistogramPanelProps {
+  histogram: HistogramData | null;
+  status?: HistogramStatus;
+  showHighlightClipping?: boolean;
+  showShadowClipping?: boolean;
+  onToggleHighlightClipping?: () => void;
+  onToggleShadowClipping?: () => void;
+}
+
+const CANVAS_WIDTH = 320;
+const CANVAS_HEIGHT = 112;
+
+function formatClipPct(pct: number): string {
+  if (pct <= 0) return '0.0%';
+  if (pct < 0.1) return '<0.1%';
+  return `${pct.toFixed(1)}%`;
+}
+
+/**
+ * 计算归一化峰值：优先使用中间档（1..254）的峰值，避免纯黑/纯白边缘单峰把中间调曲线压扁；
+ * 若中间档全为 0（纯黑/纯白图），退回全范围峰值。
+ */
+function computeNormalizationPeak(data: HistogramData): number {
+  let interiorMax = 0;
+  for (let i = 1; i < 255; i++) {
+    if (data.r[i] > interiorMax) interiorMax = data.r[i];
+    if (data.g[i] > interiorMax) interiorMax = data.g[i];
+    if (data.b[i] > interiorMax) interiorMax = data.b[i];
+    if (data.luma[i] > interiorMax) interiorMax = data.luma[i];
+  }
+  return interiorMax > 0 ? interiorMax : Math.max(1, data.maxCount);
+}
+
+function drawChannelCurve(
+  ctx: CanvasRenderingContext2D,
+  bins: Uint32Array,
+  peak: number,
+  width: number,
+  height: number,
+  fillStyle: string,
+  strokeStyle: string,
+  lineWidth = 1,
+) {
+  const usableHeight = height - 4;
+  ctx.beginPath();
+  ctx.moveTo(0, height);
+
+  for (let i = 0; i < 256; i++) {
+    const x = (i / 255) * width;
+    const normalized = Math.min(1, bins[i] / peak);
+    const y = height - normalized * usableHeight;
+    ctx.lineTo(x, y);
+  }
+
+  ctx.lineTo(width, height);
+  ctx.closePath();
+  ctx.fillStyle = fillStyle;
+  ctx.fill();
+
+  ctx.beginPath();
+  for (let i = 0; i < 256; i++) {
+    const x = (i / 255) * width;
+    const normalized = Math.min(1, bins[i] / peak);
+    const y = height - normalized * usableHeight;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = strokeStyle;
+  ctx.lineWidth = lineWidth;
+  ctx.stroke();
+}
+
+/**
+ * 右侧调色面板顶部的实时 RGB 与亮度直方图卡片。
+ *
+ * - 左上角：暗部溢出警告开关（蓝色三角 + 百分比），点击独立切换暗部溢出叠加层；
+ * - 右上角：高光溢出警告开关（红色三角 + 百分比 + `J` 快捷键徽标），点击独立切换高光溢出叠加层；
+ * - 主图区：四等分竖向参考线 + 半透明叠绘 R / G / B / 亮度（白）曲线；
+ * - 不可用态：跨源污染或未加载时显示克制的「直方图暂不可用」提示，不伪造全 0 数据。
+ */
+export const HistogramPanel: React.FC<HistogramPanelProps> = ({
+  histogram,
+  status = 'idle',
+  showHighlightClipping = false,
+  showShadowClipping = false,
+  onToggleHighlightClipping,
+  onToggleShadowClipping,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (!histogram || status !== 'ready') return;
+
+    const peak = computeNormalizationPeak(histogram);
+
+    // 叠绘半透明 R / G / B 与白色 Rec. 709 亮度曲线
+    drawChannelCurve(
+      ctx,
+      histogram.r,
+      peak,
+      canvas.width,
+      canvas.height,
+      'rgba(239, 68, 68, 0.28)',
+      'rgba(239, 68, 68, 0.75)',
+      1,
+    );
+    drawChannelCurve(
+      ctx,
+      histogram.g,
+      peak,
+      canvas.width,
+      canvas.height,
+      'rgba(34, 197, 94, 0.24)',
+      'rgba(34, 197, 94, 0.7)',
+      1,
+    );
+    drawChannelCurve(
+      ctx,
+      histogram.b,
+      peak,
+      canvas.width,
+      canvas.height,
+      'rgba(59, 130, 246, 0.28)',
+      'rgba(59, 130, 246, 0.75)',
+      1,
+    );
+    drawChannelCurve(
+      ctx,
+      histogram.luma,
+      peak,
+      canvas.width,
+      canvas.height,
+      'rgba(255, 255, 255, 0.16)',
+      'rgba(255, 255, 255, 0.85)',
+      1.2,
+    );
+  }, [histogram, status]);
+
+  const hasData = status === 'ready' && histogram !== null;
+  const shadowClipped = hasData && histogram.shadowClipPct > 0;
+  const highlightClipped = hasData && histogram.highlightClipPct > 0;
+
+  return (
+    <div
+      data-testid="histogram-panel"
+      className="bg-background-base border border-border-default rounded-xl p-3 flex flex-col gap-2"
+    >
+      {/* Clipping Warning Toggle Row */}
+      <div className="flex items-center justify-between gap-2">
+        {/* Top-Left: Shadow Clipping Toggle (Blue) */}
+        <button
+          type="button"
+          onClick={onToggleShadowClipping}
+          aria-pressed={showShadowClipping}
+          aria-label="切换暗部溢出警告叠加层"
+          title="切换暗部溢出警告（蓝色遮罩，快捷键 J 同时切换高光与暗部）"
+          className={`focus-ring press flex items-center gap-1.5 px-2 py-0.5 rounded border font-mono text-[11px] tabular-nums transition-colors ${
+            showShadowClipping
+              ? 'bg-blue-500/20 border-blue-400/60 text-blue-300'
+              : shadowClipped
+                ? 'bg-white/5 border-white/15 text-white/80 hover:text-white hover:bg-white/10'
+                : 'bg-white/5 border-white/10 text-white/55 hover:text-white/80 hover:bg-white/10'
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`inline-block w-0 h-0 border-l-[4px] border-l-transparent border-r-[4px] border-r-transparent border-b-[7px] ${
+              showShadowClipping || shadowClipped ? 'border-b-blue-400' : 'border-b-white/35'
+            }`}
+          />
+          <span>
+            暗部溢出{hasData ? ` ${formatClipPct(histogram.shadowClipPct)}` : ''}
+          </span>
+        </button>
+
+        {/* Top-Right: Highlight Clipping Toggle (Red) + J shortcut badge */}
+        <button
+          type="button"
+          onClick={onToggleHighlightClipping}
+          aria-pressed={showHighlightClipping}
+          aria-label="切换高光溢出警告叠加层（快捷键 J）"
+          title="切换高光溢出警告（红色遮罩，快捷键 J 同时切换高光与暗部）"
+          className={`focus-ring press flex items-center gap-1.5 px-2 py-0.5 rounded border font-mono text-[11px] tabular-nums transition-colors ${
+            showHighlightClipping
+              ? 'bg-red-500/20 border-red-400/60 text-red-300'
+              : highlightClipped
+                ? 'bg-white/5 border-white/15 text-white/80 hover:text-white hover:bg-white/10'
+                : 'bg-white/5 border-white/10 text-white/55 hover:text-white/80 hover:bg-white/10'
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`inline-block w-0 h-0 border-l-[4px] border-l-transparent border-r-[4px] border-r-transparent border-b-[7px] ${
+              showHighlightClipping || highlightClipped ? 'border-b-red-400' : 'border-b-white/35'
+            }`}
+          />
+          <span>
+            高光溢出{hasData ? ` ${formatClipPct(histogram.highlightClipPct)}` : ''}
+          </span>
+          <span className="ml-0.5 px-1 rounded bg-white/10 text-white/65 font-mono text-[10px]">
+            J
+          </span>
+        </button>
+      </div>
+
+      {/* Histogram Canvas with Quarter-Zone Vertical Grid Lines */}
+      <div className="relative h-28 w-full bg-[#0a0a0c] rounded overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 grid grid-cols-4 pointer-events-none"
+        >
+          <div className="border-r border-white/10 h-full" />
+          <div className="border-r border-white/10 h-full" />
+          <div className="border-r border-white/10 h-full" />
+          <div className="h-full" />
+        </div>
+
+        <canvas
+          ref={canvasRef}
+          width={CANVAS_WIDTH}
+          height={CANVAS_HEIGHT}
+          role="img"
+          aria-label="RGB 与亮度直方图"
+          className="w-full h-full block"
+        />
+
+        {status === 'unavailable' && (
+          <div
+            data-testid="histogram-unavailable"
+            className="absolute inset-0 flex items-center justify-center bg-[#0a0a0c]/80 text-[11px] text-white/45 pointer-events-none"
+          >
+            直方图暂不可用
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
