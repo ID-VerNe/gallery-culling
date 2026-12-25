@@ -9,18 +9,20 @@
 //! 拿到的是磁盘上的事实，不是「已排队」。
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use tauri::State;
+use tauri::{Emitter, State};
 
 use crate::cullstore;
 use crate::db::{Database, XmpCursor};
 use crate::lumen;
 use crate::syncqueue::{Intent, IntentSink};
+use crate::taskgate::Activity;
 use crate::xmp as xmp;
 use crate::xmp::{update_xmp_metadata, write_xmp};
 
-use super::{blocking, lumen_exe, AppState};
+use super::{blocking, lumen_exe, AppState, ProgressThrottle};
 
 /// 真正的落盘动作：本地旗标存储 → XMP → 删除 pending 意图。
 pub struct DiskSink {
@@ -179,26 +181,166 @@ pub async fn update_rating_flag_cmd(
     .await
 }
 
+/// 批量元数据写入中单个失败项的明细。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MetadataFailure {
+    pub path: String,
+    pub reason: String,
+}
+
+/// 批量元数据写入结果（与前端 `BatchMetadataResult` 对齐）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct BatchMetadataResult {
+    pub succeeded: Vec<String>,
+    pub failed: Vec<MetadataFailure>,
+    pub cancelled: bool,
+}
+
+/// `metadata-batch-progress` 事件负载。
+#[derive(Clone, serde::Serialize)]
+pub struct MetadataBatchProgress {
+    pub processed: usize,
+    pub total: usize,
+    pub current: String,
+}
+
+/// 请求取消正在进行的批量元数据写入（幂等，在下一个文件边界生效）。
+#[tauri::command]
+pub fn cancel_metadata_batch_cmd(state: State<'_, AppState>) -> Result<(), String> {
+    state.metadata_cancel.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+/// 为刚写完镜头元数据的 sidecar 构造最新游标：
+/// 已有游标时保留其评级/旗标/色标/精修状态，只推进 mtime；
+/// 无游标时从磁盘读回实际状态，避免下次增量刷新误判或重复解析。
+fn build_metadata_cursor(db: &Database, photo_path: &Path, xmp_path: &Path) -> Option<XmpCursor> {
+    let mtime_ms = crate::db::file_mtime_ms(xmp_path)?;
+    let sidecar_path = xmp_path.to_string_lossy().to_string();
+    if let Ok(Some(mut existing)) = db.lookup_xmp_cursor(&sidecar_path) {
+        existing.mtime_ms = mtime_ms;
+        return Some(existing);
+    }
+    let meta = xmp::read_xmp_full(xmp_path).unwrap_or_default();
+    let rating = if meta.rejected { 0 } else { meta.rating };
+    let flag = xmp::flag_from_xmp(&meta);
+    let retouched = meta.acr_edited || xmp::is_acr_edited_with_pair(photo_path, None);
+    Some(XmpCursor {
+        sidecar_path,
+        mtime_ms,
+        rating,
+        flag,
+        label: meta.label,
+        retouched,
+    })
+}
+
+/// 批量写入镜头元数据的核心实现（抽离以便单测直接覆盖真实文件系统与 SQLite）。
+pub fn batch_update_metadata_inner(
+    db: &Database,
+    file_paths: Vec<String>,
+    lens_model: Option<&str>,
+    focal_length: Option<&str>,
+    aperture: Option<&str>,
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(usize, usize, &str),
+) -> BatchMetadataResult {
+    let total = file_paths.len();
+    let mut result = BatchMetadataResult::default();
+    let mut cursors: Vec<XmpCursor> = Vec::new();
+    let mut processed = 0usize;
+
+    on_progress(0, total, "");
+
+    for file_path in file_paths {
+        if cancel.load(Ordering::SeqCst) {
+            result.cancelled = true;
+            break;
+        }
+
+        let path = Path::new(&file_path);
+        let current_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&file_path);
+
+        if !path.exists() {
+            result.failed.push(MetadataFailure {
+                path: file_path.clone(),
+                reason: "文件不存在".to_string(),
+            });
+        } else {
+            match update_xmp_metadata(path, lens_model, focal_length, aperture) {
+                Ok(xmp_path) => {
+                    result.succeeded.push(file_path.clone());
+                    if let Some(cursor) = build_metadata_cursor(db, path, &xmp_path) {
+                        cursors.push(cursor);
+                    }
+                }
+                Err(reason) => {
+                    result.failed.push(MetadataFailure {
+                        path: file_path.clone(),
+                        reason,
+                    });
+                }
+            }
+        }
+
+        processed += 1;
+        on_progress(processed, total, current_name);
+    }
+
+    if !cursors.is_empty() {
+        if let Err(e) = db.upsert_xmp_cursors(&cursors) {
+            eprintln!("批量更新元数据后推进 XMP 游标失败（已忽略）: {}", e);
+        }
+    }
+
+    on_progress(processed, total, "");
+    result
+}
+
 #[tauri::command]
 pub async fn batch_update_metadata_cmd(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
     file_paths: Vec<String>,
     lens_model: Option<String>,
     focal_length: Option<String>,
     aperture: Option<String>,
-) -> Result<usize, String> {
-    blocking("批量更新元数据任务异常", move || {
-        let mut count = 0;
-        let lens = lens_model.as_deref();
-        let focal = focal_length.as_deref();
-        let ap = aperture.as_deref();
+) -> Result<BatchMetadataResult, String> {
+    let _guard = state
+        .tasks
+        .try_begin(Activity::BatchWrite)
+        .map_err(|e| e.to_string())?;
+    let cancel = state.metadata_cancel.clone();
+    cancel.store(false, Ordering::SeqCst);
+    let db = state.db.clone();
+    let app_for_progress = app.clone();
 
-        for file_path in file_paths {
-            let path = Path::new(&file_path);
-            if path.exists() && update_xmp_metadata(path, lens, focal, ap).is_ok() {
-                count += 1;
-            }
-        }
-        Ok::<_, String>(count)
+    blocking("批量更新元数据任务异常", move || {
+        let mut throttle = ProgressThrottle::new();
+        let res = batch_update_metadata_inner(
+            &db,
+            file_paths,
+            lens_model.as_deref(),
+            focal_length.as_deref(),
+            aperture.as_deref(),
+            &cancel,
+            |processed, total, current| {
+                if throttle.should_emit("metadata", processed, total) {
+                    let _ = app_for_progress.emit(
+                        "metadata-batch-progress",
+                        MetadataBatchProgress {
+                            processed,
+                            total,
+                            current: current.to_string(),
+                        },
+                    );
+                }
+            },
+        );
+        Ok::<_, String>(res)
     })
     .await
 }
@@ -489,5 +631,165 @@ mod tests {
             !push_gate(&enabled, 0, "none"),
             "0 星无旗标按 should_push_rating 仍不得推送"
         );
+    }
+
+    #[test]
+    fn batch_metadata_all_succeed_updates_cursors_and_preserves_existing_fields() {
+        let dir = temp_dir("batch_meta_ok");
+        let p1 = dir.join("DSC_0101.ARW");
+        let p2 = dir.join("DSC_0102.ARW");
+        fs::write(&p1, b"raw1").expect("写照片1");
+        fs::write(&p2, b"raw2").expect("写照片2");
+
+        // p1 已有旧游标（5 星 / pick / Blue / retouched=true），推进后应保留这些字段。
+        let db = Database::open(&dir.join("test.db")).expect("临时库");
+        let s1 = xmp::get_xmp_path(&p1).to_string_lossy().to_string();
+        db.upsert_xmp_cursor(&XmpCursor {
+            sidecar_path: s1.clone(),
+            mtime_ms: 1,
+            rating: 5,
+            flag: "pick".to_string(),
+            label: "Blue".to_string(),
+            retouched: true,
+        })
+        .expect("预置游标");
+
+        // p2 没有游标，但磁盘上已有含评级与色标的 sidecar，应从磁盘读回。
+        xmp::write_xmp(&p2, 3, "none", Some("Yellow")).expect("预置 p2 XMP");
+
+        let cancel = AtomicBool::new(false);
+        let mut progress_calls = Vec::new();
+        let res = batch_update_metadata_inner(
+            &db,
+            vec![
+                p1.to_string_lossy().to_string(),
+                p2.to_string_lossy().to_string(),
+            ],
+            Some("Voigtlander 50mm F2"),
+            Some("50mm"),
+            Some("f/2.0"),
+            &cancel,
+            |processed, total, _| progress_calls.push((processed, total)),
+        );
+
+        assert!(!res.cancelled);
+        assert!(res.failed.is_empty());
+        assert_eq!(res.succeeded.len(), 2);
+        assert_eq!(progress_calls.first(), Some(&(0, 2)));
+        assert_eq!(progress_calls.last(), Some(&(2, 2)));
+
+        let c1 = db
+            .lookup_xmp_cursor(&s1)
+            .expect("查游标1")
+            .expect("p1 游标应存在");
+        assert!(c1.mtime_ms > 1, "mtime 应已推进");
+        assert_eq!(c1.rating, 5);
+        assert_eq!(c1.flag, "pick");
+        assert_eq!(c1.label, "Blue");
+        assert!(c1.retouched);
+
+        let s2 = xmp::get_xmp_path(&p2).to_string_lossy().to_string();
+        let c2 = db
+            .lookup_xmp_cursor(&s2)
+            .expect("查游标2")
+            .expect("p2 游标应创建");
+        assert_eq!(c2.rating, 3);
+        assert_eq!(c2.label, "Yellow");
+        assert_eq!(
+            c2.mtime_ms,
+            crate::db::file_mtime_ms(&xmp::get_xmp_path(&p2)).unwrap()
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn batch_metadata_partial_failure_records_errors_and_only_syncs_succeeded_cursors() {
+        let dir = temp_dir("batch_meta_partial");
+        let ok_photo = dir.join("DSC_0201.ARW");
+        let missing_photo = dir.join("DSC_0202.ARW");
+        let blocked_photo = dir.join("DSC_0203.ARW");
+        fs::write(&ok_photo, b"raw_ok").expect("写正常照片");
+        fs::write(&blocked_photo, b"raw_blocked").expect("写受阻照片");
+        // 把目标 sidecar 路径占成目录，使写入在各平台必然失败。
+        fs::create_dir_all(xmp::get_xmp_path(&blocked_photo)).expect("造同名目录阻断写入");
+
+        let db = Database::open(&dir.join("test.db")).expect("临时库");
+        let cancel = AtomicBool::new(false);
+        let res = batch_update_metadata_inner(
+            &db,
+            vec![
+                ok_photo.to_string_lossy().to_string(),
+                missing_photo.to_string_lossy().to_string(),
+                blocked_photo.to_string_lossy().to_string(),
+            ],
+            Some("Zeiss 35mm F2"),
+            Some("35mm"),
+            Some("f/2.0"),
+            &cancel,
+            |_, _, _| {},
+        );
+
+        assert!(!res.cancelled);
+        assert_eq!(res.succeeded, vec![ok_photo.to_string_lossy().to_string()]);
+        assert_eq!(res.failed.len(), 2);
+        assert_eq!(res.failed[0].path, missing_photo.to_string_lossy());
+        assert_eq!(res.failed[0].reason, "文件不存在");
+        assert_eq!(res.failed[1].path, blocked_photo.to_string_lossy());
+        assert!(!res.failed[1].reason.is_empty());
+
+        // 只有成功文件推进了游标。
+        let ok_sidecar = xmp::get_xmp_path(&ok_photo).to_string_lossy().to_string();
+        assert!(db.lookup_xmp_cursor(&ok_sidecar).unwrap().is_some());
+        let missing_sidecar = xmp::get_xmp_path(&missing_photo)
+            .to_string_lossy()
+            .to_string();
+        assert!(db.lookup_xmp_cursor(&missing_sidecar).unwrap().is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn batch_metadata_cancel_stops_at_boundary_and_commits_written_cursors() {
+        let dir = temp_dir("batch_meta_cancel");
+        let p1 = dir.join("DSC_0301.ARW");
+        let p2 = dir.join("DSC_0302.ARW");
+        let p3 = dir.join("DSC_0303.ARW");
+        fs::write(&p1, b"raw1").expect("写照片1");
+        fs::write(&p2, b"raw2").expect("写照片2");
+        fs::write(&p3, b"raw3").expect("写照片3");
+
+        let db = Database::open(&dir.join("test.db")).expect("临时库");
+        let cancel = AtomicBool::new(false);
+        let res = batch_update_metadata_inner(
+            &db,
+            vec![
+                p1.to_string_lossy().to_string(),
+                p2.to_string_lossy().to_string(),
+                p3.to_string_lossy().to_string(),
+            ],
+            Some("Leica 28mm F2.8"),
+            Some("28mm"),
+            Some("f/2.8"),
+            &cancel,
+            |processed, _, _| {
+                if processed == 1 {
+                    cancel.store(true, Ordering::SeqCst);
+                }
+            },
+        );
+
+        assert!(res.cancelled);
+        assert!(res.failed.is_empty());
+        assert_eq!(res.succeeded, vec![p1.to_string_lossy().to_string()]);
+        assert!(xmp::get_xmp_path(&p1).exists());
+        assert!(!xmp::get_xmp_path(&p2).exists());
+        assert!(!xmp::get_xmp_path(&p3).exists());
+
+        // 已写完的第 1 张必须提交游标。
+        let s1 = xmp::get_xmp_path(&p1).to_string_lossy().to_string();
+        assert!(db.lookup_xmp_cursor(&s1).unwrap().is_some());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
