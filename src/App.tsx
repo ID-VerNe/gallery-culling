@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback, useRef } from 'react';
 import { TopBar } from './components/TopBar';
 import { ThumbnailGrid } from './components/ThumbnailGrid';
-import { PreviewViewport, type PreviewZoomApi } from './components/PreviewViewport';
+import { PreviewViewport } from './components/PreviewViewport';
 import { BeforeAfterViewport } from './components/BeforeAfterViewport';
 import { SplitCompareViewport } from './components/SplitCompareViewport';
 import { TonalAdjuster } from './components/TonalAdjuster';
@@ -40,7 +40,11 @@ import { toLumenGateStatus, useLumenStatus } from './hooks/useLumenStatus';
 import { useLumenOrchestration } from './hooks/useLumenOrchestration';
 import { useExternalApps } from './hooks/useExternalApps';
 import { useScanSessionPolicy } from './hooks/useScanSessionPolicy';
-import { selectStatusPanes, selectStatusZoom } from './utils/statusViewModel';
+import { selectStatusPanes } from './utils/statusViewModel';
+import {
+  createPreviewZoomStore,
+  type PreviewZoomStore,
+} from './utils/previewZoomStore';
 import { selectViewportEmptyState } from './utils/viewportEmptyState';
 import {
   PhotoGroupInfo,
@@ -592,18 +596,26 @@ function AppShell() {
   const handleToggleOneToOne = useCallback(() => oneToOneRef.current(), []);
 
   /**
-   * 状态栏缩放组（issue #62）：单图视口把缩放面交给宿主，读数和按钮画在
-   * 窗口底栏；双图 / 前后对照顶部已有自己的控制条，不占用底栏。
+   * 状态栏缩放组（issue #62）：单图视口把缩放面交给外部订阅 store，
+   * 仅由 BottomBarZoomControls 叶子订阅，避免每次滚轮缩放触发 AppShell 整树重渲染。
    */
-  const [previewZoom, setPreviewZoom] = useState<PreviewZoomApi | null>(null);
-  const statusZoom = useMemo(
-    () =>
-      selectStatusZoom({
-        viewMode: external.viewMode,
-        currentGroup,
-        previewZoom,
-      }),
-    [external.viewMode, currentGroup, previewZoom],
+  const previewZoomStoreRef = useRef<PreviewZoomStore | null>(null);
+  if (!previewZoomStoreRef.current) {
+    previewZoomStoreRef.current = createPreviewZoomStore();
+  }
+  const previewZoomStore = previewZoomStoreRef.current;
+
+  const handleFilterReset = useCallback(() => {
+    setFilterMode('all');
+  }, [setFilterMode]);
+
+  const handleSearchOpenChange = useCallback(
+    (open: boolean) => {
+      setGridSearchOpen(open);
+      if (!open) setGridSearch('');
+      else setGridSearchFocusToken((t) => t + 1);
+    },
+    [setGridSearchOpen, setGridSearch, setGridSearchFocusToken],
   );
 
   /**
@@ -784,7 +796,7 @@ function AppShell() {
             lumenStatus={lumenStatus}
             onPrev={guardedPrev}
             onNext={guardedNext}
-            onZoomApi={setPreviewZoom}
+            onZoomApi={previewZoomStore.set}
             emptyState={viewportEmptyState}
             onImageElement={setPreviewImage}
             oneToOneRef={oneToOneRef}
@@ -895,7 +907,7 @@ function AppShell() {
                   searchOpen={gridSearchOpen}
                   searchFocusToken={gridSearchFocusToken}
                   onSearchQueryChange={setGridSearch}
-                  onFilterReset={() => setFilterMode('all')}
+                  onFilterReset={handleFilterReset}
                   queryParse={queryParse}
                   queryExifMissing={
                     // 只在查询用到相机参数时才算 —— 否则一打开选片集就先提示
@@ -903,11 +915,7 @@ function AppShell() {
                     // （后端读配对 JPG，0.14 ms/张），非 0 才值得说出来。
                     usesExifField(queryParse) ? groups.filter((g) => !g.exif).length : 0
                   }
-                  onSearchOpenChange={(open) => {
-                    setGridSearchOpen(open);
-                    if (!open) setGridSearch('');
-                    else setGridSearchFocusToken((t) => t + 1);
-                  }}
+                  onSearchOpenChange={handleSearchOpenChange}
                   totalLoaded={filteredGroups.length}
                   candidateId={rightCompareGroup?.id}
                   /* B1：多选（Ctrl/Shift 点选、Ctrl+A、方向键重置为单选） */
@@ -926,7 +934,8 @@ function AppShell() {
       {/* Bottom Status Bar（issue #62：常驻文档流，三视口共用） */}
       <BottomBar
         panes={statusPanes}
-        zoom={statusZoom}
+        zoomStore={previewZoomStore}
+        viewMode={external.viewMode}
         currentGroup={currentGroup}
         currentIndex={selectedIndex}
         totalCount={filteredGroups.length}

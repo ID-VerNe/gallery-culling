@@ -24,8 +24,8 @@ export interface GridPhotoCellProps {
   isPinned: boolean;
   /** 该格是否是对比候选（钉左基准时的右视口照片）。 */
   isCandidate?: boolean;
-  /** B1：点击回调，携带事件以便识别 Ctrl/Shift 修饰键。 */
-  onClick: (e: React.MouseEvent) => void;
+  /** B1：点击回调，携带事件与索引以便识别 Ctrl/Shift 修饰键并避免每格新建闭包。 */
+  onClick: (e: React.MouseEvent, index: number) => void;
   /** B6：该格写盘失败、尚未同步到 XMP。 */
   isUnsynced?: boolean;
   /** B6：点击"未同步"角标重试。 */
@@ -34,7 +34,7 @@ export interface GridPhotoCellProps {
   loader: ThumbnailLoader;
 }
 
-export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
+export const GridPhotoCell: React.FC<GridPhotoCellProps> = React.memo(({
   group,
   index,
   total,
@@ -121,7 +121,7 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
       onPointerDown={() => setPressed(true)}
       onPointerUp={() => setPressed(false)}
       onPointerLeave={() => setPressed(false)}
-      onClick={onClick}
+      onClick={(e) => onClick(e, index)}
       className={`relative rounded-lg flex flex-col overflow-hidden cursor-pointer transition-[border-color,transform] border text-left bg-background-surface-hover hover:bg-white/10 ${
         pressed ? 'scale-[0.985]' : ''
       } ${
@@ -309,4 +309,5 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
       </div>
     </div>
   );
-};
+});
+GridPhotoCell.displayName = 'GridPhotoCell';

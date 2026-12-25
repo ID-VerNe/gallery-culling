@@ -1,5 +1,5 @@
-import React from 'react';
-import { PhotoGroupInfo, ToneAdjustments, type ColorLabel } from '../types';
+import React, { useSyncExternalStore } from 'react';
+import { PhotoGroupInfo, ToneAdjustments, type ColorLabel, type ViewMode } from '../types';
 import {
   Check,
   ExternalLink,
@@ -20,6 +20,8 @@ import {
 // 键位表单一归属（issue #51）：速查行按 id 从目录取，不在此另写一份文案。
 import { BAR_SHORTCUT_IDS, findShortcut } from '../utils/shortcutCatalog';
 import { LABEL_NAMES, isColorLabel } from '../utils/labels';
+import type { PreviewZoomStore } from '../utils/previewZoomStore';
+import { selectStatusZoom } from '../utils/statusViewModel';
 import { LabelDots } from './LabelDots';
 import {
   STATUS_BAR,
@@ -83,6 +85,10 @@ interface BottomBarProps {
   searchResultCount?: number;
   /** 单图缩放读数与按钮（双图 / 前后对照各自顶部已有控制条，不传）。 */
   zoom?: StatusZoom;
+  /** 单图缩放外部订阅 store：仅由 BottomBarZoomControls 叶子订阅，避免缩放牵连 AppShell 重渲染。 */
+  zoomStore?: PreviewZoomStore;
+  /** 当前视口模式，供 BottomBarZoomControls 经 selectStatusZoom 判断是否展示缩放组。 */
+  viewMode?: ViewMode;
   /**
    * 多步撤销/重做（FR-04）。`1..5/f/x/r` 按下即写 `.xmp`，键盘有
    * `Ctrl/Cmd+Z` 与 `Ctrl/Cmd+Shift+Z`，这里给鼠标用户同样的入口 —— 否则
@@ -134,6 +140,8 @@ export const BottomBar: React.FC<BottomBarProps> = ({
   searchActive = false,
   searchResultCount = 0,
   zoom,
+  zoomStore,
+  viewMode,
   onUndo,
   canUndo = false,
   undoSummary = '',
@@ -209,26 +217,12 @@ export const BottomBar: React.FC<BottomBarProps> = ({
 
       {/* 右：缩放（单图）+ 计数 + 全局动作 */}
       <div className="flex items-center gap-2 select-none shrink-0">
-        {zoom && (
-          <div className="hidden xl:flex items-center gap-1" role="group" aria-label="缩放控制">
-            <button type="button" onClick={zoom.onZoomOut} disabled={zoom.atMin} className={STATUS_ICON_BUTTON} aria-label="缩小">
-              <ZoomOut className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-            <span
-              className={`${STATUS_VALUE} text-[11px] min-w-[3.25rem] text-center`}
-              aria-label={`当前缩放 ${zoom.label}${zoom.atMax ? '，已最大' : zoom.atMin ? '，已最小' : ''}`}
-            >
-              {zoom.label}
-              {zoom.atMax ? '·最大' : zoom.atMin ? '·最小' : ''}
-            </span>
-            <button type="button" onClick={zoom.onZoomIn} disabled={zoom.atMax} className={STATUS_ICON_BUTTON} aria-label="放大">
-              <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-            <button type="button" onClick={zoom.onReset} className={STATUS_ICON_BUTTON} aria-label="重置缩放">
-              <Maximize className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        )}
+        <BottomBarZoomControls
+          zoom={zoom}
+          zoomStore={zoomStore}
+          viewMode={viewMode}
+          currentGroup={currentGroup}
+        />
 
         {searchActive && (
           <span
@@ -352,6 +346,81 @@ export const BottomBar: React.FC<BottomBarProps> = ({
         </button>
       </div>
     </footer>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+
+const NOOP_SUBSCRIBE = () => () => {};
+const NULL_SNAPSHOT = () => null;
+
+export interface BottomBarZoomControlsProps {
+  zoom?: StatusZoom;
+  zoomStore?: PreviewZoomStore;
+  viewMode?: ViewMode;
+  currentGroup?: PhotoGroupInfo;
+}
+
+export const BottomBarZoomControls: React.FC<BottomBarZoomControlsProps> = ({
+  zoom,
+  zoomStore,
+  viewMode,
+  currentGroup,
+}) => {
+  const previewZoom = useSyncExternalStore(
+    zoomStore ? zoomStore.subscribe : NOOP_SUBSCRIBE,
+    zoomStore ? zoomStore.getSnapshot : NULL_SNAPSHOT,
+    NULL_SNAPSHOT,
+  );
+
+  const resolvedZoom =
+    zoom ??
+    (zoomStore
+      ? selectStatusZoom({
+          viewMode: viewMode ?? 'single',
+          currentGroup,
+          previewZoom,
+        })
+      : undefined);
+
+  if (!resolvedZoom) return null;
+
+  return (
+    <div className="hidden xl:flex items-center gap-1" role="group" aria-label="缩放控制">
+      <button
+        type="button"
+        onClick={resolvedZoom.onZoomOut}
+        disabled={resolvedZoom.atMin}
+        className={STATUS_ICON_BUTTON}
+        aria-label="缩小"
+      >
+        <ZoomOut className="w-3.5 h-3.5" aria-hidden="true" />
+      </button>
+      <span
+        className={`${STATUS_VALUE} text-[11px] min-w-[3.25rem] text-center`}
+        aria-label={`当前缩放 ${resolvedZoom.label}${resolvedZoom.atMax ? '，已最大' : resolvedZoom.atMin ? '，已最小' : ''}`}
+      >
+        {resolvedZoom.label}
+        {resolvedZoom.atMax ? '·最大' : resolvedZoom.atMin ? '·最小' : ''}
+      </span>
+      <button
+        type="button"
+        onClick={resolvedZoom.onZoomIn}
+        disabled={resolvedZoom.atMax}
+        className={STATUS_ICON_BUTTON}
+        aria-label="放大"
+      >
+        <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        onClick={resolvedZoom.onReset}
+        className={STATUS_ICON_BUTTON}
+        aria-label="重置缩放"
+      >
+        <Maximize className="w-3.5 h-3.5" aria-hidden="true" />
+      </button>
+    </div>
   );
 };
 
