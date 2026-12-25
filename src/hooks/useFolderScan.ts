@@ -69,8 +69,16 @@ export function useFolderScan(opts: {
   persistFolders: (jpg: string, raw: string, sortOrder: SortOrder) => void;
   /** 取「当前选中索引」；用于扫描启动时的快照（判定用户是否在扫描期间动过）。 */
   getSelectedIndex?: () => number;
+  /** FR-09：取「当前扫描是否被其它长任务阻塞」的原因；null 表示可立即扫描。 */
+  getScanBlockedReason?: () => string | null;
 }) {
-  const { onScanned, beforeScan, persistFolders, getSelectedIndex } = opts;
+  const {
+    onScanned,
+    beforeScan,
+    persistFolders,
+    getSelectedIndex,
+    getScanBlockedReason,
+  } = opts;
 
   const toast = useToast();
   const [jpgFolder, setJpgFolder] = useState('');
@@ -100,42 +108,51 @@ export function useFolderScan(opts: {
   // 而抖动（否则会连带触发 [sortOrder] 那个重扫 effect）。
   const { start: scanStart, finish: scanFinish, cancel: scanCancel } = scanTask;
 
-  const handleScan = useCallback(async () => {
-    if (!jpgFolder.trim()) return;
-    // 扫描是异步的（几百 ms 到几秒）：在**任何 await 之前**快照选中索引与目录，
-    // 完成时交给 onScanned 判定「用户在扫描窗口内是否动过选中」与「哪目录已扫描」。
-    // 没有这一步，扫描完成会用会话 lastIndex 无条件覆盖用户的点击
-    // （2026-10-15 e2e run5 实锤：点击 IMG_010 被翻回 IMG_011，apply 写错文件）。
-    const selectedIndexAtStart = getSelectedIndex?.() ?? null;
-    const scannedJpgFolder = jpgFolder;
-    setIsLoading(true);
-    // 每次重新扫描都先清掉上一轮的错误，避免旧故障文案挂在新扫描上。
-    setScanError(null);
-    scanStart();
-    beforeScan?.();
+  const handleScan = useCallback(
+    async (overrideFolders?: { jpgFolder: string; rawFolder: string }) => {
+      const hasOverride =
+        overrideFolders !== undefined &&
+        overrideFolders !== null &&
+        typeof overrideFolders === 'object' &&
+        'jpgFolder' in overrideFolders &&
+        typeof overrideFolders.jpgFolder === 'string';
+      const targetJpg = hasOverride ? overrideFolders.jpgFolder : jpgFolder;
+      const targetRaw = hasOverride ? overrideFolders.rawFolder : rawFolder;
+      if (!targetJpg.trim()) return;
+      // 扫描是异步的（几百 ms 到几秒）：在**任何 await 之前**快照选中索引与目录，
+      // 完成时交给 onScanned 判定「用户在扫描窗口内是否动过选中」与「哪目录已扫描」。
+      // 没有这一步，扫描完成会用会话 lastIndex 无条件覆盖用户的点击
+      // （2026-10-15 e2e run5 实锤：点击 IMG_010 被翻回 IMG_011，apply 写错文件）。
+      const selectedIndexAtStart = getSelectedIndex?.() ?? null;
+      const scannedJpgFolder = targetJpg;
+      setIsLoading(true);
+      // 每次重新扫描都先清掉上一轮的错误，避免旧故障文案挂在新扫描上。
+      setScanError(null);
+      scanStart();
+      beforeScan?.();
 
-    try {
-      const res = await api.scanFolders(jpgFolder, rawFolder, sortOrder);
+      try {
+        const res = await api.scanFolders(targetJpg, targetRaw, sortOrder);
 
-      // Populate initial tones from XMP
-      const initialTones: Record<string, ToneAdjustments> = {};
-      res.groups.forEach((g) => {
-        if (g.tone) initialTones[g.id] = g.tone;
-      });
+        // Populate initial tones from XMP
+        const initialTones: Record<string, ToneAdjustments> = {};
+        res.groups.forEach((g) => {
+          if (g.tone) initialTones[g.id] = g.tone;
+        });
 
-      // Check session history for this folder
-      const history = await api.loadSession(scannedJpgFolder);
+        // Check session history for this folder
+        const history = await api.loadSession(scannedJpgFolder);
 
-      onScanned(
-        res.groups,
-        initialTones,
-        history ? history[0] : null,
-        selectedIndexAtStart,
-        scannedJpgFolder,
-      );
+        onScanned(
+          res.groups,
+          initialTones,
+          history ? history[0] : null,
+          selectedIndexAtStart,
+          scannedJpgFolder,
+        );
 
-      // Save as default in settings
-      persistFolders(jpgFolder, rawFolder, sortOrder);
+        // Save as default in settings
+        persistFolders(targetJpg, targetRaw, sortOrder);
 
       // #66：扫描结果同样是识别真值 —— 手填路径（不经过 browse）也能看到
       // 「这次到底扫到了什么」，避免「RAW 被静默忽略」再次发生。
@@ -291,18 +308,30 @@ export function useFolderScan(opts: {
 
       // 识别成功才改路径；这里是一次显式用户动作，且结果会同时画在顶栏上，
       // 不属于「静默替用户改路径」。
-      setJpgFolder(selected);
-      setRawFolder(probe.mode === 'jpg_only' ? '' : selected);
+      const nextJpg = selected;
+      const nextRaw = probe.mode === 'jpg_only' ? '' : selected;
+      setJpgFolder(nextJpg);
+      setRawFolder(nextRaw);
       setFolderDetection(probe);
-      toast.success(
-        `已识别「${folderDisplayName(selected)}」：${folderProbeSummary(probe)}。\n已自动填入扫描源；也可以直接改下面两个路径手动覆盖。`,
-      );
+
+      // FR-09：若有其它长任务正在占用互斥锁，仅更新路径并说明原因，不发起冲突扫描。
+      const blockedReason =
+        getScanBlockedReason?.() ?? (isLoading ? '正在扫描照片，暂时不能扫描照片。' : null);
+      if (blockedReason) {
+        toast.info(
+          `已识别「${folderDisplayName(selected)}」：${folderProbeSummary(probe)}，已填入目录；但${blockedReason}`,
+        );
+        return;
+      }
+
+      // 选完即扫：传入显式路径避免等待下一轮 state 提交。
+      await handleScan({ jpgFolder: nextJpg, rawFolder: nextRaw });
     } catch (err) {
       toast.error(
         `识别文件夹失败：${String(err)}\n请确认路径存在且有读取权限，或直接用两个输入框手动指定。`,
       );
     }
-  }, [jpgFolder, rawFolder, toast]);
+  }, [jpgFolder, rawFolder, toast, getScanBlockedReason, isLoading, handleScan]);
 
   // 手动编辑 = 用户接管：清掉「自动识别」标记，避免标记与手填配置自相矛盾。
   const handleJpgFolderChange = useCallback((val: string) => {

@@ -27,6 +27,41 @@ describe('selectViewportEmptyState', () => {
     expect(s.onAction).toBe(onShowAll);
   });
 
+  it('没加载照片但有上次保存目录 → 展示一键继续上次目录与打开其他文件夹', () => {
+    const onBrowseAuto = vi.fn();
+    const onShowAll = vi.fn();
+    const onResumeSavedFolder = vi.fn();
+    const s = selectViewportEmptyState({
+      totalCount: 0,
+      filteredCount: 0,
+      onBrowseAuto,
+      onShowAll,
+      savedFolder: '/Photos/2026-05-Kyoto',
+      onResumeSavedFolder,
+      resumeDisabled: false,
+    });
+    expect(s.title).toBe('未加载照片');
+    expect(s.description).toContain('2026-05-Kyoto');
+    expect(s.actionLabel).toBe('继续上次目录「2026-05-Kyoto」');
+    expect(s.onAction).toBe(onResumeSavedFolder);
+    expect(s.actionDisabled).toBe(false);
+    expect(s.secondaryActionLabel).toBe('打开其他文件夹');
+    expect(s.onSecondaryAction).toBe(onBrowseAuto);
+  });
+
+  it('上次保存目录在扫描被阻塞/进行中时透传 actionDisabled', () => {
+    const s = selectViewportEmptyState({
+      totalCount: 0,
+      filteredCount: 0,
+      onBrowseAuto: vi.fn(),
+      onShowAll: vi.fn(),
+      savedFolder: 'D:/shoot/Kyoto',
+      onResumeSavedFolder: vi.fn(),
+      resumeDisabled: true,
+    });
+    expect(s.actionDisabled).toBe(true);
+  });
+
   it('有可见照片 → 未选择分支（无动作）', () => {
     const s = selectViewportEmptyState({
       totalCount: 10,

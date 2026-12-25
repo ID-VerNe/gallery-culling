@@ -6,7 +6,7 @@
  * 独立编译与测试。
  */
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { TopBar } from './TopBar';
 import { countByFilter } from '../utils/filterMatch';
 import { makeGroup } from '../test/factories';
@@ -119,5 +119,137 @@ describe('TopBar —— 筛选每档数量', () => {
   it('筛选下拉始终可访问（有可读的 aria-label）', () => {
     renderTopBar(undefined);
     expect(screen.getByLabelText('照片筛选过滤')).toBeInTheDocument();
+  });
+});
+
+describe('TopBar —— 可折叠目录药丸与锚定弹层', () => {
+  it('默认态只展示紧凑目录药丸，不常驻渲染原始路径输入框', () => {
+    renderTopBar(undefined, {
+      mode: 'mixed',
+      jpgCount: 128,
+      rawCount: 128,
+      subdirCount: 0,
+    });
+
+    const pill = screen.getByTestId('topbar-source-pill');
+    expect(pill).toHaveAttribute('aria-expanded', 'false');
+    expect(pill).toHaveTextContent('JPG');
+    expect(screen.queryByTestId('topbar-source-popover')).toBeNull();
+    expect(document.getElementById('topbar-jpg-input')).toBeNull();
+    expect(document.getElementById('topbar-raw-input')).toBeNull();
+  });
+
+  it('点击目录药丸展开弹层，包含 JPG/RAW 输入框、手动浏览按钮与重新扫描按钮', () => {
+    const onJpgFolderChange = vi.fn();
+    const onRawFolderChange = vi.fn();
+    const onBrowseJpg = vi.fn();
+    const onBrowseRaw = vi.fn();
+    const onScan = vi.fn();
+
+    render(
+      <TopBar
+        jpgFolder="/Photos/2026-05-Kyoto"
+        rawFolder="/Photos/2026-05-Kyoto"
+        tonalPanelVisible={false}
+        onJpgFolderChange={onJpgFolderChange}
+        onRawFolderChange={onRawFolderChange}
+        onBrowseJpg={onBrowseJpg}
+        onBrowseRaw={onBrowseRaw}
+        onBrowseAuto={vi.fn()}
+        folderDetection={{ mode: 'mixed', jpgCount: 128, rawCount: 128, subdirCount: 0 }}
+        onScan={onScan}
+        isLoading={false}
+        filterMode="all"
+        onFilterChange={vi.fn()}
+        sortOrder="time_filename"
+        onSortChange={vi.fn()}
+        viewMode="single"
+        onViewModeChange={vi.fn()}
+        onOpenExportModal={vi.fn()}
+        onOpenSettingsModal={vi.fn()}
+      />,
+    );
+
+    const pill = screen.getByTestId('topbar-source-pill');
+    fireEvent.click(pill);
+
+    expect(pill).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('topbar-source-popover')).toBeInTheDocument();
+
+    const jpgInput = document.getElementById('topbar-jpg-input') as HTMLInputElement;
+    const rawInput = document.getElementById('topbar-raw-input') as HTMLInputElement;
+    expect(jpgInput).toBeInTheDocument();
+    expect(rawInput).toBeInTheDocument();
+    expect(jpgInput.value).toBe('/Photos/2026-05-Kyoto');
+
+    fireEvent.change(jpgInput, { target: { value: '/Photos/custom-jpg' } });
+    expect(onJpgFolderChange).toHaveBeenCalledWith('/Photos/custom-jpg');
+
+    fireEvent.change(rawInput, { target: { value: '/Photos/custom-raw' } });
+    expect(onRawFolderChange).toHaveBeenCalledWith('/Photos/custom-raw');
+
+    fireEvent.click(screen.getByRole('button', { name: '浏览选择 JPG 文件夹' }));
+    expect(onBrowseJpg).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '浏览选择 RAW 文件夹' }));
+    expect(onBrowseRaw).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '按当前路径重新扫描' }));
+    expect(onScan).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('topbar-source-popover')).toBeNull();
+    expect(document.activeElement).toBe(pill);
+  });
+
+  it('按 Escape 或点击外部关闭弹层，并将键盘焦点归还给目录药丸按钮', () => {
+    renderTopBar(undefined, null);
+    const pill = screen.getByTestId('topbar-source-pill');
+
+    // Escape 关闭并归还焦点
+    fireEvent.click(pill);
+    const jpgInput = document.getElementById('topbar-jpg-input') as HTMLInputElement;
+    jpgInput.focus();
+    expect(document.activeElement).toBe(jpgInput);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByTestId('topbar-source-popover')).toBeNull();
+    expect(document.activeElement).toBe(pill);
+
+    // 外部点击关闭并归还焦点
+    fireEvent.click(pill);
+    expect(screen.getByTestId('topbar-source-popover')).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByTestId('topbar-source-popover')).toBeNull();
+    expect(document.activeElement).toBe(pill);
+  });
+
+  it('扫描启动（isLoading 变为 true）自动关闭弹层并归还焦点', () => {
+    const baseProps = {
+      jpgFolder: '/Photos/2026-05-Kyoto',
+      rawFolder: '',
+      tonalPanelVisible: false,
+      onJpgFolderChange: vi.fn(),
+      onRawFolderChange: vi.fn(),
+      onBrowseJpg: vi.fn(),
+      onBrowseRaw: vi.fn(),
+      onBrowseAuto: vi.fn(),
+      onScan: vi.fn(),
+      filterMode: 'all' as const,
+      onFilterChange: vi.fn(),
+      sortOrder: 'time_filename' as const,
+      onSortChange: vi.fn(),
+      viewMode: 'single' as const,
+      onViewModeChange: vi.fn(),
+      onOpenExportModal: vi.fn(),
+      onOpenSettingsModal: vi.fn(),
+    };
+
+    const { rerender } = render(<TopBar {...baseProps} isLoading={false} />);
+    const pill = screen.getByTestId('topbar-source-pill');
+    fireEvent.click(pill);
+    expect(screen.getByTestId('topbar-source-popover')).toBeInTheDocument();
+
+    rerender(<TopBar {...baseProps} isLoading={true} />);
+    expect(screen.queryByTestId('topbar-source-popover')).toBeNull();
+    expect(document.activeElement).toBe(pill);
   });
 });

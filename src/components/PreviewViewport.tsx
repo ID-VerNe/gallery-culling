@@ -59,6 +59,9 @@ export interface ViewportEmptyState {
   description: string;
   actionLabel?: string;
   onAction?: () => void;
+  actionDisabled?: boolean;
+  secondaryActionLabel?: string;
+  onSecondaryAction?: () => void;
 }
 
 export const PreviewViewport: React.FC<PreviewViewportProps> = ({

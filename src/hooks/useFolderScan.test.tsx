@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { useFolderScan } from './useFolderScan';
-import { mockInvokeCommand } from '../test/setup';
+import { invokeCalls, invokeCount, mockInvokeCommand } from '../test/setup';
 import { makeFile, makeGroup } from '../test/factories';
 import type { FolderProbe } from '../types';
 
@@ -192,5 +192,98 @@ describe('useFolderScan —— 单目录自动识别', () => {
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.folderDetection).toMatchObject({ mode: 'mixed', jpgCount: 2, rawCount: 2 });
+  });
+
+  it('选完非空目录自动发起扫描，且传给后端的就是识别后的路径', async () => {
+    const o = opts();
+    mockInvokeCommand('probe_folder_cmd', probe('mixed'));
+    mockInvokeCommand('scan_folders_cmd', {
+      groups: [group('A', 'COMPLETE'), group('B', 'JPG_ONLY')],
+      totalCount: 2,
+      jpgFolder: 'D:/shoot/Kyoto',
+      rawFolder: 'D:/shoot/Kyoto',
+      isViewerMode: false,
+    });
+    mockInvokeCommand('load_session_cmd', null);
+    chooseFolder('D:/shoot/Kyoto');
+
+    const { result } = renderHook(() => useFolderScan(o));
+    await act(async () => {
+      await result.current.handleBrowseAuto();
+    });
+
+    expect(invokeCount('scan_folders_cmd')).toBe(1);
+    expect(invokeCalls('scan_folders_cmd')[0]?.args).toMatchObject({
+      jpgFolder: 'D:/shoot/Kyoto',
+      rawFolder: 'D:/shoot/Kyoto',
+    });
+    expect(o.onScanned).toHaveBeenCalledTimes(1);
+    expect(o.persistFolders).toHaveBeenCalledWith(
+      'D:/shoot/Kyoto',
+      'D:/shoot/Kyoto',
+      'time_filename',
+    );
+  });
+
+  it('handleScan 支持显式传入 JPG/RAW 覆盖路径', async () => {
+    const o = opts();
+    mockInvokeCommand('scan_folders_cmd', {
+      groups: [group('A', 'COMPLETE')],
+      totalCount: 1,
+      jpgFolder: 'D:/explicit/jpg',
+      rawFolder: 'D:/explicit/raw',
+      isViewerMode: false,
+    });
+    mockInvokeCommand('load_session_cmd', null);
+
+    const { result } = renderHook(() => useFolderScan(o));
+    await act(async () => {
+      await result.current.handleScan({
+        jpgFolder: 'D:/explicit/jpg',
+        rawFolder: 'D:/explicit/raw',
+      });
+    });
+
+    expect(invokeCount('scan_folders_cmd')).toBe(1);
+    expect(invokeCalls('scan_folders_cmd')[0]?.args).toMatchObject({
+      jpgFolder: 'D:/explicit/jpg',
+      rawFolder: 'D:/explicit/raw',
+    });
+  });
+
+  it('互斥锁阻塞扫描时，选完目录只更新路径并跳过自动扫描', async () => {
+    const o = {
+      ...opts(),
+      getScanBlockedReason: () => '正在批量写盘，暂时不能扫描照片。',
+    };
+    mockInvokeCommand('probe_folder_cmd', probe('jpg_only'));
+    chooseFolder('D:/shoot/blocked');
+
+    const { result } = renderHook(() => useFolderScan(o));
+    await act(async () => {
+      await result.current.handleBrowseAuto();
+    });
+
+    expect(result.current.jpgFolder).toBe('D:/shoot/blocked');
+    expect(result.current.rawFolder).toBe('');
+    expect(result.current.folderDetection?.mode).toBe('jpg_only');
+    expect(invokeCount('scan_folders_cmd')).toBe(0);
+    expect(o.onScanned).not.toHaveBeenCalled();
+  });
+
+  it('选到空目录时不触发自动扫描，且原路径保持不变', async () => {
+    const o = opts();
+    mockInvokeCommand('probe_folder_cmd', probe('empty', { subdirCount: 2 }));
+    chooseFolder('D:/empty');
+
+    const { result } = renderHook(() => useFolderScan(o));
+    act(() => result.current.setJpgFolder('D:/kept'));
+
+    await act(async () => {
+      await result.current.handleBrowseAuto();
+    });
+
+    expect(result.current.jpgFolder).toBe('D:/kept');
+    expect(invokeCount('scan_folders_cmd')).toBe(0);
   });
 });

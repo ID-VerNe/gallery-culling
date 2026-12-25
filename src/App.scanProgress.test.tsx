@@ -34,6 +34,7 @@ function mockBaseline() {
 
 /** 填入 JPG 路径并触发一次扫描。 */
 async function scanWith(path: string) {
+  await userEvent.click(await screen.findByTestId('topbar-source-pill'));
   const jpgInput = await screen.findByLabelText('JPG 照片文件夹路径');
   await userEvent.clear(jpgInput);
   await userEvent.type(jpgInput, path);

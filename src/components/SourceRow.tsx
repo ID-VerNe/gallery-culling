@@ -1,7 +1,7 @@
-import React from 'react';
-import { Aperture, FolderOpen, RefreshCw, Settings } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Aperture, ChevronDown, FolderOpen, RefreshCw, Settings } from 'lucide-react';
 import type { FolderProbe } from '../types';
-import { folderProbeSummary } from '../utils/folderDetection';
+import { folderDisplayName, folderProbeSummary } from '../utils/folderDetection';
 
 /**
  * Row 1 — 照片从哪来 + 系统入口。
@@ -20,8 +20,8 @@ export interface SourceRowProps {
   onBrowseJpg: () => void;
   onBrowseRaw: () => void;
   /**
-   * #66：选一个文件夹 → 识别 JPG / RAW / 混合 → 自动填两个源。
-   * 两个手动输入框保留为覆盖入口。
+   * #66：选一个文件夹 → 识别 JPG / RAW / 混合 → 自动填两个源并开始扫描。
+   * 两个手动输入框收纳在目录药丸弹层中作为覆盖入口。
    */
   onBrowseAuto: () => void;
   /** #66：最近一次自动识别结果；null 表示用户正在手动填路径。 */
@@ -43,7 +43,7 @@ export interface SourceRowProps {
   scanBlockedReason?: string | null;
 }
 
-/** 一个「标签 + 路径输入 + 浏览按钮」的文件夹选择器。 */
+/** 弹层内「标签 + 路径输入 + 浏览按钮」的文件夹选择器。 */
 const FolderInput: React.FC<{
   id: string;
   label: string;
@@ -65,27 +65,30 @@ const FolderInput: React.FC<{
   onChange,
   onBrowse,
 }) => (
-  <div className="flex items-center gap-1.5 flex-1 min-w-0 bg-background-surface-hover rounded-md px-2.5 py-1 focus-within:bg-white/10 transition-colors">
-    <label htmlFor={id} className="text-white/60 font-semibold whitespace-nowrap cursor-pointer">
+  <div>
+    <label htmlFor={id} className="block text-[11px] font-medium text-white/60 mb-1.5 cursor-pointer">
       {label}
     </label>
-    <input
-      id={id}
-      type="text"
-      className="bg-transparent border-none outline-none text-white w-full min-w-0 font-mono text-[11px]"
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      placeholder={placeholder}
-      aria-label={ariaLabel}
-    />
-    <button
-      onClick={onBrowse}
-      className="focus-ring text-white/60 hover:text-white p-1 rounded hover:bg-white/10 active:scale-[0.96] transition-transform shrink-0"
-      title={browseTitle}
-      aria-label={browseAriaLabel}
-    >
-      <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
-    </button>
+    <div className="flex items-center gap-1.5">
+      <input
+        id={id}
+        type="text"
+        className="flex-1 h-8 px-2.5 rounded-lg bg-background-base border border-border-default text-xs font-mono text-white placeholder:text-white/30 focus:outline-none focus-ring min-w-0"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        aria-label={ariaLabel}
+      />
+      <button
+        type="button"
+        onClick={onBrowse}
+        className="focus-ring h-8 w-8 rounded-lg bg-background-surface-hover hover:bg-white/10 border border-border-default flex items-center justify-center text-white/80 hover:text-white active:scale-[0.96] transition-transform shrink-0"
+        title={browseTitle}
+        aria-label={browseAriaLabel}
+      >
+        <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+      </button>
+    </div>
   </div>
 );
 
@@ -106,6 +109,52 @@ export const SourceRow: React.FC<SourceRowProps> = ({
   onOpenSettingsModal,
   scanBlockedReason,
 }) => {
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const popoverContainerRef = useRef<HTMLDivElement>(null);
+  const pillButtonRef = useRef<HTMLButtonElement>(null);
+  const wasLoadingRef = useRef(isLoading);
+
+  const closePopover = useCallback((returnFocus = true) => {
+    setPopoverOpen(false);
+    if (returnFocus) {
+      pillButtonRef.current?.focus();
+    }
+  }, []);
+
+  // 扫描启动时自动收起弹层，并将键盘焦点归还给目录药丸按钮。
+  useEffect(() => {
+    const scanStarted = !wasLoadingRef.current && isLoading;
+    wasLoadingRef.current = isLoading;
+    if (scanStarted && popoverOpen) {
+      closePopover(true);
+    }
+  }, [isLoading, popoverOpen, closePopover]);
+
+  // Escape 或点击外部关闭弹层并归还焦点。
+  useEffect(() => {
+    if (!popoverOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closePopover(true);
+      }
+    };
+    const handleMouseDown = (e: MouseEvent) => {
+      if (
+        popoverContainerRef.current &&
+        !popoverContainerRef.current.contains(e.target as Node)
+      ) {
+        closePopover(true);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handleMouseDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handleMouseDown);
+    };
+  }, [popoverOpen, closePopover]);
+
   // UX-15：失败态优先于一切 —— 禁用扫描按钮并把原因说清楚，
   // 否则用户只看到按钮转圈结束却不知道出了什么事。
   const hasError = !!scanError;
@@ -113,11 +162,19 @@ export const SourceRow: React.FC<SourceRowProps> = ({
   const scanned = scanProgress ? scanProgress.processed : 0;
   const total = scanProgress ? scanProgress.total : 0;
   const detectionSummary = folderDetection ? folderProbeSummary(folderDetection) : null;
+  const activeFolderPath = jpgFolder.trim() || rawFolder.trim();
+  const displayFolderName = activeFolderPath
+    ? folderDisplayName(activeFolderPath)
+    : '未选择文件夹';
+
+  const handlePopoverRescan = () => {
+    closePopover(true);
+    onScan();
+  };
 
   return (
     <div className="flex items-center gap-2 min-w-0">
-      {/* 应用标识（A11）：截图 / 切窗时能一眼答出"这是什么应用"。
-          图标常显，应用名在窄窗口下让位给路径输入框。 */}
+      {/* 应用标识（A11）：截图 / 切窗时能一眼答出"这是什么应用"。 */}
       <div
         role="img"
         aria-label="Gallery Culling — 摄影选片工具"
@@ -125,67 +182,132 @@ export const SourceRow: React.FC<SourceRowProps> = ({
         title="Gallery Culling — 摄影选片工具"
       >
         <Aperture className="w-4 h-4 text-white/80" aria-hidden="true" />
-        <span className="text-[11px] font-semibold text-white/90 whitespace-nowrap hidden xl:inline">
+        <span className="text-[11px] font-semibold text-white/90 whitespace-nowrap hidden md:inline">
           Gallery Culling
         </span>
       </div>
 
-      {/* #66 主入口：一个文件夹就够了。识别结果同时画在右侧常驻标记里，
-          不做静默改写；要分开指两个目录时继续用下面两个输入框。 */}
+      {/* 可折叠目录来源药丸 + 锚定弹层（展开后可分别编辑 JPG / RAW 路径） */}
+      <div ref={popoverContainerRef} className="relative flex items-center min-w-0">
+        <button
+          ref={pillButtonRef}
+          id="topbar-source-pill"
+          data-testid="topbar-source-pill"
+          type="button"
+          onClick={() => setPopoverOpen((prev) => !prev)}
+          aria-expanded={popoverOpen}
+          aria-haspopup="dialog"
+          aria-controls="topbar-source-popover"
+          aria-label={`目录设置：${displayFolderName}${detectionSummary ? `，${detectionSummary}` : ''}`}
+          title={
+            activeFolderPath
+              ? `${activeFolderPath}${detectionSummary ? `（${detectionSummary}）` : ''}`
+              : '点击设置或分别指定 JPG / RAW 目录'
+          }
+          className="focus-ring h-7 px-2.5 rounded-lg bg-background-surface-hover hover:bg-white/10 border border-border-default flex items-center gap-1.5 text-xs transition-colors min-w-0 max-w-[440px]"
+        >
+          <FolderOpen className="w-3.5 h-3.5 text-white/60 shrink-0" aria-hidden="true" />
+          <span
+            className={`font-medium truncate ${
+              activeFolderPath ? 'text-white' : 'text-white/60'
+            }`}
+          >
+            {displayFolderName}
+          </span>
+          {detectionSummary && (
+            <>
+              <span className="text-white/30 shrink-0" aria-hidden="true">
+                ·
+              </span>
+              <span
+                role="status"
+                data-testid="topbar-folder-detection"
+                className={`truncate ${
+                  folderDetection?.mode === 'empty' ? 'text-amber-200/90' : 'text-white/60'
+                }`}
+                title={`自动识别：${detectionSummary}`}
+              >
+                <span className="sr-only">已识别 </span>
+                {detectionSummary}
+              </span>
+            </>
+          )}
+          <ChevronDown
+            className={`w-3.5 h-3.5 text-white/60 shrink-0 transition-transform ${
+              popoverOpen ? 'rotate-180' : ''
+            }`}
+            aria-hidden="true"
+          />
+        </button>
+
+        {popoverOpen && (
+          <div
+            id="topbar-source-popover"
+            data-testid="topbar-source-popover"
+            role="dialog"
+            aria-label="目录设置"
+            className="absolute left-0 top-full mt-2 w-[420px] max-w-[calc(100vw-24px)] rounded-xl bg-background-toast border border-border-default shadow-2xl shadow-black/80 p-3.5 z-50"
+          >
+            <div className="space-y-3">
+              <FolderInput
+                id="topbar-jpg-input"
+                label="JPG 目录"
+                value={jpgFolder}
+                placeholder="选择或输入 JPG 文件夹路径…"
+                ariaLabel="JPG 照片文件夹路径"
+                browseTitle="浏览 JPG 文件夹"
+                browseAriaLabel="浏览选择 JPG 文件夹"
+                onChange={onJpgFolderChange}
+                onBrowse={onBrowseJpg}
+              />
+
+              <FolderInput
+                id="topbar-raw-input"
+                label="RAW 目录（可选）"
+                value={rawFolder}
+                placeholder="可选：RAW 文件夹路径…"
+                ariaLabel="RAW 原片文件夹路径（可选）"
+                browseTitle="浏览 RAW 文件夹"
+                browseAriaLabel="浏览选择 RAW 文件夹"
+                onChange={onRawFolderChange}
+                onBrowse={onBrowseRaw}
+              />
+
+              <div className="pt-2 border-t border-border-subtle flex items-center justify-between gap-3">
+                <span className="text-[11px] text-white/50">选择文件夹后将自动开始扫描</span>
+                <button
+                  type="button"
+                  onClick={handlePopoverRescan}
+                  disabled={isLoading || hasError || blocked || !jpgFolder.trim()}
+                  aria-label="按当前路径重新扫描"
+                  className="focus-ring h-7 px-3 rounded-md bg-white hover:bg-white/90 text-black active:scale-[0.96] disabled:bg-white/10 disabled:text-white/40 disabled:cursor-not-allowed text-xs font-medium transition-transform shrink-0"
+                >
+                  重新扫描
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* #66 主入口：一个文件夹就够了。选完即自动识别并开始扫描。 */}
       <button
+        type="button"
         onClick={onBrowseAuto}
-        className="focus-ring flex items-center gap-1 px-2 py-1 bg-background-surface-hover hover:bg-white/10 text-white/90 active:scale-[0.96] rounded-md transition-transform shrink-0 whitespace-nowrap"
-        title="打开一个文件夹，自动识别 JPG / RAW / 混合并填入扫描源"
+        className="focus-ring h-7 flex items-center gap-1.5 px-2.5 bg-background-surface-hover hover:bg-white/10 border border-border-subtle text-white/90 active:scale-[0.96] rounded-lg transition-transform shrink-0 whitespace-nowrap"
+        title="打开一个文件夹，自动识别 JPG / RAW / 混合并立即开始扫描"
         aria-label="打开文件夹并自动识别 JPG / RAW"
       >
-        <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
-        <span className="hidden 2xl:inline">打开文件夹</span>
+        <FolderOpen className="w-3.5 h-3.5 text-white/60" aria-hidden="true" />
+        <span>打开文件夹</span>
       </button>
-
-      <FolderInput
-        id="topbar-jpg-input"
-        label="JPG:"
-        value={jpgFolder}
-        placeholder="选择或输入 JPG 文件夹路径…"
-        ariaLabel="JPG 照片文件夹路径"
-        browseTitle="浏览 JPG 文件夹"
-        browseAriaLabel="浏览选择 JPG 文件夹"
-        onChange={onJpgFolderChange}
-        onBrowse={onBrowseJpg}
-      />
-
-      <FolderInput
-        id="topbar-raw-input"
-        label="RAW:"
-        value={rawFolder}
-        placeholder="可选：RAW 文件夹路径…"
-        ariaLabel="RAW 原片文件夹路径（可选）"
-        browseTitle="浏览 RAW 文件夹"
-        browseAriaLabel="浏览选择 RAW 文件夹"
-        onChange={onRawFolderChange}
-        onBrowse={onBrowseRaw}
-      />
-
-      {/* #66：自动识别结果常驻显示。空目录用琥珀色提醒，成功识别用中性色。
-          title 里放完整文案；窄窗口下这里只做截断，不隐藏 —— 状态必须看得见。 */}
-      {detectionSummary && (
-        <span
-          role="status"
-          data-testid="topbar-folder-detection"
-          className={`text-[10px] leading-tight max-w-[170px] shrink-0 truncate ${
-            folderDetection?.mode === 'empty' ? 'text-amber-200/90' : 'text-white/60'
-          }`}
-          title={`自动识别：${detectionSummary}`}
-        >
-          已识别 {detectionSummary}
-        </span>
-      )}
 
       {/* Scan / Refresh */}
       <button
+        type="button"
         onClick={onScan}
         disabled={isLoading || hasError || blocked || !jpgFolder.trim()}
-        className="focus-ring flex items-center gap-1.5 px-3.5 py-1 bg-white hover:bg-white/90 text-black active:scale-[0.96] disabled:bg-white/10 disabled:text-white/40 disabled:cursor-not-allowed rounded-md font-medium transition-transform shadow-sm shrink-0 whitespace-nowrap"
+        className="focus-ring h-7 flex items-center gap-1.5 px-2.5 bg-background-surface-hover hover:bg-white/10 border border-border-subtle text-white/90 active:scale-[0.96] disabled:bg-white/10 disabled:text-white/40 disabled:cursor-not-allowed rounded-lg font-medium transition-transform shrink-0 whitespace-nowrap"
         aria-label={isLoading ? '正在扫描照片目录' : '扫描照片目录'}
         aria-live="polite"
         title={
@@ -237,6 +359,7 @@ export const SourceRow: React.FC<SourceRowProps> = ({
           </span>
           {onDismissScanError && (
             <button
+              type="button"
               onClick={onDismissScanError}
               className="focus-ring text-red-300/70 hover:text-red-200 shrink-0 underline"
               title="忽略此错误"
@@ -252,6 +375,7 @@ export const SourceRow: React.FC<SourceRowProps> = ({
 
       {/* Settings */}
       <button
+        type="button"
         onClick={onOpenSettingsModal}
         className="focus-ring p-1.5 text-white/60 hover:text-white hover:bg-background-surface-hover rounded-md active:scale-[0.96] transition-transform shrink-0"
         title="设置"

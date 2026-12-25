@@ -41,17 +41,33 @@ export const ViewportEmptyStateView: React.FC<ViewportEmptyStateProps> = ({
         <Camera className="w-8 h-8 text-white stroke-[1.5]" aria-hidden="true" />
       </div>
       <h3 className="text-base font-medium text-white mb-1">{emptyState.title}</h3>
-      <p className="text-xs text-white/60 max-w-sm mb-5 leading-relaxed">
+      <p className="text-xs text-white/60 max-w-md mb-6 leading-relaxed">
         {emptyState.description}
       </p>
-      {emptyState.onAction && (
-        <button
-          onClick={emptyState.onAction}
-          className="focus-ring flex items-center gap-2 px-4 py-2 bg-white hover:bg-white/90 text-black active:scale-[0.96] rounded-lg text-xs font-semibold transition-transform"
-          aria-label={emptyState.actionLabel}
-        >
-          <span>{emptyState.actionLabel ?? '继续'}</span>
-        </button>
+      {(emptyState.onAction || emptyState.onSecondaryAction) && (
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          {emptyState.onAction && (
+            <button
+              type="button"
+              onClick={emptyState.onAction}
+              disabled={emptyState.actionDisabled}
+              className="focus-ring flex items-center gap-2 px-4 py-2 bg-white hover:bg-white/90 text-black active:scale-[0.96] disabled:bg-white/10 disabled:text-white/40 disabled:cursor-not-allowed rounded-lg text-xs font-semibold transition-transform shadow-sm"
+              aria-label={emptyState.actionLabel}
+            >
+              <span>{emptyState.actionLabel ?? '继续'}</span>
+            </button>
+          )}
+          {emptyState.onSecondaryAction && (
+            <button
+              type="button"
+              onClick={emptyState.onSecondaryAction}
+              className="focus-ring flex items-center gap-2 px-4 py-2 bg-background-surface-hover hover:bg-white/10 border border-border-default text-white/90 active:scale-[0.96] rounded-lg text-xs font-medium transition-colors transition-transform"
+              aria-label={emptyState.secondaryActionLabel}
+            >
+              <span>{emptyState.secondaryActionLabel ?? '打开其他文件夹'}</span>
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

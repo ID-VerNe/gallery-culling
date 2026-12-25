@@ -63,6 +63,10 @@ function AppShell() {
   const lumenEngine = useLumenEngine();
   /** FR-09：一张表回答「现在能不能开始」。各任务只声明自己是否在跑。 */
   const mutex = useTaskMutex();
+  const scanBlockedReason = mutex.blockReason('scan');
+  const scanBlockedReasonRef = useRef<string | null>(scanBlockedReason);
+  scanBlockedReasonRef.current = scanBlockedReason;
+  const getScanBlockedReason = useCallback(() => scanBlockedReasonRef.current, []);
 
   // 读回设置并回填默认目录。必须在 jpgFolder/rawFolder/sortOrder 的 state
   // 声明之后挂载，所以放在它们后面。
@@ -278,6 +282,7 @@ function AppShell() {
     beforeScan: clearCullUndo,
     persistFolders,
     getSelectedIndex,
+    getScanBlockedReason,
   });
   const {
     jpgFolder,
@@ -683,8 +688,20 @@ function AppShell() {
         filteredCount: filteredGroups.length,
         onBrowseAuto: handleBrowseAuto,
         onShowAll: () => setFilterMode('all'),
+        savedFolder: jpgFolder,
+        onResumeSavedFolder: handleScan,
+        resumeDisabled: isLoading || scanTask.isRunning || !!scanBlockedReason,
       }),
-    [groups.length, filteredGroups.length, handleBrowseAuto],
+    [
+      groups.length,
+      filteredGroups.length,
+      handleBrowseAuto,
+      jpgFolder,
+      handleScan,
+      isLoading,
+      scanTask.isRunning,
+      scanBlockedReason,
+    ],
   );
 
   return (
@@ -724,7 +741,7 @@ function AppShell() {
         isLuminarRunning={external.isLuminarRunning}
         onRefreshXmp={handleRefreshXmp}
         isRefreshingXmp={xmpRefresh.refreshing}
-        scanBlockedReason={mutex.blockReason('scan')}
+        scanBlockedReason={scanBlockedReason}
         onOpenAlbum={() => setIsAlbumOpen(true)}
         albumName={album.path ? fileNameOf(album.path) : null}
         albumCount={album.path ? groups.length : undefined}
