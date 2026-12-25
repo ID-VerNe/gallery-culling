@@ -1,5 +1,5 @@
 import React from 'react';
-import { Aperture, FolderOpen, RefreshCw, Settings } from 'lucide-react';
+import { Aperture, FolderOpen, FolderTree, RefreshCw, Settings } from 'lucide-react';
 import type { FolderProbe } from '../types';
 import { folderProbeSummary } from '../utils/folderDetection';
 
@@ -26,6 +26,10 @@ export interface SourceRowProps {
   onBrowseAuto: () => void;
   /** #66：最近一次自动识别结果；null 表示用户正在手动填路径。 */
   folderDetection?: FolderProbe | null;
+  /** 是否递归扫描子目录（默认 false）。 */
+  includeSubfolders?: boolean;
+  /** 切换「包含子目录」开关。 */
+  onToggleIncludeSubfolders?: () => void;
   onScan: () => void;
   isLoading: boolean;
   /** UX-14：扫描进度。缺省时按钮只显示「扫描中…」，有值时显示「已发现 N 张」。 */
@@ -98,6 +102,8 @@ export const SourceRow: React.FC<SourceRowProps> = ({
   onBrowseRaw,
   onBrowseAuto,
   folderDetection,
+  includeSubfolders = false,
+  onToggleIncludeSubfolders,
   onScan,
   isLoading,
   scanProgress,
@@ -165,6 +171,28 @@ export const SourceRow: React.FC<SourceRowProps> = ({
         onChange={onRawFolderChange}
         onBrowse={onBrowseRaw}
       />
+
+      {/* 递归扫描子目录开关（默认关闭）：紧凑单行适配 1180px 桌面窗口 */}
+      <button
+        type="button"
+        onClick={onToggleIncludeSubfolders}
+        aria-pressed={includeSubfolders}
+        aria-label="包含子目录"
+        data-testid="topbar-include-subfolders"
+        title={
+          includeSubfolders
+            ? '已开启包含子目录：扫描时将递归遍历嵌套子文件夹（最多 8 层）'
+            : '包含子目录：开启后将递归扫描嵌套子文件夹'
+        }
+        className={`focus-ring flex items-center gap-1.5 px-2 py-1 rounded-md border active:scale-[0.96] transition-[color,background-color,border-color,transform] shrink-0 whitespace-nowrap ${
+          includeSubfolders
+            ? 'bg-white/15 border-white/50 text-white'
+            : 'bg-background-surface-hover border-border-default text-white/70 hover:text-white hover:bg-white/10'
+        }`}
+      >
+        <FolderTree className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        <span className="hidden lg:inline">包含子目录</span>
+      </button>
 
       {/* #66：自动识别结果常驻显示。空目录用琥珀色提醒，成功识别用中性色。
           title 里放完整文案；窄窗口下这里只做截断，不隐藏 —— 状态必须看得见。 */}

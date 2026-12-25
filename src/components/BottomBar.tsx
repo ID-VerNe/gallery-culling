@@ -420,9 +420,25 @@ const StatusPaneView: React.FC<{ pane: StatusPane; twoPane: boolean }> = ({ pane
             {slot}
           </span>
         )}
-        <span className={`${STATUS_VALUE} font-semibold truncate max-w-[6rem] xl:max-w-[9rem]`}>
+        <span
+          className={`${STATUS_VALUE} font-semibold shrink-0 truncate max-w-[6rem] xl:max-w-[9rem]`}
+          title={
+            group.relativeDir
+              ? `${group.relativeDir}/${group.baseName}`
+              : group.baseName
+          }
+        >
           {group.baseName}
         </span>
+        {group.relativeDir && (
+          <span
+            data-testid="status-relative-dir"
+            className="hidden 2xl:inline-block px-1.5 py-0.5 rounded bg-white/10 border border-border-default font-mono text-[10px] leading-tight text-white/70 truncate max-w-[8rem] shrink-0"
+            title={group.relativeDir}
+          >
+            {group.relativeDir}
+          </span>
+        )}
         <STATUS_TEXT className={twoPane ? 'hidden xl:inline' : undefined}>
           {statusText(group.status)}
         </STATUS_TEXT>

@@ -43,6 +43,10 @@ pub(crate) fn settings_pairs(settings: &AppSettings) -> Vec<(&'static str, Strin
         ("lumen_cli_path", settings.lumen_cli_path.clone()),
         ("lumen_expect_ai", settings.lumen_expect_ai.to_string()),
         ("tone_auto_save", settings.tone_auto_save.to_string()),
+        (
+            "include_subfolders",
+            settings.include_subfolders.to_string(),
+        ),
     ]
 }
 
@@ -68,6 +72,11 @@ pub(crate) fn apply_setting(settings: &mut AppSettings, key: &str, value: &str) 
         "tone_auto_save" => {
             if let Ok(v) = value.parse::<bool>() {
                 settings.tone_auto_save = v;
+            }
+        }
+        "include_subfolders" => {
+            if let Ok(v) = value.parse::<bool>() {
+                settings.include_subfolders = v;
             }
         }
         _ => {}
@@ -1306,7 +1315,11 @@ mod tests {
         // 既有 5 键不回归
         assert!(map.contains_key("photoshop_path"));
         assert!(map.contains_key("thumbnail_width"));
-        assert_eq!(map.len(), 9);
+        assert_eq!(
+            map.get("include_subfolders").map(String::as_str),
+            Some("false")
+        );
+        assert_eq!(map.len(), 10);
     }
 
     #[test]
@@ -1385,6 +1398,26 @@ mod tests {
         let (db, path) = temp_db("tone_auto_save_missing");
         let loaded = db.load_settings().unwrap();
         assert!(loaded.tone_auto_save);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn include_subfolders_defaults_off_and_persists_on() {
+        let mut s = AppSettings::default();
+        assert!(!s.include_subfolders, "默认必须关闭，保持平铺扫描向后兼容");
+
+        apply_setting(&mut s, "include_subfolders", "true");
+        assert!(s.include_subfolders);
+        apply_setting(&mut s, "include_subfolders", "not-a-bool");
+        assert!(s.include_subfolders, "垃圾值不能覆盖已保存的布尔状态");
+        apply_setting(&mut s, "include_subfolders", "false");
+        assert!(!s.include_subfolders);
+
+        let (db, path) = temp_db("include_subfolders_reload");
+        assert!(!db.load_settings().unwrap().include_subfolders);
+        s.include_subfolders = true;
+        db.save_settings(&s).unwrap();
+        assert!(db.load_settings().unwrap().include_subfolders);
         let _ = std::fs::remove_file(&path);
     }
 

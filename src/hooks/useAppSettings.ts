@@ -56,19 +56,41 @@ export function useAppSettings(onFoldersLoaded?: (s: AppSettings) => void) {
    * 就把它报成失败。
    */
   const persistFolders = useCallback(
-    (jpg: string, raw: string, sortOrder: SortOrder) => {
+    (jpg: string, raw: string, sortOrder: SortOrder, includeSubfolders?: boolean) => {
       if (!settings) return;
+      const next: AppSettings = {
+        ...settings,
+        defaultJpgFolder: jpg,
+        defaultRawFolder: raw,
+        sortOrder,
+        ...(includeSubfolders !== undefined ? { includeSubfolders } : {}),
+      };
+      setSettings(next);
       api
-        .saveSettings({
-          ...settings,
-          defaultJpgFolder: jpg,
-          defaultRawFolder: raw,
-          sortOrder,
-        })
+        .saveSettings(next)
         .catch((err) => console.error('Failed to persist settings:', err));
     },
     [settings],
   );
 
-  return { settings, applySettings, persistFolders, lumenRefreshToken };
+  /** 切换顶栏「包含子目录」开关后立即持久化到 SQLite。 */
+  const persistIncludeSubfolders = useCallback(
+    (includeSubfolders: boolean) => {
+      if (!settings) return;
+      const next: AppSettings = { ...settings, includeSubfolders };
+      setSettings(next);
+      api
+        .saveSettings(next)
+        .catch((err) => console.error('Failed to persist includeSubfolders:', err));
+    },
+    [settings],
+  );
+
+  return {
+    settings,
+    applySettings,
+    persistFolders,
+    persistIncludeSubfolders,
+    lumenRefreshToken,
+  };
 }

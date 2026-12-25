@@ -93,6 +93,8 @@ export interface PhotoGroupInfo {
   retouched: boolean;
   exif?: ExifData;
   thumbnailPath?: string;
+  /** 递归扫描时的相对子目录路径（如 `"Day1/CardA"`）；根目录平铺扫描时缺省。 */
+  relativeDir?: string;
 }
 
 export interface AppSettings {
@@ -112,6 +114,8 @@ export interface AppSettings {
    * 只有显式 `false` 才是用户主动关闭。判定口径统一走 `isToneAutoSaveEnabled`。
    */
   toneAutoSave?: boolean;
+  /** 是否递归扫描嵌套子目录（默认关闭，保持平铺扫描向后兼容）。 */
+  includeSubfolders?: boolean;
 }
 
 /**

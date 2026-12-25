@@ -116,3 +116,50 @@ describe('updateRatingFlag 配对 JPG 路径（issue #206）', () => {
     expect(args.jpgPath).toBeUndefined();
   });
 });
+
+describe('probeFolder / scanFolders 递归参数透传', () => {
+  beforeEach(() => {
+    resetInvokeMocks();
+    mockInvokeCommand('probe_folder_cmd', {
+      mode: 'mixed',
+      jpgCount: 2,
+      rawCount: 2,
+      subdirCount: 1,
+    });
+    mockInvokeCommand('scan_folders_cmd', {
+      groups: [],
+      totalCount: 0,
+      jpgFolder: 'D:/shoot',
+      rawFolder: '',
+      isViewerMode: true,
+    });
+  });
+
+  it('probeFolder 在传 recursive 时透传该参数，未传时省略', async () => {
+    await api.probeFolder('D:/shoot');
+    expect(Object.keys(lastInvokeArgs('probe_folder_cmd') as Record<string, unknown>)).not.toContain(
+      'recursive',
+    );
+
+    await api.probeFolder('D:/shoot', true);
+    expect(lastInvokeArgs('probe_folder_cmd')).toMatchObject({
+      folder: 'D:/shoot',
+      recursive: true,
+    });
+  });
+
+  it('scanFolders 在传 recursive 时透传该参数，未传时省略', async () => {
+    await api.scanFolders('D:/shoot', '', 'filename');
+    expect(Object.keys(lastInvokeArgs('scan_folders_cmd') as Record<string, unknown>)).not.toContain(
+      'recursive',
+    );
+
+    await api.scanFolders('D:/shoot', 'D:/shoot', 'filename', true);
+    expect(lastInvokeArgs('scan_folders_cmd')).toMatchObject({
+      jpgFolder: 'D:/shoot',
+      rawFolder: 'D:/shoot',
+      sortOrder: 'filename',
+      recursive: true,
+    });
+  });
+});

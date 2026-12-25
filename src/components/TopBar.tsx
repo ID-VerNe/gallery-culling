@@ -24,6 +24,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onBrowseRaw,
   onBrowseAuto,
   folderDetection,
+  includeSubfolders,
+  onToggleIncludeSubfolders,
   onScan,
   isLoading,
   scanProgress,
@@ -73,6 +75,8 @@ export const TopBar: React.FC<TopBarProps> = ({
       onBrowseRaw={onBrowseRaw}
       onBrowseAuto={onBrowseAuto}
       folderDetection={folderDetection}
+      includeSubfolders={includeSubfolders}
+      onToggleIncludeSubfolders={onToggleIncludeSubfolders}
       onScan={onScan}
       isLoading={isLoading}
       scanProgress={scanProgress}

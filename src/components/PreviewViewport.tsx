@@ -440,7 +440,7 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
         </div>
       )}
 
-      <ExifCapsule exif={group.exif} />
+      <ExifCapsule exif={group.exif} relativeDir={group.relativeDir} />
 
       {/* Navigation Overlay Buttons — opaque enough to read over any photo */}
       <button

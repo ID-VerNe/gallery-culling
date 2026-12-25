@@ -36,10 +36,13 @@ export const api = {
   /**
    * 识别一个目录是只有 JPG / 只有 RAW / 混合 / 空（#66）。
    *
-   * 只数扩展名，不读 EXIF/XMP、不递归；扩展名白名单在 Rust 侧唯一一份。
+   * 只数扩展名，不读 EXIF/XMP；扩展名白名单在 Rust 侧唯一一份。
    */
-  probeFolder: async (folder: string): Promise<FolderProbe> => {
-    return await invoke<FolderProbe>('probe_folder_cmd', { folder });
+  probeFolder: async (folder: string, recursive?: boolean): Promise<FolderProbe> => {
+    return await invoke<FolderProbe>('probe_folder_cmd', {
+      folder,
+      ...(recursive !== undefined ? { recursive } : {}),
+    });
   },
 
   /**
@@ -49,11 +52,13 @@ export const api = {
     jpgFolder: string,
     rawFolder?: string,
     sortOrder?: string,
+    recursive?: boolean,
   ): Promise<FolderScanResult> => {
     return await invoke<FolderScanResult>('scan_folders_cmd', {
       jpgFolder,
       rawFolder: rawFolder || null,
       sortOrder: sortOrder || null,
+      ...(recursive !== undefined ? { recursive } : {}),
     });
   },
 

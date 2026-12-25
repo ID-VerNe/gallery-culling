@@ -35,6 +35,9 @@ pub struct AppSettings {
     /// 工程。默认开启；settings 表**缺这个键**时也按开启（老库零迁移），
     /// 只有显式落盘 `"false"` 才是用户主动关闭。
     pub tone_auto_save: bool,
+    /// 是否递归扫描嵌套子目录（默认关闭，保持平铺扫描向后兼容）。
+    #[serde(default)]
+    pub include_subfolders: bool,
 }
 
 impl Default for AppSettings {
@@ -50,6 +53,7 @@ impl Default for AppSettings {
             lumen_cli_path: String::new(),
             lumen_expect_ai: false,
             tone_auto_save: true,
+            include_subfolders: false,
         }
     }
 }
