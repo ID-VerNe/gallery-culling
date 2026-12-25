@@ -129,12 +129,55 @@ export function useRatingFlagSync(opts: {
     [pushCommand],
   );
 
+  /**
+   * 单张改动公共管线：守卫 → 压撤销栈 → 最小乐观更新 → 合并写 XMP → 同步角标。
+   *
+   * 仅服务单张实时按键路径（`coalesce=true`）；`retrySync` 与 `applyCommand`
+   * 需要 `coalesce=false` 且不压撤销栈，刻意保持独立。
+   */
+  const commitSingleMutation = useCallback(
+    async (
+      targetGroup: PhotoGroupInfo | undefined,
+      summary: string,
+      patch: Partial<MetaState>,
+    ) => {
+      if (!targetGroup) return;
+      const targetPath = groupPath(targetGroup);
+      if (!targetPath) return;
+
+      const next: MetaState = {
+        rating: patch.rating ?? targetGroup.rating,
+        flag: patch.flag ?? targetGroup.flag,
+        label: patch.label ?? targetGroup.label,
+      };
+
+      pushSingle(summary, targetGroup, targetPath, next);
+      onGroupPatched(targetGroup.id, patch);
+
+      // Sync to XMP in background
+      try {
+        // 色标整组透传：只改星级/旗标不能顺手把用户设的色标清掉。
+        await api.updateRatingFlag(
+          targetPath,
+          next.rating,
+          next.flag,
+          true,
+          true,
+          next.label,
+          targetGroup.jpg?.path,
+        );
+        markSynced(targetGroup.id);
+      } catch (err) {
+        reportRatingFlagError(err, targetGroup.id);
+      }
+    },
+    [pushSingle, onGroupPatched, markSynced, reportRatingFlagError],
+  );
+
   // Update Rating & Flag (syncs to XMP)
   const rate = useCallback(
     async (rating: number, targetGroup: PhotoGroupInfo = currentGroup!) => {
       if (!targetGroup) return;
-      const targetPath = groupPath(targetGroup);
-      if (!targetPath) return;
 
       // issue #65：重复按同一个数字键 = 清零（与 `setLabel` 的同值取消同构，
       // 也和帮助弹窗「再按一次同星取消」一致）。
@@ -154,32 +197,12 @@ export function useRatingFlagSync(opts: {
       const nextFlag: CullFlag =
         targetGroup.flag === 'reject' && nextRating > 0 ? 'none' : targetGroup.flag;
 
-      pushSingle(summarizeRating(nextRating), targetGroup, targetPath, {
+      await commitSingleMutation(targetGroup, summarizeRating(nextRating), {
         rating: nextRating,
         flag: nextFlag,
-        label: targetGroup.label,
       });
-
-      onGroupPatched(targetGroup.id, { rating: nextRating, flag: nextFlag });
-
-      // Sync to XMP in background
-      try {
-        // 色标整组透传：只改星级不能顺手把用户设的色标清掉。
-        await api.updateRatingFlag(
-          targetPath,
-          nextRating,
-          nextFlag,
-          true,
-          true,
-          targetGroup.label,
-          targetGroup.jpg?.path,
-        );
-        markSynced(targetGroup.id);
-      } catch (err) {
-        reportRatingFlagError(err, targetGroup.id);
-      }
     },
-    [currentGroup, reportRatingFlagError, pushSingle, markSynced, onGroupPatched],
+    [currentGroup, commitSingleMutation],
   );
 
   const setFlag = useCallback(
@@ -187,34 +210,9 @@ export function useRatingFlagSync(opts: {
       flag: 'pick' | 'reject' | 'none',
       targetGroup: PhotoGroupInfo = currentGroup!,
     ) => {
-      if (!targetGroup) return;
-      const targetPath = groupPath(targetGroup);
-      if (!targetPath) return;
-
-      pushSingle(summarizeFlag(flag), targetGroup, targetPath, {
-        rating: targetGroup.rating,
-        flag,
-        label: targetGroup.label,
-      });
-
-      onGroupPatched(targetGroup.id, { flag });
-
-      try {
-        await api.updateRatingFlag(
-          targetPath,
-          targetGroup.rating,
-          flag,
-          true,
-          true,
-          targetGroup.label,
-          targetGroup.jpg?.path,
-        );
-        markSynced(targetGroup.id);
-      } catch (err) {
-        reportRatingFlagError(err, targetGroup.id);
-      }
+      await commitSingleMutation(targetGroup, summarizeFlag(flag), { flag });
     },
-    [currentGroup, reportRatingFlagError, pushSingle, markSynced, onGroupPatched],
+    [currentGroup, commitSingleMutation],
   );
 
   /**
@@ -226,35 +224,10 @@ export function useRatingFlagSync(opts: {
   const setLabel = useCallback(
     async (next: ColorLabel, targetGroup: PhotoGroupInfo = currentGroup!) => {
       if (!targetGroup) return;
-      const targetPath = groupPath(targetGroup);
-      if (!targetPath) return;
-
       const label = targetGroup.label === next ? '' : next;
-
-      pushSingle(summarizeLabel(label), targetGroup, targetPath, {
-        rating: targetGroup.rating,
-        flag: targetGroup.flag,
-        label,
-      });
-
-      onGroupPatched(targetGroup.id, { label });
-
-      try {
-        await api.updateRatingFlag(
-          targetPath,
-          targetGroup.rating,
-          targetGroup.flag,
-          true,
-          true,
-          label,
-          targetGroup.jpg?.path,
-        );
-        markSynced(targetGroup.id);
-      } catch (err) {
-        reportRatingFlagError(err, targetGroup.id);
-      }
+      await commitSingleMutation(targetGroup, summarizeLabel(label), { label });
     },
-    [currentGroup, reportRatingFlagError, pushSingle, markSynced, onGroupPatched],
+    [currentGroup, commitSingleMutation],
   );
 
   /**
@@ -326,41 +299,12 @@ export function useRatingFlagSync(opts: {
       setPendingBatch({ kind: 'clear' });
       return;
     }
-    const targetGroup = currentGroup;
-    if (!targetGroup) return;
-    const targetPath = groupPath(targetGroup);
-    if (!targetPath) return;
-
-    pushSingle(summarizeClear(), targetGroup, targetPath, {
+    // 色标不动：`0`/`U` 清的是星级与旗标，色标是另一个维度。
+    await commitSingleMutation(currentGroup, summarizeClear(), {
       rating: 0,
       flag: 'none',
-      // 色标不动：`0`/`U` 清的是星级与旗标，色标是另一个维度。
-      label: targetGroup.label,
     });
-
-    onGroupPatched(targetGroup.id, { rating: 0, flag: 'none' });
-    try {
-      await api.updateRatingFlag(
-        targetPath,
-        0,
-        'none',
-        true,
-        true,
-        targetGroup.label,
-        targetGroup.jpg?.path,
-      );
-      markSynced(targetGroup.id);
-    } catch (err) {
-      reportRatingFlagError(err, targetGroup.id);
-    }
-  }, [
-    currentGroup,
-    pushSingle,
-    reportRatingFlagError,
-    markSynced,
-    onGroupPatched,
-    selectedCount,
-  ]);
+  }, [currentGroup, commitSingleMutation, selectedCount]);
 
   /**
    * 执行一条命令：逐条回填 UI + 写盘。`undo` 写 `before`，`redo` 写 `after`。
@@ -462,45 +406,49 @@ export function useRatingFlagSync(opts: {
   );
 
   /**
+   * 撤销/重做共用的单步执行：peek → 查盘 → take → 写盘。
+   *
+   * 顺序是 peek → 查盘 → take：检查没通过时命令必须留在栈里，用户取消后
+   * 还能再撤；只有确认要写，才把它挪进另一侧栈。
+   */
+  const stepHistory = useCallback(
+    async (direction: 'undo' | 'redo') => {
+      const command = direction === 'undo' ? peekUndoCommand() : peekRedoCommand();
+      if (!command) {
+        toast.info(direction === 'undo' ? '没有可撤销的操作。' : '没有可重做的操作。');
+        return;
+      }
+      const conflicts = await findConflicts(command, direction);
+      if (conflicts.length > 0) {
+        setPendingConflict({ command, direction, details: conflicts });
+        return;
+      }
+      if (direction === 'undo') takeUndoCommand();
+      else takeRedoCommand();
+      await runCommand(command, direction);
+    },
+    [
+      peekUndoCommand,
+      peekRedoCommand,
+      takeUndoCommand,
+      takeRedoCommand,
+      findConflicts,
+      runCommand,
+      toast,
+    ],
+  );
+
+  /**
    * FR-04 撤销：把最近一条命令里每张照片的 `before` 写回去。
    *
    * 注意「上次写盘失败」的情形：此时 UI = 新值、磁盘 = 旧值。撤销把 UI 恢复成
    * 快照（= 当时的旧值）并照常发起写入 —— 内容与磁盘现值相同，收敛一致，
    * 只是多一次无害写入。刻意**不**因上次失败而跳过。
-   *
-   * 顺序是 peek → 查盘 → take：检查没通过时命令必须留在栈里，用户取消后
-   * 还能再撤；只有确认要写，才把它挪进重做栈。
    */
-  const undo = useCallback(async () => {
-    const command = peekUndoCommand();
-    if (!command) {
-      toast.info('没有可撤销的操作。');
-      return;
-    }
-    const conflicts = await findConflicts(command, 'undo');
-    if (conflicts.length > 0) {
-      setPendingConflict({ command, direction: 'undo', details: conflicts });
-      return;
-    }
-    takeUndoCommand();
-    await runCommand(command, 'undo');
-  }, [peekUndoCommand, takeUndoCommand, findConflicts, runCommand, toast]);
+  const undo = useCallback(() => stepHistory('undo'), [stepHistory]);
 
   /** FR-04 重做：把命令的 `after` 再写一遍。 */
-  const redo = useCallback(async () => {
-    const command = peekRedoCommand();
-    if (!command) {
-      toast.info('没有可重做的操作。');
-      return;
-    }
-    const conflicts = await findConflicts(command, 'redo');
-    if (conflicts.length > 0) {
-      setPendingConflict({ command, direction: 'redo', details: conflicts });
-      return;
-    }
-    takeRedoCommand();
-    await runCommand(command, 'redo');
-  }, [peekRedoCommand, takeRedoCommand, findConflicts, runCommand, toast]);
+  const redo = useCallback(() => stepHistory('redo'), [stepHistory]);
 
   /** 用户在冲突确认框里选择「仍然覆盖」。 */
   const confirmConflict = useCallback(async () => {
