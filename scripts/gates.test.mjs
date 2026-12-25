@@ -27,7 +27,16 @@ import {
   ROOT,
 } from './check-gates-manifest.mjs';
 import { countFmtDiffs, judgeFmt } from './check-fmt-baseline.mjs';
-import { loadManifest, missingTools, runOne, shardNames, shardRows, toolFiles } from './run-gates.mjs';
+import {
+  loadManifest,
+  missingTools,
+  runOne,
+  runRows,
+  shardNames,
+  shardRows,
+  summaryText,
+  toolFiles,
+} from './run-gates.mjs';
 import {
   APPROVED_AT,
   changedFiles,
@@ -264,6 +273,147 @@ describe('run-gates 启动前检查工具文件', () => {
     );
     expect(status).toBe(7);
     expect(spawned).toEqual([['node', ['node_modules/typescript/bin/tsc', '--noEmit']]]);
+  });
+});
+
+describe('runRows 与 summaryText —— --fail-fast 提前中止与计数准确', () => {
+  const captureLogs = (fn) => {
+    const logs = [];
+    const origLog = console.log;
+    console.log = (...args) => logs.push(args.join(' '));
+    try {
+      return { value: fn(), logs };
+    } finally {
+      console.log = origLog;
+    }
+  };
+
+  const makeRows = (names) => names.map((name) => ({ name, cmd: ['node', '-e', 'process.exit(0)'] }));
+
+  it('开启 --fail-fast 时，首条失败后立刻中止，后续门禁不执行且结果不重复', () => {
+    const rows = makeRows(['gate-a', 'gate-b', 'gate-c']);
+    const executed = [];
+    const { value, logs } = captureLogs(() =>
+      runRows(rows, true, (row) => {
+        executed.push(row.name);
+        return row.name === 'gate-a' ? 1 : 0;
+      }),
+    );
+
+    expect(executed).toEqual(['gate-a']);
+    expect(value.results.map((r) => [r.row.name, r.status])).toEqual([
+      ['gate-a', '失败'],
+      ['gate-b', '未执行'],
+      ['gate-c', '未执行'],
+    ]);
+    expect(value.results[1].seconds).toBe(0);
+    expect(value.results[2].seconds).toBe(0);
+    expect(logs.some((line) => line.includes('后续 2 条未执行（--fail-fast）'))).toBe(true);
+
+    const summary = summaryText(value.results, 'static', value.elapsed);
+    expect(summary).toContain('### 门禁分片 `static`（3 条）');
+    expect(summary).toContain('通过 0 · 失败 1 · 未执行 2');
+    expect(summary).toContain('失败：`gate-a`');
+    expect(summary.match(/^\| \d+ \|/gm)).toHaveLength(3);
+  });
+
+  it('开启 --fail-fast 时，中间门禁失败只跳过其后的门禁', () => {
+    const rows = makeRows(['gate-1', 'gate-2', 'gate-3', 'gate-4']);
+    const executed = [];
+    const { value, logs } = captureLogs(() =>
+      runRows(rows, true, (row) => {
+        executed.push(row.name);
+        return row.name === 'gate-2' ? 1 : 0;
+      }),
+    );
+
+    expect(executed).toEqual(['gate-1', 'gate-2']);
+    expect(value.results.map((r) => [r.row.name, r.status])).toEqual([
+      ['gate-1', '通过'],
+      ['gate-2', '失败'],
+      ['gate-3', '未执行'],
+      ['gate-4', '未执行'],
+    ]);
+    expect(logs.some((line) => line.includes('后续 2 条未执行（--fail-fast）'))).toBe(true);
+
+    const summary = summaryText(value.results, 'static', value.elapsed);
+    expect(summary).toContain('### 门禁分片 `static`（4 条）');
+    expect(summary).toContain('通过 1 · 失败 1 · 未执行 2');
+    expect(summary).toContain('失败：`gate-2`');
+    expect(summary.match(/^\| \d+ \|/gm)).toHaveLength(4);
+  });
+
+  it('开启 --fail-fast 时，最后一条失败不追加未执行项也不打印跳过提示', () => {
+    const rows = makeRows(['gate-1', 'gate-2']);
+    const executed = [];
+    const { value, logs } = captureLogs(() =>
+      runRows(rows, true, (row) => {
+        executed.push(row.name);
+        return row.name === 'gate-2' ? 1 : 0;
+      }),
+    );
+
+    expect(executed).toEqual(['gate-1', 'gate-2']);
+    expect(value.results.map((r) => [r.row.name, r.status])).toEqual([
+      ['gate-1', '通过'],
+      ['gate-2', '失败'],
+    ]);
+    expect(logs.some((line) => line.includes('未执行（--fail-fast）'))).toBe(false);
+
+    const summary = summaryText(value.results, 'static', value.elapsed);
+    expect(summary).toContain('### 门禁分片 `static`（2 条）');
+    expect(summary).toContain('通过 1 · 失败 1 · 未执行 0');
+    expect(summary.match(/^\| \d+ \|/gm)).toHaveLength(2);
+  });
+
+  it('开启 --fail-fast 且全部通过时，执行全部门禁且无未执行项', () => {
+    const rows = makeRows(['gate-1', 'gate-2', 'gate-3']);
+    const executed = [];
+    const { value, logs } = captureLogs(() =>
+      runRows(rows, true, (row) => {
+        executed.push(row.name);
+        return 0;
+      }),
+    );
+
+    expect(executed).toEqual(['gate-1', 'gate-2', 'gate-3']);
+    expect(value.results.map((r) => [r.row.name, r.status])).toEqual([
+      ['gate-1', '通过'],
+      ['gate-2', '通过'],
+      ['gate-3', '通过'],
+    ]);
+    expect(logs.some((line) => line.includes('未执行（--fail-fast）'))).toBe(false);
+
+    const summary = summaryText(value.results, 'static', value.elapsed);
+    expect(summary).toContain('### 门禁分片 `static`（3 条）');
+    expect(summary).toContain('通过 3 · 失败 0 · 未执行 0');
+    expect(summary).not.toContain('失败：');
+    expect(summary.match(/^\| \d+ \|/gm)).toHaveLength(3);
+  });
+
+  it('默认（failFast = false）遇到失败仍跑完全部门禁并汇总全部失败项', () => {
+    const rows = makeRows(['gate-1', 'gate-2', 'gate-3']);
+    const executed = [];
+    const { value, logs } = captureLogs(() =>
+      runRows(rows, false, (row) => {
+        executed.push(row.name);
+        return row.name === 'gate-2' ? 0 : 1;
+      }),
+    );
+
+    expect(executed).toEqual(['gate-1', 'gate-2', 'gate-3']);
+    expect(value.results.map((r) => [r.row.name, r.status])).toEqual([
+      ['gate-1', '失败'],
+      ['gate-2', '通过'],
+      ['gate-3', '失败'],
+    ]);
+    expect(logs.some((line) => line.includes('未执行（--fail-fast）'))).toBe(false);
+
+    const summary = summaryText(value.results, 'all', value.elapsed);
+    expect(summary).toContain('### 门禁分片 `all`（3 条）');
+    expect(summary).toContain('通过 1 · 失败 2 · 未执行 0');
+    expect(summary).toContain('失败：`gate-1`、`gate-3`');
+    expect(summary.match(/^\| \d+ \|/gm)).toHaveLength(3);
   });
 });
 
