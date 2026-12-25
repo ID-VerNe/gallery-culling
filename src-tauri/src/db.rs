@@ -12,7 +12,7 @@ pub struct Database {
 /// 刻意**不**并进 `AppSettings`：设置弹窗的保存是「打开时读全量 → 用户改 →
 /// 整体写回」，而预设是在元数据弹窗里改的。两条写路径共用一份结构体，就会出现
 /// 「设置页开着 → 去改预设 → 回来点保存 → 预设被旧值覆盖」的静默丢数据。
-/// 独立键 + 独立命令之后，`save_settings` 只写它自己那 9 个键，永远碰不到这里。
+/// 独立键 + 独立命令之后，`save_settings` 只写它自己那 10 个键，永远碰不到这里。
 pub const LENS_PRESETS_KEY: &str = "lens_presets";
 
 /// 保存前的清洗（纯函数，save 与单测共用）：去首尾空白、丢掉没有名字的项。
@@ -1312,10 +1312,12 @@ mod tests {
         );
         // issue #67：调色自动保存默认开启，且必须与其它键一起落盘
         assert_eq!(map.get("tone_auto_save").map(String::as_str), Some("true"));
+        // 最近打开的文件夹历史默认序列化为空 JSON 数组
+        assert_eq!(map.get("recent_folders").map(String::as_str), Some("[]"));
         // 既有 5 键不回归
         assert!(map.contains_key("photoshop_path"));
         assert!(map.contains_key("thumbnail_width"));
-        assert_eq!(map.len(), 9);
+        assert_eq!(map.len(), 10);
     }
 
     #[test]
@@ -1619,7 +1621,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// 设置弹窗保存（整体写回 9 个键）不能把预设冲掉。
+    /// 设置弹窗保存（整体写回 10 个键）不能把预设冲掉。
     ///
     /// 这条锁住 ADR-013 的选型：预设用**独立键**，两条写路径互不干扰。
     #[test]
