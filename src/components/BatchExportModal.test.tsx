@@ -56,9 +56,9 @@ describe('BatchExportModal —— 结果呈现', () => {
 
     await waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
 
-    // 结果框：警示态（alert），不是 status
+    // 结果框：警示态（alert），不是 status（footer 的持久 StatusRegion 此时为空）
     const alert = screen.getByRole('alert');
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getAllByRole('status').every((el) => el.textContent === '')).toBe(true);
 
     // 失败数在最前，三个计数都在
     expect(alert).toHaveTextContent('导出未完全成功：失败 1 个 · 已导出 2 个 · 跳过 1 个');
@@ -80,7 +80,10 @@ describe('BatchExportModal —— 结果呈现', () => {
 
     await runExport(user);
 
-    const status = await screen.findByRole('status');
+    const status = (await screen.findByText(/导出完成：已导出 3 个/)).closest(
+      '[role="status"]',
+    ) as HTMLElement;
+    expect(status).not.toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(status).toHaveTextContent('导出完成：已导出 3 个');
     expect(status.className).toContain('emerald');
@@ -164,7 +167,10 @@ describe('BatchExportModal —— 导出进度与取消（M-05）', () => {
 
     await runExport(user);
 
-    const status = await screen.findByRole('status');
+    const status = (await screen.findByText(/已取消导出：目标目录未产生任何文件/)).closest(
+      '[role="status"]',
+    ) as HTMLElement;
+    expect(status).not.toBeNull();
     expect(status).toHaveTextContent('已取消导出：目标目录未产生任何文件');
     // 取消 ≠ 失败，也绝不写"已导出 N 个"这类会被误读为已落盘的措辞
     expect(status).not.toHaveTextContent('已导出');

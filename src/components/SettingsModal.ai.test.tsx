@@ -102,8 +102,10 @@ describe('SettingsModal —— GPU/AI 版期望与实际构建', () => {
     // capabilities 未就绪 → 无法判定，宁可不说，也不要误报
     expect(screen.queryByText(/探测不到 AI 模型与 onnxruntime/)).toBeNull();
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).queryByRole('status')?.textContent ?? '').not.toContain(
-      '探测不到',
-    );
+    const statusText = within(dialog)
+      .queryAllByRole('status')
+      .map((el) => el.textContent ?? '')
+      .join('');
+    expect(statusText).not.toContain('探测不到');
   });
 });

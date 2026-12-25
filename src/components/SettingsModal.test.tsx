@@ -63,7 +63,7 @@ describe('SettingsModal —— LUMEN RAW 开关', () => {
     setup({ lumenEnabled: false }, { ...okStatus, available: false, detail: '未启用' });
 
     await waitFor(() => expect(engineToggle()).toBeInTheDocument());
-    expect(screen.queryByRole('status', { name: '' })).toBeNull();
+    expect(screen.queryAllByRole('status').every((el) => el.textContent === '')).toBe(true);
     expect(screen.queryByText('未启用')).toBeNull();
   });
 

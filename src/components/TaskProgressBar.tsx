@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { StatusRegion } from './StatusRegion';
 
 /**
  * 长任务进度条（M-05 前端）——**受控组件**。
@@ -115,22 +116,24 @@ export const TaskProgressBar: React.FC<TaskProgressBarProps> = ({
         </p>
       )}
 
-      {cancelStalled && (
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] text-amber-300/90">
-            取消请求无响应，任务可能仍在后台运行。
-          </span>
-          {onForceFinish && (
-            <button
-              type="button"
-              onClick={onForceFinish}
-              className="focus-ring shrink-0 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/15 active:scale-[0.96] text-white/90 press"
-            >
-              强制结束
-            </button>
-          )}
-        </div>
-      )}
+      <StatusRegion politeness="assertive">
+        {cancelStalled && (
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] text-amber-300/90">
+              取消请求无响应，任务可能仍在后台运行。
+            </span>
+            {onForceFinish && (
+              <button
+                type="button"
+                onClick={onForceFinish}
+                className="focus-ring shrink-0 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/15 active:scale-[0.96] text-white/90 press"
+              >
+                强制结束
+              </button>
+            )}
+          </div>
+        )}
+      </StatusRegion>
 
       {onCancel && (
         <div className="flex justify-end">

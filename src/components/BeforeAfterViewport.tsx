@@ -151,7 +151,6 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
             className="focus-ring flex items-center gap-1.5 px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white/80 hover:text-white rounded text-[11px] font-medium press active:scale-[0.96]"
             title="调色面板 (快捷键 E)"
             aria-label="调色面板"
-            aria-pressed={isTonalPanelOpen}
             aria-expanded={isTonalPanelOpen}
             aria-controls="tonal-adjuster-panel"
           >

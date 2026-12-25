@@ -48,15 +48,15 @@ describe('B6 · PC-7：缩略图字号提底', () => {
     expect(indexBadge.className).not.toContain('text-[9px]');
   });
 
-  it('「未同步」按钮用 text-[10px] 而非 text-[8px]', async () => {
+  it('「未同步」角标用 text-[10px] 而非 text-[8px]', async () => {
     renderGrid({
       unsyncedIds: new Set(['a']),
       onRetrySync: () => {},
     });
     const cell = await firstCell();
-    const btn = within(cell).getByRole('button', { name: /未同步/ });
-    expect(btn.className).toContain('text-[10px]');
-    expect(btn.className).not.toContain('text-[8px]');
+    const badge = within(cell).getByText('未同步');
+    expect(badge.className).toContain('text-[10px]');
+    expect(badge.className).not.toContain('text-[8px]');
   });
 
   it('「基准」徽标用 text-[10px] 而非 text-[9px]', async () => {

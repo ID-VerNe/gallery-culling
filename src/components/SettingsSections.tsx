@@ -3,6 +3,7 @@ import { FolderOpen, Zap } from 'lucide-react';
 import { probeLumen, pickLumenCliPath } from '../services/lumenApi';
 import { DEFAULT_THUMBNAIL_WIDTH } from '../types';
 import type { AppSettings, LumenCapabilities, LumenStatus } from '../types';
+import { StatusRegion } from './StatusRegion';
 
 /**
  * 设置弹窗的三个领域区块（FE-10：SettingsModal 拆 section）。
@@ -390,45 +391,43 @@ export const AboutSection: React.FC<{
   onRestoreSkipped?: () => void;
 }> = ({ currentVersion, checkState, skippedVersion, onCheck, onRestoreSkipped }) => {
   const checking = checkState.status === 'checking';
-  let statusLine: React.ReactNode = null;
+  let politeStatus: React.ReactNode = null;
+  let errorStatus: React.ReactNode = null;
 
   switch (checkState.status) {
     case 'checking':
-      statusLine = <p className="text-[10px] leading-[1.5] text-white/60">正在检查更新…</p>;
+      politeStatus = <p className="text-[10px] leading-[1.5] text-white/60">正在检查更新…</p>;
       break;
     case 'latest':
-      statusLine = (
+      politeStatus = (
         <p className="text-[10px] leading-[1.5] text-white/60">
           {`已是最新版本 v${checkState.version}`}
         </p>
       );
       break;
     case 'found':
-      statusLine = (
+      politeStatus = (
         <p className="text-[10px] leading-[1.5] text-emerald-200/80">
           {`发现 v${checkState.version}，点「下载并安装」开始更新。`}
         </p>
       );
       break;
     case 'skipped':
-      statusLine = (
+      politeStatus = (
         <p className="text-[10px] leading-[1.5] text-amber-200/80">
           {`已跳过 v${checkState.version}；恢复提示后会再次弹出更新窗口。`}
         </p>
       );
       break;
     case 'error':
-      statusLine = (
-        <p
-          role="alert"
-          className="text-[10px] leading-[1.5] text-rose-200/90 rounded-md border border-rose-800/50 bg-rose-950/30 px-2 py-1.5"
-        >
+      errorStatus = (
+        <p className="text-[10px] leading-[1.5] text-rose-200/90 rounded-md border border-rose-800/50 bg-rose-950/30 px-2 py-1.5">
           {`检查更新失败：${checkState.error}。请检查网络后重试。`}
         </p>
       );
       break;
     default:
-      statusLine = skippedVersion ? (
+      politeStatus = skippedVersion ? (
         <p className="text-[10px] leading-[1.5] text-white/60">
           {`已跳过 v${skippedVersion}，有新版本发布时会再次提醒。`}
         </p>
@@ -460,7 +459,8 @@ export const AboutSection: React.FC<{
           </button>
         )}
       </div>
-      {statusLine}
+      <StatusRegion politeness="polite">{politeStatus}</StatusRegion>
+      <StatusRegion politeness="assertive">{errorStatus}</StatusRegion>
     </div>
   );
 };

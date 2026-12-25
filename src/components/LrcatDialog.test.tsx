@@ -139,21 +139,34 @@ describe('LrcatDialog —— 未匹配与失败', () => {
     expect(screen.getByText(/其中 1 张是「同目录同名」对上的/)).toBeTruthy();
   });
 
-  it('失败列表带文件名与原因', () => {
-    setup({
-      failures: [{ name: 'A', path: 'D:/shoot/A.ARW', reason: 'sidecar 只读' }],
-    });
-    const box = screen.getByLabelText('导入失败报告');
+  it('失败列表带文件名与原因，并通过持久 assertive StatusRegion 播报', () => {
+    const { rerender, props } = setup({ failures: null });
+    const alertRegion = screen.getByRole('alert');
+    expect(alertRegion).toHaveAttribute('aria-live', 'assertive');
+    expect(alertRegion).toBeEmptyDOMElement();
+
+    rerender(
+      <LrcatDialog
+        {...props}
+        failures={[{ name: 'A', path: 'D:/shoot/A.ARW', reason: 'sidecar 只读' }]}
+      />,
+    );
+    expect(screen.getByRole('alert')).toBe(alertRegion);
+    const box = within(alertRegion).getByLabelText('导入失败报告');
     expect(within(box).getByText('A')).toBeTruthy();
     expect(within(box).getByText(/sidecar 只读/)).toBeTruthy();
   });
 
-  it('应用中出现进度与取消按钮', () => {
+  it('应用中出现 role="progressbar" 进度条与取消按钮', () => {
     const { onCancel } = setup({
       applying: true,
       progress: { processed: 1, total: 4 },
     });
-    expect(screen.getByText('1 / 4')).toBeTruthy();
+    const bar = screen.getByRole('progressbar', { name: '正在导入 Lightroom 标记' });
+    expect(bar).toHaveAttribute('aria-valuemin', '0');
+    expect(bar).toHaveAttribute('aria-valuemax', '4');
+    expect(bar).toHaveAttribute('aria-valuenow', '1');
+    expect(screen.getByText('1 / 4（25%）')).toBeTruthy();
     const cancel = screen.getByRole('button', { name: '取消' });
     return userEvent.click(cancel).then(() => {
       expect(onCancel).toHaveBeenCalledTimes(1);

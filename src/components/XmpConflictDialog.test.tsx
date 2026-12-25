@@ -286,3 +286,42 @@ describe('XmpConflictDialog —— 列表变化', () => {
     ]);
   });
 });
+
+describe('XmpConflictDialog —— radiogroup 键盘导航与 roving tabIndex (WCAG 4.1.2)', () => {
+  it('每个 radiogroup 仅已选项为 tabIndex=0，未选项为 tabIndex=-1', () => {
+    setup();
+    for (const row of screen.getAllByRole('radiogroup')) {
+      const radios = Array.from(row.querySelectorAll('[role="radio"]'));
+      expect(radios.map((r) => r.getAttribute('tabindex'))).toEqual(['0', '-1']);
+    }
+  });
+
+  it('方向键（ArrowRight/ArrowLeft/ArrowDown/ArrowUp）在组内切换选中并同步移动焦点', async () => {
+    const user = userEvent.setup();
+    setup();
+    const [keepLocal, useExternal] = radiosOf('A.ARW');
+
+    keepLocal.focus();
+    expect(keepLocal).toHaveFocus();
+
+    await user.keyboard('{ArrowRight}');
+    expect(useExternal).toHaveAttribute('aria-checked', 'true');
+    expect(useExternal).toHaveAttribute('tabindex', '0');
+    expect(keepLocal).toHaveAttribute('tabindex', '-1');
+    expect(useExternal).toHaveFocus();
+
+    await user.keyboard('{ArrowLeft}');
+    expect(keepLocal).toHaveAttribute('aria-checked', 'true');
+    expect(keepLocal).toHaveAttribute('tabindex', '0');
+    expect(useExternal).toHaveAttribute('tabindex', '-1');
+    expect(keepLocal).toHaveFocus();
+
+    await user.keyboard('{ArrowDown}');
+    expect(useExternal).toHaveAttribute('aria-checked', 'true');
+    expect(useExternal).toHaveFocus();
+
+    await user.keyboard('{ArrowUp}');
+    expect(keepLocal).toHaveAttribute('aria-checked', 'true');
+    expect(keepLocal).toHaveFocus();
+  });
+});

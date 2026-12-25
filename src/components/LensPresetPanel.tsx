@@ -1,4 +1,4 @@
-import React, { useState, useId } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Sparkles, Pencil, Trash2, RotateCcw } from 'lucide-react';
 import { useLensPresets } from '../hooks/useLensPresets';
 import {
@@ -7,6 +7,7 @@ import {
   type LensPresetDraft,
 } from '../utils/lensPresets';
 import type { LensPreset } from '../types';
+import { StatusRegion } from './StatusRegion';
 
 interface LensPresetPanelProps {
   isOpen: boolean;
@@ -44,6 +45,12 @@ export const LensPresetPanel: React.FC<LensPresetPanelProps> = ({
   const presetFocalId = useId();
   const presetApertureId = useId();
 
+  const deleteButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const presetNameInputRef = useRef<HTMLInputElement>(null);
+  const [pendingFocus, setPendingFocus] = useState<
+    { kind: 'delete'; index: number } | { kind: 'input' } | null
+  >(null);
+
   const {
     presets,
     isSaving: isPresetSaving,
@@ -52,6 +59,16 @@ export const LensPresetPanel: React.FC<LensPresetPanelProps> = ({
     removePreset,
     restoreDefaults,
   } = useLensPresets(isOpen, onError);
+
+  useEffect(() => {
+    if (!pendingFocus) return;
+    if (pendingFocus.kind === 'delete') {
+      deleteButtonRefs.current[pendingFocus.index]?.focus();
+    } else {
+      presetNameInputRef.current?.focus();
+    }
+    setPendingFocus(null);
+  }, [pendingFocus, presets.length]);
 
   const resetPresetForm = () => {
     setPresetDraft({ ...EMPTY_LENS_PRESET_DRAFT });
@@ -92,8 +109,17 @@ export const LensPresetPanel: React.FC<LensPresetPanelProps> = ({
   };
 
   const handlePresetDelete = async (index: number) => {
+    const nextLength = presets.length - 1;
     const removed = await removePreset(index);
     if (!removed) return;
+
+    // 删除行后恢复焦点：优先下一条删除按钮、其次上一条、列表为空则落回镜头型号输入框，
+    // 防止按钮随行卸载后焦点跌回 document.body。
+    setPendingFocus(
+      nextLength > 0
+        ? { kind: 'delete', index: Math.min(index, nextLength - 1) }
+        : { kind: 'input' },
+    );
 
     // 下标在删除后会整体前移：正在编辑的那条被删就退出编辑态，
     // 否则把编辑目标跟着往前挪一格 —— 不然「保存修改」会写到隔壁那条上。
@@ -201,6 +227,9 @@ export const LensPresetPanel: React.FC<LensPresetPanelProps> = ({
                     <Pencil className="w-3 h-3" aria-hidden="true" />
                   </button>
                   <button
+                    ref={(el) => {
+                      deleteButtonRefs.current[index] = el;
+                    }}
                     type="button"
                     onClick={() => void handlePresetDelete(index)}
                     disabled={isPresetSaving}
@@ -223,6 +252,7 @@ export const LensPresetPanel: React.FC<LensPresetPanelProps> = ({
                 镜头型号
               </label>
               <input
+                ref={presetNameInputRef}
                 id={presetNameId}
                 type="text"
                 value={presetDraft.name}
@@ -311,11 +341,13 @@ export const LensPresetPanel: React.FC<LensPresetPanelProps> = ({
               </button>
             </div>
 
-            {isRestorePending && (
-              <p className="text-[10px] text-amber-300/90 leading-[1.5]">
-                恢复会把你现在的 {presets.length} 条预设整个换成出厂 6 条，不可撤销。
-              </p>
-            )}
+            <StatusRegion politeness="assertive">
+              {isRestorePending && (
+                <p className="text-[10px] text-amber-300/90 leading-[1.5]">
+                  恢复会把你现在的 {presets.length} 条预设整个换成出厂 6 条，不可撤销。
+                </p>
+              )}
+            </StatusRegion>
           </form>
         </div>
       )}

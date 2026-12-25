@@ -101,7 +101,9 @@ describe('LensPresetPanel —— 镜头快捷预设自定义（ADR-013）', () =
 
     await user.click(panel().getByRole('button', { name: '添加预设' }));
 
-    expect(panel().getByRole('alert')).toHaveTextContent('不能为空');
+    expect(
+      panel().getAllByRole('alert').some((el) => /不能为空/.test(el.textContent ?? '')),
+    ).toBe(true);
     expect(invokeCount(SAVE_PRESETS)).toBe(0);
   });
 
@@ -113,7 +115,9 @@ describe('LensPresetPanel —— 镜头快捷预设自定义（ADR-013）', () =
     await user.type(panel().getByLabelText('镜头型号'), ' zeiss zm 35mm f2 ');
     await user.click(panel().getByRole('button', { name: '添加预设' }));
 
-    expect(panel().getByRole('alert')).toHaveTextContent('已经有一条');
+    expect(
+      panel().getAllByRole('alert').some((el) => /已经有一条/.test(el.textContent ?? '')),
+    ).toBe(true);
     expect(invokeCount(SAVE_PRESETS)).toBe(0);
   });
 
@@ -249,5 +253,48 @@ describe('LensPresetPanel —— 镜头快捷预设自定义（ADR-013）', () =
     expect(panel().getByLabelText('镜头型号')).toHaveValue('VM 40mm F1.2');
     // chips 里也不该出现一条库里并不存在的预设
     expect(screen.queryByRole('button', { name: /套用预设 VM 40mm F1.2/ })).toBeNull();
+  });
+
+  it('恢复默认两步确认的警告通过持久 assertive StatusRegion 播报', async () => {
+    const { user } = setup();
+    await screen.findByRole('button', { name: /套用预设 Zeiss ZM 35mm F2/ });
+    await openPanel(user);
+
+    const alertRegion = panel().getByRole('alert');
+    expect(alertRegion).toHaveAttribute('aria-live', 'assertive');
+    expect(alertRegion).toBeEmptyDOMElement();
+
+    await user.click(panel().getByRole('button', { name: '恢复默认' }));
+    expect(panel().getByRole('alert')).toBe(alertRegion);
+    expect(alertRegion).toHaveTextContent(/不可撤销/);
+  });
+
+  it('删除预设后焦点可预测地移至下一条删除按钮、上一条删除按钮或镜头型号输入框', async () => {
+    const threePresets: LensPreset[] = [
+      { name: 'Lens A', focal: '21mm', aperture: 'f/3.5' },
+      { name: 'Lens B', focal: '35mm', aperture: 'f/2.0' },
+      { name: 'Lens C', focal: '50mm', aperture: 'f/1.4' },
+    ];
+    const { user } = setup(threePresets);
+    await screen.findByRole('button', { name: /套用预设 Lens A/ });
+    await openPanel(user);
+
+    // 删第 1 条（Lens A）→ 焦点移到下一条（Lens B）的删除按钮
+    await user.click(panel().getByRole('button', { name: '删除预设 Lens A' }));
+    await waitFor(() =>
+      expect(panel().getByRole('button', { name: '删除预设 Lens B' })).toHaveFocus(),
+    );
+
+    // 删最后一条（Lens C）→ 焦点移到上一条（Lens B）的删除按钮
+    await user.click(panel().getByRole('button', { name: '删除预设 Lens C' }));
+    await waitFor(() =>
+      expect(panel().getByRole('button', { name: '删除预设 Lens B' })).toHaveFocus(),
+    );
+
+    // 删空最后一条（Lens B）→ 焦点移回镜头型号输入框
+    await user.click(panel().getByRole('button', { name: '删除预设 Lens B' }));
+    await waitFor(() =>
+      expect(panel().getByLabelText('镜头型号')).toHaveFocus(),
+    );
   });
 });

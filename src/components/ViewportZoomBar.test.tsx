@@ -12,12 +12,12 @@
  * 变异靶点：把组件内任一 `zoom.effectiveScale` 改为 `const effectiveScale` 别名
  * 或 `zoom.scaleOf(panes.first)`，本文件至少一条变红（见源码纯度与聚焦栏用例）。
  */
-import { describe, it, expect, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import barSource from './ViewportZoomBar.tsx?raw';
 import beforeSource from './BeforeAfterViewport.tsx?raw';
 import splitSource from './SplitCompareViewport.tsx?raw';
-import { ViewportZoomBar } from './ViewportZoomBar';
+import { ViewportZoomBar, ZOOM_ANNOUNCE_DEBOUNCE_MS } from './ViewportZoomBar';
 import { ZOOM_MIN, ZOOM_MAX } from '../utils/viewportZoom';
 import type { DualZoomPan } from '../hooks/useDualZoomPan';
 
@@ -72,25 +72,63 @@ function renderBar(zoom: DualZoomPan<P>) {
 }
 
 describe('ViewportZoomBar —— 联动/独立读数与按钮', () => {
-  it('联动时只渲染合并读数（首栏值）', () => {
-    const zoom = makeZoom({ sync: true, effectiveScale: 1 });
-    renderBar(zoom);
-    expect(screen.getByLabelText('当前缩放 适应')).toBeInTheDocument();
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
-  it('独立时渲染双读数并标出聚焦窗格', () => {
+  it('联动时只渲染合并读数（首栏值），通过 StatusRegion 播报且不在通用 span 上放 aria-label', () => {
+    const zoom = makeZoom({ sync: true, effectiveScale: 1 });
+    const { container } = renderBar(zoom);
+    const status = screen.getByRole('status');
+    expect(status).toHaveAttribute('aria-live', 'polite');
+    expect(status).toHaveTextContent('当前缩放 适应');
+    expect(container.querySelectorAll('span[aria-label]')).toHaveLength(0);
+  });
+
+  it('独立时渲染双读数并标出聚焦窗格，视觉短标 aria-hidden、完整读数在 StatusRegion 中', () => {
     const zoom = makeZoom({
       sync: false,
       activePane: 'after',
       effectiveScale: 1,
       __scales: { before: 1, after: 1 },
     });
-    renderBar(zoom);
-    expect(
-      screen.getByLabelText('当前缩放：前 适应，后 适应（聚焦后图）'),
-    ).toBeInTheDocument();
-    expect(screen.getByText('前 适应')).toBeInTheDocument();
-    expect(screen.getByText('后 适应')).toBeInTheDocument();
+    const { container } = renderBar(zoom);
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('当前缩放：前 适应，后 适应（聚焦后图）');
+    expect(screen.getByText('前 适应')).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.getByText('后 适应')).toHaveAttribute('aria-hidden', 'true');
+    expect(container.querySelectorAll('span[aria-label]')).toHaveLength(0);
+  });
+
+  it('连续滚轮缩放防抖后再更新 StatusRegion 播报，避免淹没读屏队列', () => {
+    vi.useFakeTimers();
+    const { rerender } = renderBar(makeZoom({ sync: true, effectiveScale: 1, __scales: { before: 1, after: 1 } }));
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('当前缩放 适应');
+
+    rerender(
+      <ViewportZoomBar
+        zoom={makeZoom({ sync: true, effectiveScale: 1.25, __scales: { before: 1.25, after: 1.25 } })}
+        panes={PANES}
+        zoomOutLabel="缩小"
+        zoomInLabel="放大"
+      />,
+    );
+    rerender(
+      <ViewportZoomBar
+        zoom={makeZoom({ sync: true, effectiveScale: 2, __scales: { before: 2, after: 2 } })}
+        panes={PANES}
+        zoomOutLabel="缩小"
+        zoomInLabel="放大"
+      />,
+    );
+    // 防抖窗口内尚未刷入中间值
+    expect(status).toHaveTextContent('当前缩放 适应');
+
+    act(() => {
+      vi.advanceTimersByTime(ZOOM_ANNOUNCE_DEBOUNCE_MS);
+    });
+    expect(status).toHaveTextContent('当前缩放 200%');
   });
 
   it('点击缩小/放大转发 zoomBy（1/ZOOM_STEP、ZOOM_STEP），重置转发 reset', () => {

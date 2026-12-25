@@ -191,16 +191,33 @@ export const XmpConflictDialog: React.FC<XmpConflictDialogProps> = ({
                       ['keep-local', '保留本地'],
                       ['use-external', '采用外部'],
                     ] as const
-                  ).map(([value, text]) => (
+                  ).map(([value, text], optionIndex, options) => (
                     <button
                       key={value}
+                      type="button"
                       role="radio"
                       aria-checked={action === value}
+                      tabIndex={action === value ? 0 : -1}
                       aria-label={`${name} ${text}`}
                       disabled={busy}
                       onClick={() =>
                         setSelection((prev) => ({ ...prev, [rowKey(c)]: value }))
                       }
+                      onKeyDown={(e) => {
+                        if (busy) return;
+                        let delta = 0;
+                        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') delta = 1;
+                        else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') delta = -1;
+                        if (delta === 0) return;
+
+                        e.preventDefault();
+                        const nextIndex = (optionIndex + delta + options.length) % options.length;
+                        const [nextValue] = options[nextIndex];
+                        setSelection((prev) => ({ ...prev, [rowKey(c)]: nextValue }));
+                        const groupEl = e.currentTarget.closest('[role="radiogroup"]');
+                        const radios = groupEl?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+                        radios?.[nextIndex]?.focus();
+                      }}
                       className={`focus-ring px-2 py-0.5 rounded text-[11px] whitespace-nowrap transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                         action === value
                           ? 'bg-white text-black font-medium shadow-sm'

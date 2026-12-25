@@ -74,6 +74,38 @@ describe('AboutSection —— 版本与主动检查', () => {
     );
     expect(screen.getByRole('alert')).toHaveTextContent(/请检查网络后重试/);
   });
+
+  it('非错误状态（checking / latest / found / skipped）在持久 polite StatusRegion 中播报', () => {
+    const { rerender } = render(
+      <AboutSection
+        currentVersion="2.0.4"
+        checkState={idle}
+        skippedVersion={null}
+        onCheck={vi.fn()}
+      />,
+    );
+    const statusRegion = screen.getByRole('status');
+    expect(statusRegion).toHaveAttribute('aria-live', 'polite');
+    expect(statusRegion).toBeEmptyDOMElement();
+
+    for (const [state, expected] of [
+      [{ status: 'checking' } as UpdateCheckState, /正在检查更新/],
+      [{ status: 'latest', version: '2.0.4' } as UpdateCheckState, /已是最新版本 v2\.0\.4/],
+      [{ status: 'found', version: '2.0.6' } as UpdateCheckState, /发现 v2\.0\.6/],
+      [{ status: 'skipped', version: '2.0.6' } as UpdateCheckState, /已跳过 v2\.0\.6/],
+    ] as const) {
+      rerender(
+        <AboutSection
+          currentVersion="2.0.4"
+          checkState={state}
+          skippedVersion={state.status === 'skipped' ? '2.0.6' : null}
+          onCheck={vi.fn()}
+        />,
+      );
+      expect(screen.getByRole('status')).toBe(statusRegion);
+      expect(statusRegion).toHaveTextContent(expected);
+    }
+  });
 });
 
 describe('AboutSection —— 撤销跳过', () => {

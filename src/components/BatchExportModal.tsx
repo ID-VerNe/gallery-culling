@@ -4,6 +4,7 @@ import { ExportItem, FilterMode, PhotoGroupInfo } from '../types';
 import { api } from '../services/api';
 import { Modal } from './Modal';
 import { TaskProgressBar } from './TaskProgressBar';
+import { StatusRegion } from './StatusRegion';
 import { useExportForm } from '../hooks/useExportForm';
 import { useExportRun } from '../hooks/useExportRun';
 import { useActivity, useTaskMutex } from '../hooks/useTaskMutex';
@@ -193,17 +194,18 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
                     </span>
                   )}
                 </span>
-                {form.validation && (
-                  <span id={validationId} className="text-amber-200/90">
-                    {form.validation}
-                  </span>
-                )}
-                {/* FR-09：被其它长任务挡住时同样常驻说明。 */}
-                {!form.validation && blockedReason && (
-                  <span id={validationId} className="text-amber-200/90">
-                    {blockedReason}
-                  </span>
-                )}
+                <StatusRegion politeness="polite">
+                  {form.validation ? (
+                    <span id={validationId} className="text-amber-200/90">
+                      {form.validation}
+                    </span>
+                  ) : blockedReason ? (
+                    /* FR-09：被其它长任务挡住时同样常驻说明。 */
+                    <span id={validationId} className="text-amber-200/90">
+                      {blockedReason}
+                    </span>
+                  ) : null}
+                </StatusRegion>
               </>
             )}
           </div>

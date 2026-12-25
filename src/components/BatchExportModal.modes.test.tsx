@@ -126,8 +126,23 @@ describe('F3–F4 LUMEN 门禁', () => {
     await fillTarget(user);
 
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByRole('status')).toHaveTextContent(/正在检测/);
+    expect(
+      screen.getAllByRole('status').some((el) => /正在检测/.test(el.textContent ?? '')),
+    ).toBe(true);
     expect(screen.getByRole('button', { name: '开始生成成片' })).toBeEnabled();
+  });
+
+  it('footer 校验原因通过持久 polite StatusRegion 播报', async () => {
+    const { user } = setup();
+    const validationStatus = screen
+      .getAllByRole('status')
+      .find((el) => /请先选择导出目标文件夹/.test(el.textContent ?? ''));
+    expect(validationStatus).toBeDefined();
+    expect(validationStatus).toHaveAttribute('aria-live', 'polite');
+
+    await fillTarget(user);
+    expect(validationStatus).toBeInTheDocument();
+    expect(validationStatus).toBeEmptyDOMElement();
   });
 
   it('复制模式不显示引擎状态（复制不依赖引擎）', async () => {
@@ -147,7 +162,10 @@ describe('F5 模式切换', () => {
     const { user } = setup();
     await fillTarget(user);
     await user.click(screen.getByRole('button', { name: '开始导出' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('已导出 1 个');
+    expect(await screen.findByText(/已导出 1 个/)).toBeInTheDocument();
+    expect(
+      screen.getAllByRole('status').some((el) => /已导出 1 个/.test(el.textContent ?? '')),
+    ).toBe(true);
 
     await switchToRender(user);
 
@@ -156,7 +174,7 @@ describe('F5 模式切换', () => {
     expect(screen.queryByLabelText('复制对应 JPG 预览')).toBeNull();
     expect(screen.getByLabelText('JPEG 质量')).toBeInTheDocument();
     // 上一次的绿色结果不能残留
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByText(/已导出 1 个/)).toBeNull();
   });
 
   it('footer 预计量随模式换词', async () => {
@@ -267,8 +285,11 @@ describe('F9 取消', () => {
     await fillTarget(user);
     await user.click(screen.getByRole('button', { name: '开始生成成片' }));
 
-    const status = await screen.findByRole('status');
-    expect(status).toHaveTextContent('目标目录未产生任何成片');
+    await screen.findByText(/目标目录未产生任何成片/);
+    const status = screen
+      .getAllByRole('status')
+      .find((el) => /目标目录未产生任何成片/.test(el.textContent ?? ''));
+    expect(status).toBeDefined();
     expect(status).not.toHaveTextContent('已生成');
     expect(onError).not.toHaveBeenCalled();
   });

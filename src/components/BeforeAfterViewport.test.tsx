@@ -15,11 +15,12 @@
  * 依旧不成立 —— 翻页由 App 的全局快捷键与单图视口承担。这里不写「永远查不到按钮」
  * 的假用例，只如实说明。
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import viewportSource from './BeforeAfterViewport.tsx?raw';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { BeforeAfterViewport } from './BeforeAfterViewport';
+import { ZOOM_ANNOUNCE_DEBOUNCE_MS } from './ViewportZoomBar';
 import { jpgFile, makeGroup } from '../test/factories';
 
 const withJpg = (id: string) => makeGroup(id, { jpg: jpgFile(id, 'D:/shoot') });
@@ -39,7 +40,12 @@ function renderBA(props: Partial<ComponentProps<typeof BeforeAfterViewport>> = {
 const unlock = () => fireEvent.click(screen.getByLabelText('切换前后两图联动缩放'));
 
 describe('BeforeAfterViewport —— 联动/独立缩放', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('联动开启（默认）时，放大按钮让两侧同步缩放', () => {
+    vi.useFakeTimers();
     const { imgs } = renderBA();
     expect(imgs).toHaveLength(2);
     expect(imgs[0].style.transform).toContain('scale(1)');
@@ -49,8 +55,11 @@ describe('BeforeAfterViewport —— 联动/独立缩放', () => {
 
     expect(imgs[0].style.transform).toContain('scale(1.25)');
     expect(imgs[1].style.transform).toContain('scale(1.25)');
-    // 联动时只有合并读数（单值）。
-    expect(screen.getByLabelText('当前缩放 125%')).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(ZOOM_ANNOUNCE_DEBOUNCE_MS);
+    });
+    // 联动时只有合并读数（单值），通过 StatusRegion 播报。
+    expect(screen.getByText('当前缩放 125%').closest('[role="status"]')).not.toBeNull();
   });
 
   it('关闭联动后，放大只作用于当前窗格（默认 after），另一侧纹丝不动', () => {
@@ -76,22 +85,37 @@ describe('BeforeAfterViewport —— 联动/独立缩放', () => {
   });
 
   it('独立模式的读数分别显示前/后两侧缩放值，并标出聚焦窗格', () => {
+    vi.useFakeTimers();
     renderBA();
     unlock();
+    act(() => {
+      vi.advanceTimersByTime(ZOOM_ANNOUNCE_DEBOUNCE_MS);
+    });
 
     // 初始两侧都处于「适应」（scale=1），焦点默认在 after。
     // V-01：fit 态读数走 scaleLabel，显示「适应」而非「100%」——原先这里
     // 硬编码 Math.round(scale*100)+'%'，与 Preview/Split 的「适应」措辞不一致，
     // 且同一组件内重置 tooltip 用的却是 scaleLabel，自相矛盾。
     expect(
-      screen.getByLabelText('当前缩放：前 适应，后 适应（聚焦后图）'),
-    ).toBeInTheDocument();
+      screen.getByText('当前缩放：前 适应，后 适应（聚焦后图）').closest('[role="status"]'),
+    ).not.toBeNull();
 
     fireEvent.click(screen.getByLabelText('放大'));
+    act(() => {
+      vi.advanceTimersByTime(ZOOM_ANNOUNCE_DEBOUNCE_MS);
+    });
     // 只有 after 变，before 保持 —— 这正是「独立读数分列两侧」的证据。
     expect(
-      screen.getByLabelText('当前缩放：前 适应，后 125%（聚焦后图）'),
-    ).toBeInTheDocument();
+      screen.getByText('当前缩放：前 适应，后 125%（聚焦后图）').closest('[role="status"]'),
+    ).not.toBeNull();
+  });
+
+  it('调色面板按钮暴露纯 disclosure 语义（aria-expanded + aria-controls，不含 aria-pressed）', () => {
+    renderBA({ isTonalPanelOpen: true });
+    const btn = screen.getByRole('button', { name: '调色面板' });
+    expect(btn).toHaveAttribute('aria-expanded', 'true');
+    expect(btn).toHaveAttribute('aria-controls', 'tonal-adjuster-panel');
+    expect(btn).not.toHaveAttribute('aria-pressed');
   });
 });
 

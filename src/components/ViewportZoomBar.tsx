@@ -14,9 +14,14 @@
  * - title 恒为「缩小 / 放大」，aria-label 由调用方传参（双图带「双图」）。
  * - 底栏单图缩放（`BottomBar` 的 StatusZoom）形态不同，不在此收拢。
  */
+import { useEffect, useState } from 'react';
 import { RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import { ZOOM_STEP, ZOOM_MIN, ZOOM_MAX, scaleLabel } from '../utils/viewportZoom';
 import type { DualZoomPan } from '../hooks/useDualZoomPan';
+import { StatusRegion } from './StatusRegion';
+
+/** 滚轮连续缩放时的播报防抖窗口（ms），避免淹没读屏 polite 队列。 */
+export const ZOOM_ANNOUNCE_DEBOUNCE_MS = 200;
 
 /** 窗格映射：键（hook 的 pane id）+ 展示短标 + aria 长名 + 未激活亮度类。 */
 export interface ZoomBarPanes<P extends string> {
@@ -47,6 +52,24 @@ export const ViewportZoomBar = <P extends string>({
   zoomOutLabel,
   zoomInLabel,
 }: ViewportZoomBarProps<P>) => {
+  const firstLabel = scaleLabel(zoom.scaleOf(panes.first));
+  const secondLabel = scaleLabel(zoom.scaleOf(panes.second));
+  const zoomStatusText = zoom.sync
+    ? `当前缩放 ${firstLabel}`
+    : `当前缩放：${panes.firstName} ${firstLabel}，${panes.secondName} ${secondLabel}（聚焦${
+        zoom.activePane === panes.first ? panes.firstName : panes.secondName
+      }图）`;
+
+  const [announcedText, setAnnouncedText] = useState(zoomStatusText);
+
+  useEffect(() => {
+    if (announcedText === zoomStatusText) return;
+    const timer = window.setTimeout(() => {
+      setAnnouncedText(zoomStatusText);
+    }, ZOOM_ANNOUNCE_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [zoomStatusText, announcedText]);
+
   return (
     <div className="flex items-center gap-0.5 bg-background-surface rounded text-[11px]">
       <button
@@ -58,29 +81,39 @@ export const ViewportZoomBar = <P extends string>({
       >
         <ZoomOut className="w-3.5 h-3.5" aria-hidden="true" />
       </button>
-      {zoom.sync ? (
-        <span
-          className="font-mono tabular-nums text-white/80 w-10 text-center"
-          aria-label={`当前缩放 ${scaleLabel(zoom.scaleOf(panes.first))}`}
-        >
-          {scaleLabel(zoom.scaleOf(panes.first))}
-        </span>
-      ) : (
-        <span
-          className="font-mono tabular-nums text-white/80 px-1 text-center flex items-center gap-1"
-          aria-label={`当前缩放：${panes.firstName} ${scaleLabel(zoom.scaleOf(panes.first))}，${panes.secondName} ${scaleLabel(
-            zoom.scaleOf(panes.second),
-          )}（聚焦${zoom.activePane === panes.first ? panes.firstName : panes.secondName}图）`}
-        >
-          <span className={zoom.activePane === panes.first ? 'text-white' : panes.dimClass}>
-            {panes.firstShort} {scaleLabel(zoom.scaleOf(panes.first))}
-          </span>
-          <span className="text-white/25">/</span>
-          <span className={zoom.activePane === panes.second ? 'text-white' : panes.dimClass}>
-            {panes.secondShort} {scaleLabel(zoom.scaleOf(panes.second))}
-          </span>
-        </span>
-      )}
+      <StatusRegion
+        as="span"
+        politeness="polite"
+        atomic
+        className={
+          zoom.sync
+            ? 'font-mono tabular-nums text-white/80 w-10 text-center'
+            : 'font-mono tabular-nums text-white/80 px-1 text-center flex items-center gap-1'
+        }
+      >
+        {zoom.sync ? (
+          <span aria-hidden="true">{firstLabel}</span>
+        ) : (
+          <>
+            <span
+              aria-hidden="true"
+              className={zoom.activePane === panes.first ? 'text-white' : panes.dimClass}
+            >
+              {panes.firstShort} {firstLabel}
+            </span>
+            <span aria-hidden="true" className="text-white/25">
+              /
+            </span>
+            <span
+              aria-hidden="true"
+              className={zoom.activePane === panes.second ? 'text-white' : panes.dimClass}
+            >
+              {panes.secondShort} {secondLabel}
+            </span>
+          </>
+        )}
+        <span className="sr-only">{announcedText}</span>
+      </StatusRegion>
       <button
         onClick={() => zoom.zoomBy(ZOOM_STEP)}
         disabled={zoom.effectiveScale >= ZOOM_MAX}

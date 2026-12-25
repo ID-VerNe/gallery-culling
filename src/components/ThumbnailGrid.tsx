@@ -13,6 +13,7 @@ import { useGridKeyboard } from '../hooks/useGridKeyboard';
 import { QUERY_EXAMPLES, type QueryParseResult } from '../utils/queryMatch';
 import { GridPhotoCell, makeOptionId } from './GridPhotoCell';
 import { getSharedThumbnailLoader } from './thumbnailLoader';
+import { StatusRegion } from './StatusRegion';
 
 // issue #116：IO 层与 Cell 已移出本文件；旧导入路径经 re-export 保持兼容。
 export { GRID_THUMB_WIDTH, resetThumbnailLoaderForTest } from './thumbnailLoader';
@@ -210,6 +211,10 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
   const queryErrors = queryParse?.errors ?? EMPTY_STRINGS;
   const queryTermCount = queryParse?.terms.length ?? 0;
   const queryPending = queryParse?.pending.length ?? 0;
+  const unsyncedGroups = useMemo(
+    () => (unsyncedIds && unsyncedIds.size > 0 ? groups.filter((g) => unsyncedIds.has(g.id)) : []),
+    [groups, unsyncedIds],
+  );
 
   // issue #200：精修筛选的快捷入口。
   //
@@ -399,6 +404,36 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
         </div>
       </div>
 
+      {/* B6：未同步重试入口（位于 role="listbox" 外部，保持 option 无嵌套交互控件）。 */}
+      {unsyncedGroups.length > 0 && onRetrySync && (
+        <div className="px-2.5 py-1 bg-rose-500/15 border-b border-rose-500/30 flex items-center justify-between gap-2 text-[10px] text-rose-200 shrink-0">
+          <span className="truncate">
+            {unsyncedGroups.length === 1
+              ? `${unsyncedGroups[0].baseName} 未同步到 XMP`
+              : `${unsyncedGroups.length} 张照片未同步到 XMP`}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              if (activeGroup && unsyncedIds?.has(activeGroup.id) && unsyncedGroups.length === 1) {
+                onRetrySync(activeGroup);
+              } else {
+                unsyncedGroups.forEach((g) => onRetrySync(g));
+              }
+            }}
+            className="focus-ring shrink-0 px-2 min-h-6 rounded bg-rose-500/90 hover:bg-rose-500 text-white text-[10px] font-medium transition-colors whitespace-nowrap"
+            title="未同步到 XMP 侧边栏，点击重试"
+            aria-label={
+              unsyncedGroups.length === 1
+                ? `重试同步 ${unsyncedGroups[0].baseName} 到 XMP`
+                : `重试同步全部 ${unsyncedGroups.length} 张未同步照片到 XMP`
+            }
+          >
+            {unsyncedGroups.length === 1 ? '重试同步' : `全部重试 (${unsyncedGroups.length})`}
+          </button>
+        </div>
+      )}
+
       {/* Search field — only present while open, so the grid keeps its width */}
       {searchOpen && (
         <div className="px-2 py-1.5 border-b border-border-default bg-background-base shrink-0">
@@ -429,11 +464,20 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
           {/* FR-06 状态行：错误 / 示例 / 条件数。
               刻意不做成红色输入框：语法门槛是这条需求的主要风险，报错要像
               「提示」而不是「拒绝」，用户才不会因为怕报错而不去用语法。 */}
-          <div id="grid-query-hint" className="mt-1 min-h-[15px] text-[10px] leading-[15px]">
+          <StatusRegion
+            id="grid-query-hint"
+            politeness="polite"
+            className="mt-1 min-h-[15px] text-[10px] leading-[15px]"
+          >
             {queryErrors.length > 0 ? (
               <span className="text-amber-400/90" title={queryErrors.join('\n')}>
                 {queryErrors[0]}
-                {queryErrors.length > 1 && `（另有 ${queryErrors.length - 1} 处）`}
+                {queryErrors.length > 1 && (
+                  <>
+                    <span aria-hidden="true">{`（另有 ${queryErrors.length - 1} 处）`}</span>
+                    <span className="sr-only">{`；${queryErrors.slice(1).join('；')}`}</span>
+                  </>
+                )}
               </span>
             ) : searchQuery.trim() === '' ? (
               <span className="flex items-center gap-1 flex-wrap text-white/35">
@@ -462,7 +506,7 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
                 {queryTermCount} 个条件 · 匹配 {groups.length} 张
               </span>
             ) : null}
-          </div>
+          </StatusRegion>
         </div>
       )}
 
@@ -585,7 +629,6 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
                         isCandidate={isCandidate}
                         onClick={(e) => handleCellClick(e, itemIndex)}
                         isUnsynced={unsyncedIds?.has(group.id) ?? false}
-                        onRetrySync={onRetrySync}
                         loader={loader}
                       />
                     );
@@ -604,7 +647,13 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
               role="option"
               id={makeOptionId(activeGroup.id)}
               aria-selected="true"
-              aria-label={`第 ${selectedIndex + 1} / ${groups.length} 张，${activeGroup.baseName}`}
+              aria-label={[
+                `第 ${selectedIndex + 1} / ${groups.length} 张`,
+                activeGroup.baseName,
+                unsyncedIds?.has(activeGroup.id) ? '未同步到 XMP' : null,
+              ]
+                .filter(Boolean)
+                .join('，')}
               className="sr-only"
             />
           )}

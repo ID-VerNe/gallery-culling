@@ -10,6 +10,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { SplitCompareViewport } from './SplitCompareViewport';
 import { BeforeAfterViewport } from './BeforeAfterViewport';
+import { ZOOM_ANNOUNCE_DEBOUNCE_MS } from './ViewportZoomBar';
 import { ExifCapsule } from './ExifCapsule';
 import type { PhotoGroupInfo, LumenStatus } from '../types';
 
@@ -65,14 +66,16 @@ function group(id: string): PhotoGroupInfo {
 }
 
 describe('视口缩放读数一致性', () => {
-  it('UX-04：Split 的 aria-label 不得出现重复百分号或「适应%」', () => {
+  it('UX-04：Split 的缩放播报不得出现重复百分号或「适应%」', () => {
     renderSplit();
-    const labels = screen.getAllByLabelText(/当前缩放/).map((el) => el.getAttribute('aria-label'));
-    expect(labels.length).toBeGreaterThan(0);
-    for (const l of labels) {
-      expect(l).not.toBeNull();
-      expect(l!).not.toContain('%%');
-      expect(l!).not.toContain('适应%');
+    const texts = screen
+      .getAllByRole('status')
+      .map((el) => el.textContent ?? '')
+      .filter((t) => t.includes('当前缩放'));
+    expect(texts.length).toBeGreaterThan(0);
+    for (const t of texts) {
+      expect(t).not.toContain('%%');
+      expect(t).not.toContain('适应%');
     }
   });
 
@@ -83,7 +86,7 @@ describe('视口缩放读数一致性', () => {
       />,
     );
     // scale=1 实为「适应窗口」，原先硬编码显示 100%
-    expect(screen.getByLabelText('当前缩放 适应')).toBeTruthy();
+    expect(screen.getByText('当前缩放 适应').closest('[role="status"]')).not.toBeNull();
   });
 
   it('V-04：重置按钮的 aria-label 必须含当前缩放（不能只有 title 有）', () => {
@@ -123,7 +126,10 @@ describe('issue #22：收尾不改变缩放读数', () => {
     const host = imgs[0].parentElement as HTMLElement;
 
     fireEvent.doubleClick(host);
-    expect(screen.getAllByLabelText('当前缩放 250%').length).toBeGreaterThan(0);
+    act(() => {
+      vi.advanceTimersByTime(ZOOM_ANNOUNCE_DEBOUNCE_MS);
+    });
+    expect(screen.getByText('当前缩放 250%').closest('[role="status"]')).not.toBeNull();
 
     fireEvent.pointerDown(host, { button: 0, clientX: 100, clientY: 400, pointerId: 1 });
     vi.advanceTimersByTime(16);
@@ -138,7 +144,7 @@ describe('issue #22：收尾不改变缩放读数', () => {
 
     expect(readScale(imgs[0])).toBe(2.5);
     expect(readScale(imgs[1])).toBe(2.5);
-    expect(screen.getAllByLabelText('当前缩放 250%').length).toBeGreaterThan(0);
+    expect(screen.getByText('当前缩放 250%').closest('[role="status"]')).not.toBeNull();
   });
 });
 

@@ -15,6 +15,8 @@
 import React, { useState } from 'react';
 import { AlertTriangle, Database } from 'lucide-react';
 import { Modal } from './Modal';
+import { TaskProgressBar } from './TaskProgressBar';
+import { StatusRegion } from './StatusRegion';
 import { fileNameOf } from '../utils/pathNormalize';
 import { selectLrcatWrites } from '../utils/lrcatMatch';
 import type { LrcatPlan } from '../utils/lrcatMatch';
@@ -182,39 +184,34 @@ export const LrcatDialog: React.FC<LrcatDialogProps> = ({
             </p>
 
             {/* 进度 */}
-            {progress && (
-              <div className="space-y-1">
-                <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
-                  <div
-                    className="h-full bg-white transition-[width] duration-150"
-                    style={{ width: `${(progress.processed / Math.max(1, progress.total)) * 100}%` }}
-                  />
-                </div>
-                <p className="text-[11px] text-white/50">
-                  {progress.processed} / {progress.total}
-                </p>
-              </div>
-            )}
+            <TaskProgressBar
+              isRunning={Boolean(progress)}
+              processed={progress?.processed ?? 0}
+              total={progress?.total ?? 0}
+              label="正在导入 Lightroom 标记"
+            />
 
-            {/* 失败 */}
-            {failures && failures.length > 0 && (
-              <section
-                aria-label="导入失败报告"
-                className="rounded-md border border-red-400/30 bg-red-400/5 px-3 py-2 space-y-1"
-              >
-                <p className="text-[12px] text-red-200/90">{failures.length} 张写盘失败</p>
-                <ul className="max-h-32 overflow-y-auto space-y-1 pr-1">
-                  {failures.map((f) => (
-                    <li key={f.path || f.name} className="text-[11px] font-mono text-white/70">
-                      <span className="truncate" title={f.path}>
-                        {f.name}
-                      </span>
-                      <span className="text-white/40"> — {f.reason}</span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
+            {/* 失败（持久挂载 assertive live region，避免与错误同时挂载被读屏忽略） */}
+            <StatusRegion politeness="assertive">
+              {failures && failures.length > 0 && (
+                <section
+                  aria-label="导入失败报告"
+                  className="rounded-md border border-red-400/30 bg-red-400/5 px-3 py-2 space-y-1"
+                >
+                  <p className="text-[12px] text-red-200/90">{failures.length} 张写盘失败</p>
+                  <ul className="max-h-32 overflow-y-auto space-y-1 pr-1">
+                    {failures.map((f) => (
+                      <li key={f.path || f.name} className="text-[11px] font-mono text-white/70">
+                        <span className="truncate" title={f.path}>
+                          {f.name}
+                        </span>
+                        <span className="text-white/40"> — {f.reason}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </StatusRegion>
 
             {/* 未匹配（LR 有、当前目录没有） */}
             {plan && plan.unmatched.length > 0 && (
