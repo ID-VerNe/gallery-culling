@@ -140,10 +140,6 @@ Tauri 的 WebView2 不把 DOM 暴露给 Windows UI Automation，所以界面断�
 3. `e2e/run-inapp.mjs` 读日志断言 UI 部分，并**直接读文件系统**断言落盘与清单
    （浏览器里读不到目录，账实对账必须在外侧做）。
 
-`e2e/run.mjs` + `suites/01-08` 是旧的 Playwright 路线，本机只会白等到超时。
-**DEPRECATED**：保留只为在 CDP 正常的机器上仍可用，不再新增用例、不纳入
-`npm run e2e` 或发版闸门；新用例一律走 `run-inapp.mjs`。
-
 ## `ui-contract` 覆盖什么（issue #53 · issue #62 改写）
 
 底栏的几类契约只有真实浏览器能证伪，vitest（jsdom）只能看 `className`：
@@ -222,15 +218,12 @@ issue #106 的提权两场景（已开 PS 收不到 RAW / 新起 PS 未提权）
 ```
 e2e/
   run-inapp.mjs           应用内驱动编排器（真窗口用例走这条）
-  run.mjs                 旧 Playwright 编排器（DEPRECATED，本机不可用）
   lib/
     app.mjs               应用生命周期：启停 / 端口回收 / 日志等待
-    harness.mjs           CDP 连接、弹窗清理、底栏读取、断言与报告（旧路线用）
     real-raw.mjs          真实 RAW 自动探测 + detail 夹具准备（issue #212）
     close-app.ps1         CloseMainWindow（触发 onCloseRequested）
   fixtures/
     generate.mjs          确定性素材 + EXPECTED 期望态表
-  suites/                 旧 Playwright 套件（01-08，DEPRECATED）
   .tmp/                   运行时产物（素材 / 日志 / realraw），已 gitignore
 ```
 
@@ -263,7 +256,7 @@ e2e/
   `msedgewebview2 has stopped working` / `Error launching CrashSender.exe`。
   要加参数请用 `lib/app.mjs` 的 `webviewArgs()`，它显式带上 `--in-process-gpu`。
   应用内驱动**完全不需要** CDP，所以根本别传。
-- **CDP 调试端口只服务第一个请求。** 别拿 `cdpReady()` + `appPageReady()` 当就绪
+- **CDP 调试端口只服务第一个请求。** 别拿 CDP 端点当就绪
   信号 —— 本机第二个请求（`/json/list`）就卡死，只会白等到超时。应用内驱动的
   就绪信号是 `e2e-app.log` 里的 `[boot-v2]` / `=== e2e done`。
 - **Windows 上不要用 Git bash 当 shell。** MSYS 会把 `/F` `/T` `/PID` 这类

@@ -1,9 +1,7 @@
 /**
- * 真应用生命周期管理：带 WebView2 远程调试启动 / 就绪探测 / 优雅关闭 / 重启。
+ * 真应用生命周期管理：启动 dev 进程树 / 端口回收 / 日志等待 / 优雅关闭。
  *
- * 为什么要远程调试：Tauri 的 WebView2 不把 DOM 暴露给 Windows UI Automation，
- * 所以 e2e 走 CDP（`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port`）
- * 用 Playwright 连真实窗口 —— 连的是真窗口 + 真 Rust 后端，不是 mock。
+ * 供应用内驱动编排器（`e2e/run-inapp.mjs`）使用，驱动的是真窗口 + 真 Rust 后端，不是 mock。
  */
 import { spawn, execSync } from 'node:child_process';
 import path from 'node:path';
@@ -34,7 +32,7 @@ export const REAL_DEV_DB = path.join(PROJECT_ROOT, 'src-tauri', 'gallery_culling
  *
  * 为什么空库就够了：`useAppSettings` 的回填有真值守卫（`if (s.defaultJpgFolder)`），
  * 空串不会覆盖场景刚填的夹具路径；反过来，测试也不会把夹具路径写回用户库。
- * 必须在 spawn 之前调用一次；`restartApp` 等重启路径复用同一目录，中途不能清，
+ * 必须在 spawn 之前调用一次；两段进程重启路径复用同一目录，中途不能清，
  * 否则会话恢复场景会被自己抹掉。
  */
 export function resetE2eDataDir() {
@@ -194,7 +192,7 @@ export async function cdpReady(timeoutMs = 5000) {
 /**
  * 把 dev 进程树拉起来并把输出落盘（**不等就绪**）。
  *
- * 两条路共用：`launchApp`（等 CDP 页面）与应用内驱动编排器（等日志）。
+ * 供应用内驱动编排器（`spawnDevTree`）启动进程并等日志。
  * 走过两条弯路，记在这里免得再踩：
  *   - stdio 传 fd：Windows + detached 下句柄传不进去，日志恒为 0 字节；
  *   - .cmd shim + 参数：cmd.exe 会把整串当命令行重新解析，转义极易出错。
@@ -253,7 +251,7 @@ function spawnDevProcess({ logFile, extraEnv = {}, windowWidth = 0 }) {
     {
       cwd: PROJECT_ROOT,
       // issue #81：无论哪个编排器起 dev 进程，库都必须落在 e2e 自己的目录里。
-      // 放在这里而不是各调用点，是为了让 `restartApp` / 未来新增入口一并生效。
+      // 放在这里而不是各调用点，是为了让两段进程重启 / 未来新增入口一并生效。
       env: { ...process.env, [DATA_DIR_ENV]: E2E_DATA_DIR, ...extraEnv },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
@@ -276,8 +274,7 @@ function spawnDevProcess({ logFile, extraEnv = {}, windowWidth = 0 }) {
  * 启动 dev 进程树但**不等 CDP 就绪**（应用内驱动场景用）。
  *
  * 为什么需要这条独立入口：本机 WebView2 的 CDP 端口只服务第一个请求，
- * 第二个请求（`/json/list`）就永久卡死，于是 `launchApp` 的 `appPageReady()`
- * 永远为假、白等到超时（详见
+ * 第二个请求（`/json/list`）就永久卡死，外部 CDP 探测永远不可用（详见
  * `.plan/lumen-preset-autotone-console-diagnosis-2026-10-15.md`）。
  * 应用内驱动的就绪信号是 `e2e/.tmp/e2e-app.log` 里的 `[boot-v2]` 行，
  * 与 CDP 无关 —— 所以这里只把进程拉起来，就绪判断交给日志。
@@ -323,63 +320,6 @@ export async function waitForLog(
   }
 }
 
-/**
- * 启动应用并等到「CDP 就绪 + 页面已渲染出应用根节点」。
- * 首次/改动 Rust 后要重新编译，给足超时。
- *
- * 注意：本机 WebView2 上这条路**走不通**（CDP 只服务第一个请求，
- * `appPageReady()` 永远为假）。保留它只为在 CDP 正常的机器上仍可用；
- * 本机请用 `spawnDevTree` + `waitForLog`。
- */
-export async function launchApp({
-  logFile = path.join(PROJECT_ROOT, 'e2e', '.tmp', 'tauri-dev.log'),
-  timeoutMs = 15 * 60_000,
-} = {}) {
-  const child = await spawnDevTree({
-    logFile,
-    extraEnv: {
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: webviewArgs(`--remote-debugging-port=${CDP_PORT}`),
-    },
-  });
-
-  const t0 = Date.now();
-  let lastLen = 0;
-  while (Date.now() - t0 < timeoutMs) {
-    await sleep(1500);
-    const ready = await cdpReady(3000);
-    // 端口起来后还要等**应用页面**真的挂上（CDP 先于 React 就绪）
-    if (ready && (await appPageReady())) {
-      // 再给前端一点时间完成首屏渲染与设置回填
-      await sleep(2500);
-      return { child, logFile, bootMs: Date.now() - t0 };
-    }
-    try {
-      const size = fs.statSync(logFile).size;
-      if (size !== lastLen) {
-        lastLen = size;
-        const tail = fs.readFileSync(logFile, 'utf8').slice(-2000);
-        const m = [...tail.matchAll(/error[^\n]*/gi)].map((x) => x[0]);
-        if (m.length) console.error('  [tauri dev] ' + m[m.length - 1].slice(0, 220));
-      }
-    } catch {
-      /* noop */
-    }
-  }
-  let tail = '';
-  try {
-    tail = fs.readFileSync(logFile, 'utf8').slice(-3000);
-  } catch {
-    /* noop */
-  }
-  throw new Error(
-    `应用启动超时（${Math.round(timeoutMs / 1000)}s）。` +
-      (tail ? `
---- ${logFile} 尾部 ---
-${tail}` : `
-日志为空：${logFile}`),
-  );
-}
-
 /** 端口是否已无人应答（cdp 9222 与 vite 1420 都要等）。 */
 async function waitPortFree(timeoutMs) {
   const t0 = Date.now();
@@ -399,40 +339,6 @@ async function viteReady(timeoutMs) {
     clearTimeout(t);
     return res.ok;
   } catch {
-    return false;
-  }
-}
-
-/** `/json/list` 的异常只报一次（每 1.5s 轮询一次，重复打印会淹掉日志）。 */
-let appPageDiagOnce = false;
-
-/**
- * 应用页面 target 是否已出现（url 指到 vite dev server）。
- *
- * 本机 WebView2 的 CDP 端口只服务第一个请求，这里通常永远拿不到结果。
- * 首次失败时把实际 target 列表打出来 —— 免得下次又在「CDP 通了但页面
- * 不就绪」上从头排查一遍（上一轮就为此白等了 900s）。
- */
-async function appPageReady() {
-  try {
-    const list = await (await fetch(`${CDP_URL}/json/list`)).json();
-    const targets = Array.isArray(list) ? list : [];
-    const hit = targets.some(
-      (t) => t && t.type === 'page' && typeof t.url === 'string' && t.url.includes('1420'),
-    );
-    if (!hit && !appPageDiagOnce) {
-      appPageDiagOnce = true;
-      const brief = targets
-        .map((t) => `${(t && t.type) || '?'}:${String((t && t.url) || '').slice(0, 60)}`)
-        .join(' | ');
-      console.warn(`  [cdp] 未匹配到应用页面；targets(${targets.length})=${brief || '空'}`);
-    }
-    return hit;
-  } catch (e) {
-    if (!appPageDiagOnce) {
-      appPageDiagOnce = true;
-      console.warn(`  [cdp] /json/list 失败：${e && e.message}`);
-    }
     return false;
   }
 }
@@ -458,13 +364,4 @@ export async function closeAppGracefully(timeoutMs = 30_000) {
   killApp();
   await sleep(1000);
   return !isAppRunning();
-}
-
-/** 重启（会话恢复套件用）。 */
-export async function restartApp(opts) {
-  await closeAppGracefully();
-  // 关窗后 npm/vite 仍活着，必须整棵回收，否则重启会起第二个 vite 抢端口
-  killDevTree();
-  await sleep(1500);
-  return launchApp(opts);
 }
