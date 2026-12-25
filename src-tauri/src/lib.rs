@@ -133,8 +133,6 @@ pub fn run() {
             commands::lumen_preview_cmd,
             commands::lumen_detail_cmd,
             commands::lumen_sync_ratings_cmd,
-            commands::lumen_get_recipe_cmd,
-            commands::lumen_apply_recipe_cmd,
             commands::lumen_capabilities_cmd,
             commands::lumen_apply_preset_cmd,
             commands::apply_tone_cmd,

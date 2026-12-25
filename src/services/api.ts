@@ -17,7 +17,6 @@ import type {
   LumenMaskResult,
   LumenPreviewResult,
   LumenRatingSyncResult,
-  LumenRecipe,
   LumenStatus,
   LrcatReadResult,
   LensPreset,
@@ -471,19 +470,6 @@ export const api = {
    */
   syncLumenRatings: async (folder: string): Promise<LumenRatingSyncResult> => {
     return await invoke<LumenRatingSyncResult>('lumen_sync_ratings_cmd', { folder });
-  },
-
-  /** 读取 LUMEN RAW 侧 recipe（available=false 表示引擎不可用） */
-  getLumenRecipe: async (filePath: string): Promise<LumenRecipe> => {
-    return await invoke<LumenRecipe>('lumen_get_recipe_cmd', { filePath });
-  },
-
-  /** 把调色滑杆写入 LUMEN RAW recipe */
-  applyLumenRecipe: async (filePath: string, changes: unknown): Promise<void> => {
-    await invoke('lumen_apply_recipe_cmd', {
-      filePath,
-      recipeJson: JSON.stringify(changes),
-    });
   },
 
   /** 探测 sidecar 能力（命令表 + 预设 + AI 可用性） */
