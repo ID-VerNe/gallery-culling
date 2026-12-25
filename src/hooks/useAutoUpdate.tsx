@@ -104,6 +104,7 @@ export function useAutoUpdate() {
         }
       })
       .catch((err) => {
+        // eslint-disable-next-line no-console
         console.error('Failed to read app version:', err);
       });
     return () => {
@@ -155,6 +156,7 @@ export function useAutoUpdate() {
           setCheckState({ status: 'error', error: String(err) });
         } else {
           // Silent by design: a failed update check is not actionable for the user.
+          // eslint-disable-next-line no-console
           console.error('Failed to check for updates:', err);
         }
       }
@@ -217,6 +219,7 @@ export function useAutoUpdate() {
       setPhase('installing');
       setStatus(INSTALLING_STATUS);
     } catch (err) {
+      // eslint-disable-next-line no-console
       console.error('Failed to install update:', err);
       // 下载/启动安装器就失败了，安装器根本没跑，别让下次启动误报「上次升级未完成」。
       clearPendingRecord();

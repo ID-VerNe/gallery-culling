@@ -24,7 +24,7 @@ function expectedCounts() {
 
 const FLAG_TEXT = { pick: '已保留', reject: '已淘汰', none: '' };
 
-export async function run({ page, browser }) {
+export async function run({ page }) {
   const R = createReporter(name);
 
   R.section('扫描');

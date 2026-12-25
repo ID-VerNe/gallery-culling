@@ -519,6 +519,7 @@ export function useKeyboardShortcuts({
     onPinLeft,
     onPinRight,
     onTogglePinCurrent,
+    onNotify,
     onOpenMetadataModal,
     onToggleBeforeAfter,
     onToggleTonalPanel,

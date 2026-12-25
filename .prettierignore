@@ -1,0 +1,33 @@
+# Dependencies and build outputs
+node_modules/
+node_modules__pnpm_backup/
+dist/
+dist-ssr/
+coverage/
+
+# Rust / Tauri
+src-tauri/
+
+# Generated fixtures & local scratch
+e2e/.tmp/
+e2e/fixtures/
+lumen-raw/
+work/
+.venv/
+.worktrees/
+.pipeline/
+.plan/
+.handoffs/
+public/
+
+# Docs, lockfiles, and non-JS/TS config assets
+doc/
+docs/
+package-lock.json
+*.md
+*.json
+*.yml
+*.yaml
+*.html
+*.css
+*.ps1

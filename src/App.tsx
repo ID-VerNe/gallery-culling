@@ -171,7 +171,7 @@ function AppShell() {
     (id: string, patch: Partial<PhotoGroupInfo>) => {
       setGroups((prev) => prev.map((g) => (g.id === id ? { ...g, ...patch } : g)));
     },
-    [],
+    [setGroups],
   );
 
   /**
@@ -223,9 +223,10 @@ function AppShell() {
     onGroupPatched: patchGroup,
     onSynced: markSynced,
   });
+  const { refreshNow: refreshXmpNow } = xmpRefresh;
   const handleRefreshXmp = useCallback(() => {
-    void xmpRefresh.refreshNow();
-  }, [xmpRefresh.refreshNow]);
+    void refreshXmpNow();
+  }, [refreshXmpNow]);
 
   const batch = useBatchOps({
     filteredGroups,
@@ -399,7 +400,7 @@ function AppShell() {
     const temp = selectedIndex;
     setSelectedIndex(compareIndex);
     setCompareIndex(temp);
-  }, [selectedIndex, compareIndex]);
+  }, [selectedIndex, compareIndex, setSelectedIndex, setCompareIndex]);
 
   const pin = useComparePin({
     filteredGroups,
@@ -467,7 +468,7 @@ function AppShell() {
       : filteredGroups;
   /** 默认存到「当前目录旁边」，这样照片都在 album 目录下、相对路径生效。 */
   const albumDefaultPath = jpgFolder.trim()
-    ? `${jpgFolder.trim().replace(/[\/]+$/, '')}.galleryalbum`
+    ? `${jpgFolder.trim().replace(/\/+$/, '')}.galleryalbum`
     : undefined;
 
   /**
@@ -485,7 +486,7 @@ function AppShell() {
       }
       handleSortOrderChange(order);
     },
-    [album.path, handleSortOrderChange, setSortOrder],
+    [album.path, handleSortOrderChange, setGroups, setSortOrder],
   );
 
   // 「有基准且基准在左」的对比模式下，± 与宫格点击作用在**对比候选**而非当前
@@ -561,7 +562,7 @@ function AppShell() {
         }),
       );
     },
-    [],
+    [setGroups],
   );
 
   // C3：切图/选片也走保护 —— 调色有未保存改动时先确认，避免切走即丢失。
@@ -583,7 +584,7 @@ function AppShell() {
     setShowTonalPanel(false);
     setGridSearchOpen(true);
     setGridSearchFocusToken((t) => t + 1);
-  }, [setShowTonalPanel]);
+  }, [setShowTonalPanel, setGridSearchOpen, setGridSearchFocusToken]);
 
   // FR-05：`Z` = 1:1 细节。缩放状态属于视口，App 只做键位 → 视口的转发，
   // 因此用 ref 通道（而不是把 zoom 提到 App：双栏/前后对照各有一份，提上来
@@ -684,7 +685,7 @@ function AppShell() {
         onBrowseAuto: handleBrowseAuto,
         onShowAll: () => setFilterMode('all'),
       }),
-    [groups.length, filteredGroups.length, handleBrowseAuto],
+    [groups.length, filteredGroups.length, handleBrowseAuto, setFilterMode],
   );
 
   return (

@@ -53,6 +53,7 @@ export function useAiMask({ onApplyMask }: UseAiMaskOptions): UseAiMaskResult {
       // 任务成功才关对话框（closeOnConfirm={false} 已阻止乐观关闭）。
       setPendingMask(false);
     } catch (err) {
+      // eslint-disable-next-line no-console
       console.error('AI 蒙版失败:', err);
       setMaskError(err instanceof Error ? err.message : String(err));
     } finally {

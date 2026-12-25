@@ -141,6 +141,7 @@ export function useBatchOps(opts: {
           markSynced(g.id);
           ok++;
         } catch (err) {
+          // eslint-disable-next-line no-console
           console.error('Batch XMP update error:', err);
           markUnsynced(g.id);
           failed++;

@@ -67,6 +67,7 @@ export function useLumenOrchestration({
     api
       .getLumenCapabilities()
       .then((c) => active && setCaps(c))
+      // eslint-disable-next-line no-console
       .catch((e) => console.warn('LUMEN 能力探测失败:', e));
     return () => {
       active = false;

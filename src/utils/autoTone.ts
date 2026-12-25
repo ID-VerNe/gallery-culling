@@ -142,6 +142,7 @@ export function computeAutoTone(imgElement: HTMLImageElement): ToneAdjustments |
       contrast: autoContrast,
     };
   } catch (err) {
+    // eslint-disable-next-line no-console
     console.warn('Failed to compute auto tone:', err);
     return null;
   }

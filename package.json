@@ -13,6 +13,10 @@
     "gates": "node scripts/run-gates.mjs ci",
     "gates:static": "node scripts/run-gates.mjs ci --shard static",
     "gates:list": "node scripts/run-gates.mjs --list",
+    "lint": "node node_modules/eslint/bin/eslint.js src scripts e2e vite.config.ts vitest.config.ts postcss.config.js tailwind.config.js eslint.config.mjs",
+    "lint:fix": "node node_modules/eslint/bin/eslint.js --fix src scripts e2e vite.config.ts vitest.config.ts postcss.config.js tailwind.config.js eslint.config.mjs",
+    "format": "node node_modules/prettier/bin/prettier.cjs --write src scripts e2e vite.config.ts vitest.config.ts postcss.config.js tailwind.config.js eslint.config.mjs",
+    "format:check": "node node_modules/prettier/bin/prettier.cjs --check src scripts e2e vite.config.ts vitest.config.ts postcss.config.js tailwind.config.js eslint.config.mjs",
     "parity": "node scripts/check-pr-parity.mjs",
     "tauri": "tauri",
     "release": "node scripts/release.mjs",
@@ -46,6 +50,7 @@
     "tailwind-merge": "^3.0.1"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@tauri-apps/cli": "^2.2.7",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^7.0.1",
@@ -56,11 +61,17 @@
     "@vitejs/plugin-react": "^4.3.4",
     "@vitest/coverage-v8": "^4.1.11",
     "autoprefixer": "^10.4.20",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.2.0",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "globals": "^17.15.1",
     "jsdom": "^29.1.1",
     "playwright-core": "^1.64.0",
     "postcss": "^8.5.2",
+    "prettier": "^3.10.3",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.3",
+    "typescript-eslint": "^8.77.0",
     "vite": "^6.1.1",
     "vitest": "^4.1.11"
   }

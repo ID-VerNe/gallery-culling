@@ -204,6 +204,7 @@ export function useXmpRefresh({
       try {
         reportRefresh(await api.refreshFromXmp(targets));
       } catch (err) {
+        // eslint-disable-next-line no-console
         console.error('refresh_from_xmp_cmd failed:', err);
         toastRef.current.error(`读取 XMP 失败：${String(err)}`);
       } finally {
@@ -295,6 +296,7 @@ export function useXmpRefresh({
           `${failed.length} 张未能写入，仍留在列表里可以再选一次。\n${head}${more}`,
         );
       } catch (err) {
+        // eslint-disable-next-line no-console
         console.error('resolve_xmp_conflicts_cmd failed:', err);
         // 弹窗保持原样：一张都没落地，用户的选择还该留着。
         toastRef.current.error(`裁决未能生效：${String(err)}`);

@@ -28,8 +28,8 @@ import { ROOT, buildCss, collectSourceFiles } from './tailwind-gate-lib.mjs';
 // 门禁的加载路径上，而 check-gates-manifest 只看 check-*.mjs 的字面量。运行时
 // 实际走 lib 的 import，删掉这两行只会让「parity 空 node_modules 时 fail-closed」
 // 的保证静默消失（issue #24）。
-import postcss from 'postcss';
-import tailwindcss from 'tailwindcss';
+import 'postcss';
+import 'tailwindcss';
 
 export { ROOT, buildCss, collectSourceFiles };
 

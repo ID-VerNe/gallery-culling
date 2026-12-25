@@ -13,7 +13,7 @@ export const name = '02-rating';
 const xp = (stem) => path.join(JPG, `${stem}.xmp`);
 const TARGET = 'IMG_008'; // 无 sidecar 的干净照片
 
-export async function run({ page, browser }) {
+export async function run({ page }) {
   const R = createReporter(name);
 
   fs.rmSync(xp(TARGET), { force: true }); // 确保走「全新写入」路径

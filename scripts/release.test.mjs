@@ -6,7 +6,6 @@
  * （#45 / #46 / #47）只有真窗口能暴露。所以三条判定（通过放行 / 失败中止 /
  * 显式跳过留痕）都要能被单独造数据打红。
  */
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

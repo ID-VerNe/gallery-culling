@@ -4,7 +4,7 @@ import { JPG, RAW, EXPECTED, PAIRED_STEMS, RAW_ONLY_STEM } from '../fixtures/gen
 export const name = '06-raw-settings';
 const N_JPG = Object.keys(EXPECTED).length - 1; // 12
 
-export async function run({ page, browser }) {
+export async function run({ page }) {
   const R = createReporter(name);
   await scanAndWait(page, { jpgFolder: JPG, rawFolder: RAW });
 

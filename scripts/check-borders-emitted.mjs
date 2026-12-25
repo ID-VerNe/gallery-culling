@@ -36,8 +36,8 @@ import { fileURLToPath } from 'node:url';
 import { ROOT, buildCss, collectSourceFiles } from './tailwind-gate-lib.mjs';
 // 为 depProblems 保留的直引（issue #127）：见 check-theme-alpha.mjs 同款注释 ——
 // 本文件的外部 import 仍需落在某条 ci 门禁的加载路径上，运行时实际走 lib 的 import。
-import postcss from 'postcss';
-import tailwindcss from 'tailwindcss';
+import 'postcss';
+import 'tailwindcss';
 
 export { ROOT, buildCss, collectSourceFiles };
 

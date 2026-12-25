@@ -36,6 +36,7 @@ export function useLensPresets(
       })
       .catch((err) => {
         if (cancelled) return;
+        // eslint-disable-next-line no-console
         console.error('Failed to load lens presets:', err);
         setPresets(BUILTIN_LENS_PRESETS);
       });

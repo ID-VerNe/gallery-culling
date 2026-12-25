@@ -100,6 +100,7 @@ export function useAlbum({ onLoaded }: UseAlbumOptions): AlbumApi {
         toast.success(`已保存 ${res.saved} 张到 ${fileNameOf(res.path)}。`);
         return true;
       } catch (err) {
+        // eslint-disable-next-line no-console
         console.error('save_album_cmd failed:', err);
         toast.error(`保存选片集失败：${String(err)}`);
         return false;
@@ -150,6 +151,7 @@ export function useAlbum({ onLoaded }: UseAlbumOptions): AlbumApi {
       return res;
     } catch (err) {
       // 失败**不动**当前集合：用户手上的照片不该因为一次打不开的选片集消失。
+      // eslint-disable-next-line no-console
       console.error('open_album_cmd failed:', err);
       toast.error(`打开选片集失败：${String(err)}`);
       return null;

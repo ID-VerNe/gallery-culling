@@ -31,6 +31,7 @@ export function useAppSettings(onFoldersLoaded?: (s: AppSettings) => void) {
       .catch((err) => {
         // Without this the app looks healthy with settings === null, and the
         // "save folder as default" branch never runs (F-04).
+        // eslint-disable-next-line no-console
         console.error('Failed to load settings:', err);
         toast.error(
           '无法读取本地设置，将使用默认值。\n如果你的默认文件夹没有自动填充，请到「设置」中重新指定。',
@@ -65,6 +66,7 @@ export function useAppSettings(onFoldersLoaded?: (s: AppSettings) => void) {
           defaultRawFolder: raw,
           sortOrder,
         })
+        // eslint-disable-next-line no-console
         .catch((err) => console.error('Failed to persist settings:', err));
     },
     [settings],

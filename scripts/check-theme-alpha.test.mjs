@@ -6,7 +6,7 @@
  * 拿仓库现状跑一遍必须红（在修复前）。
  */
 import { describe, expect, it } from 'vitest';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   buildCss,

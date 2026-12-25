@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createReporter, scanAndWait, sleep } from '../lib/harness.mjs';
-import { JPG, OUT, EXPECTED, PAIRED_STEMS } from '../fixtures/generate.mjs';
+import { JPG, OUT, EXPECTED } from '../fixtures/generate.mjs';
 
 export const name = '05-export';
 
@@ -10,7 +10,7 @@ const STAR3 = Object.entries(EXPECTED)
   .filter(([k, v]) => k !== 'RAW_ONLY_009' && v.rating >= 3)
   .map(([k]) => k);
 
-export async function run({ page, browser }) {
+export async function run({ page }) {
   const R = createReporter(name);
   fs.rmSync(OUT, { recursive: true, force: true });
   fs.mkdirSync(OUT, { recursive: true });

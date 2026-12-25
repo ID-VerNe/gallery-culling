@@ -209,7 +209,7 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
     }
 
     enterOneToOne();
-  }, [enterOneToOne, abandonPendingOneToOne]);
+  }, [enterOneToOne, abandonPendingOneToOne, zoomReset]);
 
   // 任何非 Z 的离开 1:1 都会让模式打回适应，否则下一次按 Z 会复位到一个
   // 用户早就离开的画面；等图的请求同样作废。

@@ -133,6 +133,7 @@ export function useLrcatImport({
       }
       return true;
     } catch (err) {
+      // eslint-disable-next-line no-console
       console.error('read_lrcat_cmd failed:', err);
       toast.error(`读取 Lightroom 目录失败：${String(err)}`);
       return false;

@@ -208,7 +208,7 @@ export const Modal: React.FC<ModalProps> = ({
         restore.focus();
       }
     };
-  }, [isOpen]);
+  }, [isOpen, initialFocusRef]);
 
   // Escape to dismiss + Tab trap.
   useEffect(() => {

@@ -165,6 +165,7 @@ export function useFolderScan(opts: {
       if (isTaskCancelled(err)) {
         toast.info('已取消扫描：照片列表未更新。');
       } else {
+        // eslint-disable-next-line no-console
         console.error('Scan failed:', err);
         // UX-15：常驻顶栏，不只靠一次 toast。
         setScanError(String(err));
@@ -195,6 +196,7 @@ export function useFolderScan(opts: {
    */
   const handleCancelScan = useCallback(() => {
     scanCancel().catch((err) => {
+      // eslint-disable-next-line no-console
       console.error('Cancel scan failed:', err);
       toast.error(`取消扫描失败：${String(err)}\n扫描可能仍在进行，请稍后重试。`);
     });

@@ -143,6 +143,7 @@ export function useToneAutoSave(opts: {
           if (auto && stillCurrent) setAutoSaveStatus('saved');
         }
       } catch (err) {
+        // eslint-disable-next-line no-console
         console.error('Failed to save tone:', err);
         const reason = String(err);
         if (auto) {

@@ -155,6 +155,7 @@ export function useToneBatch({
               }
             }
           } catch (err) {
+            // eslint-disable-next-line no-console
             console.error('Batch tone apply error:', err);
             failed.push({
               name: displayName(g),

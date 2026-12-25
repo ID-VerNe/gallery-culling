@@ -97,6 +97,7 @@ export function useAutoTone(opts: {
           return;
         }
       } catch (e) {
+        // eslint-disable-next-line no-console
         console.warn('自动调色：LUMEN 预览取样失败', e);
       }
     }

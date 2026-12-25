@@ -98,6 +98,7 @@ export function useRatingFlagSync(opts: {
 
   const reportRatingFlagError = useCallback(
     (err: unknown, groupId?: string) => {
+      // eslint-disable-next-line no-console
       console.error('XMP update error:', err);
       // B6：toast 会消失，格子上的"未同步"角标不会 —— 两者都要给。
       if (groupId) markUnsynced(groupId);
@@ -394,6 +395,7 @@ export function useRatingFlagSync(opts: {
           );
           markSynced(item.id);
         } catch (err) {
+          // eslint-disable-next-line no-console
           console.error('XMP update error:', err);
           markUnsynced(item.id);
           failed++;
@@ -438,6 +440,7 @@ export function useRatingFlagSync(opts: {
       try {
         return await api.checkCullState(items);
       } catch (err) {
+        // eslint-disable-next-line no-console
         console.error('check_cull_state_cmd failed:', err);
         toast.error(`无法确认磁盘状态，${direction === 'undo' ? '撤销' : '重做'}将直接覆盖。`);
         return [];

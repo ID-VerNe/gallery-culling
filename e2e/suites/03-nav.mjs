@@ -9,7 +9,7 @@ const modeOf = (page) => page.evaluate(() => {
   return on ? on.innerText.trim() : '?';
 });
 
-export async function run({ page, browser }) {
+export async function run({ page }) {
   const R = createReporter(name);
   await scanAndWait(page, { jpgFolder: JPG, rawFolder: '' });
 

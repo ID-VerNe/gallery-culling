@@ -107,6 +107,7 @@ export const useSessionDebounce = (
         // 写盘恢复成功 → 允许下一次失败再次提醒（而非整个会话只提醒一次）。
         saveErrorNotifiedRef.current = false;
       } catch (e) {
+        // eslint-disable-next-line no-console
         console.error('Failed to save session:', e);
         // E9：首次失败给一次性提示；后续失败静默，避免刷屏。
         if (!saveErrorNotifiedRef.current) {
@@ -179,6 +180,7 @@ export const useSessionDebounce = (
       win = getCurrentWindow();
     } catch (e) {
       // 非 Tauri 环境（例如纯 jsdom）没有窗口 API —— 静默降级，其余 flush 点仍生效。
+      // eslint-disable-next-line no-console
       console.warn('注册关闭前 flush 失败（非 Tauri 环境？）:', e);
       return;
     }
@@ -207,6 +209,7 @@ export const useSessionDebounce = (
             await win?.destroy();
           } catch (e) {
             destroyFailed = true;
+            // eslint-disable-next-line no-console
             console.error('窗口销毁失败（下次关闭将放行原生关闭）:', e);
           }
         }
@@ -215,6 +218,7 @@ export const useSessionDebounce = (
         if (disposed) fn();
         else unlisten = fn;
       })
+      // eslint-disable-next-line no-console
       .catch((e) => console.warn('注册关闭前 flush 失败:', e));
 
     return () => {

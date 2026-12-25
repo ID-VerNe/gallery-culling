@@ -187,6 +187,7 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
       setSaveFeedback(true);
       setTimeout(() => setSaveFeedback(false), 2000);
     } catch (err) {
+      // eslint-disable-next-line no-console
       console.error('保存调色失败:', err);
       setSaveFeedback(false);
       setSaveError(err instanceof Error ? err.message : String(err));

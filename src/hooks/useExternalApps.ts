@@ -63,6 +63,7 @@ export function useExternalApps({
         );
       }
     } catch (e) {
+      // eslint-disable-next-line no-console
       console.warn('Photoshop failed, falling back to default:', e);
       try {
         await api.openInDefaultApp(targetPath);
@@ -100,6 +101,7 @@ export function useExternalApps({
       setViewMode('before_after');
       toast.success('Luminar AI 精修完成，已切换到前后对照视图查看效果。');
     } catch (err) {
+      // eslint-disable-next-line no-console
       console.error('Luminar roundtrip failed:', err);
       // issue #225：进程能启动却崩掉时，不能怪「未安装 / 插件设置」。
       // 指引改为可执行下一步：重试 + 查 Windows 事件查看器里的 Luminar 记录。

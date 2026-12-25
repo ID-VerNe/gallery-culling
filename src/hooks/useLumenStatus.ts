@@ -104,7 +104,6 @@ export const useLumenStatus = (
     };
     // cliPath 入依赖：路径变化（含保存设置后的新对象）必须重探；
     // refreshToken 入依赖：给宿主一个「无条件重探」的显式开关（N-12）。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, cliPath, refreshToken]);
 
   return status;

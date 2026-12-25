@@ -1,6 +1,5 @@
 import path from 'node:path';
-import fs from 'node:fs';
-import { createReporter, readXmpTag, waitForXmp, scanAndWait, sleep } from '../lib/harness.mjs';
+import { createReporter, readXmpTag, scanAndWait, sleep } from '../lib/harness.mjs';
 import { JPG } from '../fixtures/generate.mjs';
 
 export const name = '04-tone';
@@ -8,7 +7,7 @@ export const name = '04-tone';
 const xp = (s) => path.join(JPG, `${s}.xmp`);
 const TONE_TAGS = ['crs:Exposure2012','crs:Highlights2012','crs:Shadows2012','crs:Temperature2012','crs:Contrast2012'];
 
-export async function run({ page, browser }) {
+export async function run({ page }) {
   const R = createReporter(name);
   await scanAndWait(page, { jpgFolder: JPG, rawFolder: '' });
   await page.locator('[role="option"]', { hasText: 'IMG_004' }).first().click();

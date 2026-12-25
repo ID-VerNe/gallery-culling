@@ -57,6 +57,7 @@ export function useLumenToneActions(opts: {
           onToneChange(st.tone);
         }
       })
+      // eslint-disable-next-line no-console
       .catch((e) => console.warn('读取调色状态失败:', e));
     return () => {
       active = false;
@@ -84,6 +85,7 @@ export function useLumenToneActions(opts: {
         toast.success(`已应用预设「${name}」。`);
         return true;
       } catch (err) {
+        // eslint-disable-next-line no-console
         console.error('Failed to apply preset:', err);
         toast.error(`应用预设失败：${String(err)}`);
         return false;
@@ -138,6 +140,7 @@ export function useLumenToneActions(opts: {
       // 读回失败不要静默吞掉：至少留一条 console.warn，比兄弟 getLumenCapabilities
       // /getToneState 都更不透明。完全静默会让「面板里没有蒙版」看起来像
       // 「这张图本来就没蒙版」，无法区分。
+      // eslint-disable-next-line no-console
       .catch((e) => console.warn('listLumenMasks failed', e));
     return () => {
       active = false;
