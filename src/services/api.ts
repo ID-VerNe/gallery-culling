@@ -6,6 +6,7 @@ import type {
   AlbumOpenResult,
   AlbumSaveResult,
   AppSettings,
+  CleanupOutcome,
   ExportItem,
   ExportOutcome,
   FolderProbe,
@@ -173,10 +174,19 @@ export const api = {
   },
 
   /**
-   * Move photos to OS Recycle Bin
+   * Move photos (and existing canonical sidecars) to OS Recycle Bin
    */
-  trashPhotos: async (filePaths: string[]): Promise<number> => {
-    return await invoke<number>('trash_photos_cmd', {
+  trashPhotos: async (filePaths: string[]): Promise<CleanupOutcome> => {
+    return await invoke<CleanupOutcome>('trash_photos_cmd', {
+      filePaths,
+    });
+  },
+
+  /**
+   * Move photos (and existing canonical sidecars) into sibling `_Rejected` subfolder(s)
+   */
+  quarantinePhotos: async (filePaths: string[]): Promise<CleanupOutcome> => {
+    return await invoke<CleanupOutcome>('quarantine_photos_cmd', {
       filePaths,
     });
   },

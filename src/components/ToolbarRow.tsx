@@ -10,6 +10,7 @@ import {
   Library,
   BookMarked,
   Database,
+  Trash2,
 } from 'lucide-react';
 import type { FilterMode, SortOrder, ViewMode } from '../types';
 import { FILTER_OPTIONS } from '../utils/filterMatch';
@@ -109,6 +110,10 @@ export interface ToolbarRowProps {
    * 搬过来」，两者的目标状态完全不同，合并进一个弹窗会让用户分不清。
    */
   onImportLrcat?: () => void;
+  /** 已标记淘汰的照片组数量（为 0 时「清理淘汰」按钮禁用）。 */
+  rejectedCount?: number;
+  /** 打开淘汰照片清理确认弹窗。 */
+  onOpenCleanupModal?: () => void;
 }
 
 export const ToolbarRow: React.FC<ToolbarRowProps> = ({
@@ -131,6 +136,8 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
   albumName,
   albumCount,
   onImportLrcat,
+  rejectedCount = 0,
+  onOpenCleanupModal,
 }) => {
   // M-10：按下态由宿主传入的派生真值决定（用户意图 && 当前有可调对象）。
   const tonalVisible = tonalPanelVisible;
@@ -307,6 +314,39 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
           >
             <Database className="w-3.5 h-3.5" aria-hidden="true" />
             <span className="pb-[1px]">导入 LR</span>
+          </button>
+        )}
+
+        {/* 清理淘汰照片（回收站 / _Rejected 子目录） */}
+        {onOpenCleanupModal && (
+          <button
+            type="button"
+            onClick={onOpenCleanupModal}
+            disabled={rejectedCount === 0}
+            className={`focus-ring flex items-center gap-1.5 px-3 py-1 rounded-md border active:scale-[0.96] press font-medium whitespace-nowrap ${
+              rejectedCount === 0
+                ? 'bg-background-surface-hover border-transparent text-white/40 cursor-not-allowed'
+                : 'bg-rose-500/15 border-rose-500/50 hover:bg-rose-500/25 text-rose-200'
+            }`}
+            title={
+              rejectedCount === 0
+                ? '当前没有已标记为淘汰的照片（Ctrl+Backspace）'
+                : `清理 ${rejectedCount} 组已淘汰照片（Ctrl+Backspace）`
+            }
+            aria-label={`清理淘汰${rejectedCount > 0 ? ` (${rejectedCount})` : ''}`}
+            aria-keyshortcuts="Control+Backspace"
+          >
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="pb-[1px]">清理淘汰</span>
+            <span
+              className={`ml-0.5 px-1.5 py-0.5 rounded text-[10px] leading-none font-mono tabular-nums ${
+                rejectedCount === 0
+                  ? 'bg-white/10 text-white/40'
+                  : 'bg-rose-600 text-white'
+              }`}
+            >
+              {rejectedCount}
+            </span>
           </button>
         )}
 

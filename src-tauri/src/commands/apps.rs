@@ -1,6 +1,9 @@
 //! 把照片交给外部程序：Photoshop、系统默认程序、回收站。
 
-use std::path::Path;
+use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use tauri::State;
 
@@ -225,17 +228,235 @@ pub async fn open_folder_cmd(app: tauri::AppHandle, path: String) -> Result<(), 
         .map_err(|e| format!("无法打开目录: {}", e))
 }
 
-#[tauri::command]
-pub async fn trash_photos_cmd(file_paths: Vec<String>) -> Result<usize, String> {
-    blocking("移动至回收站失败", move || {
-        let mut count = 0;
-        for path_str in file_paths {
-            let path = Path::new(&path_str);
-            if path.exists() && trash::delete(path).is_ok() {
-                count += 1;
+/// `_Rejected` 隔离目录名（与 FastRawViewer 约定一致）。
+pub const QUARANTINE_DIR_NAME: &str = "_Rejected";
+
+/// 单个文件清理失败的明细（回收站删除或隔离移动失败）。
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupFailure {
+    pub path: String,
+    pub reason: String,
+}
+
+/// 清理淘汰照片的结构化结果（回收站与 `_Rejected` 隔离共用同一契约）。
+#[derive(Debug, Clone, serde::Serialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupOutcome {
+    pub succeeded: usize,
+    pub skipped: usize,
+    pub failed: Vec<CleanupFailure>,
+}
+
+fn normalize_cleanup_key(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase()
+}
+
+fn is_sidecar_extension(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .as_deref(),
+        Some("xmp") | Some(crate::xmp::ACR_SIDECAR_EXTENSION)
+    )
+}
+
+/// 展开待清理文件列表：保留原始输入，并按 `xmp.rs` 规则补齐磁盘上实际存在的
+/// `.xmp`（任意媒体宿主）与非 RAW 宿主的 `.acr` 旁车，按归一化路径去重。
+///
+/// 即使前端状态里的 `hasXmp`/`hasAcr` 尚未刷新，后端仍会在磁盘上补齐现存旁车，
+/// 保证清理结束后不会残留孤立 `.xmp`/`.acr` 文件。
+pub fn expand_cleanup_paths(file_paths: &[String]) -> Vec<PathBuf> {
+    let mut result = Vec::new();
+    let mut seen = HashSet::new();
+
+    let mut push_unique = |p: PathBuf| {
+        let key = normalize_cleanup_key(&p);
+        if seen.insert(key) {
+            result.push(p);
+        }
+    };
+
+    for raw in file_paths {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let path = PathBuf::from(trimmed);
+        let is_sidecar = is_sidecar_extension(&path);
+        let is_raw = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(crate::scanner::is_raw_extension)
+            .unwrap_or(false);
+
+        push_unique(path.clone());
+
+        if !is_sidecar {
+            if crate::xmp::xmp_sidecar_exists(&path) {
+                push_unique(crate::xmp::get_xmp_path(&path));
+            }
+            if !is_raw && crate::xmp::acr_sidecar_exists(&path) {
+                push_unique(path.with_extension(crate::xmp::ACR_SIDECAR_EXTENSION));
             }
         }
-        Ok::<_, String>(count)
+    }
+
+    result
+}
+
+/// 可测核心：把展开后的路径逐个交由 `deleter` 移至系统回收站并累计成功/跳过/失败。
+pub fn trash_paths_with<F>(file_paths: &[String], mut deleter: F) -> CleanupOutcome
+where
+    F: FnMut(&Path) -> Result<(), String>,
+{
+    let mut outcome = CleanupOutcome::default();
+    for path in expand_cleanup_paths(file_paths) {
+        if !path.exists() {
+            outcome.skipped += 1;
+            continue;
+        }
+        match deleter(&path) {
+            Ok(()) => outcome.succeeded += 1,
+            Err(reason) => outcome.failed.push(CleanupFailure {
+                path: path.to_string_lossy().to_string(),
+                reason,
+            }),
+        }
+    }
+    outcome
+}
+
+/// 在 `quarantine_dir` 内为 `file_name` 生成不覆盖既有文件的目标路径。
+///
+/// 冲突时在扩展名前追加 `_1`、`_2`…（无扩展名时直接追加 `_1`、`_2`…）。
+pub fn unique_quarantine_path(quarantine_dir: &Path, file_name: &OsStr) -> PathBuf {
+    let direct = quarantine_dir.join(file_name);
+    if !direct.exists() {
+        return direct;
+    }
+
+    let name_path = Path::new(file_name);
+    let stem = name_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| file_name.to_string_lossy().to_string());
+    let ext = name_path
+        .extension()
+        .map(|e| e.to_string_lossy().to_string());
+
+    let mut suffix: usize = 1;
+    loop {
+        let candidate_name = match &ext {
+            Some(e) if !e.is_empty() => format!("{}_{}.{}", stem, suffix, e),
+            _ => format!("{}_{}", stem, suffix),
+        };
+        let candidate = quarantine_dir.join(candidate_name);
+        if !candidate.exists() {
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
+fn move_file_safely(src: &Path, dst: &Path) -> Result<(), String> {
+    match fs::rename(src, dst) {
+        Ok(()) => Ok(()),
+        Err(rename_err) => {
+            // 跨设备/挂载点时 rename 可能失败，兜底走复制 + 删除源文件；
+            // 若复制成功但删源失败，清理目标避免留下重复半成品。
+            if let Err(copy_err) = fs::copy(src, dst) {
+                return Err(format!(
+                    "移动失败（{}）；复制回退也失败（{}）",
+                    rename_err, copy_err
+                ));
+            }
+            if let Err(remove_err) = fs::remove_file(src) {
+                let _ = fs::remove_file(dst);
+                return Err(format!("文件可能被占用，无法移出原目录：{}", remove_err));
+            }
+            Ok(())
+        }
+    }
+}
+
+/// 可测核心：把展开后的路径逐个移入各自原目录旁的 `_Rejected` 子目录。
+///
+/// - 分目录摆放的 JPG 与 RAW 会分别在各自目录旁创建 `_Rejected`；
+/// - 目标同名冲突时自动追加 `_1`、`_2`…，绝不覆盖既有文件；
+/// - 已经在 `_Rejected` 里的文件计入 `skipped`，避免套娃 `_Rejected/_Rejected`。
+pub fn quarantine_paths(file_paths: &[String]) -> CleanupOutcome {
+    let mut outcome = CleanupOutcome::default();
+    for path in expand_cleanup_paths(file_paths) {
+        if !path.exists() {
+            outcome.skipped += 1;
+            continue;
+        }
+
+        let Some(parent) = path.parent() else {
+            outcome.failed.push(CleanupFailure {
+                path: path.to_string_lossy().to_string(),
+                reason: "无法确定文件所在目录".to_string(),
+            });
+            continue;
+        };
+
+        if parent
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.eq_ignore_ascii_case(QUARANTINE_DIR_NAME))
+            .unwrap_or(false)
+        {
+            outcome.skipped += 1;
+            continue;
+        }
+
+        let Some(file_name) = path.file_name() else {
+            outcome.failed.push(CleanupFailure {
+                path: path.to_string_lossy().to_string(),
+                reason: "无法解析文件名".to_string(),
+            });
+            continue;
+        };
+
+        let quarantine_dir = parent.join(QUARANTINE_DIR_NAME);
+        if let Err(e) = fs::create_dir_all(&quarantine_dir) {
+            outcome.failed.push(CleanupFailure {
+                path: path.to_string_lossy().to_string(),
+                reason: format!("无法创建 {} 目录：{}", QUARANTINE_DIR_NAME, e),
+            });
+            continue;
+        }
+
+        let dst = unique_quarantine_path(&quarantine_dir, file_name);
+        match move_file_safely(&path, &dst) {
+            Ok(()) => outcome.succeeded += 1,
+            Err(reason) => outcome.failed.push(CleanupFailure {
+                path: path.to_string_lossy().to_string(),
+                reason,
+            }),
+        }
+    }
+    outcome
+}
+
+#[tauri::command]
+pub async fn trash_photos_cmd(file_paths: Vec<String>) -> Result<CleanupOutcome, String> {
+    blocking("移动至回收站失败", move || {
+        Ok::<_, String>(trash_paths_with(&file_paths, |path| {
+            trash::delete(path).map_err(|e| format!("无法移至回收站：{}", e))
+        }))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn quarantine_photos_cmd(file_paths: Vec<String>) -> Result<CleanupOutcome, String> {
+    blocking("移至 _Rejected 子目录失败", move || {
+        Ok::<_, String>(quarantine_paths(&file_paths))
     })
     .await
 }
@@ -851,5 +1072,174 @@ mod tests {
             }
             Err(e) => println!("[external-open] 令牌复制失败：{e}"),
         }
+    }
+
+    fn make_temp_dir(label: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "gallery_culling_cleanup_{}_{}",
+            label,
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).expect("创建临时目录失败");
+        dir
+    }
+
+    #[test]
+    fn expand_cleanup_paths_includes_xmp_and_non_raw_acr_only() {
+        let dir = make_temp_dir("expand");
+        let jpg = dir.join("DSC0001.JPG");
+        let jpg_xmp = dir.join("DSC0001.xmp");
+        let jpg_acr = dir.join("DSC0001.acr");
+        let raw_dir = dir.join("RAW");
+        std::fs::create_dir_all(&raw_dir).unwrap();
+        let raw = raw_dir.join("DSC0001.ARW");
+        let raw_xmp = raw_dir.join("DSC0001.xmp");
+        let raw_acr = raw_dir.join("DSC0001.acr");
+
+        for f in [&jpg, &jpg_xmp, &jpg_acr, &raw, &raw_xmp, &raw_acr] {
+            std::fs::write(f, b"data").unwrap();
+        }
+
+        let expanded = super::expand_cleanup_paths(&[
+            jpg.to_string_lossy().to_string(),
+            raw.to_string_lossy().to_string(),
+            // 传入重复的 xmp 路径，必须去重。
+            jpg_xmp.to_string_lossy().to_string(),
+        ]);
+
+        assert!(expanded.contains(&jpg));
+        assert!(expanded.contains(&jpg_xmp));
+        assert!(expanded.contains(&jpg_acr));
+        assert!(expanded.contains(&raw));
+        assert!(expanded.contains(&raw_xmp));
+        // RAW 旁误放的 .acr 不属于有效旁车（issue #206 / xmp.rs 规则）。
+        assert!(!expanded.contains(&raw_acr));
+        assert_eq!(expanded.len(), 5);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quarantine_paths_creates_sibling_rejected_per_folder_and_resolves_collisions() {
+        let dir = make_temp_dir("quarantine");
+        let jpg_dir = dir.join("JPG");
+        let raw_dir = dir.join("RAW");
+        std::fs::create_dir_all(&jpg_dir).unwrap();
+        std::fs::create_dir_all(&raw_dir).unwrap();
+
+        let jpg = jpg_dir.join("IMG_001.JPG");
+        let jpg_acr = jpg_dir.join("IMG_001.acr");
+        let raw = raw_dir.join("IMG_001.ARW");
+        let raw_xmp = raw_dir.join("IMG_001.xmp");
+        std::fs::write(&jpg, b"new-jpg").unwrap();
+        std::fs::write(&jpg_acr, b"new-acr").unwrap();
+        std::fs::write(&raw, b"new-raw").unwrap();
+        std::fs::write(&raw_xmp, b"new-xmp").unwrap();
+
+        // 预先在 JPG/_Rejected 里放一个同名文件，验证冲突不会覆盖。
+        let jpg_rejected = jpg_dir.join(super::QUARANTINE_DIR_NAME);
+        std::fs::create_dir_all(&jpg_rejected).unwrap();
+        let existing_jpg = jpg_rejected.join("IMG_001.JPG");
+        std::fs::write(&existing_jpg, b"earlier-jpg").unwrap();
+
+        let missing = dir.join("MISSING.JPG");
+        let outcome = super::quarantine_paths(&[
+            jpg.to_string_lossy().to_string(),
+            raw.to_string_lossy().to_string(),
+            missing.to_string_lossy().to_string(),
+        ]);
+
+        assert_eq!(outcome.succeeded, 4);
+        assert_eq!(outcome.skipped, 1);
+        assert!(outcome.failed.is_empty());
+
+        // 原目录里媒体与旁车均已移走，无孤立旁车。
+        assert!(!jpg.exists());
+        assert!(!jpg_acr.exists());
+        assert!(!raw.exists());
+        assert!(!raw_xmp.exists());
+
+        // JPG/_Rejected：旧文件完好，新文件自动追加 _1 后缀。
+        assert_eq!(std::fs::read(&existing_jpg).unwrap(), b"earlier-jpg");
+        assert_eq!(
+            std::fs::read(jpg_rejected.join("IMG_001_1.JPG")).unwrap(),
+            b"new-jpg"
+        );
+        assert_eq!(
+            std::fs::read(jpg_rejected.join("IMG_001.acr")).unwrap(),
+            b"new-acr"
+        );
+
+        // RAW/_Rejected 独立建在 RAW 目录旁。
+        let raw_rejected = raw_dir.join(super::QUARANTINE_DIR_NAME);
+        assert_eq!(
+            std::fs::read(raw_rejected.join("IMG_001.ARW")).unwrap(),
+            b"new-raw"
+        );
+        assert_eq!(
+            std::fs::read(raw_rejected.join("IMG_001.xmp")).unwrap(),
+            b"new-xmp"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quarantine_paths_skips_files_already_in_rejected_folder() {
+        let dir = make_temp_dir("quarantine_skip");
+        let rejected = dir.join(super::QUARANTINE_DIR_NAME);
+        std::fs::create_dir_all(&rejected).unwrap();
+        let file = rejected.join("IMG_002.JPG");
+        std::fs::write(&file, b"already").unwrap();
+
+        let outcome = super::quarantine_paths(&[file.to_string_lossy().to_string()]);
+        assert_eq!(outcome.succeeded, 0);
+        assert_eq!(outcome.skipped, 1);
+        assert!(outcome.failed.is_empty());
+        assert!(file.exists());
+        assert!(!rejected.join(super::QUARANTINE_DIR_NAME).exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trash_paths_with_reports_succeeded_skipped_and_failed() {
+        let dir = make_temp_dir("trash");
+        let ok_file = dir.join("A.JPG");
+        let ok_xmp = dir.join("A.xmp");
+        let locked_file = dir.join("B.ARW");
+        let missing_file = dir.join("C.JPG");
+        std::fs::write(&ok_file, b"ok").unwrap();
+        std::fs::write(&ok_xmp, b"xmp").unwrap();
+        std::fs::write(&locked_file, b"locked").unwrap();
+
+        let outcome = super::trash_paths_with(
+            &[
+                ok_file.to_string_lossy().to_string(),
+                locked_file.to_string_lossy().to_string(),
+                missing_file.to_string_lossy().to_string(),
+            ],
+            |p| {
+                if p == locked_file {
+                    Err("文件被占用".to_string())
+                } else {
+                    std::fs::remove_file(p).map_err(|e| e.to_string())
+                }
+            },
+        );
+
+        assert_eq!(outcome.succeeded, 2);
+        assert_eq!(outcome.skipped, 1);
+        assert_eq!(outcome.failed.len(), 1);
+        assert_eq!(
+            outcome.failed[0].path,
+            locked_file.to_string_lossy().to_string()
+        );
+        assert_eq!(outcome.failed[0].reason, "文件被占用");
+        assert!(!ok_file.exists());
+        assert!(!ok_xmp.exists());
+        assert!(locked_file.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

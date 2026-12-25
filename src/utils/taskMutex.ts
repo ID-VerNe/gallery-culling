@@ -23,6 +23,7 @@ export const ACTIVITIES = [
   'refresh',
   'album',
   'thumbnail',
+  'cleanup',
 ] as const;
 
 export type TaskActivity = (typeof ACTIVITIES)[number];
@@ -38,6 +39,7 @@ export const ACTIVITY_LABELS: Record<TaskActivity, string> = {
   refresh: '读取 XMP',
   album: '读写选片集',
   thumbnail: '生成缩略图',
+  cleanup: '清理淘汰照片',
 };
 
 /**
@@ -50,23 +52,25 @@ export const ACTIVITY_LABELS: Record<TaskActivity, string> = {
  *   （同时跑会互相覆盖，或读到写了一半的值）；
  * - refresh 还可能与扫描争同一批 sidecar 的 mtime 快照。
  *
- * `thumbnail` 只被 export / render 阻塞：它读的是内嵌预览，与扫描不冲突，
- * 但与导出争磁盘 IO。
+ * `thumbnail` 只被 export / render / cleanup 阻塞：它读的是内嵌预览，与扫描不冲突，
+ * 但与导出争磁盘 IO，且清理会移走正在读的源文件。
+ * `cleanup` 会移动或删除磁盘上的媒体与旁车文件，并修改内存集合，故与所有活动互斥。
  */
 export const BLOCKED_BY: Record<TaskActivity, readonly TaskActivity[]> = {
-  scan: ['export', 'render', 'ai', 'batch-write', 'apply-tone', 'refresh', 'album'],
-  export: ['scan', 'render', 'ai', 'batch-write', 'apply-tone', 'refresh', 'album', 'thumbnail'],
-  render: ['scan', 'export', 'ai', 'batch-write', 'apply-tone', 'refresh', 'album', 'thumbnail'],
-  ai: ['scan', 'export', 'render', 'batch-write', 'apply-tone', 'refresh', 'album'],
-  'batch-write': ['scan', 'export', 'render', 'ai', 'apply-tone', 'refresh', 'album'],
-  'apply-tone': ['scan', 'export', 'render', 'ai', 'batch-write', 'refresh', 'album'],
+  scan: ['export', 'render', 'ai', 'batch-write', 'apply-tone', 'refresh', 'album', 'cleanup'],
+  export: ['scan', 'render', 'ai', 'batch-write', 'apply-tone', 'refresh', 'album', 'thumbnail', 'cleanup'],
+  render: ['scan', 'export', 'ai', 'batch-write', 'apply-tone', 'refresh', 'album', 'thumbnail', 'cleanup'],
+  ai: ['scan', 'export', 'render', 'batch-write', 'apply-tone', 'refresh', 'album', 'cleanup'],
+  'batch-write': ['scan', 'export', 'render', 'ai', 'apply-tone', 'refresh', 'album', 'cleanup'],
+  'apply-tone': ['scan', 'export', 'render', 'ai', 'batch-write', 'refresh', 'album', 'cleanup'],
   // 刷新会读、裁决还会写同一批 sidecar：与所有长任务互斥，但与缩略图无冲突
   // （缩略图读的是内嵌预览，两边不碰同一个文件）。
-  refresh: ['scan', 'export', 'render', 'ai', 'batch-write', 'apply-tone', 'album'],
+  refresh: ['scan', 'export', 'render', 'ai', 'batch-write', 'apply-tone', 'album', 'cleanup'],
   // 打开选片集**会整体替换集合**，与扫描是同一个竞态（谁后完成谁覆盖）；
   // 它还要读一遍 XMP，所以与所有写盘任务互斥。缩略图不碰同一个文件，放行。
-  album: ['scan', 'export', 'render', 'ai', 'batch-write', 'apply-tone', 'refresh'],
-  thumbnail: ['export', 'render'],
+  album: ['scan', 'export', 'render', 'ai', 'batch-write', 'apply-tone', 'refresh', 'cleanup'],
+  thumbnail: ['export', 'render', 'cleanup'],
+  cleanup: ['scan', 'export', 'render', 'ai', 'batch-write', 'apply-tone', 'refresh', 'album', 'thumbnail'],
 };
 
 /**

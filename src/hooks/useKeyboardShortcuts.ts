@@ -77,6 +77,8 @@ interface KeyboardShortcutsProps {
    * 带修饰键的按键直接 return，晚一步就永远收不到。
    */
   onOpenExport?: () => void;
+  /** 打开淘汰照片清理弹窗，绑定 `Ctrl/Cmd+Backspace`。 */
+  onOpenCleanup?: () => void;
   /**
    * 多步撤销（FR-04），绑定 `Ctrl/Cmd+Z`。
    *
@@ -116,6 +118,7 @@ export function useKeyboardShortcuts({
   onFocusSearch,
   onOpenShortcutHelp,
   onOpenExport,
+  onOpenCleanup,
   onUndo,
   onRedo,
 }: KeyboardShortcutsProps) {
@@ -244,6 +247,20 @@ export function useKeyboardShortcuts({
         if (onOpenExport) {
           e.preventDefault();
           onOpenExport();
+        }
+        return;
+      }
+
+      // 5.7 打开淘汰清理弹窗：Ctrl/Cmd+Backspace（Lightroom Classic 习惯键位）。
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        e.key === 'Backspace'
+      ) {
+        if (onOpenCleanup) {
+          e.preventDefault();
+          onOpenCleanup();
         }
         return;
       }
@@ -528,6 +545,7 @@ export function useKeyboardShortcuts({
     onFocusSearch,
     onOpenShortcutHelp,
     onOpenExport,
+    onOpenCleanup,
     onUndo,
     onRedo,
   ]);

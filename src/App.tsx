@@ -7,6 +7,7 @@ import { SplitCompareViewport } from './components/SplitCompareViewport';
 import { TonalAdjuster } from './components/TonalAdjuster';
 import { BottomBar } from './components/BottomBar';
 import { BatchExportModal } from './components/BatchExportModal';
+import { RejectedCleanupModal } from './components/RejectedCleanupModal';
 import { SettingsModal } from './components/SettingsModal';
 import { MetadataEditorModal } from './components/MetadataEditorModal';
 import { ShortcutHelpModal } from './components/ShortcutHelpModal';
@@ -94,8 +95,9 @@ function AppShell() {
     restoreSkipped,
   } = useAutoUpdate();
 
-  // 模态框开关（导出 / 设置 / 元数据 / 快捷键帮助）。
+  // 模态框开关（导出 / 淘汰清理 / 设置 / 元数据 / 快捷键帮助）。
   const [isExportOpen, setIsExportOpen] = useState(false);
+  const [isCleanupOpen, setIsCleanupOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isMetadataOpen, setIsMetadataOpen] = useState(false);
   const [isShortcutHelpOpen, setIsShortcutHelpOpen] = useState(false);
@@ -585,6 +587,37 @@ function AppShell() {
     setGridSearchFocusToken((t) => t + 1);
   }, [setShowTonalPanel]);
 
+  const rejectedCount = filterCounts.reject;
+  const handleOpenCleanupModal = useCallback(() => {
+    if (rejectedCount > 0) {
+      setIsCleanupOpen(true);
+    }
+  }, [rejectedCount]);
+
+  /** 清理完成后立刻从内存画廊移除成功的照片组，并同步清理多选、对比基准与撤销栈。 */
+  const handleGroupsCleaned = useCallback(
+    (removedGroupIds: string[]) => {
+      if (removedGroupIds.length === 0) return;
+      const removed = new Set(removedGroupIds);
+      setGroups((prev) => prev.filter((g) => !removed.has(g.id)));
+      setSelectedIds((prev) => {
+        if (prev.size === 0) return prev;
+        let changed = false;
+        const next = new Set<string>();
+        prev.forEach((id) => {
+          if (removed.has(id)) changed = true;
+          else next.add(id);
+        });
+        return changed ? next : prev;
+      });
+      if (pinnedId && removed.has(pinnedId)) {
+        setPinnedId(null);
+      }
+      clearCullUndo();
+    },
+    [pinnedId, setGroups, setSelectedIds, setPinnedId, clearCullUndo],
+  );
+
   // FR-05：`Z` = 1:1 细节。缩放状态属于视口，App 只做键位 → 视口的转发，
   // 因此用 ref 通道（而不是把 zoom 提到 App：双栏/前后对照各有一份，提上来
   // 就说不清 `Z` 该切哪个）。
@@ -670,6 +703,7 @@ function AppShell() {
     onFocusSearch: handleFocusSearch,
     onOpenShortcutHelp: () => setIsShortcutHelpOpen(true),
     onOpenExport: () => setIsExportOpen(true),
+    onOpenCleanup: handleOpenCleanupModal,
     onUndo: () => void handleUndo(),
     onRedo: () => void handleRedo(),
   });
@@ -729,6 +763,8 @@ function AppShell() {
         albumName={album.path ? fileNameOf(album.path) : null}
         albumCount={album.path ? groups.length : undefined}
         onImportLrcat={() => setIsLrcatOpen(true)}
+        rejectedCount={rejectedCount}
+        onOpenCleanupModal={handleOpenCleanupModal}
       />
 
       {/* 引擎下载状态（issue #75）：进度/失败常驻在顶栏下方，不阻塞任何操作 */}
@@ -966,6 +1002,15 @@ function AppShell() {
         onError={(m) => toast.error(m)}
         filterMode={filterMode}
         queryParse={queryParse}
+      />
+
+      {/* Rejected Cleanup Modal */}
+      <RejectedCleanupModal
+        isOpen={isCleanupOpen}
+        onClose={() => setIsCleanupOpen(false)}
+        groups={groups}
+        onGroupsCleaned={handleGroupsCleaned}
+        onError={(m) => toast.error(m)}
       />
 
       {/* Settings Modal */}

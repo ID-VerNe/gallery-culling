@@ -442,6 +442,56 @@ describe('useKeyboardShortcuts —— E 与 Ctrl+E 双语义（issue #80）', ()
   });
 });
 
+describe('useKeyboardShortcuts —— Ctrl+Backspace 清理淘汰照片', () => {
+  function setupCleanup() {
+    const handlers = {
+      onPrev: vi.fn(),
+      onNext: vi.fn(),
+      onRate: vi.fn(),
+      onFlag: vi.fn(),
+      onOpenExternal: vi.fn(),
+      onToggleCompare: vi.fn(),
+      onOpenCleanup: vi.fn(),
+    };
+    renderHook(() => useKeyboardShortcuts(handlers));
+    return handlers;
+  }
+
+  it('Ctrl+Backspace 触发 onOpenCleanup 并阻止默认行为', () => {
+    const h = setupCleanup();
+    const notPrevented = fireEvent.keyDown(document.body, {
+      key: 'Backspace',
+      ctrlKey: true,
+    });
+
+    expect(h.onOpenCleanup).toHaveBeenCalledTimes(1);
+    expect(notPrevented).toBe(false);
+  });
+
+  it('裸 Backspace 不触发清理', () => {
+    const h = setupCleanup();
+    fireEvent.keyDown(document.body, { key: 'Backspace' });
+    expect(h.onOpenCleanup).not.toHaveBeenCalled();
+  });
+
+  it('文本输入框或模态打开时 Ctrl+Backspace 让位', () => {
+    const h = setupCleanup();
+    const input = document.createElement('input');
+    input.type = 'text';
+    mount(input);
+    fireEvent.keyDown(input, { key: 'Backspace', ctrlKey: true });
+    expect(h.onOpenCleanup).not.toHaveBeenCalled();
+
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    document.body.appendChild(dialog);
+    mounted.push(dialog);
+    fireEvent.keyDown(document.body, { key: 'Backspace', ctrlKey: true });
+    expect(h.onOpenCleanup).not.toHaveBeenCalled();
+  });
+});
+
 /**
  * issue #61：右手键全部删除，每个动作只留左手单键/左半区入口。
  *

@@ -116,4 +116,14 @@ describe('taskMutex —— 判定与原因', () => {
     const reason = blockReason('batch-write', ['scan']);
     expect(reason).toBe('正在扫描照片，暂时不能批量写盘。');
   });
+
+  it('cleanup 与扫描/导出/XMP 刷新互斥，并给出中文阻塞原因', () => {
+    expect(canStart('cleanup', ['scan'])).toBe(false);
+    expect(canStart('cleanup', ['export'])).toBe(false);
+    expect(canStart('cleanup', ['refresh'])).toBe(false);
+    expect(canStart('scan', ['cleanup'])).toBe(false);
+    expect(blockReason('cleanup', ['export'])).toBe(
+      '正在导出照片，暂时不能清理淘汰照片。',
+    );
+  });
 });

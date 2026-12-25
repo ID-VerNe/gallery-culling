@@ -320,6 +320,22 @@ export interface ExportOutcome {
   cancelled?: boolean;
 }
 
+/** 淘汰清理模式：移至系统回收站，或移至原目录旁的 `_Rejected` 隔离目录。 */
+export type CleanupMode = 'trash' | 'quarantine';
+
+/** 单个文件清理失败明细（与 Rust `CleanupFailure` 对齐）。 */
+export interface CleanupFailure {
+  path: string;
+  reason: string;
+}
+
+/** `trash_photos_cmd` / `quarantine_photos_cmd` 的结构化返回。 */
+export interface CleanupOutcome {
+  succeeded: number;
+  skipped: number;
+  failed: CleanupFailure[];
+}
+
 /**
  * `scan-progress` 事件的负载（M-05）。
  * 与 Rust 侧 `emit("scan-progress", ...)` 对齐。扫描阶段实际只有：

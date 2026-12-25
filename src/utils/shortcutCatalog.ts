@@ -75,6 +75,11 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
         // issue #80（SH-08）：裸 `E` 是调色面板，必须显式区分。
         label: '打开批量导出（裸 E 是调色面板）',
       },
+      {
+        id: 'cleanup-rejected',
+        keys: 'Ctrl/⌘ + Backspace',
+        label: '清理已淘汰照片（回收站 / _Rejected 子目录）',
+      },
     ],
   },
   {

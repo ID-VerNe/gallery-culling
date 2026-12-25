@@ -116,3 +116,27 @@ describe('updateRatingFlag 配对 JPG 路径（issue #206）', () => {
     expect(args.jpgPath).toBeUndefined();
   });
 });
+
+describe('trashPhotos 与 quarantinePhotos 载荷', () => {
+  beforeEach(() => {
+    resetInvokeMocks();
+    mockInvokeCommand('trash_photos_cmd', { succeeded: 2, skipped: 0, failed: [] });
+    mockInvokeCommand('quarantine_photos_cmd', { succeeded: 2, skipped: 1, failed: [] });
+  });
+
+  it('trashPhotos 透传 filePaths 并返回结构化 CleanupOutcome', async () => {
+    const res = await api.trashPhotos(['D:/a.JPG', 'D:/a.xmp']);
+    expect(lastInvokeArgs('trash_photos_cmd')).toEqual({
+      filePaths: ['D:/a.JPG', 'D:/a.xmp'],
+    });
+    expect(res).toEqual({ succeeded: 2, skipped: 0, failed: [] });
+  });
+
+  it('quarantinePhotos 调用 quarantine_photos_cmd 并返回结构化 CleanupOutcome', async () => {
+    const res = await api.quarantinePhotos(['D:/a.JPG', 'D:/a.ARW']);
+    expect(lastInvokeArgs('quarantine_photos_cmd')).toEqual({
+      filePaths: ['D:/a.JPG', 'D:/a.ARW'],
+    });
+    expect(res).toEqual({ succeeded: 2, skipped: 1, failed: [] });
+  });
+});
