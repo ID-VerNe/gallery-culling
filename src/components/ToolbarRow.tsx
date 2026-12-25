@@ -3,7 +3,9 @@ import {
   SlidersHorizontal,
   Download,
   Columns2,
+  Maximize,
   Maximize2,
+  Minimize2,
   Split,
   Sparkles,
   RefreshCw,
@@ -109,6 +111,10 @@ export interface ToolbarRowProps {
    * 搬过来」，两者的目标状态完全不同，合并进一个弹窗会让用户分不清。
    */
   onImportLrcat?: () => void;
+  /** 当前是否处于全屏看图模式。 */
+  isFullscreen?: boolean;
+  /** 切换全屏看图模式（对应 F11 / Shift+F）。 */
+  onToggleFullscreen?: () => void;
 }
 
 export const ToolbarRow: React.FC<ToolbarRowProps> = ({
@@ -131,6 +137,8 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
   albumName,
   albumCount,
   onImportLrcat,
+  isFullscreen = false,
+  onToggleFullscreen,
 }) => {
   // M-10：按下态由宿主传入的派生真值决定（用户意图 && 当前有可调对象）。
   const tonalVisible = tonalPanelVisible;
@@ -224,6 +232,30 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
             </button>
           ))}
         </div>
+
+        {/* Fullscreen Loupe Toggle */}
+        {onToggleFullscreen && (
+          <button
+            type="button"
+            onClick={onToggleFullscreen}
+            className={`focus-ring flex items-center gap-1.5 px-2.5 py-1 rounded-md active:scale-[0.96] press font-medium whitespace-nowrap ${
+              isFullscreen
+                ? 'bg-white text-black shadow-sm'
+                : 'bg-background-surface-hover hover:bg-white/10 text-white'
+            }`}
+            title={isFullscreen ? '退出全屏 (Esc / F11 / Shift+F)' : '全屏看图 (F11 / Shift+F)'}
+            aria-label={isFullscreen ? '退出全屏' : '全屏看图'}
+            aria-pressed={isFullscreen}
+            aria-keyshortcuts="F11 Shift+F"
+          >
+            {isFullscreen ? (
+              <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" />
+            ) : (
+              <Maximize className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
+            <span className="pb-[1px]">全屏</span>
+          </button>
+        )}
 
         {/* Tonal Adjuster Toggle */}
         {onToggleTonalAdjuster && (

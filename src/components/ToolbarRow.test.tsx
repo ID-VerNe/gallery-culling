@@ -31,4 +31,28 @@ describe('issue #32 / SH-13 —— 导出按钮的键位可达性', () => {
     expect(button).toHaveAttribute('aria-keyshortcuts', 'Control+E');
     expect(button.getAttribute('title')).toContain('Ctrl+E');
   });
+
+  it('全屏看图按钮给出 F11 / Shift+F 键位并可点击触发回调', () => {
+    const onToggleFullscreen = vi.fn();
+    render(
+      <ToolbarRow
+        filterMode="all"
+        onFilterChange={vi.fn()}
+        sortOrder="time_filename"
+        onSortChange={vi.fn()}
+        viewMode="single"
+        onViewModeChange={vi.fn()}
+        onOpenExportModal={vi.fn()}
+        tonalPanelVisible={false}
+        isFullscreen={false}
+        onToggleFullscreen={onToggleFullscreen}
+      />,
+    );
+
+    const btn = screen.getByRole('button', { name: '全屏看图' });
+    expect(btn).toHaveAttribute('aria-keyshortcuts', 'F11 Shift+F');
+    expect(btn).toHaveAttribute('aria-pressed', 'false');
+    btn.click();
+    expect(onToggleFullscreen).toHaveBeenCalledTimes(1);
+  });
 });

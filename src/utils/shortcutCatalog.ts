@@ -90,8 +90,15 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
         label: '1:1 细节（裸 Z，不是撤销；RAW-only 首次需 6–8 秒，再按回适应）',
       },
       { id: 'hold-original', keys: 'V（按住）', label: '临时查看原片', barLabel: '看原片' },
+      { id: 'toggle-sidebar', keys: 'Tab', label: '收起 / 展开右侧边栏' },
+      { id: 'fullscreen', keys: 'F11 / Shift + F', label: '进入 / 退出全屏看图（裸 F 为保留）' },
+      { id: 'lights-out', keys: 'L', label: '切换关灯模式（正常 / 柔和暗场 / 纯黑暗房）' },
       { id: 'help', keys: 'F1', label: '打开 / 关闭快捷键帮助' },
-      { id: 'escape', keys: 'Esc', label: '关闭弹窗 / 调色面板，或清空宫格搜索' },
+      {
+        id: 'escape',
+        keys: 'Esc',
+        label: '依次退出全屏 / 关灯模式、关闭弹窗 / 调色面板，或清空宫格搜索',
+      },
     ],
   },
   {

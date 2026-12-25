@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useRef } from 'react';
+import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import { TopBar } from './components/TopBar';
 import { ThumbnailGrid } from './components/ThumbnailGrid';
 import { PreviewViewport, type PreviewZoomApi } from './components/PreviewViewport';
@@ -6,6 +6,7 @@ import { BeforeAfterViewport } from './components/BeforeAfterViewport';
 import { SplitCompareViewport } from './components/SplitCompareViewport';
 import { TonalAdjuster } from './components/TonalAdjuster';
 import { BottomBar } from './components/BottomBar';
+import { FullscreenLoupeOverlay, type LightsOutMode } from './components/FullscreenLoupeOverlay';
 import { BatchExportModal } from './components/BatchExportModal';
 import { SettingsModal } from './components/SettingsModal';
 import { MetadataEditorModal } from './components/MetadataEditorModal';
@@ -18,6 +19,7 @@ import { ToastProvider, useToast } from './components/Toast';
 import { TaskProgressBar } from './components/TaskProgressBar';
 import { api } from './services/api';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
+import { useFullscreenLoupe } from './hooks/useFullscreenLoupe';
 import { useLumenStartupNotice } from './hooks/useLumenStartupNotice';
 import { useLumenEngine } from './hooks/useLumenEngine';
 import { LumenEngineBanner } from './components/LumenEngineBanner';
@@ -99,6 +101,62 @@ function AppShell() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isMetadataOpen, setIsMetadataOpen] = useState(false);
   const [isShortcutHelpOpen, setIsShortcutHelpOpen] = useState(false);
+
+  // 右侧边栏收起、全屏看图、关灯模式（normal / dim / black）。
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [lightsOutMode, setLightsOutMode] = useState<LightsOutMode>('normal');
+  const fullscreen = useFullscreenLoupe(lightsOutMode === 'black');
+
+  // 进入全屏时自动收起边栏，退出全屏时恢复全屏前的边栏状态。
+  const sidebarBeforeFullscreenRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (fullscreen.isFullscreen) {
+      if (sidebarBeforeFullscreenRef.current === null) {
+        sidebarBeforeFullscreenRef.current = sidebarCollapsed;
+      }
+      setSidebarCollapsed(true);
+    } else if (sidebarBeforeFullscreenRef.current !== null) {
+      setSidebarCollapsed(sidebarBeforeFullscreenRef.current);
+      sidebarBeforeFullscreenRef.current = null;
+    }
+  }, [fullscreen.isFullscreen]);
+
+  // Esc 优先级：优先退出全屏看图或关灯模式，再交由弹窗 / 调色面板 / 宫格搜索处理。
+  // 在 AppShell 挂载时以 capture 阶段注册，确保先于任何后续挂载的 Modal 执行。
+  const isFullscreenRef = useRef(fullscreen.isFullscreen);
+  isFullscreenRef.current = fullscreen.isFullscreen;
+  const lightsOutModeRef = useRef(lightsOutMode);
+  lightsOutModeRef.current = lightsOutMode;
+  const exitFullscreenRef = useRef(fullscreen.exitFullscreen);
+  exitFullscreenRef.current = fullscreen.exitFullscreen;
+  useEffect(() => {
+    const handleEscapePriority = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (isFullscreenRef.current) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        exitFullscreenRef.current();
+        return;
+      }
+      if (lightsOutModeRef.current !== 'normal') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setLightsOutMode('normal');
+      }
+    };
+    window.addEventListener('keydown', handleEscapePriority, true);
+    return () => window.removeEventListener('keydown', handleEscapePriority, true);
+  }, []);
+
+  const handleToggleSidebar = useCallback(() => {
+    setSidebarCollapsed((prev) => !prev);
+  }, []);
+
+  const handleCycleLightsOut = useCallback(() => {
+    setLightsOutMode((prev) =>
+      prev === 'normal' ? 'dim' : prev === 'dim' ? 'black' : 'normal',
+    );
+  }, []);
 
   const collection = useCollection();
   const {
@@ -578,8 +636,20 @@ function AppShell() {
     [guardToneLeave, handleSelectPhoto],
   );
 
+  const handleToggleTonalPanelWithExpand = useCallback(() => {
+    if (sidebarCollapsed) {
+      setSidebarCollapsed(false);
+      if (!tonalPanelVisible) {
+        handleToggleTonalPanel();
+      }
+      return;
+    }
+    handleToggleTonalPanel();
+  }, [sidebarCollapsed, tonalPanelVisible, handleToggleTonalPanel]);
+
   const handleFocusSearch = useCallback(() => {
-    // The grid has to be mounted for the field to exist.
+    // The grid has to be mounted and visible for the field to exist.
+    setSidebarCollapsed(false);
     setShowTonalPanel(false);
     setGridSearchOpen(true);
     setGridSearchFocusToken((t) => t + 1);
@@ -663,7 +733,7 @@ function AppShell() {
     onNotify: (message) => toast.info(message),
     onOpenMetadataModal: () => setIsMetadataOpen(true),
     onToggleBeforeAfter: external.toggleBeforeAfter,
-    onToggleTonalPanel: handleToggleTonalPanel,
+    onToggleTonalPanel: handleToggleTonalPanelWithExpand,
     onToggleOneToOne: handleToggleOneToOne,
     onHoldOriginalStart: handleHoldOriginalStart,
     onHoldOriginalEnd: handleHoldOriginalEnd,
@@ -672,6 +742,9 @@ function AppShell() {
     onOpenExport: () => setIsExportOpen(true),
     onUndo: () => void handleUndo(),
     onRedo: () => void handleRedo(),
+    onToggleSidebar: handleToggleSidebar,
+    onToggleFullscreen: fullscreen.toggleFullscreen,
+    onCycleLightsOut: handleCycleLightsOut,
   });
 
   // Empty-state copy. "No folder loaded" and "filter matched nothing" are
@@ -687,49 +760,80 @@ function AppShell() {
     [groups.length, filteredGroups.length, handleBrowseAuto],
   );
 
+  const topBarDimClass =
+    lightsOutMode === 'dim'
+      ? 'opacity-25 hover:opacity-100 focus-within:opacity-100'
+      : lightsOutMode === 'black'
+        ? fullscreen.topEdgeRevealed
+          ? 'opacity-100 pointer-events-auto'
+          : 'opacity-0 pointer-events-none hover:opacity-100 focus-within:opacity-100 focus-within:pointer-events-auto'
+        : 'opacity-100';
+
+  const chromeDimClass =
+    lightsOutMode === 'dim'
+      ? 'opacity-25 hover:opacity-100 focus-within:opacity-100'
+      : lightsOutMode === 'black'
+        ? 'opacity-0 hover:opacity-100 focus-within:opacity-100'
+        : 'opacity-100';
+
   return (
-    <div className="flex flex-col h-screen w-screen bg-background-base text-white overflow-hidden antialiased">
-      {/* Top Controls Bar */}
-      <TopBar
-        jpgFolder={jpgFolder}
-        rawFolder={rawFolder}
-        onJpgFolderChange={handleJpgFolderChange}
-        onRawFolderChange={handleRawFolderChange}
-        onBrowseJpg={handleBrowseJpg}
-        onBrowseRaw={handleBrowseRaw}
-        onBrowseAuto={handleBrowseAuto}
-        folderDetection={folderDetection}
-        onScan={handleScan}
-        isLoading={isLoading || scanTask.isRunning}
-        scanProgress={
-          scanTask.progress
-            ? { processed: scanTask.progress.processed, total: scanTask.progress.total }
-            : undefined
-        }
-        scanError={scanError}
-        onDismissScanError={dismissScanError}
-        filterMode={filterMode}
-        onFilterChange={handleFilterChange}
-        filterCounts={filterCounts}
-        sortOrder={sortOrder}
-        onSortChange={handleSortChange}
-        viewMode={external.viewMode}
-        onViewModeChange={external.setViewMode}
-        onOpenExportModal={() => setIsExportOpen(true)}
-        onOpenSettingsModal={() => setIsSettingsOpen(true)}
-        onToggleTonalAdjuster={handleToggleTonalPanel}
-        tonalPanelVisible={tonalPanelVisible}
-        tonalToggleDisabled={!currentGroup}
-        onOpenLuminar={external.openLuminar}
-        isLuminarRunning={external.isLuminarRunning}
-        onRefreshXmp={handleRefreshXmp}
-        isRefreshingXmp={xmpRefresh.refreshing}
-        scanBlockedReason={mutex.blockReason('scan')}
-        onOpenAlbum={() => setIsAlbumOpen(true)}
-        albumName={album.path ? fileNameOf(album.path) : null}
-        albumCount={album.path ? groups.length : undefined}
-        onImportLrcat={() => setIsLrcatOpen(true)}
-      />
+    <div
+      data-fullscreen={fullscreen.isFullscreen ? 'true' : 'false'}
+      data-lights-out={lightsOutMode}
+      className={`flex flex-col h-screen w-screen text-white overflow-hidden antialiased ${
+        lightsOutMode === 'black' || fullscreen.isFullscreen ? 'bg-black' : 'bg-background-base'
+      }`}
+    >
+      {/* Top Controls Bar（全屏看图时移出文档流；关灯模式下渐暗或纯黑隐藏、指针移至顶边浮现） */}
+      {!fullscreen.isFullscreen && (
+        <div
+          data-testid="topbar-chrome"
+          className={`shrink-0 transition-opacity duration-200 ${topBarDimClass}`}
+        >
+          <TopBar
+            jpgFolder={jpgFolder}
+            rawFolder={rawFolder}
+            onJpgFolderChange={handleJpgFolderChange}
+            onRawFolderChange={handleRawFolderChange}
+            onBrowseJpg={handleBrowseJpg}
+            onBrowseRaw={handleBrowseRaw}
+            onBrowseAuto={handleBrowseAuto}
+            folderDetection={folderDetection}
+            onScan={handleScan}
+            isLoading={isLoading || scanTask.isRunning}
+            scanProgress={
+              scanTask.progress
+                ? { processed: scanTask.progress.processed, total: scanTask.progress.total }
+                : undefined
+            }
+            scanError={scanError}
+            onDismissScanError={dismissScanError}
+            filterMode={filterMode}
+            onFilterChange={handleFilterChange}
+            filterCounts={filterCounts}
+            sortOrder={sortOrder}
+            onSortChange={handleSortChange}
+            viewMode={external.viewMode}
+            onViewModeChange={external.setViewMode}
+            onOpenExportModal={() => setIsExportOpen(true)}
+            onOpenSettingsModal={() => setIsSettingsOpen(true)}
+            onToggleTonalAdjuster={handleToggleTonalPanelWithExpand}
+            tonalPanelVisible={tonalPanelVisible}
+            tonalToggleDisabled={!currentGroup}
+            onOpenLuminar={external.openLuminar}
+            isLuminarRunning={external.isLuminarRunning}
+            onRefreshXmp={handleRefreshXmp}
+            isRefreshingXmp={xmpRefresh.refreshing}
+            scanBlockedReason={mutex.blockReason('scan')}
+            onOpenAlbum={() => setIsAlbumOpen(true)}
+            albumName={album.path ? fileNameOf(album.path) : null}
+            albumCount={album.path ? groups.length : undefined}
+            onImportLrcat={() => setIsLrcatOpen(true)}
+            isFullscreen={fullscreen.isFullscreen}
+            onToggleFullscreen={fullscreen.toggleFullscreen}
+          />
+        </div>
+      )}
 
       {/* 引擎下载状态（issue #75）：进度/失败常驻在顶栏下方，不阻塞任何操作 */}
       <LumenEngineBanner
@@ -775,58 +879,87 @@ function AppShell() {
 
       {/* Main Content Area */}
       <div className="flex-1 flex overflow-hidden">
-        {/* Center Viewport */}
-        {external.viewMode === 'single' && (
-          <PreviewViewport
-            group={currentGroup}
-            tone={currentTone}
-            isHoldOriginal={isHoldOriginal}
-            lumenStatus={lumenStatus}
-            onPrev={guardedPrev}
-            onNext={guardedNext}
-            onZoomApi={setPreviewZoom}
-            emptyState={viewportEmptyState}
-            onImageElement={setPreviewImage}
-            oneToOneRef={oneToOneRef}
-          />
-        )}
+        {/* Center Viewport Wrapper (holds viewport + subtle right-edge sidebar handle) */}
+        <div className="relative flex-1 flex min-w-0 overflow-hidden">
+          {external.viewMode === 'single' && (
+            <PreviewViewport
+              group={currentGroup}
+              tone={currentTone}
+              isHoldOriginal={isHoldOriginal}
+              lumenStatus={lumenStatus}
+              onPrev={guardedPrev}
+              onNext={guardedNext}
+              onZoomApi={setPreviewZoom}
+              emptyState={viewportEmptyState}
+              onImageElement={setPreviewImage}
+              oneToOneRef={oneToOneRef}
+            />
+          )}
 
-        {external.viewMode === 'before_after' && (
-          <BeforeAfterViewport
-            group={currentGroup}
-            tone={currentTone}
-            isHoldOriginal={isHoldOriginal}
-            onOpenLuminar={external.openLuminar}
-            onToggleTonalAdjuster={handleToggleTonalPanel}
-            isTonalPanelOpen={tonalPanelVisible}
-            isLuminarRunning={external.isLuminarRunning}
-            emptyState={viewportEmptyState}
-            lumenStatus={lumenStatus}
-          />
-        )}
+          {external.viewMode === 'before_after' && (
+            <BeforeAfterViewport
+              group={currentGroup}
+              tone={currentTone}
+              isHoldOriginal={isHoldOriginal}
+              onOpenLuminar={external.openLuminar}
+              onToggleTonalAdjuster={handleToggleTonalPanelWithExpand}
+              isTonalPanelOpen={tonalPanelVisible}
+              isLuminarRunning={external.isLuminarRunning}
+              emptyState={viewportEmptyState}
+              lumenStatus={lumenStatus}
+            />
+          )}
 
-        {external.viewMode === 'split' && (
-          <SplitCompareViewport
-            leftGroup={leftCompareGroup}
-            rightGroup={rightCompareGroup}
-            isLeftPinned={isLeftPinned}
-            isRightPinned={isRightPinned}
-            onTogglePinLeft={handleTogglePinLeft}
-            onTogglePinRight={handleTogglePinRight}
-            onSwap={handleSwapCompare}
-            lumenStatus={lumenStatus}
-            getTone={(g) => toneMap[g.id] || g.tone}
-            /* C7：对比视图补翻页入口，与单图一致 */
-            onPrev={guardedPrev}
-            onNext={guardedNext}
-          />
-        )}        {/* Right Sidebar (Thumbnail Grid OR Tonal Adjuster) */}
+          {external.viewMode === 'split' && (
+            <SplitCompareViewport
+              leftGroup={leftCompareGroup}
+              rightGroup={rightCompareGroup}
+              isLeftPinned={isLeftPinned}
+              isRightPinned={isRightPinned}
+              onTogglePinLeft={handleTogglePinLeft}
+              onTogglePinRight={handleTogglePinRight}
+              onSwap={handleSwapCompare}
+              lumenStatus={lumenStatus}
+              getTone={(g) => toneMap[g.id] || g.tone}
+              /* C7：对比视图补翻页入口，与单图一致 */
+              onPrev={guardedPrev}
+              onNext={guardedNext}
+            />
+          )}
+
+          {/* Subtle Right-Edge Sidebar Collapse / Expand Handle */}
+          <button
+            type="button"
+            data-testid="sidebar-collapse-handle"
+            onClick={handleToggleSidebar}
+            aria-label={sidebarCollapsed ? '展开右侧边栏' : '收起右侧边栏'}
+            aria-expanded={!sidebarCollapsed}
+            aria-keyshortcuts="Tab"
+            title={sidebarCollapsed ? '展开右侧边栏 (Tab)' : '收起右侧边栏 (Tab)'}
+            className="focus-ring group absolute right-1 top-1/2 -translate-y-1/2 z-20 flex items-center justify-center py-4 px-1.5 rounded-full cursor-pointer"
+          >
+            <span
+              aria-hidden="true"
+              className="w-1 h-12 rounded-full bg-white/20 group-hover:bg-white/60 transition-colors duration-200"
+            />
+          </button>
+        </div>
+
+        {/* Right Sidebar (Thumbnail Grid OR Tonal Adjuster) */}
         {/* PB-13：交叉淡入。容器相对定位，两面绝对叠放，opacity 过渡；退场面板
             在 EXIT_MS 内仍挂载并标 data-exiting，由 useSidebarCrossFade 管理。
             duration-200 与状态栏的过渡同速（issue #62：底栏不再有随悬停变化的几何）。 */}
         <div
           data-testid="right-sidebar"
-          className="relative w-[390px] h-full shrink-0 bg-background-base overflow-hidden transition-opacity duration-200"
+          data-collapsed={sidebarCollapsed ? 'true' : 'false'}
+          aria-hidden={sidebarCollapsed ? 'true' : undefined}
+          className={`relative h-full shrink-0 overflow-hidden transition-opacity duration-200 ${
+            lightsOutMode === 'black' ? 'bg-black' : 'bg-background-base'
+          } ${
+            sidebarCollapsed
+              ? 'w-0 opacity-0 pointer-events-none'
+              : `w-[390px] ${chromeDimClass}`
+          }`}
         >
           {sidebarFade.mounted.map((panel) => {
             const isExiting = panel.exiting;
@@ -923,37 +1056,60 @@ function AppShell() {
         </div>
       </div>
 
-      {/* Bottom Status Bar（issue #62：常驻文档流，三视口共用） */}
-      <BottomBar
-        panes={statusPanes}
-        zoom={statusZoom}
-        currentGroup={currentGroup}
-        currentIndex={selectedIndex}
-        totalCount={filteredGroups.length}
-        onOpenExternal={external.openExternal}
-        onOpenMetadataModal={() => setIsMetadataOpen(true)}
-        onOpenShortcutHelp={() => setIsShortcutHelpOpen(true)}
-        searchActive={gridSearch.trim().length > 0}
-        searchResultCount={visibleGroups.length}
-        onUndo={() => void handleUndo()}
-        canUndo={canUndo}
-        undoSummary={undoSummary}
-        onRedo={() => void handleRedo()}
-        canRedo={canRedo}
-        redoSummary={redoSummary}
-        // issue #32 / SH-15 + SH-06：双图里「当前照片」语义歧义，且 V 不作用于
-        // 双图视口 —— 这两个入口只给单图 / 前后对照接线。
-        isPinnedCurrent={
-          external.viewMode !== 'split' && !!currentGroup && pinnedId === currentGroup.id
-        }
-        onTogglePinCurrent={
-          external.viewMode !== 'split' ? handleTogglePinCurrent : undefined
-        }
-        onHoldOriginalStart={
-          external.viewMode !== 'split' ? handleHoldOriginalStart : undefined
-        }
-        onHoldOriginalEnd={external.viewMode !== 'split' ? handleHoldOriginalEnd : undefined}
-      />
+      {/* Bottom Status Bar（issue #62：常驻文档流，三视口共用；全屏看图时由悬浮栏替代） */}
+      {!fullscreen.isFullscreen && (
+        <div
+          data-testid="bottombar-chrome"
+          className={`shrink-0 transition-opacity duration-200 ${chromeDimClass}`}
+        >
+          <BottomBar
+            panes={statusPanes}
+            zoom={statusZoom}
+            currentGroup={currentGroup}
+            currentIndex={selectedIndex}
+            totalCount={filteredGroups.length}
+            onOpenExternal={external.openExternal}
+            onOpenMetadataModal={() => setIsMetadataOpen(true)}
+            onOpenShortcutHelp={() => setIsShortcutHelpOpen(true)}
+            searchActive={gridSearch.trim().length > 0}
+            searchResultCount={visibleGroups.length}
+            onUndo={() => void handleUndo()}
+            canUndo={canUndo}
+            undoSummary={undoSummary}
+            onRedo={() => void handleRedo()}
+            canRedo={canRedo}
+            redoSummary={redoSummary}
+            // issue #32 / SH-15 + SH-06：双图里「当前照片」语义歧义，且 V 不作用于
+            // 双图视口 —— 这两个入口只给单图 / 前后对照接线。
+            isPinnedCurrent={
+              external.viewMode !== 'split' && !!currentGroup && pinnedId === currentGroup.id
+            }
+            onTogglePinCurrent={
+              external.viewMode !== 'split' ? handleTogglePinCurrent : undefined
+            }
+            onHoldOriginalStart={
+              external.viewMode !== 'split' ? handleHoldOriginalStart : undefined
+            }
+            onHoldOriginalEnd={external.viewMode !== 'split' ? handleHoldOriginalEnd : undefined}
+          />
+        </div>
+      )}
+
+      {/* Fullscreen Loupe Hover-Reveal Floating Controls */}
+      {fullscreen.isFullscreen && (
+        <FullscreenLoupeOverlay
+          currentGroup={currentGroup}
+          currentIndex={selectedIndex}
+          totalCount={filteredGroups.length}
+          lightsOutMode={lightsOutMode}
+          topRevealed={fullscreen.topEdgeRevealed}
+          bottomRevealed={fullscreen.bottomEdgeRevealed}
+          onCycleLightsOut={handleCycleLightsOut}
+          onExitFullscreen={fullscreen.exitFullscreen}
+          onRate={applyRating}
+          onFlag={applyFlag}
+        />
+      )}
 
       {/* Batch Export Modal */}
       <BatchExportModal

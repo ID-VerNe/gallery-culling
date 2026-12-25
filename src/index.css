@@ -245,3 +245,19 @@
     --color-bg-toast-rgb: 40 40 40;
   }
 }
+
+/* 关灯模式纯黑暗房（Lights Out black）：所有视口共享 --color-bg-base，
+   覆写令牌即可让单图 / 双图对比 / 前后对照全部切到纯黑 #000000 背景，
+   不卸载视口也不丢失缩放与钉选状态。 */
+[data-lights-out='black'] {
+  --color-bg-base: #000000;
+  --color-bg-base-rgb: 0 0 0;
+}
+
+/* 全屏看图与纯黑暗房下隐藏右上角浮动 EXIF 胶囊，避免与全屏右上控制胶囊重叠，
+   并保持纯黑暗房周边零干扰（全屏底栏已展示完整 EXIF）。 */
+[data-fullscreen='true'] [data-exif-capsule],
+[data-lights-out='black'] [data-exif-capsule] {
+  opacity: 0;
+  pointer-events: none;
+}

@@ -974,3 +974,82 @@ describe('useKeyboardShortcuts —— 宫格焦点让路（issue #95 · PB-2）'
     expect(handlers.onPinRight).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('侧边栏折叠、全屏看图与关灯模式快捷键', () => {
+  function setupLoupe() {
+    const handlers = {
+      onPrev: vi.fn(),
+      onNext: vi.fn(),
+      onRate: vi.fn(),
+      onFlag: vi.fn(),
+      onOpenExternal: vi.fn(),
+      onToggleCompare: vi.fn(),
+      onToggleSidebar: vi.fn(),
+      onToggleFullscreen: vi.fn(),
+      onCycleLightsOut: vi.fn(),
+    };
+    renderHook(() => useKeyboardShortcuts(handlers));
+    return handlers;
+  }
+
+  it('Tab 切换右侧边栏，且不劫持弹窗、输入框或下拉框内的焦点导航', () => {
+    const h = setupLoupe();
+
+    // 全局按下 Tab 触发收起/展开，并阻止默认焦点跳转。
+    expect(fireEvent.keyDown(document.body, { key: 'Tab' })).toBe(false);
+    expect(h.onToggleSidebar).toHaveBeenCalledTimes(1);
+
+    // Shift+Tab 不触发折叠（留给反向焦点导航）。
+    expect(fireEvent.keyDown(document.body, { key: 'Tab', shiftKey: true })).toBe(true);
+    expect(h.onToggleSidebar).toHaveBeenCalledTimes(1);
+
+    // 输入框、下拉框、模态弹窗内 Tab 均让位。
+    const input = mount(document.createElement('input'));
+    expect(fireEvent.keyDown(input, { key: 'Tab' })).toBe(true);
+
+    const select = mount(document.createElement('select'));
+    expect(fireEvent.keyDown(select, { key: 'Tab' })).toBe(true);
+
+    const dialog = mount(document.createElement('div'));
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    expect(fireEvent.keyDown(dialog, { key: 'Tab' })).toBe(true);
+
+    expect(h.onToggleSidebar).toHaveBeenCalledTimes(1);
+  });
+
+  it('F11 与 Shift+F 切换全屏看图，同时裸 F 仍映射为保留 (Pick)', () => {
+    const h = setupLoupe();
+
+    expect(fireEvent.keyDown(document.body, { key: 'F11' })).toBe(false);
+    expect(h.onToggleFullscreen).toHaveBeenCalledTimes(1);
+    expect(h.onFlag).not.toHaveBeenCalled();
+
+    expect(
+      fireEvent.keyDown(document.body, { key: 'F', code: 'KeyF', shiftKey: true }),
+    ).toBe(false);
+    expect(h.onToggleFullscreen).toHaveBeenCalledTimes(2);
+    expect(h.onFlag).not.toHaveBeenCalled();
+
+    // 裸 f / F（无 Shift）保持保留语义。
+    expect(fireEvent.keyDown(document.body, { key: 'f', code: 'KeyF' })).toBe(false);
+    expect(fireEvent.keyDown(document.body, { key: 'F', code: 'KeyF' })).toBe(false);
+    expect(h.onFlag).toHaveBeenCalledTimes(2);
+    expect(h.onFlag).toHaveBeenNthCalledWith(1, 'pick');
+    expect(h.onFlag).toHaveBeenNthCalledWith(2, 'pick');
+    expect(h.onToggleFullscreen).toHaveBeenCalledTimes(2);
+  });
+
+  it('L 触发关灯模式循环，且忽略长按重复与修饰键', () => {
+    const h = setupLoupe();
+
+    expect(fireEvent.keyDown(document.body, { key: 'l' })).toBe(false);
+    expect(h.onCycleLightsOut).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(document.body, { key: 'l', repeat: true });
+    fireEvent.keyDown(document.body, { key: 'L', shiftKey: true });
+    fireEvent.keyDown(document.body, { key: 'l', ctrlKey: true });
+    expect(h.onCycleLightsOut).toHaveBeenCalledTimes(1);
+  });
+});
+

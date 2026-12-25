@@ -90,6 +90,12 @@ interface KeyboardShortcutsProps {
    * issue #61 删除了 `Ctrl+Y`：`Y` 在键盘右半区，不属于左手可达入口。
    */
   onRedo?: () => void;
+  /** 收起 / 展开右侧边栏，绑定 `Tab`（弹窗与表单控件内让位）。 */
+  onToggleSidebar?: () => void;
+  /** 进入 / 退出全屏看图，绑定 `F11` 与 `Shift+F`（裸 `F` 保持为保留）。 */
+  onToggleFullscreen?: () => void;
+  /** 关灯模式三段循环（正常 / 柔和暗场 / 纯黑暗房），绑定 `L`。 */
+  onCycleLightsOut?: () => void;
 }
 
 export function useKeyboardShortcuts({
@@ -118,6 +124,9 @@ export function useKeyboardShortcuts({
   onOpenExport,
   onUndo,
   onRedo,
+  onToggleSidebar,
+  onToggleFullscreen,
+  onCycleLightsOut,
 }: KeyboardShortcutsProps) {
   /** `V` 是否处于按住态 —— 供 blur / visibilitychange 复位兜底判断，避免误复位。 */
   const holdActiveRef = useRef(false);
@@ -309,6 +318,34 @@ export function useKeyboardShortcuts({
         return;
       }
 
+      // 6.9 Tab 收起 / 展开右侧边栏（已在步骤 1 排除模态、步骤 4 排除表单控件）。
+      if (e.key === 'Tab' && !e.shiftKey) {
+        if (e.repeat) return;
+        if (onToggleSidebar) {
+          e.preventDefault();
+          onToggleSidebar();
+        }
+        return;
+      }
+
+      // 6.10 F11 / Shift+F 切换全屏看图（早于 `case 'f'`，保持裸 F 为保留）。
+      if (e.key === 'F11') {
+        if (e.repeat) return;
+        if (onToggleFullscreen) {
+          e.preventDefault();
+          onToggleFullscreen();
+        }
+        return;
+      }
+      if (e.shiftKey && (e.code === 'KeyF' || e.key === 'F' || e.key === 'f')) {
+        if (e.repeat) return;
+        if (onToggleFullscreen) {
+          e.preventDefault();
+          onToggleFullscreen();
+        }
+        return;
+      }
+
       switch (e.key) {
         // Navigation（issue #61：右手 `←` / `→` 已删除，只保留 A / D）
         case 'a':
@@ -460,6 +497,16 @@ export function useKeyboardShortcuts({
           }
           break;
 
+        // Lights Out Mode Cycle (L: normal -> dim -> black -> normal)
+        case 'l':
+        case 'L':
+          if (e.repeat || e.shiftKey) break;
+          if (onCycleLightsOut) {
+            e.preventDefault();
+            onCycleLightsOut();
+          }
+          break;
+
         default:
           break;
       }
@@ -530,5 +577,8 @@ export function useKeyboardShortcuts({
     onOpenExport,
     onUndo,
     onRedo,
+    onToggleSidebar,
+    onToggleFullscreen,
+    onCycleLightsOut,
   ]);
 }

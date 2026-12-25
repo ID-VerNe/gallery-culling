@@ -204,12 +204,32 @@ export function setDestroyError(error: Error | null): void {
   destroyError = error;
 }
 
+type WindowResizeHandler = (event: { payload: { width: number; height: number } }) => void;
+let mockFullscreen = false;
+let resizeHandlers: WindowResizeHandler[] = [];
+
+/** 读取当前模拟窗口的全屏状态。 */
+export function getMockFullscreen(): boolean {
+  return mockFullscreen;
+}
+
+/** 直接设置模拟窗口的全屏状态并触发 onResized（模拟操作系统退出/进入全屏）。 */
+export function simulateOsFullscreenChange(fullscreen: boolean): void {
+  mockFullscreen = fullscreen;
+  const event = { payload: { width: fullscreen ? 1920 : 1400, height: fullscreen ? 1080 : 900 } };
+  for (const handler of [...resizeHandlers]) {
+    handler(event);
+  }
+}
+
 /** 清空窗口钩子状态（套件之间隔离）。 */
 export function resetMockWindow(): void {
   closeRequestedHandler = null;
   closePreventCount = 0;
   destroyCalls = 0;
   destroyError = null;
+  mockFullscreen = false;
+  resizeHandlers = [];
 }
 
 vi.mock('@tauri-apps/api/window', () => ({
@@ -224,6 +244,16 @@ vi.mock('@tauri-apps/api/window', () => ({
     destroy: vi.fn(async () => {
       destroyCalls += 1;
       if (destroyError) throw destroyError;
+    }),
+    isFullscreen: vi.fn(async () => mockFullscreen),
+    setFullscreen: vi.fn(async (fullscreen: boolean) => {
+      mockFullscreen = fullscreen;
+    }),
+    onResized: vi.fn(async (handler: WindowResizeHandler) => {
+      resizeHandlers.push(handler);
+      return () => {
+        resizeHandlers = resizeHandlers.filter((h) => h !== handler);
+      };
     }),
   }),
 }));

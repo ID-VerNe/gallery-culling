@@ -17,7 +17,10 @@ export const ExifCapsule: React.FC<{ exif: ExifData | undefined }> = ({ exif }) 
   if (!exif) return null;
 
   return (
-    <div className="absolute top-3 right-3 bg-background-base/85 backdrop-blur-lg px-3.5 py-2.5 rounded-md text-xs text-white/85 flex flex-col gap-1 border border-border-default pointer-events-auto select-text max-w-[16rem]">
+    <div
+      data-exif-capsule
+      className="absolute top-3 right-3 bg-background-base/85 backdrop-blur-lg px-3.5 py-2.5 rounded-md text-xs text-white/85 flex flex-col gap-1 border border-border-default pointer-events-auto select-text max-w-[16rem] transition-opacity duration-200"
+    >
       <div className="font-semibold text-white truncate">
         {exif.cameraModel || exif.cameraMake || '未知相机'}
       </div>
