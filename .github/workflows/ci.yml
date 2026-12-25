@@ -46,11 +46,11 @@ jobs:
         run: npm ci
 
       # static 分片也要 rustfmt（check-fmt-baseline.mjs 数的是 cargo fmt 的差异处数），
-      # 所以只装工具链、不编译；rust 分片才需要缓存与编译。
+      # rust 分片还需要 clippy；所以只装工具链、不编译，rust 分片再缓存与编译。
       - uses: dtolnay/rust-toolchain@stable
         if: matrix.shard != 'unit'
         with:
-          components: rustfmt
+          components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
         if: matrix.shard == 'rust'
@@ -78,6 +78,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           GATE_CHANGES: ${{ github.event_name == 'push' && '1' || '' }}
           GATE_CHANGE_REVIEW_EVENT: ${{ github.event_name }}
+          # rust 分片关掉 incremental，避免 Windows 上 clippy 偶发 lock file 拒绝访问（os error 5，见 AGENTS.md §4）。
+          CARGO_INCREMENTAL: ${{ matrix.shard == 'rust' && '0' || '' }}
         run: node scripts/run-gates.mjs ci --shard ${{ matrix.shard }}
 
   checks:

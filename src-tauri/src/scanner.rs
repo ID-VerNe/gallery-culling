@@ -9,7 +9,6 @@ pub(crate) use metadata::exif_test_blob;
 /// 底层「打开 + 解析容器」入口（issue #144）：缩略图的方向角/内嵌图与主读法
 /// 共享这一步，字段语义各自留在调用方。
 pub use metadata::open_exif_reader;
-pub use metadata::read_exif_metadata;
 /// 「配对 JPG 优先、主路径兜底」的 EXIF 读法（ADR-010 修订后全项目唯一顺序）。
 pub use metadata::read_exif_preferring_jpg;
 
@@ -420,9 +419,7 @@ fn assemble_group(
     jpg_store: &Store,
 ) -> Option<PhotoGroupInfo> {
     let status = if is_viewer {
-        if jpg_opt.is_none() {
-            return None;
-        }
+        jpg_opt.as_ref()?;
         PhotoGroupStatus::JpgOnly
     } else {
         match (&jpg_opt, &raw_opt) {

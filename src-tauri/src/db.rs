@@ -1371,8 +1371,10 @@ mod tests {
     #[test]
     fn tone_auto_save_explicit_off_survives_reload() {
         let (db, path) = temp_db("tone_auto_save_reload");
-        let mut s = AppSettings::default();
-        s.tone_auto_save = false;
+        let s = AppSettings {
+            tone_auto_save: false,
+            ..AppSettings::default()
+        };
         db.save_settings(&s).unwrap();
         let loaded = db.load_settings().unwrap();
         assert!(!loaded.tone_auto_save);

@@ -24,6 +24,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 ///
 /// 用法与 `Command::new` 完全一致（返回可继续链式 `.arg()` 的 `Command`）。
 pub fn silent(program: impl AsRef<OsStr>) -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut cmd = Command::new(program);
     #[cfg(windows)]
     {

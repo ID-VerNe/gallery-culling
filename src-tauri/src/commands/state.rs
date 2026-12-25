@@ -214,7 +214,7 @@ mod state_tests {
     }
 
     #[test]
-    fn lumen_exe_未启用返回None() {
+    fn lumen_exe_未启用返回_none() {
         assert!(lumen_exe(&settings(false)).is_none());
     }
 
@@ -225,7 +225,7 @@ mod state_tests {
     }
 
     #[test]
-    fn blocking_Ok原样透传闭包Err转String() {
+    fn blocking_ok原样透传闭包_err转_string() {
         let ok: Result<i32, String> = rt().block_on(blocking("任务", || Ok::<i32, String>(42)));
         assert_eq!(ok, Ok(42));
         let err: Result<i32, String> = rt().block_on(blocking("任务", || {
@@ -245,7 +245,7 @@ mod state_tests {
     }
 
     #[test]
-    fn blocking_value_回传非Result闭包的值() {
+    fn blocking_value_回传非_result闭包的值() {
         let v: Result<String, String> =
             rt().block_on(blocking_value("任务", || "value".to_string()));
         assert_eq!(v.unwrap(), "value");

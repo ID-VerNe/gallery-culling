@@ -91,6 +91,13 @@
       "why": "前端全量用例；--pool=vmForks 见 vitest.config.ts 的 pool 说明（Windows 上的既定跑法）。直指包内入口而非 `npx vitest`：本地缺席时 npx 会去 registry 装 vitest@5（另一个大版本，可能真报绿），绕过了 package-lock（issue #24）"
     },
     {
+      "name": "cargo clippy --all-targets -- -D warnings",
+      "cmd": ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"],
+      "cwd": "src-tauri",
+      "shard": "rust",
+      "why": "后端静态检查（含测试与二进制目标，告警即红）；守住 AGENTS.md 的零 clippy 告警口径"
+    },
+    {
       "name": "cargo test --lib",
       "cmd": ["cargo", "test", "--lib"],
       "cwd": "src-tauri",

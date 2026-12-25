@@ -957,7 +957,7 @@ fn write_meta_with_existing(
         Some(doc) => {
             // ACR 块存在时，4 个相对参数 + 私有 temp/tint 必须并进 ACR 自己的
             // Description；本方块不再写这些 crs 字段，避免第二个 Description 被 ACR 忽略。
-            let doc = if acr_settings {
+            if acr_settings {
                 let doc = merge_acr_tone(doc, meta)
                     .ok_or_else(|| "已定位 ACR settings 块但合并失败".to_string())?;
                 // 评级/色标/镜头/焦距/光圈一并并入 ACR 主块（issue #209 R1），
@@ -966,13 +966,12 @@ fn write_meta_with_existing(
                     .ok_or_else(|| "已定位 ACR settings 块但元数据合并失败".to_string())?;
                 remove_our_block(&doc)
             } else {
-                match splice_our_block(&doc, &our_block) {
+                match splice_our_block(doc, &our_block) {
                     Some(spliced) => spliced,
                     // 畸形文档：拒写并把原因往上传，绝不降级成"重建空模板"。
-                    None => append_our_block(&doc, &our_block)?,
+                    None => append_our_block(doc, &our_block)?,
                 }
-            };
-            doc
+            }
         }
         None => build_fresh_document(meta, write_label),
     };

@@ -240,9 +240,7 @@ impl ExportStaging {
         if !src.exists() {
             return None;
         }
-        let Some(name) = src.file_name() else {
-            return None;
-        };
+        let name = src.file_name()?;
         let dst = target_dir.join(name);
         let src_str = src.to_string_lossy().to_string();
         let dst_str = dst.to_string_lossy().to_string();

@@ -265,7 +265,7 @@ pub fn resolve_documents(album_path: &Path, docs: &[AlbumDoc]) -> Vec<ResolvedDo
         // 坏了回落主路径。stat 守卫保留：选片集记录可能指向已删文件，
         // 不存在的路径不进读取（存在性另喂 exists/jpg_exists 字段）。
         let jpg_path = jpg.as_deref().filter(|_| jpg_meta.is_some());
-        let raw_path = Some(resolved.as_path()).filter(|_| meta.is_some());
+        let raw_path = meta.is_some().then_some(resolved.as_path());
         let exif = crate::scanner::read_exif_preferring_jpg(jpg_path, raw_path);
         ResolvedDoc {
             source: d.source.clone(),

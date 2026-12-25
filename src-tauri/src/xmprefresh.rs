@@ -1219,12 +1219,11 @@ mod tests {
         assert!(report.adopted[0].retouched);
         assert_eq!(report.adopted[0].state.rating, 3, "星级不该被改动");
         assert_eq!(report.unchanged, 0);
-        assert_eq!(
+        assert!(
             db.lookup_xmp_cursor("C:/p/a.xmp")
                 .unwrap()
                 .unwrap()
                 .retouched,
-            true,
             "游标要记下已精修，否则下次还会重复推"
         );
         let _ = std::fs::remove_file(&db_path);

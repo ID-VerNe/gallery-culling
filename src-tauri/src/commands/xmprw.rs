@@ -85,6 +85,9 @@ impl IntentSink for DiskSink {
     }
 }
 
+/// `too_many_arguments` 豁免：Tauri IPC 命令参数即前后端契约（见 AGENTS.md §4），
+/// 不为闭嘴拆结构体以免连带改前端调用形状。
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn update_rating_flag_cmd(
     state: State<'_, AppState>,
