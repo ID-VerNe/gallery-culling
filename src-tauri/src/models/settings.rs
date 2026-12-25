@@ -13,6 +13,15 @@ use serde::{Deserialize, Serialize};
 /// 宫格宽度是独立产品值（`ThumbnailGrid` 的 `GRID_THUMB_WIDTH`），数值巧合一致但不引用本常量。
 pub const DEFAULT_THUMBNAIL_WIDTH: u32 = 200;
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentFolderEntry {
+    pub jpg_folder: String,
+    pub raw_folder: String,
+    pub label: String,
+    pub last_opened_at: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -35,6 +44,9 @@ pub struct AppSettings {
     /// 工程。默认开启；settings 表**缺这个键**时也按开启（老库零迁移），
     /// 只有显式落盘 `"false"` 才是用户主动关闭。
     pub tone_auto_save: bool,
+    /// 最近打开的文件夹历史（最多 10 条，按最近打开时间倒序）。
+    #[serde(default)]
+    pub recent_folders: Vec<RecentFolderEntry>,
 }
 
 impl Default for AppSettings {
@@ -50,6 +62,7 @@ impl Default for AppSettings {
             lumen_cli_path: String::new(),
             lumen_expect_ai: false,
             tone_auto_save: true,
+            recent_folders: Vec::new(),
         }
     }
 }

@@ -95,6 +95,13 @@ export interface PhotoGroupInfo {
   thumbnailPath?: string;
 }
 
+export interface RecentFolderEntry {
+  jpgFolder: string;
+  rawFolder: string;
+  label: string;
+  lastOpenedAt: number;
+}
+
 export interface AppSettings {
   defaultJpgFolder: string;
   defaultRawFolder: string;
@@ -112,6 +119,8 @@ export interface AppSettings {
    * 只有显式 `false` 才是用户主动关闭。判定口径统一走 `isToneAutoSaveEnabled`。
    */
   toneAutoSave?: boolean;
+  /** 最近打开的文件夹历史（最多 10 条，按最近打开时间倒序）。 */
+  recentFolders?: RecentFolderEntry[];
 }
 
 /**

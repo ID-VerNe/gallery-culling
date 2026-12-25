@@ -1,4 +1,4 @@
-use crate::models::{builtin_lens_presets, AppSettings, LensPreset};
+use crate::models::{builtin_lens_presets, AppSettings, LensPreset, RecentFolderEntry};
 use rusqlite::{params, Connection};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -43,6 +43,10 @@ pub(crate) fn settings_pairs(settings: &AppSettings) -> Vec<(&'static str, Strin
         ("lumen_cli_path", settings.lumen_cli_path.clone()),
         ("lumen_expect_ai", settings.lumen_expect_ai.to_string()),
         ("tone_auto_save", settings.tone_auto_save.to_string()),
+        (
+            "recent_folders",
+            serde_json::to_string(&settings.recent_folders).unwrap_or_else(|_| "[]".to_string()),
+        ),
     ]
 }
 
@@ -68,6 +72,11 @@ pub(crate) fn apply_setting(settings: &mut AppSettings, key: &str, value: &str) 
         "tone_auto_save" => {
             if let Ok(v) = value.parse::<bool>() {
                 settings.tone_auto_save = v;
+            }
+        }
+        "recent_folders" => {
+            if let Ok(entries) = serde_json::from_str::<Vec<RecentFolderEntry>>(value) {
+                settings.recent_folders = entries;
             }
         }
         _ => {}
@@ -1662,5 +1671,56 @@ mod tests {
     #[test]
     fn now_secs_is_positive() {
         assert!(now_secs() > 0, "now_secs 应为当前 Unix 秒，必须 > 0");
+    }
+
+    #[test]
+    fn recent_folders_roundtrip_and_legacy_default() {
+        let (db, path) = temp_db("recent_folders_roundtrip");
+
+        // 老库没有 recent_folders 键时，默认返回空数组。
+        let legacy = db.load_settings().unwrap();
+        assert!(legacy.recent_folders.is_empty());
+
+        let entries = vec![
+            RecentFolderEntry {
+                jpg_folder: r"D:\Photos\2026-12-20_京都街拍".to_string(),
+                raw_folder: r"D:\Photos\2026-12-20_京都街拍".to_string(),
+                label: "2026-12-20_京都街拍".to_string(),
+                last_opened_at: 1_700_000_200,
+            },
+            RecentFolderEntry {
+                jpg_folder: r"E:\Shoots\2026-12-14_人像棚拍\JPG".to_string(),
+                raw_folder: r"E:\Shoots\2026-12-14_人像棚拍\RAW".to_string(),
+                label: "JPG".to_string(),
+                last_opened_at: 1_700_000_100,
+            },
+        ];
+
+        let mut settings = AppSettings::default();
+        settings.recent_folders = entries.clone();
+        db.save_settings(&settings).unwrap();
+
+        let loaded = db.load_settings().unwrap();
+        assert_eq!(loaded.recent_folders, entries);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn recent_folders_corrupt_json_falls_back_to_empty() {
+        let (db, path) = temp_db("recent_folders_corrupt");
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)",
+                params!["recent_folders", "{not valid json"],
+            )
+            .unwrap();
+        }
+
+        let loaded = db.load_settings().unwrap();
+        assert!(loaded.recent_folders.is_empty());
+
+        let _ = std::fs::remove_file(&path);
     }
 }

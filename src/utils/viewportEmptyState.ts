@@ -5,12 +5,15 @@
  * 「未加载照片」与「筛选匹配为空」是两个不同问题，不得共用一条文案。
  */
 import type { ViewportEmptyState } from '../components/PreviewViewport';
+import type { RecentFolderEntry } from '../types';
 
 export interface SelectViewportEmptyStateInput {
   totalCount: number;
   filteredCount: number;
   onBrowseAuto: () => void;
   onShowAll: () => void;
+  recentFolders?: RecentFolderEntry[];
+  onSelectRecentFolder?: (entry: RecentFolderEntry) => void;
 }
 
 export function selectViewportEmptyState(
@@ -19,12 +22,15 @@ export function selectViewportEmptyState(
   if (input.totalCount === 0) {
     return {
       title: '未加载照片',
-      // A5/A7 + #66：默认路径是「选一个文件夹」，JPG / RAW / 混合都支持；
+      // A5/A7 + #66：默认路径是「选一个文件夹」或直接拖放到窗口，JPG / RAW / 混合都支持；
       // 只有确实想分目录存放时才需要动第二个输入框。
       description:
-        '选择一个包含照片的文件夹即可（只有 JPG、只有 RAW、或两者混合都支持）；如果 RAW 单独放在另一个目录，再手动指定 RAW 路径。',
+        '将照片文件夹拖放到窗口任意位置，或选择一个文件夹开始选片（只有 JPG、只有 RAW、或两者混合都支持）。',
       actionLabel: '打开照片文件夹',
       onAction: input.onBrowseAuto,
+      dropHint: true,
+      recentFolders: (input.recentFolders ?? []).slice(0, 5),
+      onSelectRecentFolder: input.onSelectRecentFolder,
     };
   }
   if (input.filteredCount === 0) {

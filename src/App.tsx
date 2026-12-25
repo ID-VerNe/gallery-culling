@@ -1,4 +1,6 @@
-import { useState, useMemo, useCallback, useRef } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { FolderOpen } from 'lucide-react';
 import { TopBar } from './components/TopBar';
 import { ThumbnailGrid } from './components/ThumbnailGrid';
 import { PreviewViewport, type PreviewZoomApi } from './components/PreviewViewport';
@@ -44,6 +46,7 @@ import { selectStatusPanes, selectStatusZoom } from './utils/statusViewModel';
 import { selectViewportEmptyState } from './utils/viewportEmptyState';
 import {
   PhotoGroupInfo,
+  RecentFolderEntry,
   SortOrder,
   ToneAdjustments,
 } from './types';
@@ -70,7 +73,15 @@ function AppShell() {
   // 暂存 startupHistoryRef，扫描完成时作兜底（扫描时读回为空才用），
   // 与 userMovedDuringScan 的“用户优先”不冲突。经由回调异步触发，
   // 此时后面声明的 startupHistoryRef 已初始化（与 setJpgFolder 同模式）。
-  const { settings, applySettings, persistFolders, lumenRefreshToken } =
+  const {
+    settings,
+    recentFolders,
+    applySettings,
+    persistFolders,
+    removeRecentFolder,
+    clearRecentFolders,
+    lumenRefreshToken,
+  } =
     useAppSettings((s) => {
       if (s.defaultJpgFolder) {
         setJpgFolder(s.defaultJpgFolder);
@@ -291,6 +302,8 @@ function AppShell() {
     handleBrowseJpg,
     handleBrowseRaw,
     handleBrowseAuto,
+    openFolderPath,
+    openRecentFolder,
     handleJpgFolderChange,
     handleRawFolderChange,
     folderDetection,
@@ -301,6 +314,75 @@ function AppShell() {
     dismissScanError,
   } = scan;
   const [isHoldOriginal, setIsHoldOriginal] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [missingRecentEntry, setMissingRecentEntry] = useState<RecentFolderEntry | null>(null);
+
+  const scanBusyReason = useCallback((): string | null => {
+    if (isLoading || scanTask.isRunning) {
+      return '正在扫描照片，请等待完成或取消后再打开其他文件夹。';
+    }
+    return mutex.blockReason('scan');
+  }, [isLoading, scanTask.isRunning, mutex]);
+
+  const handleSelectRecentFolder = useCallback(
+    (entry: RecentFolderEntry) => {
+      const blocked = scanBusyReason();
+      if (blocked) {
+        toast.info(blocked);
+        return;
+      }
+      void openRecentFolder(entry).then((ok) => {
+        if (!ok) setMissingRecentEntry(entry);
+      });
+    },
+    [scanBusyReason, openRecentFolder, toast],
+  );
+
+  // Tauri 窗口拖放监听：拖入悬停显示全视口遮罩，放下后直接识别并扫描首个目录。
+  const dropActionRef = useRef<(path: string) => void>(() => {});
+  dropActionRef.current = (path: string) => {
+    const blocked = scanBusyReason();
+    if (blocked) {
+      toast.info(blocked);
+      return;
+    }
+    void openFolderPath(path);
+  };
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    try {
+      const win = getCurrentWebviewWindow();
+      void win
+        .onDragDropEvent((event) => {
+          if (disposed) return;
+          const { payload } = event;
+          if (payload.type === 'enter' || payload.type === 'over') {
+            setIsDragOver(true);
+          } else if (payload.type === 'leave') {
+            setIsDragOver(false);
+          } else if (payload.type === 'drop') {
+            setIsDragOver(false);
+            const firstPath = payload.paths[0];
+            if (firstPath) {
+              dropActionRef.current(firstPath);
+            }
+          }
+        })
+        .then((fn) => {
+          if (disposed) fn();
+          else unlisten = fn;
+        })
+        .catch(() => {});
+    } catch {
+      // 非 Tauri 浏览器预览环境（如无头截图）下静默降级。
+    }
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   // LUMEN RAW engine handshake (P0). Zero requests while disabled — the hook
   // itself owns the 1.5s delay and the silent degradation.
@@ -683,12 +765,14 @@ function AppShell() {
         filteredCount: filteredGroups.length,
         onBrowseAuto: handleBrowseAuto,
         onShowAll: () => setFilterMode('all'),
+        recentFolders,
+        onSelectRecentFolder: handleSelectRecentFolder,
       }),
-    [groups.length, filteredGroups.length, handleBrowseAuto],
+    [groups.length, filteredGroups.length, handleBrowseAuto, recentFolders, handleSelectRecentFolder],
   );
 
   return (
-    <div className="flex flex-col h-screen w-screen bg-background-base text-white overflow-hidden antialiased">
+    <div className="relative flex flex-col h-screen w-screen bg-background-base text-white overflow-hidden antialiased">
       {/* Top Controls Bar */}
       <TopBar
         jpgFolder={jpgFolder}
@@ -698,6 +782,10 @@ function AppShell() {
         onBrowseJpg={handleBrowseJpg}
         onBrowseRaw={handleBrowseRaw}
         onBrowseAuto={handleBrowseAuto}
+        recentFolders={recentFolders}
+        onSelectRecentFolder={handleSelectRecentFolder}
+        onRemoveRecentFolder={removeRecentFolder}
+        onClearRecentFolders={clearRecentFolders}
         folderDetection={folderDetection}
         onScan={handleScan}
         isLoading={isLoading || scanTask.isRunning}
@@ -1092,6 +1180,45 @@ function AppShell() {
         onCancel={xmpRefresh.dismissConflicts}
         onApply={(choices) => void xmpRefresh.resolveConflicts(choices)}
       />
+
+      {/* 最近文件夹已不存在时提示移除失效记录 */}
+      <ConfirmDialog
+        isOpen={missingRecentEntry !== null}
+        onClose={() => setMissingRecentEntry(null)}
+        onConfirm={() => {
+          if (missingRecentEntry) removeRecentFolder(missingRecentEntry);
+          setMissingRecentEntry(null);
+        }}
+        title="移除失效的最近文件夹"
+        message={
+          missingRecentEntry
+            ? `文件夹「${missingRecentEntry.label}」（${missingRecentEntry.jpgFolder}）无法访问，可能已被移动或删除。\n\n是否将其从最近文件夹列表中移除？`
+            : ''
+        }
+        confirmLabel="移除记录"
+        cancelLabel="保留"
+        destructive
+      />
+
+      {/* 全视口拖放遮罩：拖入悬停时立刻给出明确反馈 */}
+      {isDragOver && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="window-drop-overlay"
+          className="fixed inset-0 z-50 pointer-events-none bg-background-base/80 backdrop-blur-sm flex items-center justify-center p-8"
+        >
+          <div className="w-full max-w-[460px] border-2 border-dashed border-white/40 rounded-2xl bg-background-toast px-10 py-8 flex flex-col items-center gap-3 text-center shadow-2xl">
+            <div className="w-14 h-14 rounded-2xl bg-background-surface-hover border border-border-default flex items-center justify-center">
+              <FolderOpen className="w-7 h-7 text-white" aria-hidden="true" />
+            </div>
+            <div className="text-base font-semibold text-white">松开以打开照片文件夹</div>
+            <div className="text-xs text-white/60">
+              自动识别 JPG / RAW 并立即开始扫描
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
