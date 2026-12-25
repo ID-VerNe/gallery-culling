@@ -13,16 +13,23 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   assertE2eUiPassed,
+  assertGatesPassed,
   decideAssetUpload,
+  decideCleanWorktree,
   decidePublishBranch,
+  decidePublishPreflightState,
   decideTag,
   decideUpdaterVersion,
   E2E_UI_CMD,
   evaluateE2eUiGate,
+  evaluateGatesResult,
   evaluateLatest,
+  GATES_CMD,
   main,
   parseArgs,
+  resolveSigningCredentials,
   runE2eUiGate,
+  runGates,
   sha256File,
   stabilizePubDate,
   summarizePublish,
@@ -118,7 +125,7 @@ describe('显式跳过留痕', () => {
 });
 
 describe('main —— e2e 失败即中止，updater.json 不落盘', () => {
-  it('只调一次 e2e、不进签名构建、不产出 updater.json', async () => {
+  it('预检与门禁通过后 e2e 失败：不进签名构建、不产出 updater.json', async () => {
     const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-gate-'));
     try {
       fs.mkdirSync(path.join(rootDir, 'src-tauri'), { recursive: true });
@@ -127,11 +134,22 @@ describe('main —— e2e 失败即中止，updater.json 不落盘', () => {
         JSON.stringify({ version: '9.9.9', productName: 'gallery-culling' }),
         'utf8',
       );
+      fs.writeFileSync(path.join(rootDir, 'updater.key'), 'FAKE-KEY', 'utf8');
 
-      const { exec, calls } = stubExec({ status: 1 });
+      const calls = [];
+      const exec = (cmd, opts) => {
+        calls.push([cmd, opts]);
+        if (cmd === 'git status --porcelain' || cmd === GATES_CMD) return '';
+        if (cmd === E2E_UI_CMD) {
+          const err = new Error('e2e failed');
+          err.status = 1;
+          throw err;
+        }
+        return '';
+      };
       await expect(main({ rootDir, exec, env: {} })).rejects.toThrow(/真回归/);
 
-      expect(calls.map((c) => c[0])).toEqual([E2E_UI_CMD]);
+      expect(calls.map((c) => c[0])).toEqual(['git status --porcelain', GATES_CMD, E2E_UI_CMD]);
       expect(fs.existsSync(path.join(rootDir, 'updater.json'))).toBe(false);
     } finally {
       fs.rmSync(rootDir, { recursive: true, force: true });
@@ -172,7 +190,10 @@ function makeReleaseFixture({ version = '9.9.9', productName = 'gallery-culling'
 function stubPublishExec({
   setupExe,
   branch = 'master',
+  worktreeDirty = false,
   dirty = true,
+  gatesStatus = 0,
+  headSha = 'abc1234567',
   tagExists = false,
   tagSha = null,
   releaseExists = false,
@@ -181,6 +202,7 @@ function stubPublishExec({
   ghProbeError = null,
   committedUpdater = null,
   ancestorFails = false,
+  originDiverged = false,
 }) {
   const calls = [];
   const digest = sha256File(setupExe);
@@ -188,13 +210,22 @@ function stubPublishExec({
   let probeCount = 0;
   const exec = (cmd) => {
     calls.push(cmd);
+    if (cmd === 'git status --porcelain') return worktreeDirty ? ' M src/App.tsx\n' : '';
+    if (cmd === GATES_CMD) {
+      if (gatesStatus !== 0) {
+        const err = new Error('gates failed');
+        err.status = gatesStatus;
+        throw err;
+      }
+      return '';
+    }
     if (cmd === E2E_UI_CMD || cmd === 'npm run tauri build') return '';
     if (cmd === 'git rev-parse --abbrev-ref HEAD') return branch;
     if (cmd === 'git status --porcelain updater.json') return dirty ? ' M updater.json' : '';
     if (cmd === 'git add updater.json' || cmd.startsWith('git commit ')) return '';
     if (cmd === 'git push origin master') return '';
-    if (cmd === 'git rev-parse HEAD') return 'abc1234567';
-    if (cmd === 'git rev-parse origin/master') return 'abc1234567';
+    if (cmd === 'git rev-parse HEAD') return headSha;
+    if (cmd === 'git rev-parse origin/master') return headSha;
     if (cmd.startsWith('git tag --list ')) return tagExists ? 'v9.9.9' : '';
     if (cmd.startsWith('git rev-list -n1 ')) return tagSha;
     if (cmd === 'git show v9.9.9:updater.json') {
@@ -209,7 +240,10 @@ function stubPublishExec({
       );
     }
     if (cmd.startsWith('git merge-base --is-ancestor ')) {
-      if (ancestorFails) {
+      if (
+        (cmd === 'git merge-base --is-ancestor origin/master HEAD' && originDiverged) ||
+        ancestorFails
+      ) {
         const err = new Error('Command failed: git merge-base --is-ancestor');
         err.status = 1;
         throw err;
@@ -369,14 +403,236 @@ describe('summarizePublish —— 结构化终态', () => {
   });
 });
 
-describe('main —— 默认模式不碰 git / gh', () => {
-  it('只跑 e2e 与签名构建，updater.json 照常落盘', async () => {
+describe('main —— 默认模式不碰发布命令（只做只读洁净检查、门禁、e2e 与构建）', () => {
+  it('按序执行洁净检查 → 门禁 → e2e → 签名构建，updater.json 照常落盘，不碰 gh 或 git 写操作', async () => {
     const { rootDir } = makeReleaseFixture();
     try {
       const { exec, calls } = stubExec();
       await main({ rootDir, exec, env: {} });
-      expect(calls.map((c) => c[0])).toEqual([E2E_UI_CMD, 'npm run tauri build']);
+      expect(calls.map((c) => c[0])).toEqual([
+        'git status --porcelain',
+        GATES_CMD,
+        E2E_UI_CMD,
+        'npm run tauri build',
+      ]);
       expect(fs.existsSync(path.join(rootDir, 'updater.json'))).toBe(true);
+    } finally {
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('resolveSigningCredentials —— 签名私钥解析与口令保留', () => {
+  it('优先使用环境变量 TAURI_SIGNING_PRIVATE_KEY，并原样保留口令', () => {
+    const creds = resolveSigningCredentials({
+      env: {
+        TAURI_SIGNING_PRIVATE_KEY: 'ENV-KEY-CONTENT',
+        TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'secret-password',
+      },
+      keyFileContent: 'FILE-KEY-CONTENT',
+    });
+    expect(creds).toEqual({
+      privateKey: 'ENV-KEY-CONTENT',
+      password: 'secret-password',
+      source: 'env',
+    });
+  });
+
+  it('环境变量未设置时回落读取 updater.key，口令缺省为空串', () => {
+    const creds = resolveSigningCredentials({
+      env: {},
+      keyFileContent: 'FILE-KEY-CONTENT',
+    });
+    expect(creds).toEqual({
+      privateKey: 'FILE-KEY-CONTENT',
+      password: '',
+      source: 'file',
+    });
+  });
+
+  it('环境变量与 updater.key 皆缺失或仅空白时立即抛错并给出下一步', () => {
+    expect(() =>
+      resolveSigningCredentials({ env: {}, keyFileContent: null, keyPath: '/repo/updater.key' }),
+    ).toThrow(/TAURI_SIGNING_PRIVATE_KEY/);
+    expect(() =>
+      resolveSigningCredentials({
+        env: { TAURI_SIGNING_PRIVATE_KEY: '   \n' },
+        keyFileContent: '  ',
+        keyPath: '/repo/updater.key',
+      }),
+    ).toThrow(/updater\.key/);
+  });
+});
+
+describe('decideCleanWorktree —— 脏工作区禁止打包或发版', () => {
+  it('空输出 → 放行', () => {
+    expect(decideCleanWorktree({ statusOutput: '' })).toEqual({ action: 'ok' });
+    expect(decideCleanWorktree({ statusOutput: '   \n\n' })).toEqual({ action: 'ok' });
+  });
+
+  it('存在未提交改动或未跟踪文件 → 中止并提示 git status', () => {
+    expect(() => decideCleanWorktree({ statusOutput: ' M src/App.tsx\n?? tmp.txt\n' })).toThrow(
+      /工作区不干净/,
+    );
+    expect(() => decideCleanWorktree({ statusOutput: ' M src/App.tsx\n' })).toThrow(/git status/);
+  });
+});
+
+describe('decidePublishPreflightState —— 提前拦下 tag 冲突与 origin/master 分叉', () => {
+  it('新版本且本地包含 origin/master → fresh', () => {
+    expect(
+      decidePublishPreflightState({
+        tag: 'v9.9.9',
+        existingTagSha: null,
+        headSha: 'abc1234',
+        originMasterIsAncestorOfHead: true,
+      }),
+    ).toEqual({ action: 'fresh' });
+  });
+
+  it('新版本但本地与 origin/master 分叉/落后 → 中止', () => {
+    expect(() =>
+      decidePublishPreflightState({
+        tag: 'v9.9.9',
+        existingTagSha: null,
+        headSha: 'abc1234',
+        originMasterIsAncestorOfHead: false,
+      }),
+    ).toThrow(/分叉或落后/);
+  });
+
+  it('tag 已存在且指向当前 HEAD 且在 origin/master 上 → rerun（允许幂等续跑）', () => {
+    expect(
+      decidePublishPreflightState({
+        tag: 'v9.9.9',
+        existingTagSha: 'abc1234',
+        headSha: 'abc1234',
+        tagIsAncestorOfOriginMaster: true,
+      }),
+    ).toEqual({ action: 'rerun' });
+  });
+
+  it('tag 已存在但指向别的提交 → 中止并提示 bump 版本号', () => {
+    expect(() =>
+      decidePublishPreflightState({
+        tag: 'v9.9.9',
+        existingTagSha: 'old1234',
+        headSha: 'new5678',
+        tagIsAncestorOfOriginMaster: true,
+      }),
+    ).toThrow(/bump 版本号/);
+  });
+
+  it('tag 已存在但 origin/master 不含该提交 → 中止', () => {
+    expect(() =>
+      decidePublishPreflightState({
+        tag: 'v9.9.9',
+        existingTagSha: 'abc1234',
+        headSha: 'abc1234',
+        tagIsAncestorOfOriginMaster: false,
+      }),
+    ).toThrow(/origin\/master 不含该提交/);
+  });
+});
+
+describe('evaluateGatesResult / runGates —— 发版前全量门禁', () => {
+  it('退出码 0 判 pass，不抛错', () => {
+    expect(assertGatesPassed({ exitCode: 0 })).toMatchObject({ ok: true, kind: 'pass' });
+  });
+
+  it('非 0 退出码判 failed，抛错并指明重跑 npm run gates', () => {
+    const verdict = evaluateGatesResult({ exitCode: 1 });
+    expect(verdict.ok).toBe(false);
+    expect(verdict.message).toContain(GATES_CMD);
+    expect(() => assertGatesPassed({ exitCode: 1 })).toThrow(/全量门禁/);
+  });
+
+  it('runGates 执行 npm run gates 并在失败时中止', () => {
+    const { exec, calls } = stubExec({ status: 1 });
+    expect(() => runGates({ exec, rootDir: 'C:/repo', env: { PATH: 'x' } })).toThrow(/全量门禁/);
+    expect(calls).toEqual([[GATES_CMD, { stdio: 'inherit', cwd: 'C:/repo', env: { PATH: 'x' } }]]);
+  });
+});
+
+describe('main —— 发版前快速预检与门禁', () => {
+  it('缺少 updater.key 且未设置 TAURI_SIGNING_PRIVATE_KEY → 先于门禁、e2e 与构建中止，不产出 updater.json', async () => {
+    const { rootDir } = makeReleaseFixture();
+    fs.rmSync(path.join(rootDir, 'updater.key'));
+    try {
+      const { exec, calls } = stubExec();
+      await expect(main({ rootDir, exec, env: {} })).rejects.toThrow(/TAURI_SIGNING_PRIVATE_KEY/);
+      expect(calls).toEqual([]);
+      expect(fs.existsSync(path.join(rootDir, 'updater.json'))).toBe(false);
+    } finally {
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('通过环境变量提供签名私钥与口令（磁盘无 updater.key）→ 不打缺失警告，原样透传给 tauri build', async () => {
+    const { rootDir } = makeReleaseFixture();
+    fs.rmSync(path.join(rootDir, 'updater.key'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const calls = [];
+      const exec = (cmd, opts) => {
+        calls.push([cmd, opts]);
+        return '';
+      };
+      await main({
+        rootDir,
+        exec,
+        env: {
+          TAURI_SIGNING_PRIVATE_KEY: 'ENV-PRIVATE-KEY',
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'ENV-PASSWORD',
+        },
+      });
+      const buildCall = calls.find(([cmd]) => cmd === 'npm run tauri build');
+      expect(buildCall).toBeDefined();
+      expect(buildCall[1].env.TAURI_SIGNING_PRIVATE_KEY).toBe('ENV-PRIVATE-KEY');
+      expect(buildCall[1].env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD).toBe('ENV-PASSWORD');
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('脏工作区 → 先于门禁、e2e 与构建中止，已有 updater.json 原封不动', async () => {
+    const sentinel = { version: 'v0.0.1', notes: 'keep-me' };
+    const { rootDir } = makeReleaseFixture({ existingUpdater: sentinel });
+    const before = fs.readFileSync(path.join(rootDir, 'updater.json'), 'utf8');
+    try {
+      const calls = [];
+      const exec = (cmd) => {
+        calls.push(cmd);
+        if (cmd === 'git status --porcelain') return ' M src/App.tsx\n';
+        return '';
+      };
+      await expect(main({ rootDir, exec, env: {} })).rejects.toThrow(/工作区不干净/);
+      expect(calls).toEqual(['git status --porcelain']);
+      expect(fs.readFileSync(path.join(rootDir, 'updater.json'), 'utf8')).toBe(before);
+    } finally {
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('npm run gates 失败 → 先于 e2e 与构建中止，不写 updater.json', async () => {
+    const { rootDir } = makeReleaseFixture();
+    try {
+      const calls = [];
+      const exec = (cmd) => {
+        calls.push(cmd);
+        if (cmd === 'git status --porcelain') return '';
+        if (cmd === GATES_CMD) {
+          const err = new Error('version drift');
+          err.status = 1;
+          throw err;
+        }
+        return '';
+      };
+      await expect(main({ rootDir, exec, env: {} })).rejects.toThrow(/全量门禁/);
+      expect(calls).toEqual(['git status --porcelain', GATES_CMD]);
+      expect(fs.existsSync(path.join(rootDir, 'updater.json'))).toBe(false);
     } finally {
       fs.rmSync(rootDir, { recursive: true, force: true });
     }
@@ -497,8 +753,12 @@ describe('main —— --publish 全链', () => {
       const text = log.mock.calls.map((args) => args.join(' ')).join('\n');
       expect(text).toContain('status=FAILED');
       expect(text).toContain('stage=tag');
+      expect(calls).not.toContain(GATES_CMD);
+      expect(calls).not.toContain(E2E_UI_CMD);
+      expect(calls).not.toContain('npm run tauri build');
       expect(calls.some((cmd) => cmd.startsWith('gh '))).toBe(false);
       expect(calls).not.toContain('git push origin master');
+      expect(fs.existsSync(path.join(rootDir, 'updater.json'))).toBe(false);
     } finally {
       log.mockRestore();
       fs.rmSync(rootDir, { recursive: true, force: true });
@@ -558,7 +818,7 @@ describe('main —— --publish 全链', () => {
     }
   });
 
-  it('不在 master 分支 → 在 stage=branch 中止，不打 tag 也不碰任何 gh', async () => {
+  it('不在 master 分支 → 在预检 stage=branch 中止，先于门禁、e2e 与构建，不打 tag 也不碰任何 gh', async () => {
     const { rootDir, setupExe } = makeReleaseFixture();
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
@@ -569,8 +829,64 @@ describe('main —— --publish 全链', () => {
 
       const text = log.mock.calls.map((args) => args.join(' ')).join('\n');
       expect(text).toContain('stage=branch');
+      expect(calls).not.toContain(GATES_CMD);
+      expect(calls).not.toContain(E2E_UI_CMD);
+      expect(calls).not.toContain('npm run tauri build');
       expect(calls.some((cmd) => cmd.startsWith('gh '))).toBe(false);
       expect(calls.some((cmd) => cmd.startsWith('git tag '))).toBe(false);
+      expect(fs.existsSync(path.join(rootDir, 'updater.json'))).toBe(false);
+    } finally {
+      log.mockRestore();
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('tag 已存在但指向别的提交 → 在预检 stage=tag 中止，先于门禁、e2e 与构建', async () => {
+    const { rootDir, setupExe } = makeReleaseFixture();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const { exec, calls } = stubPublishExec({
+        setupExe,
+        tagExists: true,
+        tagSha: 'old9999999',
+        headSha: 'abc1234567',
+      });
+      await expect(main({ rootDir, exec, env: {}, argv: ['--publish'] })).rejects.toThrow(
+        /bump 版本号/,
+      );
+
+      const text = log.mock.calls.map((args) => args.join(' ')).join('\n');
+      expect(text).toContain('status=FAILED');
+      expect(text).toContain('stage=tag');
+      expect(calls).not.toContain(GATES_CMD);
+      expect(calls).not.toContain(E2E_UI_CMD);
+      expect(calls).not.toContain('npm run tauri build');
+      expect(fs.existsSync(path.join(rootDir, 'updater.json'))).toBe(false);
+    } finally {
+      log.mockRestore();
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('本地 master 与 origin/master 分叉或落后 → 在预检 stage=tag 中止，先于门禁、e2e 与构建', async () => {
+    const { rootDir, setupExe } = makeReleaseFixture();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const { exec, calls } = stubPublishExec({
+        setupExe,
+        originDiverged: true,
+      });
+      await expect(main({ rootDir, exec, env: {}, argv: ['--publish'] })).rejects.toThrow(
+        /分叉或落后/,
+      );
+
+      const text = log.mock.calls.map((args) => args.join(' ')).join('\n');
+      expect(text).toContain('status=FAILED');
+      expect(text).toContain('stage=tag');
+      expect(calls).not.toContain(GATES_CMD);
+      expect(calls).not.toContain(E2E_UI_CMD);
+      expect(calls).not.toContain('npm run tauri build');
+      expect(fs.existsSync(path.join(rootDir, 'updater.json'))).toBe(false);
     } finally {
       log.mockRestore();
       fs.rmSync(rootDir, { recursive: true, force: true });

@@ -168,9 +168,14 @@ npm run parity                             # CI 等价复跑：在被推送 sha 
 
 > **发版前先确认 sidecar 产物到位**：`node scripts/prepare-sidecar.mjs` 必须打印「与锁文件一致」。换机器 / 清空 `src-tauri/binaries/` 后先用 `LUMEN_SIDECAR_SRC` 复制（见 §4）；产物与 `src-tauri/sidecar.lock.json` 不一致时**禁止发版**——那说明装进去的是另一个引擎。
 
-1. 版本号改两处：`package.json` + `src-tauri/tauri.conf.json`（`Cargo.toml` 的 lib 版本恒为 1.0.0，**不跟随**）。版本约定 `vX.Y.Z`。
-2. bump 提交并 push。
-3. **发版前必跑真窗口 e2e**：`scripts/release.mjs` 会先跑 `npm run e2e:ui`（ui-contract），**红则中止**、不产出 `updater.json`；确需跳过只能用 `SKIP_E2E=1` 并在发布输出留痕。
+1. 版本号同步更新：`package.json`、`package-lock.json` 与 `src-tauri/tauri.conf.json`（`Cargo.toml` 的 lib 版本恒为 1.0.0，**不跟随**；`check-version-sync.mjs` 会校验三处一致）。版本约定 `vX.Y.Z`。
+2. bump 提交并 push，确保 Git 工作区干净（`git status --porcelain` 为空）。
+3. **发版前快速预检 + 门禁 + 真窗口 e2e（均在 12 分钟构建之前）**：`scripts/release.mjs` 按以下顺序执行，任一失败即中止、**不启动构建也不修改 `updater.json`**：
+   - **签名凭据预检**：优先读取环境变量 `TAURI_SIGNING_PRIVATE_KEY`（并原样保留已设置的 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`），未设置时回落读取仓库根 `updater.key`（gitignored）；两者皆缺失时立即中止。
+   - **工作区洁净预检**：执行 `git status --porcelain`，有未提交改动或未跟踪文件即中止，防止本地未提交代码被编进安装包。
+   - **`--publish` 预检**：仅在带 `--publish` 时提前校验当前分支为 `master`、同名 tag 冲突（仅允许指向当前 `HEAD` 且已被 `origin/master` 包含的幂等续跑）以及本地 `master` 未落后或分叉于 `origin/master`。
+   - **全量门禁**：执行 `npm run gates`（覆盖 `check-version-sync.mjs`、静态检查、前端单测与 Rust 单测），不允许跳过。
+   - **真窗口 e2e**：执行 `npm run e2e:ui`（ui-contract），**红则中止**；确需跳过只能用 `SKIP_E2E=1` 并在发布输出留痕。
 4. 签名构建 + 发布后半段（thin LTO 首编约 12 分钟）。**推荐一条命令跑完**（`--publish`，issue #83）：
    ```powershell
    $env:RELEASE_NOTES = Get-Content notes.txt -Raw

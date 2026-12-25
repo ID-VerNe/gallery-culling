@@ -8,12 +8,184 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+/** 发版前必须跑的全量门禁；覆盖版本同步、静态检查、前端单测与 Rust 单测。 */
+export const GATES_CMD = 'npm run gates';
 /** 发版前必须跑的真窗口 e2e；走 package.json 的脚本，别和本地手跑的口径分叉。 */
 export const E2E_UI_CMD = 'npm run e2e:ui';
 /** 唯一允许的跳过开关。除了它，没有任何绕过路径。 */
 export const E2E_SKIP_ENV = 'SKIP_E2E';
 /** `--publish`：在构建之后接续「提交 / tag / Release / 资产 / 复核」全链（issue #83）。 */
 export const PUBLISH_FLAG = '--publish';
+
+/**
+ * 解析签名凭据（纯函数，先于门禁与 12 分钟构建执行）。
+ *
+ * 优先级：环境变量 `TAURI_SIGNING_PRIVATE_KEY` > 仓库根 `updater.key` 文件。
+ * 调用方通过环境变量传入 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 时必须原样保留，
+ * 不能无条件覆盖成空串；两者皆缺失时立即中止，避免白跑 12 分钟构建后才因缺 `.sig` 失败。
+ */
+export function resolveSigningCredentials({ env = {}, keyFileContent = null, keyPath = 'updater.key' } = {}) {
+  const fromEnv = typeof env.TAURI_SIGNING_PRIVATE_KEY === 'string' ? env.TAURI_SIGNING_PRIVATE_KEY : '';
+  const fromFile = typeof keyFileContent === 'string' ? keyFileContent : '';
+  const password =
+    env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD !== undefined ? env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD : '';
+
+  if (fromEnv.trim()) {
+    return { privateKey: fromEnv, password, source: 'env' };
+  }
+  if (fromFile.trim()) {
+    return { privateKey: fromFile, password, source: 'file' };
+  }
+  throw new Error(
+    `❌ 未找到有效的更新包签名私钥：环境变量 TAURI_SIGNING_PRIVATE_KEY 未设置，且 ${keyPath} 不存在或为空。\n` +
+      '下一步：设置环境变量 TAURI_SIGNING_PRIVATE_KEY（如需口令可同时设置 TAURI_SIGNING_PRIVATE_KEY_PASSWORD），' +
+      '或在仓库根目录放置 updater.key 后重跑发版。',
+  );
+}
+
+/**
+ * 工作区洁净判定（纯函数）：打包前必须没有未提交的本地改动。
+ *
+ * 为什么要拦：`publishRelease()` 只提交 `updater.json` 并给 HEAD 打 tag，
+ * 若工作区有未提交改动，它们会被编译进 NSIS 安装包，却不在已打 tag 的代码里。
+ */
+export function decideCleanWorktree({ statusOutput = '' } = {}) {
+  const lines = String(statusOutput || '')
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0);
+  if (lines.length === 0) return { action: 'ok' };
+  const preview = lines.slice(0, 5).join('\n  ');
+  const more = lines.length > 5 ? `\n  …（共 ${lines.length} 项未提交改动）` : '';
+  throw new Error(
+    `❌ Git 工作区不干净，禁止在含未提交改动的状态下打包或发版：\n  ${preview}${more}\n` +
+      '下一步：运行 `git status` 检查变更，提交（`git commit`）或暂存（`git stash`）后再重跑发版。',
+  );
+}
+
+/**
+ * `--publish` 预检的 tag 与 `origin/master` 关系判定（纯函数）。
+ *
+ * 在 12 分钟构建之前提前拦下两类必然失败的情况：
+ * 1. 同名 tag 已存在，但指向的不是当前 HEAD（忘 bump 版本），或 `origin/master` 不含该提交；
+ *    若 tag 已存在且指向当前 HEAD 且在 `origin/master` 上，则允许幂等续跑（构建后再核对签名）。
+ * 2. 新版本尚无 tag，但本地 `master` 落后或分叉于 `origin/master`（构建完 push 必被拒）。
+ */
+export function decidePublishPreflightState({
+  tag,
+  existingTagSha = null,
+  headSha = null,
+  tagIsAncestorOfOriginMaster = true,
+  originMasterIsAncestorOfHead = true,
+} = {}) {
+  if (existingTagSha) {
+    if (!tagIsAncestorOfOriginMaster) {
+      throw new Error(
+        '❌ tag 已在，但 origin/master 不含该提交：清单没进 master，发布中止。\n' +
+          '下一步：确认远端 master 是否被回滚 / 分叉，修复后重跑。',
+      );
+    }
+    if (headSha && existingTagSha !== headSha) {
+      throw new Error(
+        `❌ tag ${tag} 已存在且指向 ${String(existingTagSha).slice(0, 7)}，与当前 HEAD（${String(headSha).slice(0, 7)}）不一致：` +
+          '不能用旧版本号发布新提交。\n' +
+          '下一步：先 bump 版本号（`package.json`、`package-lock.json` 与 `src-tauri/tauri.conf.json`）并提交，' +
+          '或切回已打 tag 的提交后再续跑。',
+      );
+    }
+    return { action: 'rerun' };
+  }
+  if (!originMasterIsAncestorOfHead) {
+    throw new Error(
+      '❌ 本地 master 与 origin/master 已分叉或落后：直接构建后 push 会被拒绝。\n' +
+        '下一步：先运行 `git fetch origin && git pull --rebase origin master` 同步远端提交，确认干净后重跑发版。',
+    );
+  }
+  return { action: 'fresh' };
+}
+
+/**
+ * 发版前全量门禁判定（纯函数，覆盖版本同步、静态检查、前端单测与 Rust 单测）。
+ */
+export function evaluateGatesResult({ exitCode = 0 } = {}) {
+  if (exitCode === 0) {
+    return { ok: true, kind: 'pass', message: '✅ 全量门禁（npm run gates）通过。' };
+  }
+  return {
+    ok: false,
+    kind: 'failed',
+    message: [
+      `❌ 发版前全量门禁（${GATES_CMD}）未通过（退出码 ${exitCode}）：版本同步、静态检查、前端单测或 Rust 单测存在失败项。`,
+      `下一步：按上方失败项修复代码，运行 \`${GATES_CMD}\` 确认全部通过后再重跑发版。`,
+    ].join('\n'),
+  };
+}
+
+/**
+ * 全量门禁断言入口：非 ok 直接 throw。
+ */
+export function assertGatesPassed({ exitCode = 0 } = {}) {
+  const verdict = evaluateGatesResult({ exitCode });
+  if (!verdict.ok) throw new Error(verdict.message);
+  return verdict;
+}
+
+/**
+ * 执行发版前全量门禁（`npm run gates`），不允许跳过。
+ */
+export function runGates({ exec = execSync, rootDir, env = process.env } = {}) {
+  console.log(`🛡️ 发版前运行全量门禁（${GATES_CMD}）…`);
+  let exitCode = 0;
+  try {
+    exec(GATES_CMD, { stdio: 'inherit', cwd: rootDir, env });
+  } catch (err) {
+    exitCode = typeof err.status === 'number' ? err.status : 1;
+  }
+  const verdict = assertGatesPassed({ exitCode });
+  console.log(verdict.message);
+  return verdict;
+}
+
+/**
+ * `--publish` 快速预检：在门禁、e2e 与 12 分钟构建之前校验分支、tag 与 `origin/master`。
+ */
+export function runPublishPreflight({
+  rootDir = path.join(__dirname, '..'),
+  exec = execSync,
+  version,
+} = {}) {
+  const tag = `v${version}`;
+  const run = (cmd) => String(exec(cmd, { cwd: rootDir, encoding: 'utf8' }) ?? '').trim();
+  const isAncestor = (ancestor, descendant) => {
+    try {
+      run(`git merge-base --is-ancestor ${ancestor} ${descendant}`);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  let stage = 'branch';
+  try {
+    decidePublishBranch({ currentBranch: run('git rev-parse --abbrev-ref HEAD') });
+
+    stage = 'tag';
+    const existingTagSha = run(`git tag --list ${tag}`) ? run(`git rev-list -n1 ${tag}`) : null;
+    const headSha = run('git rev-parse HEAD') || null;
+    const tagIsAncestorOfOriginMaster = existingTagSha ? isAncestor(existingTagSha, 'origin/master') : true;
+    const originMasterIsAncestorOfHead = existingTagSha ? true : isAncestor('origin/master', 'HEAD');
+    return decidePublishPreflightState({
+      tag,
+      existingTagSha,
+      headSha,
+      tagIsAncestorOfOriginMaster,
+      originMasterIsAncestorOfHead,
+    });
+  } catch (err) {
+    console.log(`\n${summarizePublish({ version, tag, status: 'FAILED' })}\nstage=${stage}`);
+    throw err;
+  }
+}
 
 /**
  * 发版前的 e2e 闸门判定（纯函数，便于单测与变异）。
@@ -479,19 +651,38 @@ export async function main({
   const productName = tauriConf.productName || 'gallery-culling';
   console.log(`📦 当前打包版本: v${version}`);
 
-  // 2. e2e 闸门：必须在签名构建之前。失败即 throw，updater.json 不落盘、也不打包。
-  const e2eGate = runE2eUiGate({ exec, rootDir, env });
-
-  // 3. 检查密钥文件
+  // 2. 快速预检（fail-fast）：在门禁、e2e 与 12 分钟构建之前拦下签名缺失、脏工作区与发布状态错误。
+  // 2a. 解析签名私钥：优先环境变量 TAURI_SIGNING_PRIVATE_KEY，回落仓库根 updater.key；
+  //     保留已设置的 TAURI_SIGNING_PRIVATE_KEY_PASSWORD，两者皆无时直接中止。
   const keyPath = path.join(rootDir, 'updater.key');
-  if (!fs.existsSync(keyPath)) {
-    console.warn('⚠️ 警告: 未找到 updater.key 密钥文件！必须存在私钥才能为更新包签名。');
+  const keyFileContent = fs.existsSync(keyPath) ? fs.readFileSync(keyPath, 'utf8') : null;
+  const signing = resolveSigningCredentials({ env, keyFileContent, keyPath });
+
+  // 2b. 检查 Git 工作区是否干净：防止未提交的本地改动被编进安装包。
+  let worktreeStatus;
+  try {
+    worktreeStatus = String(exec('git status --porcelain', { cwd: rootDir, encoding: 'utf8' }) ?? '');
+  } catch (err) {
+    throw new Error(
+      `❌ 无法检查 Git 工作区状态（\`git status --porcelain\` 执行失败）：${err.message}\n` +
+        '下一步：确认当前目录是有效的 Git 仓库并手动运行 `git status` 排查后再重跑发版。',
+    );
+  }
+  decideCleanWorktree({ statusOutput: worktreeStatus });
+
+  // 2c. `--publish` 预检：在门禁、e2e 与构建之前验证 master 分支、tag 冲突与 origin/master 分叉。
+  if (publish) {
+    runPublishPreflight({ rootDir, exec, version });
   }
 
-  // 4. 执行 Tauri 构建 (带签名)
+  // 3. 全量门禁：版本同步（check-version-sync）、静态检查、前端单测与 Rust 单测必须全部通过。
+  runGates({ exec, rootDir, env });
+
+  // 4. e2e 闸门：必须在签名构建之前。失败即 throw，updater.json 不落盘、也不打包。
+  const e2eGate = runE2eUiGate({ exec, rootDir, env });
+
+  // 5. 执行 Tauri 构建 (带签名)
   console.log('🔨 正在执行 Tauri Build 构建应用，这可能需要几分钟...');
-  // 通过环境变量传入私钥内容
-  const privateKey = fs.existsSync(keyPath) ? fs.readFileSync(keyPath, 'utf8') : '';
   // 用 npm 而不是 pnpm：项目已从 pnpm 迁到 npm（仓库里没有 pnpm-lock.yaml），
   // 用 pnpm 会按它自己的解析规则重装一遍依赖，与 node_modules 现状分叉。
   exec('npm run tauri build', {
@@ -499,8 +690,8 @@ export async function main({
     cwd: rootDir,
     env: {
       ...env,
-      TAURI_SIGNING_PRIVATE_KEY: privateKey,
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '',
+      TAURI_SIGNING_PRIVATE_KEY: signing.privateKey,
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: signing.password,
     },
   });
 
