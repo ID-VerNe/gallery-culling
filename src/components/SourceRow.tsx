@@ -65,7 +65,7 @@ const FolderInput: React.FC<{
   onChange,
   onBrowse,
 }) => (
-  <div className="flex items-center gap-1.5 flex-1 min-w-0 bg-background-surface-hover rounded-md px-2.5 py-1 focus-within:bg-white/10 transition-colors">
+  <div className="focus-ring-within-input flex items-center gap-1.5 flex-1 min-w-0 bg-background-surface-hover rounded-md px-2.5 py-1 focus-within:bg-white/10 transition-colors">
     <label htmlFor={id} className="text-white/60 font-semibold whitespace-nowrap cursor-pointer">
       {label}
     </label>

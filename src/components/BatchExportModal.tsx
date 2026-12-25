@@ -278,7 +278,7 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
             <label
               key={filter.value}
               htmlFor={`export-filter-${filter.value}`}
-              className="focus-ring flex items-center gap-2 cursor-pointer rounded p-1 hover:bg-background-surface-hover transition-colors"
+              className="focus-ring-within flex items-center gap-2 cursor-pointer rounded p-1 hover:bg-background-surface-hover transition-colors"
             >
               <input
                 id={`export-filter-${filter.value}`}

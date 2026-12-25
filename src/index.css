@@ -49,6 +49,28 @@
     outline-offset: 2px;
     border-radius: inherit;
   }
+  .focus-ring-within,
+  .focus-ring-within-input {
+    @apply outline-none;
+  }
+  .focus-ring-within:has(:focus-visible),
+  .focus-ring-within-input:has(> input:focus-visible) {
+    outline: 2px solid #ffffff;
+    outline-offset: 2px;
+    border-radius: inherit;
+  }
+  .focus-ring-within input[type="radio"]:focus,
+  .focus-ring-within input[type="checkbox"]:focus {
+    outline: none;
+  }
+  @supports not selector(:has(*)) {
+    .focus-ring-within:focus-within,
+    .focus-ring-within-input:focus-within {
+      outline: 2px solid #ffffff;
+      outline-offset: 2px;
+      border-radius: inherit;
+    }
+  }
 
   /* ---------------------------------------------------------------
      按下反馈的转场（issue #18 · PB-2 + PB-5）。
@@ -207,6 +229,20 @@
   .tone-slider:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
+  }
+
+  .focus-ring-within:has(:focus-visible),
+  .focus-ring-within-input:has(> input:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  @supports not selector(:has(*)) {
+    .focus-ring-within:focus-within,
+    .focus-ring-within-input:focus-within {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
+    }
   }
 
   /* 进度条：轨道加系统色描边、填充改用 Highlight，避免 bg-white/xx 被强制后消失。 */
