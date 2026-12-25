@@ -3,7 +3,7 @@
 //! 线程安全：内部 Mutex；Tauri 命令在 spawn_blocking 内调用（阻塞读）。
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, TryLockError};
 
 use serde_json::Value;
 
@@ -13,40 +13,50 @@ use super::mcp::McpClient;
 use super::status::{lumen_status_from, lumen_status_with_error, query_version, LumenStatus};
 use super::tools::{mask_changes, project_masks, tool_to_command_id};
 use super::tone::recipe_to_tone;
-use super::transport::{ProcessTransport, MAX_RESTARTS};
+use super::transport::{ProcessCloseHandle, ProcessTransport, MAX_RESTARTS};
 use super::LumenError;
 
 /// A 通道常驻运行时：spawn 一次、握手、复用；失败自动降级 B 通道。
 ///
-/// 线程安全：内部 `Mutex`；Tauri 命令在 `spawn_blocking` 内调用（阻塞读）。
+/// 线程安全：元数据走短生命周期 `state` 锁，长连接 RPC 走 `rpc` 锁；
+/// 锁序严格单向（允许持有 `rpc` 时短暂锁 `state`，绝不在持有 `state` 时获取 `rpc` 或 `stdin` 锁）。
 pub struct LumenRuntime {
-    // Arc 包裹：命令层需要把运行时搬进 spawn_blocking 线程
-    inner: std::sync::Arc<std::sync::Mutex<RuntimeInner>>,
+    // 短生命周期元数据锁：只保护内存字段读写，不跨越任何子进程 IO 或 RPC 等待
+    state: Arc<Mutex<RuntimeState>>,
+    // 长生命周期 RPC 锁：串行化 sidecar 启动、握手与 A 通道工具调用
+    rpc: Arc<Mutex<Option<RpcSlot>>>,
 }
 
 #[derive(Default)]
-struct RuntimeInner {
-    // capabilities 见下方字段
-    client: Option<McpClient<ProcessTransport>>,
+struct RuntimeState {
     version: Option<String>,
     capabilities: Option<LumenCapabilities>,
     failures: u32,
     last_error: Option<String>,
+    has_client: bool,
+    generation: u64,
+    close_handle: Option<ProcessCloseHandle>,
+}
+
+struct RpcSlot {
+    client: McpClient<ProcessTransport>,
+    generation: u64,
 }
 
 impl Default for LumenRuntime {
     fn default() -> Self {
         Self {
-            inner: Arc::new(Mutex::new(RuntimeInner::default())),
+            state: Arc::new(Mutex::new(RuntimeState::default())),
+            rpc: Arc::new(Mutex::new(None)),
         }
     }
 }
 
-
 impl Clone for LumenRuntime {
     fn clone(&self) -> Self {
         Self {
-            inner: std::sync::Arc::clone(&self.inner),
+            state: Arc::clone(&self.state),
+            rpc: Arc::clone(&self.rpc),
         }
     }
 }
@@ -56,98 +66,176 @@ impl LumenRuntime {
         Self::default()
     }
 
-    /// 握手状态（零 IO；仅返回缓存）。
+    /// 握手状态（零 IO；仅读短锁缓存，不阻塞于在途 RPC）。
     pub fn status(&self, enabled: bool, exe_found: Option<PathBuf>) -> LumenStatus {
         if !enabled {
             return lumen_status_from(false, None, None);
         }
-        let (version, last_error) = match self.inner.lock() {
-            Ok(g) => (g.version.clone(), g.last_error.clone()),
+        let (version, last_error) = match self.state.lock() {
+            Ok(st) => (st.version.clone(), st.last_error.clone()),
             Err(_) => (None, None),
         };
         lumen_status_with_error(true, exe_found, version, last_error.as_deref())
     }
 
-    /// 连续失败次数（测试/诊断用）。
+    /// 连续失败次数（测试/诊断用；仅读短锁）。
     pub fn failure_count(&self) -> u32 {
-        self.inner.lock().map(|g| g.failures).unwrap_or(0)
+        self.state.lock().map(|st| st.failures).unwrap_or(0)
     }
 
-    /// 最近一次失败原因（供状态行展示；成功握手后清空）。
+    /// 最近一次失败原因（供状态行展示；成功握手后清空；仅读短锁）。
     pub fn last_failure(&self) -> Option<String> {
-        self.inner.lock().ok().and_then(|g| g.last_error.clone())
+        self.state.lock().ok().and_then(|st| st.last_error.clone())
+    }
+
+    /// 在已持有 `rpc` 锁的前提下，拉起 sidecar、登记旁路关闭句柄并完成 MCP 握手。
+    ///
+    /// 若期间 `shutdown()` 推进了 `generation`，则丢弃新建连接并返 `ProcessExited`，
+    /// 绝不覆盖 shutdown 后的元数据。
+    fn spawn_and_handshake(
+        &self,
+        rpc_guard: &mut Option<RpcSlot>,
+        exe: &Path,
+        start_gen: u64,
+    ) -> Result<(), LumenError> {
+        let transport = ProcessTransport::spawn(exe, &["mcp", "--headless"])?;
+        let close_handle = transport.close_handle();
+
+        // 握手前即登记关闭句柄：若握手阻塞期间触发 shutdown()，可旁路关 stdin 立即唤醒。
+        let stale_before_handshake = match self.state.lock() {
+            Ok(mut st) => {
+                if st.generation != start_gen {
+                    true
+                } else {
+                    st.close_handle = Some(close_handle.clone());
+                    false
+                }
+            }
+            Err(_) => false,
+        };
+        if stale_before_handshake {
+            drop(transport);
+            return Err(LumenError::ProcessExited);
+        }
+
+        let mut client = McpClient::new(transport);
+        if let Err(e) = client.handshake() {
+            drop(client);
+            if let Ok(mut st) = self.state.lock() {
+                if st.generation == start_gen {
+                    st.close_handle = None;
+                    st.has_client = false;
+                    st.version = None;
+                }
+            }
+            return Err(e);
+        }
+
+        let version = client.server_version().map(str::to_string);
+        let stale_after_handshake = match self.state.lock() {
+            Ok(mut st) => {
+                if st.generation != start_gen {
+                    true
+                } else {
+                    st.version = version;
+                    st.has_client = true;
+                    st.close_handle = Some(close_handle);
+                    false
+                }
+            }
+            Err(_) => false,
+        };
+        if stale_after_handshake {
+            drop(client);
+            return Err(LumenError::ProcessExited);
+        }
+
+        *rpc_guard = Some(RpcSlot {
+            client,
+            generation: start_gen,
+        });
+        Ok(())
     }
 
     /// 启动预热：拉起 sidecar 并完成 MCP 握手，让第一次真实操作不必等冷启动。
     ///
-    /// 单例语义：整个「检查 → spawn → 握手」都在 `inner` 锁内完成，和
+    /// 单例语义：整个「检查 → spawn → 握手」都在 `rpc` 锁内完成，和
     /// `call_session_tool` / `render_via_mcp` 的按需拉起走同一把锁——因此无论
     /// 预热与用户操作如何并发，**都不可能同时存在两个 sidecar**。
     /// 调用方（`lib.rs` 的 `setup`）把它放在后台线程，首屏不等待；握手本身受
     /// 传输层 `READ_TIMEOUT` 约束，启动阶段只尝试一次，后续按需重连仍由
     /// `MAX_RESTARTS` 封顶。
     pub fn warm_up(&self, exe: &Path) -> Result<(), LumenError> {
-        let mut guard = self
-            .inner
+        let mut rpc_guard = self
+            .rpc
             .lock()
             .map_err(|_| LumenError::Io("运行时锁中毒".to_string()))?;
-        if guard.client.is_some() {
+        let (start_gen, failures) = self
+            .state
+            .lock()
+            .map(|st| (st.generation, st.failures))
+            .map_err(|_| LumenError::Io("运行时锁中毒".to_string()))?;
+
+        if rpc_guard
+            .as_ref()
+            .is_some_and(|slot| slot.generation != start_gen)
+        {
+            *rpc_guard = None;
+        }
+        if rpc_guard.is_some() {
             return Ok(());
         }
-        if guard.failures >= MAX_RESTARTS {
+        if failures >= MAX_RESTARTS {
             return Err(LumenError::Timeout);
         }
 
-        let result = (|| {
-            let transport = ProcessTransport::spawn(exe, &["mcp", "--headless"])?;
-            let mut client = McpClient::new(transport);
-            client.handshake()?;
-            Ok::<_, LumenError>(client)
-        })();
-
-        match result {
-            Ok(client) => {
-                guard.version = client.server_version().map(str::to_string);
-                guard.client = Some(client);
-                guard.failures = 0;
-                guard.last_error = None;
+        match self.spawn_and_handshake(&mut rpc_guard, exe, start_gen) {
+            Ok(()) => {
+                if let Ok(mut st) = self.state.lock() {
+                    if st.generation == start_gen {
+                        st.failures = 0;
+                        st.last_error = None;
+                    }
+                }
                 Ok(())
             }
             Err(e) => {
-                guard.failures = guard.failures.saturating_add(1);
-                guard.last_error = Some(e.to_string());
+                if let Ok(mut st) = self.state.lock() {
+                    if st.generation == start_gen {
+                        st.failures = st.failures.saturating_add(1);
+                        st.last_error = Some(e.to_string());
+                    }
+                }
                 Err(e)
             }
         }
     }
 
-    /// 显式关闭：丢客户端（Drop 关 stdin → 子进程退出）。
+    /// 显式关闭：推进 generation 并旁路关闭 stdin（不等待在途 RPC 锁，子进程见 EOF 自行退出）。
     pub fn shutdown(&self) {
-        if let Ok(mut g) = self.inner.lock() {
-            g.client = None;
-            g.version = None;
-            g.failures = 0;
-            g.last_error = None;
+        let handle = if let Ok(mut st) = self.state.lock() {
+            st.generation = st.generation.wrapping_add(1);
+            st.version = None;
+            st.failures = 0;
+            st.last_error = None;
+            st.has_client = false;
+            st.close_handle.take()
+        } else {
+            None
+        };
+        if let Some(h) = handle {
+            h.close();
+        }
+        if let Ok(mut rpc_guard) = self.rpc.try_lock() {
+            *rpc_guard = None;
         }
     }
 
     /// A 通道渲染预览；失败则**单次 B 通道兜底**（spec B1）。
     pub fn render_preview(&self, exe: &Path, args: &Value) -> Result<Value, LumenError> {
         match self.render_via_mcp(exe, args) {
-            Ok(v) => {
-                if let Ok(mut g) = self.inner.lock() {
-                    g.failures = 0;
-                    g.last_error = None;
-                }
-                Ok(v)
-            }
-            Err(e) => {
-                if let Ok(mut g) = self.inner.lock() {
-                    g.failures = g.failures.saturating_add(1);
-                    g.last_error = Some(e.to_string());
-                    g.client = None; // 坏连接丢弃，下次重连
-                    g.version = None;
-                }
+            Ok(v) => Ok(v),
+            Err(_) => {
                 // 兜底：单发 B 通道（已被 E2E 验证）
                 run_lumen(exe, "render.preview", args)
             }
@@ -177,30 +265,50 @@ impl LumenRuntime {
     /// 所以 apply + render 必须落在同一个 sidecar 进程内 —— 这里没有 B 通道兜底，
     /// 兜底会是假的成功。
     fn call_session_tool(&self, exe: &Path, tool: &str, args: &Value) -> Result<Value, LumenError> {
-        let mut guard = self
-            .inner
+        let mut rpc_guard = self
+            .rpc
             .lock()
             .map_err(|_| LumenError::Io("锁中毒".to_string()))?;
-        if guard.failures >= MAX_RESTARTS {
+        let (start_gen, failures) = self
+            .state
+            .lock()
+            .map(|st| (st.generation, st.failures))
+            .map_err(|_| LumenError::Io("锁中毒".to_string()))?;
+
+        if rpc_guard
+            .as_ref()
+            .is_some_and(|slot| slot.generation != start_gen)
+        {
+            *rpc_guard = None;
+        }
+        if failures >= MAX_RESTARTS {
             return Err(LumenError::Timeout);
         }
-        if guard.client.is_none() {
-            let transport = ProcessTransport::spawn(exe, &["mcp", "--headless"])?;
-            let mut client = McpClient::new(transport);
-            client.handshake()?;
-            guard.version = client.server_version().map(str::to_string);
-            guard.client = Some(client);
+        if rpc_guard.is_none() {
+            self.spawn_and_handshake(&mut rpc_guard, exe, start_gen)?;
         }
-        let client = guard.client.as_mut().expect("client 已建立");
-        match client.call_tool(tool, args) {
+        let slot = rpc_guard.as_mut().expect("client 已建立");
+        match slot.client.call_tool(tool, args) {
             Ok(v) => {
-                guard.failures = 0;
+                if let Ok(mut st) = self.state.lock() {
+                    if st.generation == start_gen {
+                        st.failures = 0;
+                        st.last_error = None;
+                    }
+                }
                 Ok(v)
             }
             Err(e) => {
-                guard.client = None;
-                guard.version = None;
-                guard.failures = guard.failures.saturating_add(1);
+                *rpc_guard = None;
+                if let Ok(mut st) = self.state.lock() {
+                    if st.generation == start_gen {
+                        st.has_client = false;
+                        st.version = None;
+                        st.close_handle = None;
+                        st.failures = st.failures.saturating_add(1);
+                        st.last_error = Some(e.to_string());
+                    }
+                }
                 Err(e)
             }
         }
@@ -286,12 +394,9 @@ impl LumenRuntime {
         .unwrap_or_default()
     }
 
-    /// A 通道是否活着（调色等 session 态操作的前提）。
+    /// A 通道是否活着（调色等 session 态操作的前提；仅读短锁）。
     pub fn has_live_client(&self) -> bool {
-        self.inner
-            .lock()
-            .map(|g| g.client.is_some())
-            .unwrap_or(false)
+        self.state.lock().map(|st| st.has_client).unwrap_or(false)
     }
 
     /// 读回 recipe（`edit.get full=true`）。
@@ -336,26 +441,41 @@ impl LumenRuntime {
         self.call_rating_tool(exe, "flag_photos", &args)
     }
 
-    /// 评级工具调用：A 通道（有客户端时）→ B 通道兜底。
+    /// 评级工具调用：A 通道（空闲且有客户端时）→ B 通道兜底。
     fn call_rating_tool(&self, exe: &Path, tool: &str, args: &Value) -> Result<(), LumenError> {
-        let via_mcp = {
-            let mut guard = self
-                .inner
-                .lock()
-                .map_err(|_| LumenError::Io("锁中毒".into()))?;
-            if guard.client.is_some() {
-                match guard.client.as_mut().unwrap().call_tool(tool, args) {
-                    Ok(_) => Ok(()),
-                    Err(e) => {
-                        guard.client = None;
-                        guard.version = None;
-                        guard.failures = guard.failures.saturating_add(1);
-                        Err(e)
-                    }
+        let via_mcp = match self.rpc.try_lock() {
+            Ok(mut rpc_guard) => {
+                let start_gen = self.state.lock().map(|st| st.generation).unwrap_or(0);
+                if rpc_guard
+                    .as_ref()
+                    .is_some_and(|slot| slot.generation != start_gen)
+                {
+                    *rpc_guard = None;
                 }
-            } else {
-                Err(LumenError::Timeout)
+                if let Some(slot) = rpc_guard.as_mut() {
+                    match slot.client.call_tool(tool, args) {
+                        Ok(_) => Ok(()),
+                        Err(e) => {
+                            *rpc_guard = None;
+                            if let Ok(mut st) = self.state.lock() {
+                                if st.generation == start_gen {
+                                    st.has_client = false;
+                                    st.version = None;
+                                    st.close_handle = None;
+                                    st.failures = st.failures.saturating_add(1);
+                                    st.last_error = Some(e.to_string());
+                                }
+                            }
+                            Err(e)
+                        }
+                    }
+                } else {
+                    Err(LumenError::Timeout)
+                }
             }
+            // RPC 锁正被预览/蒙版等长耗时调用占用：立即走 B 通道兜底，不排队阻塞交互
+            Err(TryLockError::WouldBlock) => Err(LumenError::Timeout),
+            Err(TryLockError::Poisoned(_)) => return Err(LumenError::Io("锁中毒".into())),
         };
         match via_mcp {
             Ok(()) => Ok(()),
@@ -420,28 +540,82 @@ impl LumenRuntime {
     }
 
     fn render_via_mcp(&self, exe: &Path, args: &Value) -> Result<Value, LumenError> {
-        let mut guard = self
-            .inner
+        let mut rpc_guard = self
+            .rpc
             .lock()
             .map_err(|_| LumenError::Io("运行时锁中毒".to_string()))?;
+        let (start_gen, failures) = self
+            .state
+            .lock()
+            .map(|st| (st.generation, st.failures))
+            .map_err(|_| LumenError::Io("运行时锁中毒".to_string()))?;
+
+        if rpc_guard
+            .as_ref()
+            .is_some_and(|slot| slot.generation != start_gen)
+        {
+            *rpc_guard = None;
+        }
         // 达到重连上限 → 直接走兜底（防无限重启风暴）
-        if guard.failures >= MAX_RESTARTS {
+        if failures >= MAX_RESTARTS {
+            if let Ok(mut st) = self.state.lock() {
+                if st.generation == start_gen {
+                    st.failures = st.failures.saturating_add(1);
+                    st.last_error = Some(LumenError::Timeout.to_string());
+                    st.has_client = false;
+                    st.version = None;
+                    st.close_handle = None;
+                }
+            }
             return Err(LumenError::Timeout);
         }
-        if guard.client.is_none() {
+        if rpc_guard.is_none() {
             // 首次：拉起 + 握手（版本钉死在 handshake 内）
-            let transport = ProcessTransport::spawn(exe, &["mcp", "--headless"])?;
-            let mut client = McpClient::new(transport);
-            client.handshake()?;
-            guard.version = client.server_version().map(str::to_string);
-            guard.client = Some(client);
+            if let Err(e) = self.spawn_and_handshake(&mut rpc_guard, exe, start_gen) {
+                if let Ok(mut st) = self.state.lock() {
+                    if st.generation == start_gen {
+                        st.failures = st.failures.saturating_add(1);
+                        st.last_error = Some(e.to_string());
+                    }
+                }
+                return Err(e);
+            }
         }
-        let client = guard.client.as_mut().expect("client 已建立");
-        client.call_tool("render_preview", args)
+        let slot = rpc_guard.as_mut().expect("client 已建立");
+        match slot.client.call_tool("render_preview", args) {
+            Ok(v) => {
+                if let Ok(mut st) = self.state.lock() {
+                    if st.generation == start_gen {
+                        st.failures = 0;
+                        st.last_error = None;
+                    }
+                }
+                Ok(v)
+            }
+            Err(e) => {
+                *rpc_guard = None; // 坏连接丢弃，下次重连
+                if let Ok(mut st) = self.state.lock() {
+                    if st.generation == start_gen {
+                        st.failures = st.failures.saturating_add(1);
+                        st.last_error = Some(e.to_string());
+                        st.has_client = false;
+                        st.version = None;
+                        st.close_handle = None;
+                    }
+                }
+                Err(e)
+            }
+        }
     }
-    /// 探测 sidecar 能力（`commands.list` + `edit.presets`），结果缓存在运行��内。
+
+    /// 探测 sidecar 能力（`commands.list` + `edit.presets`），结果缓存在运行时内。
     pub fn capabilities(&self, exe: &Path) -> Result<LumenCapabilities, LumenError> {
-        if let Some(caps) = self.inner.lock().ok().and_then(|g| g.capabilities.clone()) {
+        if let Some(caps) = self
+            .state
+            .lock()
+            .ok()
+            .and_then(|st| st.capabilities.clone())
+        {
             return Ok(caps);
         }
         let version = query_version(exe).unwrap_or_default();
@@ -462,8 +636,8 @@ impl LumenRuntime {
                     .unwrap_or_default();
             }
         }
-        if let Ok(mut g) = self.inner.lock() {
-            g.capabilities = Some(caps.clone());
+        if let Ok(mut st) = self.state.lock() {
+            st.capabilities = Some(caps.clone());
         }
         Ok(caps)
     }
@@ -652,5 +826,357 @@ mod autostart_tests {
         );
         assert!(!rt.has_live_client());
         assert_eq!(rt.failure_count(), 1, "失败必须计入重试上限");
+    }
+}
+
+#[cfg(test)]
+mod concurrency_tests {
+    use std::sync::{Arc, Barrier};
+    use std::time::{Duration, Instant};
+
+    use super::*;
+    use crate::lumen::test_support::tmp;
+
+    enum RpcBehavior {
+        /// 握手后对第 3 条请求（tools/call）休眠 2 秒再返回成功。
+        SlowTwoSecs,
+        /// 握手后对第 3 条请求（tools/call）阻塞等待 stdin EOF。
+        BlockUntilEof,
+        /// 仅完成握手（用于并发 warm_up 单例测试）。
+        HandshakeOnly,
+    }
+
+    struct ScriptedSidecar {
+        dir: PathBuf,
+        script: PathBuf,
+        spawns: PathBuf,
+        ready: PathBuf,
+        channel_b: PathBuf,
+    }
+
+    impl Drop for ScriptedSidecar {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn write_scripted_sidecar(tag: &str, behavior: RpcBehavior) -> ScriptedSidecar {
+        let dir = tmp(&format!("concurrency_{}", tag));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let spawns = dir.join("spawns.txt");
+        let ready = dir.join("ready.flag");
+        let channel_b = dir.join("channel_b.txt");
+        let ver = crate::lumen::PINNED_LUMEN_VERSION;
+
+        #[cfg(windows)]
+        let script = {
+            let script = dir.join("fake_lumen.cmd");
+            let rpc_tail = match behavior {
+                RpcBehavior::SlowTwoSecs => format!(
+                    "set /p dummy=\r\n\
+                     echo ready>\"{}\"\r\n\
+                     ping -n 3 127.0.0.1 >nul\r\n\
+                     echo {{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{{\\\"ok\\\":true}}\"}}]}}}}\r\n",
+                    ready.display()
+                ),
+                RpcBehavior::BlockUntilEof => format!(
+                    "set /p dummy=\r\n\
+                     echo ready>\"{}\"\r\n\
+                     set /p dummy=\r\n",
+                    ready.display()
+                ),
+                RpcBehavior::HandshakeOnly => "set /p dummy=\r\n".to_string(),
+            };
+            let body = format!(
+                "@echo off\r\n\
+                 if \"%1\"==\"--version\" goto :ver\r\n\
+                 if \"%1\"==\"run\" goto :run_cmd\r\n\
+                 echo x>>\"{}\"\r\n\
+                 set /p dummy=\r\n\
+                 echo {{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"serverInfo\":{{\"version\":\"{}\"}}}}}}\r\n\
+                 set /p dummy=\r\n\
+                 echo {{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{{\"tools\":[]}}}}\r\n\
+                 {}\
+                 exit /b 0\r\n\
+                 :ver\r\n\
+                 echo {}\r\n\
+                 exit /b 0\r\n\
+                 :run_cmd\r\n\
+                 echo %2>>\"{}\"\r\n\
+                 if \"%2\"==\"commands.list\" (\r\n\
+                 echo {{\"commands\":[]}}\r\n\
+                 exit /b 0\r\n\
+                 )\r\n\
+                 echo {{\"ok\":true}}\r\n\
+                 exit /b 0\r\n",
+                spawns.display(),
+                ver,
+                rpc_tail,
+                ver,
+                channel_b.display()
+            );
+            std::fs::write(&script, body).unwrap();
+            script
+        };
+
+        #[cfg(unix)]
+        let script = {
+            use std::os::unix::fs::PermissionsExt;
+            let script = dir.join("fake_lumen.sh");
+            let rpc_tail = match behavior {
+                RpcBehavior::SlowTwoSecs => format!(
+                    "read -r dummy || exit 0\n\
+                     printf 'ready\\n' > '{}'\n\
+                     sleep 2\n\
+                     printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{{\\\"ok\\\":true}}\"}}]}}}}\'\n",
+                    ready.display()
+                ),
+                RpcBehavior::BlockUntilEof => format!(
+                    "read -r dummy || exit 0\n\
+                     printf 'ready\\n' > '{}'\n\
+                     read -r dummy || exit 0\n",
+                    ready.display()
+                ),
+                RpcBehavior::HandshakeOnly => "read -r dummy || exit 0\n".to_string(),
+            };
+            let body = format!(
+                "#!/bin/sh\n\
+                 if [ \"$1\" = \"--version\" ]; then\n\
+                   printf '%s\\n' '{}'\n\
+                   exit 0\n\
+                 fi\n\
+                 if [ \"$1\" = \"run\" ]; then\n\
+                   printf '%s\\n' \"$2\" >> '{}'\n\
+                   if [ \"$2\" = \"commands.list\" ]; then\n\
+                     printf '%s\\n' '{{\"commands\":[]}}'\n\
+                     exit 0\n\
+                   fi\n\
+                   printf '%s\\n' '{{\"ok\":true}}'\n\
+                   exit 0\n\
+                 fi\n\
+                 printf 'x\\n' >> '{}'\n\
+                 read -r dummy || exit 0\n\
+                 printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"serverInfo\":{{\"version\":\"{}\"}}}}}}'\n\
+                 read -r dummy || exit 0\n\
+                 printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{{\"tools\":[]}}}}'\n\
+                 {}\n",
+                ver,
+                channel_b.display(),
+                spawns.display(),
+                ver,
+                rpc_tail
+            );
+            std::fs::write(&script, body).unwrap();
+            let mut perms = std::fs::metadata(&script).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&script, perms).unwrap();
+            script
+        };
+
+        ScriptedSidecar {
+            dir,
+            script,
+            spawns,
+            ready,
+            channel_b,
+        }
+    }
+
+    fn wait_for_file(path: &Path, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if path.exists() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("超时未等到标记文件: {}", path.display());
+    }
+
+    /// 验收 1：2 秒慢 RPC 进行中，元数据读取与缓存 capabilities 必须在 10ms 内返回。
+    #[test]
+    fn metadata_queries_do_not_block_during_slow_rpc() {
+        let fx = write_scripted_sidecar("slow_rpc", RpcBehavior::SlowTwoSecs);
+        let rt = LumenRuntime::new();
+
+        // 预先填充 capabilities 缓存，验证在途 RPC 期间缓存读取也不阻塞
+        let _ = rt
+            .capabilities(&fx.script)
+            .expect("首次 capabilities 应成功");
+
+        let rt_bg = rt.clone();
+        let script_bg = fx.script.clone();
+        let rpc_started = Instant::now();
+        let handle = std::thread::spawn(move || {
+            rt_bg.apply_recipe(
+                &script_bg,
+                "photo.ARW",
+                &serde_json::json!({ "exposure": 1.0 }),
+            )
+        });
+
+        wait_for_file(&fx.ready, Duration::from_secs(10));
+
+        let t0 = Instant::now();
+        let status = rt.status(true, Some(fx.script.clone()));
+        let last_err = rt.last_failure();
+        let failures = rt.failure_count();
+        let live = rt.has_live_client();
+        let caps = rt
+            .capabilities(&fx.script)
+            .expect("缓存 capabilities 应命中");
+        let elapsed = t0.elapsed();
+
+        assert!(
+            elapsed < Duration::from_millis(10),
+            "元数据查询在慢 RPC 期间不应阻塞，实际耗时: {:?}",
+            elapsed
+        );
+        assert!(status.available, "握手完成后缓存状态应为 available");
+        assert!(last_err.is_none());
+        assert_eq!(failures, 0);
+        assert!(live, "在途 RPC 期间 has_live_client 应为 true");
+        assert_eq!(caps.version, crate::lumen::PINNED_LUMEN_VERSION);
+
+        let rpc_res = handle.join().expect("RPC 线程不应 panic");
+        assert!(rpc_res.is_ok(), "慢 RPC 最终应成功: {:?}", rpc_res);
+        assert!(
+            rpc_started.elapsed() >= Duration::from_millis(1500),
+            "脚本化慢 RPC 应确实持续了约 2 秒，实际: {:?}",
+            rpc_started.elapsed()
+        );
+
+        rt.shutdown();
+    }
+
+    /// 验收 2：在途阻塞 RPC 期间调用 shutdown，必须在 50ms 内返回、唤醒 RPC 返 ProcessExited 且不累计失败次数。
+    #[test]
+    fn shutdown_unblocks_in_flight_rpc_without_counting_failure() {
+        let fx = write_scripted_sidecar("shutdown_inflight", RpcBehavior::BlockUntilEof);
+        let rt = LumenRuntime::new();
+
+        let rt_bg = rt.clone();
+        let script_bg = fx.script.clone();
+        let handle = std::thread::spawn(move || {
+            rt_bg.apply_recipe(
+                &script_bg,
+                "photo.ARW",
+                &serde_json::json!({ "exposure": 0.5 }),
+            )
+        });
+
+        wait_for_file(&fx.ready, Duration::from_secs(10));
+        assert!(rt.has_live_client());
+
+        let t0 = Instant::now();
+        rt.shutdown();
+        let shutdown_elapsed = t0.elapsed();
+        assert!(
+            shutdown_elapsed < Duration::from_millis(50),
+            "shutdown 不应等待在途 RPC，实际耗时: {:?}",
+            shutdown_elapsed
+        );
+
+        let rpc_err = handle
+            .join()
+            .expect("RPC 线程不应 panic")
+            .expect_err("被 shutdown 中断的 RPC 必须返回错误");
+        assert!(
+            matches!(rpc_err, LumenError::ProcessExited),
+            "被 shutdown 关 stdin 中断的 RPC 应返回 ProcessExited，实际: {:?}",
+            rpc_err
+        );
+        assert_eq!(
+            rt.failure_count(),
+            0,
+            "shutdown 触发的中断不得累计 failure_count"
+        );
+        assert!(
+            rt.last_failure().is_none(),
+            "shutdown 触发的中断不得写入 last_failure"
+        );
+        assert!(!rt.has_live_client());
+    }
+
+    /// 验收 3：A 通道 RPC 忙碌时，push_rating 必须立即走 B 通道兜底，不排队等待。
+    #[test]
+    fn push_rating_falls_back_to_channel_b_when_rpc_busy() {
+        let fx = write_scripted_sidecar("rating_fallback", RpcBehavior::BlockUntilEof);
+        let rt = LumenRuntime::new();
+
+        let rt_bg = rt.clone();
+        let script_bg = fx.script.clone();
+        let handle = std::thread::spawn(move || {
+            rt_bg.apply_recipe(
+                &script_bg,
+                "photo.ARW",
+                &serde_json::json!({ "contrast": 10 }),
+            )
+        });
+
+        wait_for_file(&fx.ready, Duration::from_secs(10));
+
+        rt.push_rating(&fx.script, Path::new("photo.ARW"), 5, "pick")
+            .expect("RPC 忙碌时 push_rating 应通过 B 通道兜底成功");
+
+        let log = std::fs::read_to_string(&fx.channel_b).unwrap_or_default();
+        let cmds: Vec<&str> = log.lines().map(str::trim).collect();
+        assert!(
+            cmds.contains(&"library.rate"),
+            "应通过 B 通道调用 library.rate，实际记录: {:?}",
+            cmds
+        );
+        assert!(
+            cmds.contains(&"library.flag"),
+            "应通过 B 通道调用 library.flag，实际记录: {:?}",
+            cmds
+        );
+        assert_eq!(
+            rt.failure_count(),
+            0,
+            "因 RPC 忙碌而走 B 通道兜底不应累计失败次数"
+        );
+
+        rt.shutdown();
+        let _ = handle.join();
+    }
+
+    /// 验收 4：并发 warm_up 仍保持单例不变量，最多拉起一个 sidecar 进程。
+    #[test]
+    fn concurrent_warm_up_spawns_at_most_once() {
+        let fx = write_scripted_sidecar("concurrent_warmup", RpcBehavior::HandshakeOnly);
+        let rt = LumenRuntime::new();
+        let threads = 6;
+        let barrier = Arc::new(Barrier::new(threads));
+
+        let handles: Vec<_> = (0..threads)
+            .map(|_| {
+                let rt = rt.clone();
+                let script = fx.script.clone();
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    rt.warm_up(&script)
+                })
+            })
+            .collect();
+
+        for h in handles {
+            h.join()
+                .expect("warm_up 线程不应 panic")
+                .expect("并发 warm_up 应全部成功");
+        }
+
+        assert!(rt.has_live_client());
+        let spawns = std::fs::read_to_string(&fx.spawns).unwrap_or_default();
+        assert_eq!(
+            spawns.lines().count(),
+            1,
+            "并发 warm_up 最多只能 spawn 一个 sidecar，实际: {}",
+            spawns.lines().count()
+        );
+
+        rt.shutdown();
     }
 }

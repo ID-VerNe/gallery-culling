@@ -6,7 +6,7 @@
 
 use std::path::Path;
 use std::sync::mpsc::Receiver;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
@@ -50,16 +50,39 @@ pub fn next_backoff(attempt: u32) -> std::time::Duration {
 /// 自动重启次数上限（防无限风暴，A 报告 G3）。
 pub const MAX_RESTARTS: u32 = 8;
 
+/// 可克隆的 stdin 关闭句柄：允许在主 RPC 锁被占用的情况下，
+/// 旁路关闭子进程 stdin（触发 EOF，让 sidecar 立即退出并唤醒阻塞中的 `read_line`）。
+#[derive(Clone, Debug)]
+pub(super) struct ProcessCloseHandle {
+    stdin: Arc<Mutex<Option<std::process::ChildStdin>>>,
+}
+
+impl ProcessCloseHandle {
+    /// 关闭子进程 stdin（幂等；重复调用无副作用）。
+    pub(super) fn close(&self) {
+        if let Ok(mut guard) = self.stdin.lock() {
+            guard.take();
+        }
+    }
+}
+
 /// 生产传输层：子进程 stdin（写）/ stdout（读线程 + mpsc）。
 ///
 /// stderr 单独线程丢弃 —— 绝不并入协议流（`mcp.py:205-207` 同理：stdout 只承载协议）。
 #[derive(Debug)]
 pub struct ProcessTransport {
-    pub(super) stdin: Mutex<Option<std::process::ChildStdin>>,
+    pub(super) stdin: Arc<Mutex<Option<std::process::ChildStdin>>>,
     pub(super) incoming: Receiver<Result<String, String>>,
 }
 
 impl ProcessTransport {
+    /// 获取可克隆的 stdin 关闭句柄，供 `LumenRuntime::shutdown` 在不等待 RPC 锁时触发子进程退出。
+    pub(super) fn close_handle(&self) -> ProcessCloseHandle {
+        ProcessCloseHandle {
+            stdin: Arc::clone(&self.stdin),
+        }
+    }
+
     /// 拉起子进程并启动读线程。args 由调用方给出（A 通道固定 `["mcp", "--headless"]`）。
     pub fn spawn(exe: &Path, args: &[&str]) -> Result<Self, LumenError> {
         use std::io::{BufRead, BufReader};
@@ -99,7 +122,7 @@ impl ProcessTransport {
         // 子进程句柄丢弃即不等待；进程由 stdin EOF 自行退出（mcp.py:102-104）
         drop(child);
         Ok(Self {
-            stdin: std::sync::Mutex::new(stdin),
+            stdin: Arc::new(Mutex::new(stdin)),
             incoming: rx,
         })
     }
@@ -195,7 +218,7 @@ pub(crate) fn spawn_echo() -> ProcessTransport {
     drop(child);
     // 构造与 ProcessTransport 同构的实例（字段私有，仅测试内可造）
     ProcessTransport {
-        stdin: StdMutex::new(stdin),
+        stdin: Arc::new(StdMutex::new(stdin)),
         incoming: rx,
     }
 }
@@ -245,7 +268,7 @@ fn process_transport_eof_is_process_exited_not_timeout() {
         }
     });
     let transport = ProcessTransport {
-        stdin: StdMutex::new(None),
+        stdin: Arc::new(StdMutex::new(None)),
         incoming: rx,
     };
     // BL-02：EOF = 进程已死，必须与"超时"区分开。
@@ -266,7 +289,7 @@ fn process_transport_timeout_is_none() {
     // 发送端存活但永不投递 → recv_timeout 必须超时 → Ok(None)（区别于通道断开的分支）
     let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
     let transport = ProcessTransport {
-        stdin: StdMutex::new(None),
+        stdin: Arc::new(StdMutex::new(None)),
         incoming: rx,
     };
     let got = transport.read_line(std::time::Duration::from_millis(200));
@@ -280,7 +303,7 @@ fn process_transport_distinguishes_timeout_from_process_death() {
     // 必须给出**不同**的结果，否则上层无法决定"重试"还是"重启"。
     let (tx_live, rx_live) = std::sync::mpsc::channel::<Result<String, String>>();
     let live = ProcessTransport {
-        stdin: StdMutex::new(None),
+        stdin: Arc::new(StdMutex::new(None)),
         incoming: rx_live,
     };
     assert_eq!(
@@ -292,7 +315,7 @@ fn process_transport_distinguishes_timeout_from_process_death() {
     // 发送端被丢弃 = 子进程 stdout 已关闭 = 进程已死
     let (tx_dead, rx_dead) = std::sync::mpsc::channel::<Result<String, String>>();
     let dead = ProcessTransport {
-        stdin: StdMutex::new(None),
+        stdin: Arc::new(StdMutex::new(None)),
         incoming: rx_dead,
     };
     drop(tx_dead);
@@ -343,7 +366,7 @@ fn noisy_stderr_child_still_serves_protocol_cleanly() {
         }
     });
     let transport = ProcessTransport {
-        stdin: StdMutex::new(stdin),
+        stdin: Arc::new(StdMutex::new(stdin)),
         incoming: rx,
     };
     transport.write_line("{\"z\":9}\n").expect("写应成功");
@@ -398,7 +421,7 @@ fn drop_closes_stdin_so_child_exits() {
     });
     drop(child);
     let transport = ProcessTransport {
-        stdin: StdMutex::new(stdin),
+        stdin: Arc::new(StdMutex::new(stdin)),
         incoming: rx,
     };
     drop(transport); // ← 契约本体：Drop 关 stdin
