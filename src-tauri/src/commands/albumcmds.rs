@@ -53,6 +53,7 @@ pub fn build_documents(
 ) -> Result<Vec<album::AlbumDoc>, String> {
     let mut pairs: Vec<album::AlbumEntryInput> = Vec::with_capacity(items.len());
     for it in items {
+        album::validate_album_path(&it.path)?;
         let p = PathBuf::from(&it.path);
         if !p.is_absolute() {
             return Err(format!("选片集只接受绝对路径，收到: {}", it.path));
@@ -61,6 +62,7 @@ pub fn build_documents(
         // 悄悄丢掉会让「打开后黑框」变成一个没有线索的谜。
         let jpg = match it.jpg_path.as_deref() {
             Some(s) if !s.trim().is_empty() => {
+                album::validate_album_path(s)?;
                 let q = PathBuf::from(s);
                 if !q.is_absolute() {
                     return Err(format!("选片集只接受绝对路径，收到: {s}"));
@@ -616,6 +618,75 @@ mod tests {
     fn empty_path_is_rejected() {
         assert!(save_album_impl("", &[]).is_err());
         assert!(open_album_impl("   ").is_err());
+    }
+
+    #[test]
+    fn save_rejects_unc_and_device_paths_in_source_and_jpg() {
+        let dir = scratch("save_unc");
+        let album_path = dir.join("a.galleryalbum");
+        let valid_raw = dir.join("ok.ARW");
+        std::fs::write(&valid_raw, b"x").unwrap();
+
+        let bad_paths = [
+            r"\\127.0.0.1\share\a.ARW",
+            "//127.0.0.1/share/a.ARW",
+            r"\\?\UNC\127.0.0.1\share\a.ARW",
+            r"\\.\pipe\foo",
+        ];
+
+        for bad in bad_paths {
+            let err_src = build_documents(
+                &album_path,
+                &[AlbumItemInput {
+                    path: bad.to_string(),
+                    jpg_path: None,
+                    rating: 0,
+                    flag: "none".to_string(),
+                    label: String::new(),
+                }],
+            )
+            .expect_err("主路径的 UNC / 设备路径必须拒绝");
+            assert!(err_src.contains("UNC"), "实际: {err_src}");
+
+            let err_jpg = build_documents(
+                &album_path,
+                &[AlbumItemInput {
+                    path: valid_raw.to_string_lossy().to_string(),
+                    jpg_path: Some(bad.to_string()),
+                    rating: 0,
+                    flag: "none".to_string(),
+                    label: String::new(),
+                }],
+            )
+            .expect_err("配对 JPG 的 UNC / 设备路径必须拒绝");
+            assert!(err_jpg.contains("UNC"), "实际: {err_jpg}");
+        }
+    }
+
+    #[test]
+    fn open_rejects_traversal_and_unc_album_before_touching_sidecars() {
+        let root = scratch("open_unsafe");
+        let album_dir = root.join("album");
+        std::fs::create_dir_all(&album_dir).unwrap();
+        let outside = root.join("outside-canary.jpg");
+        std::fs::write(&outside, b"canary").unwrap();
+        crate::xmp::write_xmp(&outside, 5, "none", Some("Red")).unwrap();
+
+        let album_path = album_dir.join("evil.galleryalbum");
+        let json = r#"{
+  "application": "Gallery Culling album",
+  "version": 1,
+  "documents": [
+    { "source": "../outside-canary.jpg", "rating": 0, "flag": "none", "label": "" },
+    { "source": "//127.0.0.1/nonexistent/canary.jpg", "rating": 0, "flag": "none", "label": "" },
+    { "source": "\\\\127.0.0.1\\nonexistent\\canary.jpg", "rating": 0, "flag": "none", "label": "" }
+  ]
+}"#;
+        std::fs::write(&album_path, json).unwrap();
+
+        let err = open_album_impl(&album_path.to_string_lossy())
+            .expect_err("包含越界或 UNC 路径的选片集必须拒绝打开");
+        assert!(err.contains("越界") || err.contains("UNC"), "实际: {err}");
     }
 
     /// 真实素材冒烟：**打开一整本选片集要多久**。
