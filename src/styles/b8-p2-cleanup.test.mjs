@@ -71,13 +71,14 @@ describe('B8 P2 收敛（issue #18）', () => {
   });
 
   describe('PC-12 视口导航箭头悬停用环而非更实的底', () => {
-    // 导航箭头是 rounded-full 的左右按钮。取完整双引号 className 串逐个核。
+    // 导航箭头是 rounded-full 的左右按钮，现已收敛至 ViewportNavChevrons.tsx，
+    // 由 PreviewViewport / SplitCompareViewport / BeforeAfterViewport 三视口共用。
     function navArrowClassNames(source) {
       return [...source.matchAll(/"([^"]*rounded-full[^"]*)"/g)].map((m) => m[1]);
     }
 
-    it('PreviewViewport 左右导航箭头 hover 走 ring，不再 hover:bg-background-base/90', () => {
-      const arrows = navArrowClassNames(readSrc('src/components/PreviewViewport.tsx'));
+    it('ViewportNavChevrons 左右导航箭头 hover 走 ring，不再 hover:bg-background-base/90', () => {
+      const arrows = navArrowClassNames(readSrc('src/components/ViewportNavChevrons.tsx'));
       expect(arrows.length).toBeGreaterThanOrEqual(2);
       for (const a of arrows) {
         expect(a).not.toContain('hover:bg-background-base/90');
@@ -85,12 +86,15 @@ describe('B8 P2 收敛（issue #18）', () => {
       }
     });
 
-    it('SplitCompareViewport 左右导航箭头 hover 走 ring，不再 hover:bg-background-base/90', () => {
-      const arrows = navArrowClassNames(readSrc('src/components/SplitCompareViewport.tsx'));
-      expect(arrows.length).toBeGreaterThanOrEqual(2);
-      for (const a of arrows) {
-        expect(a).not.toContain('hover:bg-background-base/90');
-        expect(a).toContain('hover:ring');
+    it('三视口（Preview / Split / BeforeAfter）均复用 ViewportNavChevrons', () => {
+      for (const file of [
+        'src/components/PreviewViewport.tsx',
+        'src/components/SplitCompareViewport.tsx',
+        'src/components/BeforeAfterViewport.tsx',
+      ]) {
+        expect(readSrc(file), `${file} 应复用 ViewportNavChevrons`).toContain(
+          '<ViewportNavChevrons',
+        );
       }
     });
   });

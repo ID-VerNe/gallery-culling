@@ -1,13 +1,9 @@
 import React, { useEffect } from 'react';
 import {
   Columns2,
-  Link,
-  Unlink,
   Pin,
   ArrowLeftRight,
   Sparkles,
-  ChevronLeft,
-  ChevronRight,
 } from 'lucide-react';
 import { PhotoGroupInfo, ToneAdjustments, LumenStatus } from '../types';
 import { getToneFilterString } from '../utils/autoTone';
@@ -15,7 +11,10 @@ import { useViewportImage, type ViewportImage } from '../hooks/useViewportImage'
 import { useDualZoomPan } from '../hooks/useDualZoomPan';
 import { LUMEN_UNAVAILABLE } from '../hooks/useLumenStatus';
 import { ViewportEmptyStateView } from './ViewportEmptyState';
+import { ViewportHeaderBar } from './ViewportHeaderBar';
+import { ViewportNavChevrons } from './ViewportNavChevrons';
 import { ViewportZoomBar } from './ViewportZoomBar';
+import { SyncLockButton } from './SyncLockButton';
 import { RawRenderingBanner } from './RawRenderingBanner';
 import { rawOnlyEmptyState } from '../utils/viewportRawCopy';
 
@@ -242,103 +241,60 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
   return (
     <div className="flex-1 flex flex-col h-full w-full bg-background-surface relative">
       {/* Top Sync & Compare Control Bar */}
-      <div className="h-9 bg-background-base border-b border-border-default flex items-center justify-between gap-2 px-3 text-xs text-white/80 select-none">
-        <div className="flex items-center gap-2 font-medium min-w-0">
-          <Columns2 className="w-4 h-4 text-white shrink-0" aria-hidden="true" />
-          <span className="whitespace-nowrap">双图对比视图</span>
-          <span className="text-[11px] text-white/60 truncate hidden lg:inline">
-            {isLeftPinned
-              ? '左图为基准，流动切换右图'
-              : isRightPinned
-              ? '右图为基准，流动切换左图'
-              : '点击“设为基准”固定任意一张对比'}
-          </span>
-        </div>
+      <ViewportHeaderBar
+        icon={<Columns2 className="w-4 h-4 text-white shrink-0" aria-hidden="true" />}
+        title="双图对比视图"
+        subtitle={
+          isLeftPinned
+            ? '左图为基准，流动切换右图'
+            : isRightPinned
+            ? '右图为基准，流动切换左图'
+            : '点击“设为基准”固定任意一张对比'
+        }
+        actions={
+          <>
+            {/* Swap A/B button */}
+            <button
+              onClick={onSwap}
+              className="focus-ring flex items-center gap-1.5 px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white/80 hover:text-white rounded text-[11px] font-medium transition-colors"
+              title="对调左右两张照片 (快捷键 S)"
+              aria-label="对调左右两张照片（快捷键 S）"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="pb-[1px]">左右互换 (S)</span>
+            </button>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {/* Swap A/B button */}
-          <button
-            onClick={onSwap}
-            className="focus-ring flex items-center gap-1.5 px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white/80 hover:text-white rounded text-[11px] font-medium transition-colors"
-            title="对调左右两张照片 (快捷键 S)"
-            aria-label="对调左右两张照片（快捷键 S）"
-          >
-            <ArrowLeftRight className="w-3.5 h-3.5" aria-hidden="true" />
-            <span className="pb-[1px]">左右互换 (S)</span>
-          </button>
+            <ViewportZoomBar
+              zoom={zoom}
+              panes={{
+                first: 'left',
+                second: 'right',
+                firstShort: 'L',
+                secondShort: 'R',
+                firstName: '左',
+                secondName: '右',
+                dimClass: 'text-white/60',
+              }}
+              zoomOutLabel="缩小双图"
+              zoomInLabel="放大双图"
+            />
 
-          <ViewportZoomBar
-            zoom={zoom}
-            panes={{
-              first: 'left',
-              second: 'right',
-              firstShort: 'L',
-              secondShort: 'R',
-              firstName: '左',
-              secondName: '右',
-              dimClass: 'text-white/60',
-            }}
-            zoomOutLabel="缩小双图"
-            zoomInLabel="放大双图"
-          />
-
-          {/* Sync Zoom toggle */}
-          <button
-            onClick={zoom.toggleSync}
-            className={`focus-ring flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium active:scale-[0.96] press ${
-              zoom.sync
-                ? 'bg-white text-black shadow-sm'
-                : 'bg-background-surface-hover text-white/70 hover:text-white hover:bg-white/10'
-            }`}
-            title="开启后双图同步缩放和平移；关闭后滚轮/拖拽/± 只作用于聚焦窗格"
-            aria-label="切换双图联动同步缩放"
-            aria-pressed={zoom.sync}
-          >
-            {zoom.sync ? (
-              <Link className="w-3 h-3" aria-hidden="true" />
-            ) : (
-              <Unlink className="w-3 h-3" aria-hidden="true" />
-            )}
-            <span className="pb-[1px] whitespace-nowrap">
-              {zoom.sync ? '联动同步开启' : '独立缩放'}
-            </span>
-          </button>
-        </div>
-      </div>
+            <SyncLockButton
+              sync={zoom.sync}
+              onToggle={zoom.toggleSync}
+              ariaLabel="切换双图联动同步缩放"
+            />
+          </>
+        }
+      />
 
       {/* Side-by-side Panes */}
-      <div className="flex-1 flex overflow-hidden select-none">
+      <div className="flex-1 relative flex overflow-hidden select-none">
         {renderPane(leftGroup, true, zoom.transformOf('left'), leftImage)}
         {renderPane(rightGroup, false, zoom.transformOf('right'), rightImage)}
+        {/* 翻页覆盖层（C7）：仅当宿主传入回调时渲染，三视口共用同一原语。 */}
+        <ViewportNavChevrons onPrev={onPrev} onNext={onNext} />
       </div>
-
-      {/* 翻页覆盖层（C7）：仅当宿主传入回调时渲染，复用单图视图的样式与图标。 */}
-      {onPrev && (
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onPrev();
-          }}
-          className="focus-ring absolute left-3 top-1/2 -translate-y-1/2 p-3 z-20 bg-background-base/70 hover:ring-1 hover:ring-white/25 active:scale-[0.96] text-white rounded-full press backdrop-blur-sm pointer-events-auto"
-          title="上一张 (A)"
-          aria-label="上一张照片（快捷键 A）"
-        >
-          <ChevronLeft className="w-6 h-6" aria-hidden="true" />
-        </button>
-      )}
-      {onNext && (
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onNext();
-          }}
-          className="focus-ring absolute right-3 top-1/2 -translate-y-1/2 p-3 z-20 bg-background-base/70 hover:ring-1 hover:ring-white/25 active:scale-[0.96] text-white rounded-full press backdrop-blur-sm pointer-events-auto"
-          title="下一张 (D)"
-          aria-label="下一张照片（快捷键 D）"
-        >
-          <ChevronRight className="w-6 h-6" aria-hidden="true" />
-        </button>
-      )}
     </div>
   );
 };

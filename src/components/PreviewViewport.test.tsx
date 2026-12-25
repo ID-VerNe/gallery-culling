@@ -686,3 +686,20 @@ describe('PreviewViewport —— 已精修角标（issue #200）', () => {
     expect(repaired.parentElement?.className).toContain('flex-col');
   });
 });
+
+describe('PreviewViewport —— 按住看原片横幅（输入方式无关）', () => {
+  it('isHoldOriginal 为真时显示「正在查看原片（松开恢复）」且无闪烁动画', () => {
+    render(
+      <PreviewViewport
+        group={group}
+        isHoldOriginal={true}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+      />,
+    );
+    const banner = screen.getByRole('status');
+    expect(banner).toHaveTextContent('正在查看原片（松开恢复）');
+    expect(banner.textContent).not.toContain('V 键');
+    expect(banner.className).not.toContain('animate-pulse');
+  });
+});

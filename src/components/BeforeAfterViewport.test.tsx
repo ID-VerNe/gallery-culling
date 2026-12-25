@@ -15,7 +15,7 @@
  * 依旧不成立 —— 翻页由 App 的全局快捷键与单图视口承担。这里不写「永远查不到按钮」
  * 的假用例，只如实说明。
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import viewportSource from './BeforeAfterViewport.tsx?raw';
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { ComponentProps } from 'react';
@@ -171,5 +171,80 @@ describe('BeforeAfterViewport —— 浮层胶囊圆角定档（issue #40）', (
     );
     expect(badge).not.toBeNull();
     expect(badge?.[1]).toBe('rounded-md');
+  });
+});
+
+describe('BeforeAfterViewport —— 视口控制栏与反馈统一', () => {
+  it('使用统一的 SyncLockButton 文案（联动同步 / 独立缩放）与高亮白底激活态', () => {
+    renderBA();
+    const syncBtn = screen.getByLabelText('切换前后两图联动缩放');
+
+    expect(syncBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(syncBtn).toHaveTextContent('联动同步');
+    expect(syncBtn.className).toContain('bg-white');
+    expect(syncBtn.className).toContain('text-black');
+    expect(syncBtn.className).toContain('shadow-sm');
+
+    fireEvent.click(syncBtn);
+    expect(syncBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(syncBtn).toHaveTextContent('独立缩放');
+    expect(syncBtn.className).not.toContain('bg-white text-black');
+  });
+
+  it('调色面板按钮根据 isTonalPanelOpen 切换高亮白底与半透明样式，并使用 SlidersHorizontal', () => {
+    const onToggle = vi.fn();
+    const { rerender } = render(
+      <BeforeAfterViewport
+        group={withJpg('IMG_0001')}
+        onToggleTonalAdjuster={onToggle}
+        isTonalPanelOpen={false}
+      />,
+    );
+
+    const btn = screen.getByRole('button', { name: '调色面板' });
+    expect(btn).toHaveAttribute('aria-pressed', 'false');
+    expect(btn.className).toContain('bg-white/10');
+    expect(btn.className).not.toContain('bg-white text-black');
+    expect(viewportSource).toContain('SlidersHorizontal');
+
+    fireEvent.click(btn);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <BeforeAfterViewport
+        group={withJpg('IMG_0001')}
+        onToggleTonalAdjuster={onToggle}
+        isTonalPanelOpen={true}
+      />,
+    );
+    const activeBtn = screen.getByRole('button', { name: '调色面板' });
+    expect(activeBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(activeBtn.className).toContain('bg-white');
+    expect(activeBtn.className).toContain('text-black');
+    expect(activeBtn.className).toContain('shadow-sm');
+  });
+
+  it('传入 onPrev / onNext 时渲染左右翻页覆盖层按钮并触发回调', () => {
+    const onPrev = vi.fn();
+    const onNext = vi.fn();
+    renderBA({ onPrev, onNext });
+
+    fireEvent.click(screen.getByRole('button', { name: '上一张照片（快捷键 A）' }));
+    fireEvent.click(screen.getByRole('button', { name: '下一张照片（快捷键 D）' }));
+
+    expect(onPrev).toHaveBeenCalledTimes(1);
+    expect(onNext).toHaveBeenCalledTimes(1);
+  });
+
+  it('isHoldOriginal 为真时显示与输入方式无关的原片横幅', () => {
+    const { rerender } = render(
+      <BeforeAfterViewport group={withJpg('IMG_0001')} isHoldOriginal={false} />,
+    );
+    expect(screen.queryByText('正在查看原片（松开恢复）')).toBeNull();
+
+    rerender(<BeforeAfterViewport group={withJpg('IMG_0001')} isHoldOriginal={true} />);
+    const banner = screen.getByText('正在查看原片（松开恢复）');
+    expect(banner).toBeInTheDocument();
+    expect(banner.closest('[role="status"]')?.className).not.toContain('animate-pulse');
   });
 });

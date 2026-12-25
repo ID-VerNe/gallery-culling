@@ -406,4 +406,26 @@ describe('issue #32 —— 状态栏里的鼠标入口与键位可达性', () =>
       'Control+Shift+Z',
     );
   });
+
+  it('单图缩放重置按钮带动态 title 与 aria-label，且点击触发 onReset', () => {
+    const onReset = vi.fn();
+    renderBar({
+      panes: [makePane()],
+      zoom: {
+        label: '250%',
+        atMin: false,
+        atMax: false,
+        onZoomOut: vi.fn(),
+        onZoomIn: vi.fn(),
+        onReset,
+      },
+    });
+
+    const resetBtn = screen.getByRole('button', { name: '重置缩放与平移（当前 250%）' });
+    expect(resetBtn).toHaveAttribute('title', '重置缩放与平移（当前 250%）');
+    expect(resetBtn.querySelector('svg.lucide-rotate-ccw')).not.toBeNull();
+
+    fireEvent.click(resetBtn);
+    expect(onReset).toHaveBeenCalledTimes(1);
+  });
 });

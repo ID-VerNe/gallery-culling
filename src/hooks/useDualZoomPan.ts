@@ -14,6 +14,7 @@ import {
   dragGrab,
   dragTarget,
   isFitScale,
+  oneToOneScale,
   paneMaxPan,
   paneMaxPanPair,
   type Vec2,
@@ -258,7 +259,12 @@ export function useDualZoomPan<P extends string>(
     cancelInertia();
     setTransition(SETTLE);
     setActivePane(p);
-    const targetScale = isFitScale(get(p).scale) ? DOUBLE_CLICK_SCALE : 1;
+    let targetScale = 1;
+    if (isFitScale(get(p).scale)) {
+      const img = imgEls.current[p];
+      const nativeScale = img ? oneToOneScale(img.naturalWidth, img.offsetWidth) : null;
+      targetScale = nativeScale ?? DOUBLE_CLICK_SCALE;
+    }
     const next: PaneState = { scale: targetScale, pos: ORIGIN };
     if (sync) {
       setFirst(next);

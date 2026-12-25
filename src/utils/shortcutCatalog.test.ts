@@ -130,4 +130,9 @@ describe('键位目录（issue #51 / #61）', () => {
     // SH-07：三键 chord 的鼠标兜底要写在协助文案里，否则窄窗用户没有出路。
     expect(findShortcut('redo')!.label).toContain('状态栏');
   });
+
+  it('鼠标双击说明与三视口真 1:1 行为一致', () => {
+    const dblclick = findShortcut('mouse-dblclick');
+    expect(dblclick?.label).toBe('在适应窗口 / 1:1 之间切换');
+  });
 });

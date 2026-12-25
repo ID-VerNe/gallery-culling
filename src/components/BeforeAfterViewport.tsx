@@ -1,10 +1,9 @@
 import React from 'react';
 import {
   Columns2,
-  Link,
-  Unlink,
   Sparkles,
   Sliders,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { PhotoGroupInfo, ToneAdjustments, LumenStatus } from '../types';
 import { api } from '../services/api';
@@ -14,7 +13,11 @@ import { useDualZoomPan } from '../hooks/useDualZoomPan';
 import { LUMEN_UNAVAILABLE } from '../hooks/useLumenStatus';
 import type { ViewportEmptyState } from './PreviewViewport';
 import { ViewportEmptyStateView } from './ViewportEmptyState';
+import { ViewportHeaderBar } from './ViewportHeaderBar';
+import { ViewportNavChevrons } from './ViewportNavChevrons';
 import { ViewportZoomBar } from './ViewportZoomBar';
+import { SyncLockButton } from './SyncLockButton';
+import { HoldOriginalBanner } from './HoldOriginalBanner';
 import { ExifCapsule } from './ExifCapsule';
 import { RawRenderingBanner } from './RawRenderingBanner';
 import { rawOnlyEmptyState } from '../utils/viewportRawCopy';
@@ -31,6 +34,9 @@ interface BeforeAfterViewportProps {
   lumenStatus?: LumenStatus;
   /** Copy and action for the "nothing to show" state, decided by the shell. */
   emptyState?: ViewportEmptyState;
+  /** 翻页回调：仅当传入时渲染左右翻页覆盖层按钮，与单图/双图对比视图一致。 */
+  onPrev?: () => void;
+  onNext?: () => void;
 }
 
 const LUMEN_PANE_WIDTH = 1600;
@@ -51,6 +57,8 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
     title: '未加载照片',
     description: '请选择存放 JPG 的文件夹用于浏览与选片；RAW 文件夹可选。',
   },
+  onPrev,
+  onNext,
 }) => {
   // 缩放/平移机器（联动锁焦 L-01、绝对系拖拽、命中光标缩放、夹紧、换图复位）。
   // 调色结果在右侧，独立模式的默认作用栏是 after。
@@ -101,92 +109,79 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
   return (
     <div className="flex-1 flex flex-col h-full w-full bg-background-surface relative select-none">
       {/* Top Header Control Bar */}
-      <div className="h-9 bg-background-base border-b border-border-default flex items-center justify-between gap-2 px-3 text-xs text-white/80">
-        <div className="flex items-center gap-2 font-medium min-w-0">
-          <Columns2 className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
-          <span className="whitespace-nowrap">本张照片前后对照 (Before / After)</span>
-          <span className="text-[11px] text-white/60 truncate hidden lg:inline">
-            {hasLuminarEdit
-              ? '右侧呈现 Luminar AI 精修成品'
-              : hasTone
-              ? '右侧呈现调色预检效果'
-              : '尚未调色，拖动滑杆查看效果'}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <ViewportZoomBar
-            zoom={zoom}
-            panes={{
-              first: 'before',
-              second: 'after',
-              firstShort: '前',
-              secondShort: '后',
-              firstName: '前',
-              secondName: '后',
-              dimClass: 'text-white/45',
-            }}
-            zoomOutLabel="缩小"
-            zoomInLabel="放大"
-          />
-
-          {/* Quick open Luminar AI */}
-          <button
-            onClick={onOpenLuminar}
-            disabled={isLuminarRunning}
-            className="focus-ring flex items-center gap-1.5 px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white border border-border-default rounded text-[11px] font-semibold press active:scale-[0.96] disabled:opacity-40 disabled:cursor-not-allowed"
-            title="Luminar AI 修图"
-            aria-label="在 Luminar AI 中修图当前照片"
-          >
-            <Sparkles
-              className={`w-3.5 h-3.5 ${isLuminarRunning ? 'animate-spin' : ''}`}
-              aria-hidden="true"
+      <ViewportHeaderBar
+        icon={<Columns2 className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />}
+        title="本张照片前后对照 (Before / After)"
+        subtitle={
+          hasLuminarEdit
+            ? '右侧呈现 Luminar AI 精修成品'
+            : hasTone
+            ? '右侧呈现调色预检效果'
+            : '尚未调色，拖动滑杆查看效果'
+        }
+        actions={
+          <>
+            <ViewportZoomBar
+              zoom={zoom}
+              panes={{
+                first: 'before',
+                second: 'after',
+                firstShort: '前',
+                secondShort: '后',
+                firstName: '前',
+                secondName: '后',
+                dimClass: 'text-white/45',
+              }}
+              zoomOutLabel="缩小"
+              zoomInLabel="放大"
             />
-            <span>{isLuminarRunning ? '运行中…' : 'Luminar AI 修图'}</span>
-          </button>
 
-          {/* Toggle Tonal Adjuster */}
-          <button
-            onClick={onToggleTonalAdjuster}
-            className="focus-ring flex items-center gap-1.5 px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white/80 hover:text-white rounded text-[11px] font-medium press active:scale-[0.96]"
-            title="调色面板 (快捷键 E)"
-            aria-label="调色面板"
-            aria-pressed={isTonalPanelOpen}
-            aria-expanded={isTonalPanelOpen}
-            aria-controls="tonal-adjuster-panel"
-          >
-            <Sliders className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>调色面板</span>
-          </button>
+            {/* Quick open Luminar AI */}
+            <button
+              onClick={onOpenLuminar}
+              disabled={isLuminarRunning}
+              className="focus-ring flex items-center gap-1.5 px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white border border-border-default rounded text-[11px] font-semibold press active:scale-[0.96] disabled:opacity-40 disabled:cursor-not-allowed"
+              title="Luminar AI 修图"
+              aria-label="在 Luminar AI 中修图当前照片"
+            >
+              <Sparkles
+                className={`w-3.5 h-3.5 ${isLuminarRunning ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{isLuminarRunning ? '运行中…' : 'Luminar AI 修图'}</span>
+            </button>
 
-          {/* Sync-zoom lock toggle (L-01): a real, keyboard-operable switch. */}
-          <button
-            onClick={zoom.toggleSync}
-            className={`focus-ring flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium active:scale-[0.96] press border ${
-              zoom.sync
-                ? 'bg-white/10 text-white border-white/25'
-                : 'bg-background-surface-hover text-white/60 border-border-default hover:text-white hover:bg-white/10'
-            }`}
-            title={
-              zoom.sync
-                ? '两图同步缩放与平移（点击解锁独立对照）'
-                : '两图独立缩放与平移（点击恢复联动）'
-            }
-            aria-label="切换前后两图联动缩放"
-            aria-pressed={zoom.sync}
-          >
-            {zoom.sync ? (
-              <Link className="w-3 h-3" aria-hidden="true" />
-            ) : (
-              <Unlink className="w-3 h-3" aria-hidden="true" />
-            )}
-            <span className="pb-[1px]">{zoom.sync ? '联动锁焦' : '独立对照'}</span>
-          </button>
-        </div>
-      </div>
+            {/* Toggle Tonal Adjuster */}
+            <button
+              onClick={onToggleTonalAdjuster}
+              className={`focus-ring flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium press active:scale-[0.96] ${
+                isTonalPanelOpen
+                  ? 'bg-white text-black shadow-sm'
+                  : 'bg-white/10 hover:bg-white/20 text-white/80 hover:text-white'
+              }`}
+              title="调色面板 (快捷键 E)"
+              aria-label="调色面板"
+              aria-pressed={isTonalPanelOpen}
+              aria-expanded={isTonalPanelOpen}
+              aria-controls="tonal-adjuster-panel"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>调色面板</span>
+            </button>
+
+            {/* Sync-zoom lock toggle (L-01): unified with SplitCompareViewport. */}
+            <SyncLockButton
+              sync={zoom.sync}
+              onToggle={zoom.toggleSync}
+              ariaLabel="切换前后两图联动缩放"
+            />
+          </>
+        }
+      />
 
       {/* Dual Split Panes */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 relative flex overflow-hidden">
+        {isHoldOriginal && <HoldOriginalBanner />}
         {/* Left: Before (Original) */}
         <div
           ref={beforeBind.ref}
@@ -317,6 +312,8 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
             )}
           </div>
         </div>
+
+        <ViewportNavChevrons onPrev={onPrev} onNext={onNext} />
       </div>
 
       {/* 评级 / 旗标 / 色标已迁到窗口底部常驻状态栏（issue #62）：

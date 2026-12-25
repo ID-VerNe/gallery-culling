@@ -802,6 +802,8 @@ function AppShell() {
             isLuminarRunning={external.isLuminarRunning}
             emptyState={viewportEmptyState}
             lumenStatus={lumenStatus}
+            onPrev={guardedPrev}
+            onNext={guardedNext}
           />
         )}
 

@@ -134,7 +134,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
 export const MOUSE_SHORTCUTS: ShortcutItem[] = [
   { id: 'mouse-wheel', keys: '滚轮', label: '以指针为中心缩放' },
   { id: 'mouse-drag', keys: '左键拖拽', label: '平移画面（对比视图下双图联动）' },
-  { id: 'mouse-dblclick', keys: '双击', label: '在适应窗口 / 250% 之间切换' },
+  { id: 'mouse-dblclick', keys: '双击', label: '在适应窗口 / 1:1 之间切换' },
   {
     id: 'mouse-multi-select',
     keys: 'Ctrl / Shift + 点击',

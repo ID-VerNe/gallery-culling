@@ -15,7 +15,7 @@ import {
   X,
   ZoomIn,
   ZoomOut,
-  Maximize,
+  RotateCcw,
 } from 'lucide-react';
 // 键位表单一归属（issue #51）：速查行按 id 从目录取，不在此另写一份文案。
 import { BAR_SHORTCUT_IDS, findShortcut } from '../utils/shortcutCatalog';
@@ -224,8 +224,14 @@ export const BottomBar: React.FC<BottomBarProps> = ({
             <button type="button" onClick={zoom.onZoomIn} disabled={zoom.atMax} className={STATUS_ICON_BUTTON} aria-label="放大">
               <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
-            <button type="button" onClick={zoom.onReset} className={STATUS_ICON_BUTTON} aria-label="重置缩放">
-              <Maximize className="w-3.5 h-3.5" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={zoom.onReset}
+              className={STATUS_ICON_BUTTON}
+              title={`重置缩放与平移（当前 ${zoom.label}）`}
+              aria-label={`重置缩放与平移（当前 ${zoom.label}）`}
+            >
+              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
         )}

@@ -235,3 +235,36 @@ describe('SplitCompareViewport —— 基准键位提示（issue #89）', () => 
     expect(screen.queryByRole('button', { name: /（Q 或 B）/ })).toBeNull();
   });
 });
+
+describe('SplitCompareViewport —— 共享视口原语', () => {
+  it('SyncLockButton 展示统一文案「联动同步 / 独立缩放」及高亮激活态', () => {
+    renderSplit({ leftGroup: withJpg('left'), rightGroup: withJpg('right') });
+    const syncBtn = screen.getByLabelText('切换双图联动同步缩放');
+
+    expect(syncBtn).toHaveTextContent('联动同步');
+    expect(syncBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(syncBtn.className).toContain('bg-white');
+    expect(syncBtn.className).toContain('text-black');
+
+    fireEvent.click(syncBtn);
+    expect(syncBtn).toHaveTextContent('独立缩放');
+    expect(syncBtn).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('传入 onPrev / onNext 时渲染左右翻页按钮并触发回调', () => {
+    const onPrev = vi.fn();
+    const onNext = vi.fn();
+    renderSplit({
+      leftGroup: withJpg('left'),
+      rightGroup: withJpg('right'),
+      onPrev,
+      onNext,
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '上一张照片（快捷键 A）' }));
+    fireEvent.click(screen.getByRole('button', { name: '下一张照片（快捷键 D）' }));
+
+    expect(onPrev).toHaveBeenCalledTimes(1);
+    expect(onNext).toHaveBeenCalledTimes(1);
+  });
+});

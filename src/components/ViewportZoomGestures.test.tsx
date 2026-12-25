@@ -151,6 +151,27 @@ describe('SplitCompareViewport —— 双击缩放与复位', () => {
     expect(readTransform(imgs[0]).scale).toBe(2.5); // 左栏被点
     expect(readTransform(imgs[1]).scale).toBe(1); // 右栏纹丝不动
   });
+
+  it('有图像尺寸时双击切到真 1:1，联动模式按被点窗格尺寸计算（不同分辨率不产生 NaN 或失控）', () => {
+    const { imgs } = renderSplit();
+    // 左图 6000px / 1200px = 5×，右图 3600px / 1200px = 3×
+    Object.defineProperty(imgs[0], 'naturalWidth', { value: 6000, configurable: true });
+    Object.defineProperty(imgs[0], 'offsetWidth', { value: 1200, configurable: true });
+    Object.defineProperty(imgs[1], 'naturalWidth', { value: 3600, configurable: true });
+    Object.defineProperty(imgs[1], 'offsetWidth', { value: 1200, configurable: true });
+
+    const rightHost = imgs[1].parentElement as HTMLElement;
+    fireEvent.doubleClick(rightHost);
+
+    // 按被点的右栏算得 3×，两栏同步落到 3×
+    expect(readTransform(imgs[0]).scale).toBe(3);
+    expect(readTransform(imgs[1]).scale).toBe(3);
+
+    // 再双击回适应
+    fireEvent.doubleClick(rightHost);
+    expect(readTransform(imgs[0]).scale).toBe(1);
+    expect(readTransform(imgs[1]).scale).toBe(1);
+  });
 });
 
 describe('BeforeAfterViewport —— 双击缩放、滚轮与复位', () => {
@@ -181,6 +202,20 @@ describe('BeforeAfterViewport —— 双击缩放、滚轮与复位', () => {
     fireEvent.doubleClick(beforeHost);
     expect(readTransform(imgs[0]).scale).toBe(2.5); // before 被点
     expect(readTransform(imgs[1]).scale).toBe(1); // after 不变
+  });
+
+  it('有图像尺寸时双击在适应与真 1:1 之间切换', () => {
+    const { afterHost, imgs } = renderBA();
+    Object.defineProperty(imgs[1], 'naturalWidth', { value: 4800, configurable: true });
+    Object.defineProperty(imgs[1], 'offsetWidth', { value: 1200, configurable: true });
+
+    fireEvent.doubleClick(afterHost);
+    expect(readTransform(imgs[0]).scale).toBe(4);
+    expect(readTransform(imgs[1]).scale).toBe(4);
+
+    fireEvent.doubleClick(afterHost);
+    expect(readTransform(imgs[0]).scale).toBe(1);
+    expect(readTransform(imgs[1]).scale).toBe(1);
   });
 
   it('滚轮以指针为中心缩放，口径与 Preview/Split 一致', () => {
