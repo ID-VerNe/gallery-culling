@@ -260,6 +260,58 @@ pub async fn open_in_luminar_roundtrip_cmd(
     Ok(edited_path.to_string_lossy().to_string())
 }
 
+/// 按 Microsoft C++ CRT / `CommandLineToArgvW` 规则转义单个 Win32 命令行参数。
+///
+/// - 拒绝包含内部 NUL 字节（`\0`）的输入，避免 `to_wide` 转 UTF-16 后在首个 NUL 处静默截断。
+/// - 用双引号包裹整个参数；遇到内部 `"` 时，将其前面连续的 `n` 个反斜杠翻倍并再补 1 个反斜杠（`2n + 1`），
+///   然后写入 `"`；参数末尾连续的 `n` 个反斜杠翻倍（`2n`）以免转义闭合引号。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn quote_win32_arg(arg: &str) -> Result<String, &'static str> {
+    if arg.contains('\0') {
+        return Err("参数包含 NUL 字节");
+    }
+
+    let mut quoted = String::with_capacity(arg.len() + 2);
+    quoted.push('"');
+    let mut backslashes: usize = 0;
+
+    for ch in arg.chars() {
+        match ch {
+            '\\' => backslashes += 1,
+            '"' => {
+                for _ in 0..(backslashes * 2 + 1) {
+                    quoted.push('\\');
+                }
+                quoted.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                for _ in 0..backslashes {
+                    quoted.push('\\');
+                }
+                backslashes = 0;
+                quoted.push(ch);
+            }
+        }
+    }
+
+    for _ in 0..(backslashes * 2) {
+        quoted.push('\\');
+    }
+    quoted.push('"');
+    Ok(quoted)
+}
+
+/// 构造传给 `CreateProcessWithTokenW` 的 `lpCommandLine` 字符串。
+///
+/// 两个参数分别经 [`quote_win32_arg`] 转义，保证 `ps_path` 与 `file_path` 严格保持为独立 argv 边界。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn build_win32_command_line(ps_path: &str, file_path: &str) -> Result<String, &'static str> {
+    let quoted_ps = quote_win32_arg(ps_path)?;
+    let quoted_file = quote_win32_arg(file_path)?;
+    Ok(format!("{} {}", quoted_ps, quoted_file))
+}
+
 /// 提权判定与 Medium 令牌复制降权的 Windows FFI 层（issue #199）。
 ///
 /// 手写 `extern "system"`，不引 windows-sys / winapi：本路径只用到 9 个窄 API，
@@ -424,6 +476,8 @@ mod win32 {
         OpenProcessTokenFailed(u32),
         DuplicateTokenFailed(u32),
         CreateProcessWithTokenFailed(u32),
+        /// 命令行参数非法（如含 NUL 字节），拒绝拼装以免被 UTF-16 截断。
+        InvalidArgument(&'static str),
     }
 
     impl std::fmt::Display for TokenFailure {
@@ -445,6 +499,9 @@ mod win32 {
                 }
                 TokenFailure::CreateProcessWithTokenFailed(code) => {
                     write!(f, "CreateProcessWithTokenW 失败 (Win32 错误 {})", code)
+                }
+                TokenFailure::InvalidArgument(reason) => {
+                    write!(f, "命令行参数非法：{}", reason)
                 }
             }
         }
@@ -555,8 +612,15 @@ mod win32 {
         ps_path: &str,
         file_path: &str,
     ) -> Result<(), TokenFailure> {
+        let command_line_str = match super::build_win32_command_line(ps_path, file_path) {
+            Ok(cmd) => cmd,
+            Err(reason) => {
+                token.close();
+                return Err(TokenFailure::InvalidArgument(reason));
+            }
+        };
         let app_name = to_wide(ps_path);
-        let mut command_line = to_wide(&format!("\"{}\" \"{}\"", ps_path, file_path));
+        let mut command_line = to_wide(&command_line_str);
 
         let mut startup: StartupInfoW = unsafe { std::mem::zeroed() };
         startup.cb = std::mem::size_of::<StartupInfoW>() as u32;
@@ -632,9 +696,140 @@ mod win32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        decide_external_open, finish_token_launch, plan_external_open, spawn_photoshop_direct,
-        ExternalLaunch,
+        build_win32_command_line, decide_external_open, finish_token_launch, plan_external_open,
+        quote_win32_arg, spawn_photoshop_direct, ExternalLaunch,
     };
+
+    /// 按 Microsoft C++ CRT / `CommandLineToArgvW` 规则解析命令行字符串，用于跨平台单测往返校验。
+    fn parse_win32_command_line(cmd: &str) -> Vec<String> {
+        let mut args = Vec::new();
+        let mut chars = cmd.chars().peekable();
+
+        while let Some(&ch) = chars.peek() {
+            if ch == ' ' || ch == '\t' {
+                chars.next();
+                continue;
+            }
+
+            let mut arg = String::new();
+            let mut in_quotes = false;
+            let mut backslashes: usize = 0;
+
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' => backslashes += 1,
+                    '"' => {
+                        for _ in 0..(backslashes / 2) {
+                            arg.push('\\');
+                        }
+                        if backslashes % 2 == 1 {
+                            arg.push('"');
+                        } else {
+                            in_quotes = !in_quotes;
+                        }
+                        backslashes = 0;
+                    }
+                    ' ' | '\t' if !in_quotes => {
+                        for _ in 0..backslashes {
+                            arg.push('\\');
+                        }
+                        backslashes = 0;
+                        break;
+                    }
+                    other => {
+                        for _ in 0..backslashes {
+                            arg.push('\\');
+                        }
+                        backslashes = 0;
+                        arg.push(other);
+                    }
+                }
+            }
+
+            for _ in 0..backslashes {
+                arg.push('\\');
+            }
+            args.push(arg);
+        }
+
+        args
+    }
+
+    #[test]
+    fn quote_win32_arg_handles_plain_spaces_backslashes_and_quotes() {
+        assert_eq!(
+            quote_win32_arg(r"C:\Program Files\Adobe\Photoshop.exe"),
+            Ok(r#""C:\Program Files\Adobe\Photoshop.exe""#.to_string())
+        );
+        assert_eq!(quote_win32_arg(""), Ok(r#""""#.to_string()));
+        assert_eq!(
+            quote_win32_arg(r"C:\photos\"),
+            Ok(r#""C:\photos\\""#.to_string())
+        );
+        assert_eq!(
+            quote_win32_arg(r"C:\photos\\\"),
+            Ok(r#""C:\photos\\\\\\""#.to_string())
+        );
+        assert_eq!(
+            quote_win32_arg(r#"C:\tmp\a"b.jpg"#),
+            Ok(r#""C:\tmp\a\"b.jpg""#.to_string())
+        );
+        assert_eq!(
+            quote_win32_arg(r#"C:\tmp\a\"b.jpg"#),
+            Ok(r#""C:\tmp\a\\\"b.jpg""#.to_string())
+        );
+        assert_eq!(
+            quote_win32_arg(r#"C:\tmp\a\\"b.jpg"#),
+            Ok(r#""C:\tmp\a\\\\\"b.jpg""#.to_string())
+        );
+    }
+
+    #[test]
+    fn quote_win32_arg_rejects_nul_bytes() {
+        assert!(quote_win32_arg("\0").is_err());
+        assert!(quote_win32_arg("C:\\tmp\\a.jpg\0--evil").is_err());
+        assert!(build_win32_command_line("C:\\ps\\Photoshop.exe\0", "C:\\tmp\\a.jpg").is_err());
+        assert!(build_win32_command_line("C:\\ps\\Photoshop.exe", "C:\\tmp\\a.jpg\0").is_err());
+    }
+
+    #[test]
+    fn build_win32_command_line_preserves_two_arg_boundaries_round_trip() {
+        let cases = [
+            (
+                r"C:\Program Files\Adobe\Adobe Photoshop 2025\Photoshop.exe",
+                r"D:\Photos\DSC05206.ARW",
+            ),
+            (
+                r"C:\Program Files\Adobe\Photoshop.exe",
+                r"D:\2026年 客户A&B\IMG 001.ARW",
+            ),
+            (r"C:\Program Files\Adobe\Photoshop.exe", r"C:\photos\"),
+            (r"C:\Program Files\Adobe\Photoshop.exe", r"C:\photos\\\"),
+            (
+                r"C:\Program Files\Adobe\Photoshop.exe",
+                r#"C:\tmp\a.jpg" --script "evil.jsx"#,
+            ),
+            (
+                r"C:\Program Files\Adobe\Photoshop.exe",
+                r#"C:\tmp\a.jpg\" --evil"#,
+            ),
+            (
+                r"C:\Program Files\Adobe\Photoshop.exe",
+                r#"C:\tmp\a.jpg\\" --evil"#,
+            ),
+            (r"C:\ps\", r#"D:\dir\file "quoted" name\"#),
+        ];
+
+        for (ps_path, file_path) in cases {
+            let cmd = build_win32_command_line(ps_path, file_path).expect("合法路径不应被拒绝");
+            let parsed = parse_win32_command_line(&cmd);
+            assert_eq!(
+                parsed,
+                vec![ps_path.to_string(), file_path.to_string()],
+                "命令行应严格保持两个独立 argv 边界，cmd={cmd}"
+            );
+        }
+    }
 
     /// 非提权宿主：PS 路径存在就直连（继承 Medium，现有行为不变）；令牌是否可用不参与决策。
     #[test]
