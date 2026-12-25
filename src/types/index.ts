@@ -554,3 +554,34 @@ export interface LrcatReadResult {
   /** 原地读失败、走了复制副本（LR 正在运行）。 */
   copied: boolean;
 }
+
+/* -------------------------------------------------------------------------- */
+/* 批量评级/旗标/色标落盘（chunked batch IPC）                                    */
+/* -------------------------------------------------------------------------- */
+
+export interface BatchCullItem {
+  filePath: string;
+  rating: number;
+  flag: string;
+  label?: string;
+  syncXmp?: boolean;
+  jpgPath?: string;
+}
+
+export interface BatchCullFailure {
+  index: number;
+  filePath: string;
+  reason: string;
+}
+
+export interface BatchCullReport {
+  succeeded: number[];
+  failed: BatchCullFailure[];
+  processed: number;
+  cancelled: boolean;
+}
+
+export interface BatchCullProgress {
+  processed: number;
+  total: number;
+}

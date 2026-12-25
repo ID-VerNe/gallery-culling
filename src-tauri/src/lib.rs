@@ -105,6 +105,8 @@ pub fn run() {
             commands::cancel_scan_cmd,
             commands::get_thumbnail_cmd,
             commands::update_rating_flag_cmd,
+            commands::batch_update_rating_flag_cmd,
+            commands::cancel_batch_cull_cmd,
             commands::check_cull_state_cmd,
             commands::save_album_cmd,
             commands::open_album_cmd,

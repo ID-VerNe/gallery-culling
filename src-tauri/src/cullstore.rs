@@ -21,6 +21,11 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+use std::collections::HashMap;
+#[cfg(test)]
+use std::sync::OnceLock;
+
 /// 存储文件名。放在照片文件夹里，跟着文件夹一起拷走/备份。
 pub const STORE_FILENAME: &str = ".gallerycull.json";
 const STORE_VERSION: u32 = 1;
@@ -29,6 +34,28 @@ const STORE_VERSION: u32 = 1;
 /// 且不会与 XMP 的写锁嵌套（两者互不调用），不存在死锁面。
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+fn folder_write_counts() -> &'static Mutex<HashMap<PathBuf, usize>> {
+    static COUNTS: OnceLock<Mutex<HashMap<PathBuf, usize>>> = OnceLock::new();
+    COUNTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[cfg(test)]
+pub(crate) fn reset_folder_write_count(folder: &Path) {
+    if let Ok(mut map) = folder_write_counts().lock() {
+        map.remove(folder);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn folder_write_count(folder: &Path) -> usize {
+    folder_write_counts()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(folder).copied())
+        .unwrap_or(0)
+}
 
 /// 单张照片的标记条目。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -118,10 +145,26 @@ fn read_strict(folder: &Path) -> Result<StoreFile, String> {
 ///
 /// 只动 `flag`，**保留**已有 `label` —— 将来加了色标 UI，改旗标不能顺手清掉色标。
 pub fn upsert(folder: &Path, base_name: &str, flag: &str) -> Result<PathBuf, String> {
-    let flag = normalize_flag(flag)?;
-    let key = normalize_key(base_name);
-    if key.is_empty() {
-        return Err("旗标写入缺少文件名".to_string());
+    upsert_batch(folder, &[(base_name, flag)])
+}
+
+/// 批量写入同一文件夹下多张照片的旗标，只读一次、只原子写一次。
+///
+/// 先校验全部 `(base_name, flag)` 再加锁读盘：任意一项非法就整批拒写、不碰磁盘。
+/// 对每个条目只改 `flag`，原样保留已有 `label`。
+pub fn upsert_batch(folder: &Path, updates: &[(&str, &str)]) -> Result<PathBuf, String> {
+    if updates.is_empty() {
+        return Ok(store_path(folder));
+    }
+
+    let mut validated = Vec::with_capacity(updates.len());
+    for &(base_name, flag) in updates {
+        let flag = normalize_flag(flag)?;
+        let key = normalize_key(base_name);
+        if key.is_empty() {
+            return Err("旗标写入缺少文件名".to_string());
+        }
+        validated.push((key, flag));
     }
 
     let _guard = WRITE_LOCK
@@ -138,12 +181,14 @@ pub fn upsert(folder: &Path, base_name: &str, flag: &str) -> Result<PathBuf, Str
     file.version = STORE_VERSION;
     file.updated_at = now_secs();
 
-    let mut entry = file.entries.remove(&key).unwrap_or_default();
-    entry.flag = flag.to_string();
-    file.entries.insert(key, entry);
+    for (key, flag) in validated {
+        let mut entry = file.entries.remove(&key).unwrap_or_default();
+        entry.flag = flag.to_string();
+        file.entries.insert(key, entry);
+    }
 
-    let text = serde_json::to_string_pretty(&file)
-        .map_err(|e| format!("序列化旗标文件失败: {}", e))?;
+    let text =
+        serde_json::to_string_pretty(&file).map_err(|e| format!("序列化旗标文件失败: {}", e))?;
     write_atomic(folder, &text)?;
     Ok(store_path(folder))
 }
@@ -193,6 +238,10 @@ fn write_atomic(folder: &Path, text: &str) -> Result<(), String> {
     if let Err(e) = fs::rename(&tmp, &path) {
         let _ = fs::remove_file(&tmp);
         return Err(format!("写入旗标文件失败（{}）: {}", path.display(), e));
+    }
+    #[cfg(test)]
+    if let Ok(mut map) = folder_write_counts().lock() {
+        *map.entry(folder.to_path_buf()).or_insert(0) += 1;
     }
     Ok(())
 }
@@ -350,5 +399,82 @@ mod tests {
         };
         // 坏条目回落旧约定，而不是把 "keep" 泄漏到界面
         assert_eq!(resolve_flag(false, "pick", Some(&bad)), "pick");
+    }
+
+    #[test]
+    fn upsert_batch_updates_many_with_single_atomic_write_and_preserves_labels() {
+        let dir = tmp_dir("batch_ok");
+        let path = store_path(&dir);
+        let mut initial = StoreFile {
+            version: STORE_VERSION,
+            updated_at: 1,
+            entries: BTreeMap::new(),
+        };
+        for i in 0..20 {
+            initial.entries.insert(
+                format!("dsc_{:04}", i),
+                Entry {
+                    flag: "none".into(),
+                    label: if i == 5 { Some("Red".into()) } else { None },
+                },
+            );
+        }
+        fs::write(&path, serde_json::to_string_pretty(&initial).unwrap()).unwrap();
+
+        reset_folder_write_count(&dir);
+        let names: Vec<String> = (0..10).map(|i| format!("DSC_{:04}", i)).collect();
+        let updates: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "pick")).collect();
+        upsert_batch(&dir, &updates).expect("批量写入应成功");
+
+        assert_eq!(
+            folder_write_count(&dir),
+            1,
+            "10 条同目录更新必须只执行 1 次原子写"
+        );
+        let store = load(&dir);
+        for i in 0..10 {
+            let entry = store.get(&format!("DSC_{:04}", i)).expect("更新条目应存在");
+            assert_eq!(entry.flag, "pick");
+        }
+        assert_eq!(
+            store.get("DSC_0005").and_then(|e| e.label.as_deref()),
+            Some("Red"),
+            "批量改旗标不得清掉已有 label"
+        );
+        assert_eq!(
+            store.get("DSC_0015").map(|e| e.flag.as_str()),
+            Some("none"),
+            "未更新条目必须原样保留"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upsert_batch_rejects_malformed_and_future_version_without_touching_disk() {
+        let dir = tmp_dir("batch_bad");
+        let path = store_path(&dir);
+        let broken = "{ \"entries\": { \"a\": ";
+        fs::write(&path, broken).unwrap();
+        let err =
+            upsert_batch(&dir, &[("a", "pick"), ("b", "reject")]).expect_err("损坏文件必须拒写");
+        assert!(err.contains("损坏"), "{}", err);
+        assert_eq!(fs::read_to_string(&path).unwrap(), broken);
+
+        let future = r#"{"version": 99, "entries": {}}"#;
+        fs::write(&path, future).unwrap();
+        let err = upsert_batch(&dir, &[("a", "pick")]).expect_err("高版本必须拒写");
+        assert!(err.contains("版本"), "{}", err);
+        assert_eq!(fs::read_to_string(&path).unwrap(), future);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upsert_batch_validates_all_items_before_writing() {
+        let dir = tmp_dir("batch_invalid_item");
+        let err = upsert_batch(&dir, &[("a", "pick"), ("b", "keep")])
+            .expect_err("含非法旗标必须整批拒写");
+        assert!(err.contains("未知的旗标值"), "{}", err);
+        assert!(!store_path(&dir).exists(), "拒写不得落盘");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

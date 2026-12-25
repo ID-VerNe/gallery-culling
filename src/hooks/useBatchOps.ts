@@ -1,10 +1,17 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { api } from '../services/api';
 import { useToast } from '../components/Toast';
 import { groupPath } from '../utils/groupPath';
 import { LABEL_NAMES } from '../utils/labels';
 import { FLAG_NAMES, type CullCommand, type CullItem } from '../utils/cullCommand';
-import type { ColorLabel, CullFlag, PhotoGroupInfo } from '../types';
+import type {
+  BatchCullItem,
+  BatchCullProgress,
+  ColorLabel,
+  CullFlag,
+  PhotoGroupInfo,
+} from '../types';
 
 export type BatchAction =
   | { kind: 'rate'; value: number }
@@ -89,24 +96,24 @@ export function useBatchOps(opts: {
 
       let ok = 0;
       let failed = 0;
-      /**
-       * 实际处理过的照片。**只有进入写盘流程的才记**：中途「跳过剩余」时，
-       * 没碰过的照片不该出现在撤销命令里 —— 否则撤销会把它们也"恢复"成
-       * 一个它们从未改变过的旧值。
-       */
-      const items: CullItem[] = [];
-      for (let i = 0; i < targets.length; i++) {
-        if (batchCancelRef.current) break;
-        const g = targets[i];
+      const planned: {
+        group: PhotoGroupInfo;
+        nextRating: number;
+        nextFlag: CullFlag;
+        nextLabel: string;
+        cullItem: CullItem;
+      }[] = [];
+      const batchItems: BatchCullItem[] = [];
+
+      for (const g of targets) {
         const targetPath = groupPath(g);
         if (!targetPath) {
           failed++;
-          setBatchProgress({ processed: i + 1, total: targets.length });
           continue;
         }
         const nextRating =
           action.kind === 'rate' ? action.value : action.kind === 'clear' ? 0 : g.rating;
-        const nextFlag =
+        const nextFlag: CullFlag =
           action.kind === 'flag'
             ? action.value
             : action.kind === 'clear'
@@ -116,36 +123,88 @@ export function useBatchOps(opts: {
         // 逐张切换会让结果取决于各自原值，用户无法预期。
         const nextLabel = action.kind === 'label' ? action.value : g.label;
 
-        items.push({
-          id: g.id,
-          path: targetPath,
-          before: { rating: g.rating, flag: g.flag, label: g.label },
-          after: { rating: nextRating, flag: nextFlag, label: nextLabel },
+        planned.push({
+          group: g,
+          nextRating,
+          nextFlag,
+          nextLabel,
+          cullItem: {
+            id: g.id,
+            path: targetPath,
+            jpgPath: g.jpg?.path,
+            before: { rating: g.rating, flag: g.flag, label: g.label },
+            after: { rating: nextRating, flag: nextFlag, label: nextLabel },
+          },
         });
-        onGroupPatched(g.id, {
+        batchItems.push({
+          filePath: targetPath,
           rating: nextRating,
           flag: nextFlag,
           label: nextLabel,
+          syncXmp: true,
+          jpgPath: g.jpg?.path,
         });
+      }
 
+      const missingPathCount = failed;
+      /**
+       * 实际处理过的照片。**只有进入写盘流程的才记**：中途「跳过剩余」时，
+       * 没碰过的照片不该出现在撤销命令里 —— 否则撤销会把它们也"恢复"成
+       * 一个它们从未改变过的旧值。
+       */
+      const items: CullItem[] = [];
+      let cancelled = false;
+
+      if (batchItems.length > 0) {
+        for (const entry of planned) {
+          onGroupPatched(entry.group.id, {
+            rating: entry.nextRating,
+            flag: entry.nextFlag,
+            label: entry.nextLabel,
+          });
+        }
+        let unlisten: (() => void) | undefined;
         try {
-          // 每张只改一次，没有「后续改动」需要等：关掉合并，直接落盘。
-          await api.updateRatingFlag(
-            targetPath,
-            nextRating,
-            nextFlag,
-            true,
-            false,
-            nextLabel,
-          );
-          markSynced(g.id);
-          ok++;
+          unlisten = await listen<BatchCullProgress>('batch-cull-progress', (event) => {
+            setBatchProgress({
+              processed: missingPathCount + event.payload.processed,
+              total: targets.length,
+            });
+          });
+          const report = await api.batchUpdateRatingFlag(batchItems);
+          const succeededSet = new Set(report.succeeded);
+          const failedSet = new Set(report.failed.map((f) => f.index));
+          cancelled = report.cancelled || (batchCancelRef.current && report.processed < batchItems.length);
+
+          for (let idx = 0; idx < planned.length; idx++) {
+            const entry = planned[idx];
+            const wasSucceeded = succeededSet.has(idx);
+            const wasFailed = failedSet.has(idx);
+            if (!wasSucceeded && !wasFailed) {
+              // 取消跳过、未进入写盘的照片恢复原 UI 状态，且不进撤销栈。
+              onGroupPatched(entry.group.id, entry.cullItem.before);
+              continue;
+            }
+
+            items.push(entry.cullItem);
+            if (wasSucceeded) {
+              markSynced(entry.group.id);
+              ok++;
+            } else {
+              markUnsynced(entry.group.id);
+              failed++;
+            }
+          }
         } catch (err) {
           console.error('Batch XMP update error:', err);
-          markUnsynced(g.id);
-          failed++;
+          for (const entry of planned) {
+            items.push(entry.cullItem);
+            markUnsynced(entry.group.id);
+            failed++;
+          }
+        } finally {
+          unlisten?.();
         }
-        setBatchProgress({ processed: i + 1, total: targets.length });
       }
 
       // 整批一条命令：撤销一次回到批量之前，而不是退一张。
@@ -153,7 +212,6 @@ export function useBatchOps(opts: {
         pushCommand({ summary: summarizeBatch(action, items.length), items });
       }
 
-      const cancelled = batchCancelRef.current;
       runningRef.current = false;
       setBatchProgress(null);
       setBatchCancelling(false);
@@ -191,10 +249,13 @@ export function useBatchOps(opts: {
     pendingBatch,
     pendingBatchSummary,
     runBatch,
-    /** 「跳过剩余」：置协作标志，当前这张写完即退出循环。 */
+    /** 「跳过剩余」：置协作标志并通知后端在下一块边界停止。 */
     skipRemaining: useCallback(() => {
       batchCancelRef.current = true;
       setBatchCancelling(true);
+      void api.cancelBatchCull().catch((err) => {
+        console.error('cancel_batch_cull_cmd failed:', err);
+      });
     }, []),
   };
 }

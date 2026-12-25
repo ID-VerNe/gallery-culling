@@ -97,3 +97,120 @@ describe('星级 toggle（issue #65）', () => {
     expect(lastArgs()).toMatchObject({ rating: 2, flag: 'none' });
   });
 });
+
+describe('批量撤销/重做走 batch_update_rating_flag_cmd', () => {
+  it('批量撤销与重做各发一次 batch_update_rating_flag_cmd，而非 N 次单张 IPC', async () => {
+    const { result } = setup(group());
+    mockInvokeCommand('check_cull_state_cmd', []);
+    mockInvokeCommand('batch_update_rating_flag_cmd', {
+      succeeded: [0, 1, 2],
+      failed: [],
+      processed: 3,
+      cancelled: false,
+    });
+
+    act(() => {
+      result.current.pushCommand({
+        summary: '设为 4 星（3 张）',
+        items: [
+          {
+            id: 'g1',
+            path: 'D:/shoot/A1.ARW',
+            before: { rating: 0, flag: 'none', label: '' },
+            after: { rating: 4, flag: 'none', label: '' },
+          },
+          {
+            id: 'g2',
+            path: 'D:/shoot/A2.ARW',
+            before: { rating: 1, flag: 'pick', label: 'Red' },
+            after: { rating: 4, flag: 'pick', label: 'Red' },
+          },
+          {
+            id: 'g3',
+            path: 'D:/shoot/A3.ARW',
+            before: { rating: 2, flag: 'none', label: '' },
+            after: { rating: 4, flag: 'none', label: '' },
+          },
+        ],
+      });
+    });
+
+    await act(async () => {
+      await result.current.undo();
+    });
+
+    expect(invokeCalls('update_rating_flag_cmd')).toHaveLength(0);
+    expect(invokeCalls('batch_update_rating_flag_cmd')).toHaveLength(1);
+    const undoItems = (
+      invokeCalls('batch_update_rating_flag_cmd')[0].args as {
+        items: { filePath: string; rating: number }[];
+      }
+    ).items;
+    expect(undoItems.map((i) => [i.filePath, i.rating])).toEqual([
+      ['D:/shoot/A1.ARW', 0],
+      ['D:/shoot/A2.ARW', 1],
+      ['D:/shoot/A3.ARW', 2],
+    ]);
+
+    await act(async () => {
+      await result.current.redo();
+    });
+
+    expect(invokeCalls('update_rating_flag_cmd')).toHaveLength(0);
+    expect(invokeCalls('batch_update_rating_flag_cmd')).toHaveLength(2);
+    const redoItems = (
+      invokeCalls('batch_update_rating_flag_cmd')[1].args as {
+        items: { filePath: string; rating: number }[];
+      }
+    ).items;
+    expect(redoItems.map((i) => i.rating)).toEqual([4, 4, 4]);
+  });
+
+  it('批量撤销部分失败时只将失败项标为未同步', async () => {
+    const { result } = setup(group());
+    mockInvokeCommand('check_cull_state_cmd', []);
+    mockInvokeCommand('batch_update_rating_flag_cmd', {
+      succeeded: [0],
+      failed: [
+        { index: 1, filePath: 'D:/shoot/A2.ARW', reason: '权限不足' },
+        { index: 2, filePath: 'D:/shoot/A3.ARW', reason: '磁盘满' },
+      ],
+      processed: 3,
+      cancelled: false,
+    });
+
+    act(() => {
+      result.current.pushCommand({
+        summary: '淘汰 3 张',
+        items: [
+          {
+            id: 'g1',
+            path: 'D:/shoot/A1.ARW',
+            before: { rating: 0, flag: 'none', label: '' },
+            after: { rating: 0, flag: 'reject', label: '' },
+          },
+          {
+            id: 'g2',
+            path: 'D:/shoot/A2.ARW',
+            before: { rating: 0, flag: 'none', label: '' },
+            after: { rating: 0, flag: 'reject', label: '' },
+          },
+          {
+            id: 'g3',
+            path: 'D:/shoot/A3.ARW',
+            before: { rating: 0, flag: 'none', label: '' },
+            after: { rating: 0, flag: 'reject', label: '' },
+          },
+        ],
+      });
+    });
+
+    await act(async () => {
+      await result.current.undo();
+    });
+
+    expect(result.current.unsyncedIds.has('g1')).toBe(false);
+    expect(result.current.unsyncedIds.has('g2')).toBe(true);
+    expect(result.current.unsyncedIds.has('g3')).toBe(true);
+  });
+});

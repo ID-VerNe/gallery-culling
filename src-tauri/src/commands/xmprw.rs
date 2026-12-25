@@ -8,19 +8,81 @@
 //! 照片的连续改动折叠成一次写盘。命令本身仍然**阻塞到真正写完**，所以调用方
 //! 拿到的是磁盘上的事实，不是「已排队」。
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use tauri::State;
+use tauri::{Emitter, State};
 
 use crate::cullstore;
-use crate::db::{Database, XmpCursor};
+use crate::db::{Database, PendingWrite, RatingSyncEntry, XmpCursor};
 use crate::lumen;
+use crate::models::AppSettings;
 use crate::syncqueue::{Intent, IntentSink};
-use crate::xmp as xmp;
+use crate::xmp;
 use crate::xmp::{update_xmp_metadata, write_xmp};
 
-use super::{blocking, lumen_exe, AppState};
+use super::{blocking, lumen_exe, AppState, ProgressThrottle};
+
+/// 批量评级/旗标落盘每块大小：兼顾进度刷新、取消响应与磁盘/事务摊销。
+pub const BATCH_CULL_CHUNK_SIZE: usize = 64;
+
+fn default_sync_xmp() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchCullItem {
+    pub file_path: String,
+    pub rating: u8,
+    pub flag: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default = "default_sync_xmp")]
+    pub sync_xmp: bool,
+    #[serde(default)]
+    pub jpg_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchCullFailure {
+    pub index: usize,
+    pub file_path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchCullReport {
+    pub succeeded: Vec<usize>,
+    pub failed: Vec<BatchCullFailure>,
+    pub processed: usize,
+    pub cancelled: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchCullProgress {
+    pub processed: usize,
+    pub total: usize,
+}
+
+struct ValidatedBatchItem {
+    global_idx: usize,
+    file_path: String,
+    path: PathBuf,
+    folder: PathBuf,
+    base_name: String,
+    rating: u8,
+    flag: String,
+    label: String,
+    sync_xmp: bool,
+    jpg_path: Option<PathBuf>,
+    jpg_path_str: Option<String>,
+}
 
 /// 真正的落盘动作：本地旗标存储 → XMP → 删除 pending 意图。
 pub struct DiskSink {
@@ -175,6 +237,287 @@ pub async fn update_rating_flag_cmd(
             }
         }
         Ok::<_, String>(true)
+    })
+    .await
+}
+
+/// 请求取消正在进行的批量评级/旗标落盘（幂等）。
+#[tauri::command]
+pub fn cancel_batch_cull_cmd(state: State<'_, AppState>) -> Result<(), String> {
+    state.batch_cull_cancel.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+/// 分块执行批量评级/旗标/色标落盘（核心逻辑，供命令与单测/基准共用）。
+pub(crate) fn execute_batch_cull<F>(
+    db: &Database,
+    lumen_runtime: &lumen::LumenRuntime,
+    settings: &AppSettings,
+    cancel: &AtomicBool,
+    items: &[BatchCullItem],
+    chunk_size: usize,
+    mut on_progress: F,
+) -> BatchCullReport
+where
+    F: FnMut(BatchCullProgress),
+{
+    let total = items.len();
+    let mut report = BatchCullReport::default();
+    if total == 0 {
+        return report;
+    }
+
+    let chunk_size = chunk_size.max(1);
+    let mut throttle = ProgressThrottle::new();
+    if throttle.should_emit("batch-cull", 0, total) {
+        on_progress(BatchCullProgress {
+            processed: 0,
+            total,
+        });
+    }
+
+    let lumen_exe_path = lumen_exe(settings);
+    let mut offset = 0usize;
+
+    for chunk in items.chunks(chunk_size) {
+        if cancel.load(Ordering::SeqCst) {
+            report.cancelled = true;
+            break;
+        }
+
+        let mut valid_items = Vec::with_capacity(chunk.len());
+        for (local_idx, item) in chunk.iter().enumerate() {
+            let global_idx = offset + local_idx;
+            let path = PathBuf::from(&item.file_path);
+            let folder = match path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                Some(f) => f.to_path_buf(),
+                None => {
+                    report.failed.push(BatchCullFailure {
+                        index: global_idx,
+                        file_path: item.file_path.clone(),
+                        reason: format!("无法确定照片所在目录: {}", item.file_path),
+                    });
+                    continue;
+                }
+            };
+            let base_name = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string();
+            if base_name.trim().is_empty() {
+                report.failed.push(BatchCullFailure {
+                    index: global_idx,
+                    file_path: item.file_path.clone(),
+                    reason: "旗标写入缺少文件名".to_string(),
+                });
+                continue;
+            }
+            let normalized_flag = match cullstore::validate_flag(&item.flag) {
+                Ok(f) => f.to_string(),
+                Err(e) => {
+                    report.failed.push(BatchCullFailure {
+                        index: global_idx,
+                        file_path: item.file_path.clone(),
+                        reason: e,
+                    });
+                    continue;
+                }
+            };
+            let normalized_label = match xmp::validate_label(item.label.as_deref().unwrap_or("")) {
+                Ok(l) => l.to_string(),
+                Err(e) => {
+                    report.failed.push(BatchCullFailure {
+                        index: global_idx,
+                        file_path: item.file_path.clone(),
+                        reason: e,
+                    });
+                    continue;
+                }
+            };
+
+            let jpg_path = item.jpg_path.as_ref().map(PathBuf::from);
+            valid_items.push(ValidatedBatchItem {
+                global_idx,
+                file_path: item.file_path.clone(),
+                path,
+                folder,
+                base_name,
+                rating: item.rating,
+                flag: normalized_flag,
+                label: normalized_label,
+                sync_xmp: item.sync_xmp,
+                jpg_path,
+                jpg_path_str: item.jpg_path.clone(),
+            });
+        }
+
+        if !valid_items.is_empty() {
+            let now = crate::db::now_secs();
+            let pending_rows: Vec<PendingWrite> = valid_items
+                .iter()
+                .map(|v| PendingWrite {
+                    photo_path: v.file_path.clone(),
+                    rating: v.rating,
+                    flag: v.flag.clone(),
+                    label: v.label.clone(),
+                    jpg_path: v.jpg_path_str.clone(),
+                    updated_at: now,
+                })
+                .collect();
+
+            if let Err(e) = db.enqueue_pending_batch(&pending_rows) {
+                for v in &valid_items {
+                    report.failed.push(BatchCullFailure {
+                        index: v.global_idx,
+                        file_path: v.file_path.clone(),
+                        reason: e.clone(),
+                    });
+                }
+            } else {
+                // 按父目录分组，每目录只读写一次 `.gallerycull.json`；单目录失败不连坐其他目录。
+                let mut by_folder: BTreeMap<PathBuf, Vec<usize>> = BTreeMap::new();
+                for (i, v) in valid_items.iter().enumerate() {
+                    by_folder.entry(v.folder.clone()).or_default().push(i);
+                }
+
+                let mut flag_ok = vec![false; valid_items.len()];
+                for (folder, indices) in by_folder {
+                    let updates: Vec<(&str, &str)> = indices
+                        .iter()
+                        .map(|&i| {
+                            (
+                                valid_items[i].base_name.as_str(),
+                                valid_items[i].flag.as_str(),
+                            )
+                        })
+                        .collect();
+                    match cullstore::upsert_batch(&folder, &updates) {
+                        Ok(_) => {
+                            for i in indices {
+                                flag_ok[i] = true;
+                            }
+                        }
+                        Err(e) => {
+                            for i in indices {
+                                report.failed.push(BatchCullFailure {
+                                    index: valid_items[i].global_idx,
+                                    file_path: valid_items[i].file_path.clone(),
+                                    reason: e.clone(),
+                                });
+                            }
+                        }
+                    }
+                }
+
+                let mut cursors = Vec::with_capacity(valid_items.len());
+                let mut completed_paths = Vec::with_capacity(valid_items.len());
+                let mut chunk_succeeded_indices = Vec::with_capacity(valid_items.len());
+
+                for (i, v) in valid_items.iter().enumerate() {
+                    if !flag_ok[i] {
+                        continue;
+                    }
+                    if v.sync_xmp {
+                        if let Err(e) = write_xmp(&v.path, v.rating, &v.flag, Some(&v.label)) {
+                            report.failed.push(BatchCullFailure {
+                                index: v.global_idx,
+                                file_path: v.file_path.clone(),
+                                reason: e,
+                            });
+                            continue;
+                        }
+                        let xmp_path = xmp::get_xmp_path(&v.path);
+                        if let Some(mtime_ms) = crate::db::file_mtime_ms(&xmp_path) {
+                            let disk_rating = if v.flag == "reject" { 0 } else { v.rating };
+                            cursors.push(XmpCursor {
+                                sidecar_path: xmp_path.to_string_lossy().to_string(),
+                                mtime_ms,
+                                rating: disk_rating,
+                                flag: v.flag.clone(),
+                                label: v.label.clone(),
+                                retouched: xmp::is_acr_edited_with_pair(
+                                    &v.path,
+                                    v.jpg_path.as_deref(),
+                                ),
+                            });
+                        }
+                    }
+                    report.succeeded.push(v.global_idx);
+                    completed_paths.push(v.file_path.clone());
+                    chunk_succeeded_indices.push(i);
+                }
+
+                let _ = db.commit_xmp_batch(&cursors, &completed_paths);
+
+                if let Some(ref exe) = lumen_exe_path {
+                    let mut sync_entries = Vec::new();
+                    for i in chunk_succeeded_indices {
+                        let v = &valid_items[i];
+                        if lumen::should_push_rating(v.rating, &v.flag) {
+                            match lumen_runtime.push_rating(exe, &v.path, v.rating, &v.flag) {
+                                Ok(()) => {
+                                    let xmp_path = xmp::get_xmp_path(&v.path);
+                                    sync_entries.push(RatingSyncEntry {
+                                        photo_path: v.path.to_string_lossy().to_string(),
+                                        rating: v.rating,
+                                        flag: v.flag.clone(),
+                                        source: "host".to_string(),
+                                        sidecar_mtime: crate::db::file_mtime_secs(&xmp_path),
+                                    });
+                                }
+                                Err(e) => {
+                                    eprintln!("LUMEN RAW 评级推送失败（已忽略）: {}", e);
+                                }
+                            }
+                        }
+                    }
+                    if !sync_entries.is_empty() {
+                        let _ = db.upsert_rating_sync_batch(&sync_entries);
+                    }
+                }
+            }
+        }
+
+        report.processed += chunk.len();
+        if throttle.should_emit("batch-cull", report.processed, total) {
+            on_progress(BatchCullProgress {
+                processed: report.processed,
+                total,
+            });
+        }
+        offset += chunk.len();
+    }
+
+    report
+}
+
+/// 批量持久化评级、旗标与色标：一次加载设置、分块事务提交、按目录合并旗标写盘。
+#[tauri::command]
+pub async fn batch_update_rating_flag_cmd(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    items: Vec<BatchCullItem>,
+) -> Result<BatchCullReport, String> {
+    state.batch_cull_cancel.store(false, Ordering::SeqCst);
+    let runtime = state.lumen.clone();
+    let settings = state.db.load_settings()?;
+    let db = state.db.clone();
+    let cancel = Arc::clone(&state.batch_cull_cancel);
+
+    blocking("批量更新评级任务异常", move || {
+        let report = execute_batch_cull(
+            &db,
+            &runtime,
+            &settings,
+            &cancel,
+            &items,
+            BATCH_CULL_CHUNK_SIZE,
+            |progress| {
+                let _ = app.emit("batch-cull-progress", progress);
+            },
+        );
+        Ok::<_, String>(report)
     })
     .await
 }
@@ -489,5 +832,389 @@ mod tests {
             !push_gate(&enabled, 0, "none"),
             "0 星无旗标按 should_push_rating 仍不得推送"
         );
+    }
+
+    #[test]
+    fn batch_cull_matches_single_write_semantics_and_pair_acr_and_reject_cursor() {
+        let dir = temp_dir("batch_parity");
+        let raw_dir = dir.join("RAW");
+        let jpg_dir = dir.join("JPG");
+        fs::create_dir_all(&raw_dir).unwrap();
+        fs::create_dir_all(&jpg_dir).unwrap();
+
+        let p1_raw = raw_dir.join("IMG_001.ARW");
+        let p1_jpg = jpg_dir.join("IMG_001.jpg");
+        let p2_raw = raw_dir.join("IMG_002.ARW");
+        fs::write(p1_jpg.with_extension("acr"), b"acr").unwrap();
+
+        let db = Database::open(&dir.join("test.db")).unwrap();
+        let settings = AppSettings {
+            lumen_enabled: false,
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let runtime = lumen::LumenRuntime::new();
+
+        let items = vec![
+            BatchCullItem {
+                file_path: p1_raw.to_string_lossy().to_string(),
+                rating: 4,
+                flag: "pick".into(),
+                label: Some("Red".into()),
+                sync_xmp: true,
+                jpg_path: Some(p1_jpg.to_string_lossy().to_string()),
+            },
+            BatchCullItem {
+                file_path: p2_raw.to_string_lossy().to_string(),
+                rating: 5,
+                flag: "reject".into(),
+                label: Some("Blue".into()),
+                sync_xmp: true,
+                jpg_path: None,
+            },
+        ];
+
+        let mut progress_events = Vec::new();
+        let report = execute_batch_cull(
+            &db,
+            &runtime,
+            &settings,
+            &cancel,
+            &items,
+            BATCH_CULL_CHUNK_SIZE,
+            |p| progress_events.push(p),
+        );
+
+        assert!(!report.cancelled);
+        assert_eq!(report.processed, 2);
+        assert_eq!(report.succeeded, vec![0, 1]);
+        assert!(report.failed.is_empty());
+        assert_eq!(db.count_pending().unwrap(), 0);
+        assert!(!progress_events.is_empty());
+
+        let store = cullstore::load(&raw_dir);
+        assert_eq!(store.get("IMG_001").map(|e| e.flag.as_str()), Some("pick"));
+        assert_eq!(
+            store.get("IMG_002").map(|e| e.flag.as_str()),
+            Some("reject")
+        );
+
+        let xmp1 = crate::xmp::get_xmp_path(&p1_raw);
+        let meta1 = crate::xmp::read_xmp_full(&xmp1).unwrap();
+        assert_eq!(meta1.rating, 4);
+        assert_eq!(meta1.label, "Red");
+
+        let c1 = db
+            .lookup_xmp_cursor(&xmp1.to_string_lossy())
+            .unwrap()
+            .expect("IMG_001 游标应存在");
+        assert_eq!(c1.rating, 4);
+        assert_eq!(c1.flag, "pick");
+        assert_eq!(c1.label, "Red");
+        assert!(c1.retouched, "配对 JPG 旁的 .acr 必须判为已修");
+
+        let xmp2 = crate::xmp::get_xmp_path(&p2_raw);
+        let c2 = db
+            .lookup_xmp_cursor(&xmp2.to_string_lossy())
+            .unwrap()
+            .expect("IMG_002 游标应存在");
+        assert_eq!(c2.rating, 0, "reject 落盘后游标必须记 0 星");
+        assert_eq!(c2.flag, "reject");
+        assert_eq!(c2.label, "Blue");
+        assert!(!c2.retouched);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn batch_cull_isolates_malformed_folder_and_invalid_items() {
+        let dir = temp_dir("batch_isolation");
+        let good_dir = dir.join("good");
+        let bad_dir = dir.join("bad");
+        fs::create_dir_all(&good_dir).unwrap();
+        fs::create_dir_all(&bad_dir).unwrap();
+        fs::write(cullstore::store_path(&bad_dir), "{ broken json").unwrap();
+
+        let good_photo = good_dir.join("OK_001.ARW");
+        let bad_photo = bad_dir.join("BAD_001.ARW");
+        let invalid_flag_photo = good_dir.join("INV_001.ARW");
+
+        let db = Database::open(&dir.join("test.db")).unwrap();
+        let settings = AppSettings {
+            lumen_enabled: false,
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let runtime = lumen::LumenRuntime::new();
+
+        let items = vec![
+            BatchCullItem {
+                file_path: bad_photo.to_string_lossy().to_string(),
+                rating: 3,
+                flag: "pick".into(),
+                label: None,
+                sync_xmp: true,
+                jpg_path: None,
+            },
+            BatchCullItem {
+                file_path: invalid_flag_photo.to_string_lossy().to_string(),
+                rating: 3,
+                flag: "not_a_flag".into(),
+                label: None,
+                sync_xmp: true,
+                jpg_path: None,
+            },
+            BatchCullItem {
+                file_path: good_photo.to_string_lossy().to_string(),
+                rating: 5,
+                flag: "pick".into(),
+                label: Some("Green".into()),
+                sync_xmp: true,
+                jpg_path: None,
+            },
+        ];
+
+        let report = execute_batch_cull(
+            &db,
+            &runtime,
+            &settings,
+            &cancel,
+            &items,
+            BATCH_CULL_CHUNK_SIZE,
+            |_| {},
+        );
+
+        assert_eq!(report.succeeded, vec![2]);
+        assert_eq!(report.failed.len(), 2);
+        assert_eq!(report.processed, 3);
+        assert!(!report.cancelled);
+
+        // 坏目录失败后其 pending_xmp 必须保留，好目录的已清理。
+        assert!(db
+            .lookup_pending(&bad_photo.to_string_lossy())
+            .unwrap()
+            .is_some());
+        assert!(db
+            .lookup_pending(&good_photo.to_string_lossy())
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            cullstore::load(&good_dir)
+                .get("OK_001")
+                .map(|e| e.flag.as_str()),
+            Some("pick")
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn batch_cull_cancels_cooperatively_between_chunks() {
+        let dir = temp_dir("batch_cancel");
+        let db = Database::open(&dir.join("test.db")).unwrap();
+        let settings = AppSettings {
+            lumen_enabled: false,
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let runtime = lumen::LumenRuntime::new();
+
+        let items: Vec<BatchCullItem> = (0..70)
+            .map(|i| BatchCullItem {
+                file_path: dir
+                    .join(format!("IMG_{:04}.ARW", i))
+                    .to_string_lossy()
+                    .to_string(),
+                rating: 4,
+                flag: "pick".into(),
+                label: None,
+                sync_xmp: true,
+                jpg_path: None,
+            })
+            .collect();
+
+        let report = execute_batch_cull(&db, &runtime, &settings, &cancel, &items, 32, |p| {
+            if p.processed >= 32 {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        });
+
+        assert!(report.cancelled);
+        assert_eq!(report.processed, 32);
+        assert_eq!(report.succeeded.len(), 32);
+        assert!(report.failed.is_empty());
+        assert!(crate::xmp::get_xmp_path(&dir.join("IMG_0031.ARW")).exists());
+        assert!(!crate::xmp::get_xmp_path(&dir.join("IMG_0032.ARW")).exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn batch_cull_100_photos_rewrites_store_at_most_once_per_chunk() {
+        let dir = temp_dir("batch_100_rewrites");
+        let db = Database::open(&dir.join("test.db")).unwrap();
+        let settings = AppSettings {
+            lumen_enabled: false,
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let runtime = lumen::LumenRuntime::new();
+
+        let items: Vec<BatchCullItem> = (0..100)
+            .map(|i| BatchCullItem {
+                file_path: dir
+                    .join(format!("P_{:04}.ARW", i))
+                    .to_string_lossy()
+                    .to_string(),
+                rating: (i % 5 + 1) as u8,
+                flag: "pick".into(),
+                label: None,
+                sync_xmp: true,
+                jpg_path: None,
+            })
+            .collect();
+
+        cullstore::reset_folder_write_count(&dir);
+        db.reset_write_tx_count();
+
+        let report = execute_batch_cull(
+            &db,
+            &runtime,
+            &settings,
+            &cancel,
+            &items,
+            BATCH_CULL_CHUNK_SIZE,
+            |_| {},
+        );
+
+        let expected_chunks = (100 + BATCH_CULL_CHUNK_SIZE - 1) / BATCH_CULL_CHUNK_SIZE;
+        let rewrites = cullstore::folder_write_count(&dir);
+        let tx_count = db.write_tx_count();
+
+        assert_eq!(report.succeeded.len(), 100);
+        assert!(report.failed.is_empty());
+        assert!(
+            rewrites <= expected_chunks,
+            "100 张同目录批量写入最多重写 {} 次 .gallerycull.json，实际 {} 次",
+            expected_chunks,
+            rewrites
+        );
+        assert_eq!(
+            tx_count,
+            expected_chunks * 2,
+            "每块应只有 2 次 SQLite 事务（enqueue + commit），实际 {} 次",
+            tx_count
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn benchmark_500_photos_batch_vs_sequential() {
+        let dir = temp_dir("bench_500");
+        let seq_dir = dir.join("seq");
+        let batch_dir = dir.join("batch");
+        fs::create_dir_all(&seq_dir).unwrap();
+        fs::create_dir_all(&batch_dir).unwrap();
+
+        // 两个目录各自预置 1,000 条已有 .gallerycull.json 记录
+        let seed_names: Vec<String> = (0..1000).map(|i| format!("EXIST_{:04}", i)).collect();
+        let seed_updates: Vec<(&str, &str)> = seed_names
+            .iter()
+            .map(|n| (n.as_str(), "none"))
+            .collect();
+        cullstore::upsert_batch(&seq_dir, &seed_updates).unwrap();
+        cullstore::upsert_batch(&batch_dir, &seed_updates).unwrap();
+
+        let seq_db = Database::open(&dir.join("seq.db")).unwrap();
+        let batch_db = Database::open(&dir.join("batch.db")).unwrap();
+        let settings = AppSettings {
+            lumen_enabled: false,
+            ..Default::default()
+        };
+
+        // 1) 基线顺序路径：逐张 load_settings + enqueue_pending + DiskSink::write
+        cullstore::reset_folder_write_count(&seq_dir);
+        seq_db.reset_write_tx_count();
+        let sink = DiskSink::new(seq_db.clone());
+        let seq_start = std::time::Instant::now();
+        for i in 0..500 {
+            let _ = seq_db.load_settings().unwrap();
+            let photo = seq_dir.join(format!("PHOTO_{:04}.ARW", i));
+            let path_str = photo.to_string_lossy().to_string();
+            seq_db
+                .enqueue_pending(&path_str, 4, "pick", "", now_secs(), None)
+                .unwrap();
+            sink.write(&Intent {
+                photo_path: photo,
+                rating: 4,
+                flag: "pick".into(),
+                label: String::new(),
+                sync_xmp: true,
+                jpg_path: None,
+            })
+            .unwrap();
+        }
+        let seq_elapsed = seq_start.elapsed();
+        let seq_rewrites = cullstore::folder_write_count(&seq_dir);
+        let seq_tx = seq_db.write_tx_count();
+
+        // 2) 新批量路径：一次 load_settings + execute_batch_cull
+        let batch_items: Vec<BatchCullItem> = (0..500)
+            .map(|i| BatchCullItem {
+                file_path: batch_dir
+                    .join(format!("PHOTO_{:04}.ARW", i))
+                    .to_string_lossy()
+                    .to_string(),
+                rating: 4,
+                flag: "pick".into(),
+                label: None,
+                sync_xmp: true,
+                jpg_path: None,
+            })
+            .collect();
+        let cancel = AtomicBool::new(false);
+        let runtime = lumen::LumenRuntime::new();
+        cullstore::reset_folder_write_count(&batch_dir);
+        batch_db.reset_write_tx_count();
+        let batch_start = std::time::Instant::now();
+        let _ = batch_db.load_settings().unwrap();
+        let report = execute_batch_cull(
+            &batch_db,
+            &runtime,
+            &settings,
+            &cancel,
+            &batch_items,
+            BATCH_CULL_CHUNK_SIZE,
+            |_| {},
+        );
+        let batch_elapsed = batch_start.elapsed();
+        let batch_rewrites = cullstore::folder_write_count(&batch_dir);
+        let batch_tx = batch_db.write_tx_count();
+
+        let expected_chunks = (500 + BATCH_CULL_CHUNK_SIZE - 1) / BATCH_CULL_CHUNK_SIZE;
+        let reduction_pct = if seq_elapsed.as_secs_f64() > 0.0 {
+            (1.0 - batch_elapsed.as_secs_f64() / seq_elapsed.as_secs_f64()) * 100.0
+        } else {
+            0.0
+        };
+        eprintln!(
+            "[BENCH 500 photos, 1000 existing entries] seq: {:.1}ms (rewrites={}, tx={}) | batch: {:.1}ms (rewrites={}, tx={}) | reduction: {:.1}%",
+            seq_elapsed.as_secs_f64() * 1000.0,
+            seq_rewrites,
+            seq_tx,
+            batch_elapsed.as_secs_f64() * 1000.0,
+            batch_rewrites,
+            batch_tx,
+            reduction_pct
+        );
+
+        assert_eq!(report.succeeded.len(), 500);
+        assert_eq!(seq_rewrites, 500);
+        assert_eq!(batch_rewrites, expected_chunks);
+        assert_eq!(seq_tx, 1500);
+        assert_eq!(batch_tx, expected_chunks * 2);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -12,7 +12,7 @@ import {
   type MetaState,
 } from '../utils/cullCommand';
 import type { BatchAction } from './useBatchOps';
-import type { ColorLabel, CullFlag, PhotoGroupInfo } from '../types';
+import type { BatchCullItem, ColorLabel, CullFlag, PhotoGroupInfo } from '../types';
 
 /**
  * 撤销/重做前的冲突：磁盘上这张照片的 XMP 已经不再是我们上次写下去的样子。
@@ -375,11 +375,10 @@ export function useRatingFlagSync(opts: {
   const applyCommand = useCallback(
     async (command: CullCommand, direction: 'undo' | 'redo'): Promise<number> => {
       const key = direction === 'undo' ? 'before' : 'after';
-      let failed = 0;
-      let firstError: unknown = null;
-      let firstErrorId: string | undefined;
 
-      for (const item of command.items) {
+      // 单张撤销/重做走原有单张命令（不走合并窗口）；多张批量撤销/重做走一次批量 IPC。
+      if (command.items.length === 1) {
+        const item = command.items[0];
         const state = item[key];
         onGroupPatched(item.id, state);
         try {
@@ -393,24 +392,59 @@ export function useRatingFlagSync(opts: {
             item.jpgPath,
           );
           markSynced(item.id);
+          return 0;
         } catch (err) {
-          console.error('XMP update error:', err);
-          markUnsynced(item.id);
-          failed++;
-          if (firstError === null) {
-            firstError = err;
-            firstErrorId = item.id;
-          }
+          reportRatingFlagError(err, item.id);
+          return 1;
         }
       }
 
-      if (failed > 0) {
-        reportRatingFlagError(firstError, firstErrorId);
-        if (failed > 1) {
-          toast.error(`另有 ${failed - 1} 张未能落盘（格子上有红色角标，可点击重试）。`);
+      if (command.items.length === 0) return 0;
+
+      const batchItems: BatchCullItem[] = command.items.map((item) => {
+        const state = item[key];
+        onGroupPatched(item.id, state);
+        return {
+          filePath: item.path,
+          rating: state.rating,
+          flag: state.flag,
+          label: state.label,
+          syncXmp: true,
+          jpgPath: item.jpgPath,
+        };
+      });
+
+      try {
+        const report = await api.batchUpdateRatingFlag(batchItems);
+        for (const idx of report.succeeded) {
+          const item = command.items[idx];
+          if (item) markSynced(item.id);
         }
+        for (const f of report.failed) {
+          const item = command.items[f.index];
+          if (item) markUnsynced(item.id);
+        }
+
+        if (report.failed.length === 1) {
+          const first = report.failed[0];
+          reportRatingFlagError(first.reason, command.items[first.index]?.id);
+        } else if (report.failed.length > 1) {
+          console.error('Batch XMP undo/redo errors:', report.failed);
+          toast.error(
+            `批量落盘未能全部完成：${report.failed.length} 张未同步到 XMP（首条错误：${report.failed[0].reason}）。界面上的状态仍然有效，格子上有红色角标可点击重试。`,
+          );
+        }
+        return report.failed.length;
+      } catch (err) {
+        console.error('Batch XMP undo/redo error:', err);
+        for (const item of command.items) {
+          markUnsynced(item.id);
+        }
+        toast.error(
+          `照片标记未能完整落盘：${String(err)}\n共 ${command.items.length} 张未同步到 XMP（格子上有红色角标，可点击重试）。`,
+        );
+        return command.items.length;
       }
-      return failed;
     },
     [markSynced, markUnsynced, onGroupPatched, reportRatingFlagError, toast],
   );

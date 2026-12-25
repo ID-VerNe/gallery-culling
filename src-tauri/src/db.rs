@@ -1,10 +1,14 @@
 use crate::models::{builtin_lens_presets, AppSettings, LensPreset};
 use rusqlite::{params, Connection};
 use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 pub struct Database {
     conn: std::sync::Arc<Mutex<Connection>>,
+    #[cfg(test)]
+    write_tx_count: std::sync::Arc<AtomicUsize>,
 }
 
 /// 「常用手动镜头」预设的存储键（ADR-013）。
@@ -111,10 +115,22 @@ pub struct PendingWrite {
     pub updated_at: i64,
 }
 
+/// 一条评级同步游标写入项（批量提交用）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RatingSyncEntry {
+    pub photo_path: String,
+    pub rating: u8,
+    pub flag: String,
+    pub source: String,
+    pub sidecar_mtime: i64,
+}
+
 impl Clone for Database {
     fn clone(&self) -> Self {
         Self {
             conn: std::sync::Arc::clone(&self.conn),
+            #[cfg(test)]
+            write_tx_count: std::sync::Arc::clone(&self.write_tx_count),
         }
     }
 }
@@ -128,6 +144,13 @@ impl Database {
     pub fn open(db_path: &Path) -> Result<Self, String> {
         let conn = Connection::open(db_path)
             .map_err(|e| format!("打开数据库失败 ({}): {}", db_path.display(), e))?;
+
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA busy_timeout = 5000;",
+        )
+        .map_err(|e| format!("配置 SQLite WAL 模式失败 ({}): {}", db_path.display(), e))?;
 
         // Initialize tables
         conn.execute(
@@ -211,7 +234,28 @@ impl Database {
 
         Ok(Self {
             conn: std::sync::Arc::new(Mutex::new(conn)),
+            #[cfg(test)]
+            write_tx_count: std::sync::Arc::new(AtomicUsize::new(0)),
         })
+    }
+
+    #[cfg(test)]
+    fn record_write_tx(&self) {
+        self.write_tx_count.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[cfg(not(test))]
+    #[inline]
+    fn record_write_tx(&self) {}
+
+    #[cfg(test)]
+    pub(crate) fn write_tx_count(&self) -> usize {
+        self.write_tx_count.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reset_write_tx_count(&self) {
+        self.write_tx_count.store(0, Ordering::Relaxed);
     }
 
     pub fn load_settings(&self) -> Result<AppSettings, String> {
@@ -312,6 +356,40 @@ impl Database {
             params![photo_path, rating as i64, flag, source, sidecar_mtime, now],
         )
         .map_err(|e| format!("记录评级同步失败: {}", e))?;
+        self.record_write_tx();
+        Ok(())
+    }
+
+    /// 批量记录评级同步游标（单事务提交）。
+    pub fn upsert_rating_sync_batch(&self, entries: &[RatingSyncEntry]) -> Result<(), String> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| format!("开启评级同步事务失败: {}", e))?;
+        let now = now_secs();
+        for entry in entries {
+            tx.execute(
+                "INSERT INTO rating_sync (photo_path, rating, flag, source, sidecar_mtime, synced_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(photo_path) DO UPDATE SET
+                    rating = ?2, flag = ?3, source = ?4, sidecar_mtime = ?5, synced_at = ?6",
+                params![
+                    entry.photo_path,
+                    entry.rating as i64,
+                    entry.flag,
+                    entry.source,
+                    entry.sidecar_mtime,
+                    now
+                ],
+            )
+            .map_err(|e| format!("批量记录评级同步失败（{}）: {}", entry.photo_path, e))?;
+        }
+        tx.commit()
+            .map_err(|e| format!("提交评级同步事务失败: {}", e))?;
+        self.record_write_tx();
         Ok(())
     }
 
@@ -369,6 +447,39 @@ impl Database {
             params![photo_path, rating as i64, flag, label, jpg_path, updated_at],
         )
         .map_err(|e| format!("记录待写盘标记失败: {}", e))?;
+        self.record_write_tx();
+        Ok(())
+    }
+
+    /// 批量记下待写盘意图（单事务提交），必须在写盘之前调用。
+    pub fn enqueue_pending_batch(&self, items: &[PendingWrite]) -> Result<(), String> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| format!("开启待写盘事务失败: {}", e))?;
+        for item in items {
+            tx.execute(
+                "INSERT INTO pending_xmp (photo_path, rating, flag, label, jpg_path, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(photo_path) DO UPDATE SET
+                    rating = ?2, flag = ?3, label = ?4, jpg_path = ?5, updated_at = ?6",
+                params![
+                    item.photo_path,
+                    item.rating as i64,
+                    item.flag,
+                    item.label,
+                    item.jpg_path.as_deref(),
+                    item.updated_at
+                ],
+            )
+            .map_err(|e| format!("批量记录待写盘标记失败（{}）: {}", item.photo_path, e))?;
+        }
+        tx.commit()
+            .map_err(|e| format!("提交待写盘事务失败: {}", e))?;
+        self.record_write_tx();
         Ok(())
     }
 
@@ -430,6 +541,29 @@ impl Database {
             params![photo_path],
         )
         .map_err(|e| format!("删除待写盘记录失败: {}", e))?;
+        self.record_write_tx();
+        Ok(())
+    }
+
+    /// 批量删除已落盘成功的意图（单事务提交）。
+    pub fn delete_pending_batch<S: AsRef<str>>(&self, photo_paths: &[S]) -> Result<(), String> {
+        if photo_paths.is_empty() {
+            return Ok(());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| format!("开启删除待写盘事务失败: {}", e))?;
+        for path in photo_paths {
+            tx.execute(
+                "DELETE FROM pending_xmp WHERE photo_path = ?1",
+                params![path.as_ref()],
+            )
+            .map_err(|e| format!("批量删除待写盘记录失败（{}）: {}", path.as_ref(), e))?;
+        }
+        tx.commit()
+            .map_err(|e| format!("提交删除待写盘事务失败: {}", e))?;
+        self.record_write_tx();
         Ok(())
     }
 
@@ -461,6 +595,7 @@ impl Database {
             ],
         )
         .map_err(|e| format!("记录 XMP 游标失败: {}", e))?;
+        self.record_write_tx();
         Ok(())
     }
 
@@ -497,6 +632,52 @@ impl Database {
         }
         tx.commit()
             .map_err(|e| format!("提交游标事务失败: {}", e))?;
+        self.record_write_tx();
+        Ok(())
+    }
+
+    /// 在同一个事务里批量推进 `xmp_cursor` 并删除已落盘的 `pending_xmp`。
+    pub fn commit_xmp_batch<S: AsRef<str>>(
+        &self,
+        cursors: &[XmpCursor],
+        completed_paths: &[S],
+    ) -> Result<(), String> {
+        if cursors.is_empty() && completed_paths.is_empty() {
+            return Ok(());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| format!("开启批量提交事务失败: {}", e))?;
+        let now = now_secs();
+        for cursor in cursors {
+            tx.execute(
+                "INSERT INTO xmp_cursor (sidecar_path, mtime_ms, rating, flag, label, retouched, seen_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(sidecar_path) DO UPDATE SET
+                    mtime_ms = ?2, rating = ?3, flag = ?4, label = ?5, retouched = ?6, seen_at = ?7",
+                params![
+                    cursor.sidecar_path,
+                    cursor.mtime_ms,
+                    cursor.rating as i64,
+                    cursor.flag,
+                    cursor.label,
+                    cursor.retouched as i64,
+                    now
+                ],
+            )
+            .map_err(|e| format!("写入 XMP 游标失败（{}）: {}", cursor.sidecar_path, e))?;
+        }
+        for path in completed_paths {
+            tx.execute(
+                "DELETE FROM pending_xmp WHERE photo_path = ?1",
+                params![path.as_ref()],
+            )
+            .map_err(|e| format!("删除待写盘记录失败（{}）: {}", path.as_ref(), e))?;
+        }
+        tx.commit()
+            .map_err(|e| format!("提交批量落盘事务失败: {}", e))?;
+        self.record_write_tx();
         Ok(())
     }
 
@@ -1662,5 +1843,106 @@ mod tests {
     #[test]
     fn now_secs_is_positive() {
         assert!(now_secs() > 0, "now_secs 应为当前 Unix 秒，必须 > 0");
+    }
+
+    #[test]
+    fn open_enables_wal_normal_sync_and_busy_timeout() {
+        let (db, path) = temp_db("wal_pragmas");
+        let conn = db.conn.lock().unwrap();
+        let journal_mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        let synchronous: i64 = conn
+            .query_row("PRAGMA synchronous", [], |row| row.get(0))
+            .unwrap();
+        let busy_timeout: i64 = conn
+            .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal_mode.to_lowercase(), "wal");
+        assert_eq!(synchronous, 1, "PRAGMA synchronous=NORMAL 应为 1");
+        assert_eq!(busy_timeout, 5000);
+        drop(conn);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
+    }
+
+    #[test]
+    fn batch_pending_cursor_and_rating_sync_transactions() {
+        let (db, path) = temp_db("batch_tx");
+        db.reset_write_tx_count();
+
+        let pending = vec![
+            PendingWrite {
+                photo_path: "D:/shoot/A.ARW".into(),
+                rating: 4,
+                flag: "pick".into(),
+                label: "Red".into(),
+                jpg_path: Some("D:/shoot/A.jpg".into()),
+                updated_at: 100,
+            },
+            PendingWrite {
+                photo_path: "D:/shoot/B.ARW".into(),
+                rating: 0,
+                flag: "reject".into(),
+                label: String::new(),
+                jpg_path: None,
+                updated_at: 100,
+            },
+        ];
+        db.enqueue_pending_batch(&pending).unwrap();
+        assert_eq!(db.count_pending().unwrap(), 2);
+        assert_eq!(db.write_tx_count(), 1);
+
+        let cursors = vec![XmpCursor {
+            sidecar_path: "D:/shoot/A.xmp".into(),
+            mtime_ms: 123456,
+            rating: 4,
+            flag: "pick".into(),
+            label: "Red".into(),
+            retouched: true,
+        }];
+        db.commit_xmp_batch(&cursors, &["D:/shoot/A.ARW"]).unwrap();
+        assert_eq!(db.write_tx_count(), 2);
+        assert_eq!(db.count_pending().unwrap(), 1);
+        assert_eq!(
+            db.lookup_xmp_cursor("D:/shoot/A.xmp").unwrap(),
+            Some(cursors[0].clone())
+        );
+
+        db.delete_pending_batch(&["D:/shoot/B.ARW"]).unwrap();
+        assert_eq!(db.count_pending().unwrap(), 0);
+        assert_eq!(db.write_tx_count(), 3);
+
+        let sync_entries = vec![
+            RatingSyncEntry {
+                photo_path: "D:/shoot/A.ARW".into(),
+                rating: 4,
+                flag: "pick".into(),
+                source: "host".into(),
+                sidecar_mtime: 200,
+            },
+            RatingSyncEntry {
+                photo_path: "D:/shoot/B.ARW".into(),
+                rating: 0,
+                flag: "reject".into(),
+                source: "host".into(),
+                sidecar_mtime: 201,
+            },
+        ];
+        db.upsert_rating_sync_batch(&sync_entries).unwrap();
+        assert_eq!(db.write_tx_count(), 4);
+        assert_eq!(
+            db.lookup_rating_sync("D:/shoot/A.ARW").unwrap(),
+            Some((4, "pick".into(), "host".into(), 200))
+        );
+        assert_eq!(
+            db.lookup_rating_sync("D:/shoot/B.ARW").unwrap(),
+            Some((0, "reject".into(), "host".into(), 201))
+        );
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
     }
 }

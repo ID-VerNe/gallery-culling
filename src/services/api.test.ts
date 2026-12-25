@@ -116,3 +116,32 @@ describe('updateRatingFlag 配对 JPG 路径（issue #206）', () => {
     expect(args.jpgPath).toBeUndefined();
   });
 });
+
+describe('batchUpdateRatingFlag 与 cancelBatchCull 载荷', () => {
+  beforeEach(() => {
+    resetInvokeMocks();
+    mockInvokeCommand('batch_update_rating_flag_cmd', {
+      succeeded: [0, 1],
+      failed: [],
+      processed: 2,
+      cancelled: false,
+    });
+    mockInvokeCommand('cancel_batch_cull_cmd', undefined);
+  });
+
+  it('batchUpdateRatingFlag 一次 IPC 传入完整 items 数组', async () => {
+    const batch = [
+      { filePath: 'D:/r/a.ARW', rating: 4, flag: 'pick', label: 'Red', syncXmp: true, jpgPath: 'D:/r/a.jpg' },
+      { filePath: 'D:/r/b.ARW', rating: 0, flag: 'reject', label: '', syncXmp: true },
+    ];
+    const report = await api.batchUpdateRatingFlag(batch);
+    expect(invokeCount('batch_update_rating_flag_cmd')).toBe(1);
+    expect(lastInvokeArgs('batch_update_rating_flag_cmd')).toEqual({ items: batch });
+    expect(report).toEqual({ succeeded: [0, 1], failed: [], processed: 2, cancelled: false });
+  });
+
+  it('cancelBatchCull 调用 cancel_batch_cull_cmd', async () => {
+    await api.cancelBatchCull();
+    expect(invokeCount('cancel_batch_cull_cmd')).toBe(1);
+  });
+});

@@ -36,8 +36,8 @@ const scanButton = () => screen.getByRole('button', { name: '扫描照片目录'
 describe('FR-09 —— 批量写盘进行中，导出被挡', () => {
   it('开始导出按钮禁用，并在弹窗内常驻原因', async () => {
     mockStartup();
-    // 第一张写盘永不返回：批量停在运行态。
-    mockInvokeCommand('update_rating_flag_cmd', () => new Promise(() => {}));
+    // 批量写盘永不返回：批量停在运行态。
+    mockInvokeCommand('batch_update_rating_flag_cmd', () => new Promise(() => {}));
     render(<App />);
 
     const scanBtn = await screen.findByRole('button', { name: '扫描照片目录' });
@@ -71,8 +71,8 @@ describe('FR-09 —— 批量写盘进行中，导出被挡', () => {
 describe('FR-09 —— 批量写盘进行中，扫描被挡', () => {
   it('扫描按钮禁用，并显示「正在批量写盘」的原因', async () => {
     mockStartup();
-    // 第一张写盘永不返回：批量停在运行态。
-    mockInvokeCommand('update_rating_flag_cmd', () => new Promise(() => {}));
+    // 批量写盘永不返回：批量停在运行态。
+    mockInvokeCommand('batch_update_rating_flag_cmd', () => new Promise(() => {}));
     render(<App />);
 
     const scanBtn = await screen.findByRole('button', { name: '扫描照片目录' });

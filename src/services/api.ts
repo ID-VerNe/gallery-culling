@@ -6,6 +6,8 @@ import type {
   AlbumOpenResult,
   AlbumSaveResult,
   AppSettings,
+  BatchCullItem,
+  BatchCullReport,
   ExportItem,
   ExportOutcome,
   FolderProbe,
@@ -97,6 +99,19 @@ export const api = {
       coalesce,
       jpgPath,
     });
+  },
+
+  /**
+   * 批量写入多张照片的星级/旗标/色标（分块 SQLite 事务 + 按目录合并 `.gallerycull.json`）。
+   * 单张失败不中断其余照片，进度通过 `batch-cull-progress` 事件推送。
+   */
+  batchUpdateRatingFlag: async (items: BatchCullItem[]): Promise<BatchCullReport> => {
+    return await invoke<BatchCullReport>('batch_update_rating_flag_cmd', { items });
+  },
+
+  /** 协作式取消正在进行的批量评级/旗标落盘（幂等）。 */
+  cancelBatchCull: async (): Promise<void> => {
+    await invoke('cancel_batch_cull_cmd');
   },
 
   /**

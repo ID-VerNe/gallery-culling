@@ -14,6 +14,7 @@
  * 两条静默规则与选片集一致：文件对话框取消不说；被互斥挡住要解释原因。
  */
 import { useCallback, useRef, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { api } from '../services/api';
 import { useToast } from '../components/Toast';
 import { useTaskMutex } from './useTaskMutex';
@@ -24,7 +25,12 @@ import {
   selectLrcatWrites,
   type LrcatPlan,
 } from '../utils/lrcatMatch';
-import type { LrcatReadResult, PhotoGroupInfo } from '../types';
+import type {
+  BatchCullItem,
+  BatchCullProgress,
+  LrcatReadResult,
+  PhotoGroupInfo,
+} from '../types';
 
 export interface LrcatProgress {
   processed: number;
@@ -172,46 +178,73 @@ export function useLrcatImport({
 
       const failed: LrcatFailure[] = [];
       let written = 0;
+      const planned: typeof writes = [];
+      const batchItems: BatchCullItem[] = [];
+
+      for (const item of writes) {
+        const path = groupPath(item.group);
+        if (!path) {
+          failed.push({
+            name: item.group.baseName,
+            path: '',
+            reason: '这一组没有可写的文件路径',
+          });
+          continue;
+        }
+        planned.push(item);
+        batchItems.push({
+          filePath: path,
+          rating: item.photo.rating,
+          flag: item.photo.flag,
+          label: item.photo.label,
+          syncXmp: true,
+          jpgPath: item.group.jpg?.path,
+        });
+      }
+
+      const missingPathCount = failed.length;
+      let unlisten: (() => void) | undefined;
       try {
-        for (let i = 0; i < writes.length; i += 1) {
-          if (cancelledRef.current) break;
-          const { group, photo } = writes[i];
-          const path = groupPath(group);
-          if (!path) {
-            failed.push({
-              name: group.baseName,
-              path: '',
-              reason: '这一组没有可写的文件路径',
+        if (batchItems.length > 0) {
+          unlisten = await listen<BatchCullProgress>('batch-cull-progress', (event) => {
+            setProgress({
+              processed: missingPathCount + event.payload.processed,
+              total: writes.length,
             });
-            setProgress({ processed: i + 1, total: writes.length });
-            continue;
+          });
+          const report = await api.batchUpdateRatingFlag(batchItems);
+          if (report.cancelled) {
+            cancelledRef.current = true;
           }
-          try {
-            // coalesce=false：每张只改一次，没必要等 400ms 静默窗口。
-            await api.updateRatingFlag(
-              path,
-              photo.rating,
-              photo.flag,
-              true,
-              false,
-              photo.label,
-            );
+          for (const idx of report.succeeded) {
+            const entry = planned[idx];
+            if (!entry) continue;
             written += 1;
-            onGroupPatchedRef.current(group.id, {
-              rating: photo.rating,
-              flag: photo.flag as PhotoGroupInfo['flag'],
-              label: photo.label,
-            });
-          } catch (err) {
-            failed.push({
-              name: group.baseName,
-              path,
-              reason: String(err),
+            onGroupPatchedRef.current(entry.group.id, {
+              rating: entry.photo.rating,
+              flag: entry.photo.flag as PhotoGroupInfo['flag'],
+              label: entry.photo.label,
             });
           }
-          setProgress({ processed: i + 1, total: writes.length });
+          for (const f of report.failed) {
+            const entry = planned[f.index];
+            failed.push({
+              name: entry?.group.baseName ?? f.filePath,
+              path: f.filePath,
+              reason: f.reason,
+            });
+          }
+        }
+      } catch (err) {
+        for (let i = 0; i < planned.length; i += 1) {
+          failed.push({
+            name: planned[i].group.baseName,
+            path: batchItems[i].filePath,
+            reason: String(err),
+          });
         }
       } finally {
+        unlisten?.();
         release();
         busyRef.current = false;
         setApplying(false);
@@ -242,6 +275,9 @@ export function useLrcatImport({
     if (!applying) return;
     cancelledRef.current = true;
     setCancelling(true);
+    void api.cancelBatchCull().catch((err) => {
+      console.error('cancel_batch_cull_cmd failed:', err);
+    });
   }, [applying]);
 
   const dismiss = useCallback(() => {

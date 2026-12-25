@@ -16,7 +16,13 @@ import { TaskMutexProvider, useTaskMutex, type TaskMutexApi } from './useTaskMut
 import { useLrcatImport } from './useLrcatImport';
 import { invokeCalls, mockInvokeCommand, mockInvokeError } from '../test/setup';
 import { makeGroup, rawFile } from '../test/factories';
-import type { LrcatPhoto, LrcatReadResult, PhotoGroupInfo } from '../types';
+import type {
+  BatchCullItem,
+  BatchCullReport,
+  LrcatPhoto,
+  LrcatReadResult,
+  PhotoGroupInfo,
+} from '../types';
 
 const { toastApi, toastCalls } = vi.hoisted(() => {
   const calls: { kind: 'success' | 'error' | 'info'; message: string }[] = [];
@@ -90,7 +96,17 @@ function setup(groups: PhotoGroupInfo[] = [group('A'), group('B', { rating: 3 })
 
 const lastToast = () => toastCalls[toastCalls.length - 1];
 const readCalls = () => invokeCalls('read_lrcat_cmd');
-const writeCalls = () => invokeCalls('update_rating_flag_cmd');
+const writeCalls = () => invokeCalls('batch_update_rating_flag_cmd');
+
+const okBatchReport = (args: unknown): BatchCullReport => {
+  const items = ((args as { items?: BatchCullItem[] } | undefined)?.items) ?? [];
+  return {
+    succeeded: items.map((_, idx) => idx),
+    failed: [],
+    processed: items.length,
+    cancelled: false,
+  };
+};
 
 beforeEach(() => {
   toastCalls.length = 0;
@@ -212,44 +228,49 @@ describe('useLrcatImport —— 写盘', () => {
     return written;
   }
 
-  it('默认只填空白组，写盘参数是整组状态且不等合并窗口', async () => {
-    mockInvokeCommand('update_rating_flag_cmd', true);
+  it('默认只填空白组，通过一次 batch_update_rating_flag_cmd 写入整组状态', async () => {
+    mockInvokeCommand('batch_update_rating_flag_cmd', okBatchReport);
     const { result, patched } = setup();
     const written = await readThenApply(result, false);
 
     expect(written).toBe(1);
+    expect(invokeCalls('update_rating_flag_cmd')).toHaveLength(0);
     expect(writeCalls()).toHaveLength(1);
-    expect(writeCalls()[0].args).toMatchObject({
-      filePath: 'D:/shoot/A.ARW',
-      rating: 5,
-      flag: 'pick',
-      label: 'Red',
-      syncXmp: true,
-      coalesce: false,
-    });
+    const items = (writeCalls()[0].args as { items: BatchCullItem[] }).items;
+    expect(items).toEqual([
+      {
+        filePath: 'D:/shoot/A.ARW',
+        rating: 5,
+        flag: 'pick',
+        label: 'Red',
+        syncXmp: true,
+        jpgPath: undefined,
+      },
+    ]);
     expect(patched).toEqual([
       { id: 'D:/shoot/A', patch: { rating: 5, flag: 'pick', label: 'Red' } },
     ]);
   });
 
-  it('勾了覆盖就两张都写', async () => {
-    mockInvokeCommand('update_rating_flag_cmd', true);
+  it('勾了覆盖就一次批量 IPC 写两张', async () => {
+    mockInvokeCommand('batch_update_rating_flag_cmd', okBatchReport);
     const { result } = setup();
     const written = await readThenApply(result, true);
 
     expect(written).toBe(2);
-    expect(writeCalls().map((c) => (c.args as { filePath: string }).filePath)).toEqual([
-      'D:/shoot/A.ARW',
-      'D:/shoot/B.ARW',
-    ]);
+    expect(invokeCalls('update_rating_flag_cmd')).toHaveLength(0);
+    expect(writeCalls()).toHaveLength(1);
+    const items = (writeCalls()[0].args as { items: BatchCullItem[] }).items;
+    expect(items.map((i) => i.filePath)).toEqual(['D:/shoot/A.ARW', 'D:/shoot/B.ARW']);
   });
 
   it('单张失败不连坐，失败项带上路径与原因', async () => {
-    mockInvokeCommand('update_rating_flag_cmd', (args) => {
-      const a = args as { filePath: string };
-      if (a.filePath.includes('A.ARW')) throw new Error('sidecar 只读');
-      return true;
-    });
+    mockInvokeCommand('batch_update_rating_flag_cmd', {
+      succeeded: [1],
+      failed: [{ index: 0, filePath: 'D:/shoot/A.ARW', reason: 'sidecar 只读' }],
+      processed: 2,
+      cancelled: false,
+    } satisfies BatchCullReport);
     const { result, patched } = setup();
     const written = await readThenApply(result, true);
 
@@ -264,7 +285,7 @@ describe('useLrcatImport —— 写盘', () => {
   });
 
   it('全部成功后收起报告（导入是一次性动作）', async () => {
-    mockInvokeCommand('update_rating_flag_cmd', true);
+    mockInvokeCommand('batch_update_rating_flag_cmd', okBatchReport);
     const { result } = setup();
     await readThenApply(result, true);
 
@@ -274,7 +295,7 @@ describe('useLrcatImport —— 写盘', () => {
   });
 
   it('被互斥挡住时解释原因，不写盘', async () => {
-    mockInvokeCommand('update_rating_flag_cmd', true);
+    mockInvokeCommand('batch_update_rating_flag_cmd', okBatchReport);
     const { result } = setup();
     openMock.mockResolvedValueOnce('D:/LR/Lightroom Catalog.lrcat');
     mockInvokeCommand('read_lrcat_cmd', readResult([photo({ rating: 5 })]));
@@ -313,17 +334,17 @@ describe('useLrcatImport —— 写盘', () => {
     expect(lastToast()?.message).toContain('覆盖');
   });
 
-  it('取消后不再写剩下的，已写的保留', async () => {
-    let resolveFirst: (v: boolean) => void = () => {};
-    mockInvokeCommand('update_rating_flag_cmd', () => {
-      if (writeCalls().length === 1) {
-        return new Promise<boolean>((r) => {
-          resolveFirst = r;
-        });
-      }
-      return true;
-    });
-    const { result } = setup();
+  it('取消后通知后端并保留已写项', async () => {
+    let resolveBatch: (v: BatchCullReport) => void = () => {};
+    mockInvokeCommand(
+      'batch_update_rating_flag_cmd',
+      () =>
+        new Promise<BatchCullReport>((r) => {
+          resolveBatch = r;
+        }),
+    );
+    mockInvokeCommand('cancel_batch_cull_cmd', undefined);
+    const { result, patched } = setup();
     openMock.mockResolvedValueOnce('D:/LR/Lightroom Catalog.lrcat');
     mockInvokeCommand(
       'read_lrcat_cmd',
@@ -340,14 +361,17 @@ describe('useLrcatImport —— 写盘', () => {
     act(() => {
       done = result.current.apply(true);
     });
-    // 第一张在飞时取消
+    await waitFor(() => expect(writeCalls()).toHaveLength(1));
+    // 批量在飞时取消
     await act(async () => {
       result.current.cancel();
-      resolveFirst(true);
+      resolveBatch({ succeeded: [0], failed: [], processed: 1, cancelled: true });
       await done;
     });
 
     expect(writeCalls()).toHaveLength(1);
+    expect(invokeCalls('cancel_batch_cull_cmd')).toHaveLength(1);
+    expect(patched.map((p) => p.id)).toEqual(['D:/shoot/A']);
     expect(lastToast()?.message).toContain('已取消');
   });
 });

@@ -4,78 +4,128 @@
  * 批量是「每张只改一次」，没有后续按键要等。若走 400ms 防抖，200 张就要多等
  * 80 秒，而且进度条会一直卡在最后一张。这条测试锁住那个参数。
  */
-import { describe, it, expect } from 'vitest';
-import { act, renderHook } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { useBatchOps } from './useBatchOps';
 import { invokeCalls, mockInvokeCommand, setInvokeHandler } from '../test/setup';
 import type { CullCommand } from '../utils/cullCommand';
+import type { BatchCullItem, BatchCullReport } from '../types';
 import { makeGroup, rawFile } from '../test/factories';
 
 const group = (id: string) =>
   makeGroup(id, { status: 'RAW_ONLY', raw: rawFile(id, 'ARW', 'D:/shoot'), jpg: undefined });
 
-const setup = (ids: string[], pushCommand: (c: CullCommand) => void = () => {}) => {
-  mockInvokeCommand('update_rating_flag_cmd', true);
+const okReport = (args: unknown): BatchCullReport => {
+  const items = ((args as { items?: BatchCullItem[] } | undefined)?.items) ?? [];
+  return {
+    succeeded: items.map((_, idx) => idx),
+    failed: [],
+    processed: items.length,
+    cancelled: false,
+  };
+};
+
+const setup = (
+  ids: string[],
+  pushCommand: (c: CullCommand) => void = () => {},
+  callbacks?: {
+    markSynced?: (id: string) => void;
+    markUnsynced?: (id: string) => void;
+  },
+) => {
+  mockInvokeCommand('batch_update_rating_flag_cmd', okReport);
+  mockInvokeCommand('cancel_batch_cull_cmd', undefined);
   const groups = ids.map(group);
   return renderHook(() =>
     useBatchOps({
       filteredGroups: groups,
       selectedIds: new Set(ids),
       onGroupPatched: () => {},
-      markSynced: () => {},
-      markUnsynced: () => {},
+      markSynced: callbacks?.markSynced ?? (() => {}),
+      markUnsynced: callbacks?.markUnsynced ?? (() => {}),
       pushCommand,
       pendingBatch: null,
     }),
   );
 };
 
-describe('useBatchOps —— 写盘合并', () => {
-  it('批量评分：逐张落盘且关闭合并', async () => {
+describe('useBatchOps —— 批量 IPC 提交', () => {
+  it('批量评分：整批只发一次 batch_update_rating_flag_cmd，不再逐张调用 update_rating_flag_cmd', async () => {
     const { result } = setup(['A', 'B']);
 
     await act(async () => {
       await result.current.runBatch({ kind: 'rate', value: 4 });
     });
 
-    const calls = invokeCalls('update_rating_flag_cmd');
-    expect(calls).toHaveLength(2);
-    for (const call of calls) {
-      expect(call.args).toMatchObject({ rating: 4, coalesce: false });
+    expect(invokeCalls('update_rating_flag_cmd')).toHaveLength(0);
+    const calls = invokeCalls('batch_update_rating_flag_cmd');
+    expect(calls).toHaveLength(1);
+    const items = (calls[0].args as { items: BatchCullItem[] }).items;
+    expect(items).toHaveLength(2);
+    for (const item of items) {
+      expect(item).toMatchObject({ rating: 4, syncXmp: true });
     }
   });
 
-  it('批量清除：同样是每张一次、关闭合并', async () => {
+  it('批量清除：一次批量 IPC 写入全部 0 星 + none', async () => {
     const { result } = setup(['A', 'B', 'C']);
 
     await act(async () => {
       await result.current.runBatch({ kind: 'clear' });
     });
 
-    const calls = invokeCalls('update_rating_flag_cmd');
-    expect(calls).toHaveLength(3);
-    for (const call of calls) {
-      expect(call.args).toMatchObject({ rating: 0, flag: 'none', coalesce: false });
+    expect(invokeCalls('update_rating_flag_cmd')).toHaveLength(0);
+    const calls = invokeCalls('batch_update_rating_flag_cmd');
+    expect(calls).toHaveLength(1);
+    const items = (calls[0].args as { items: BatchCullItem[] }).items;
+    expect(items).toHaveLength(3);
+    for (const item of items) {
+      expect(item).toMatchObject({ rating: 0, flag: 'none', syncXmp: true });
     }
   });
 
-  it('批量色标是"设为"：逐张写同一个色标，星级/旗标原样保留', async () => {
+  it('批量色标是"设为"：一次批量 IPC 写同一个色标，星级/旗标原样保留', async () => {
     const { result } = setup(['A', 'B']);
 
     await act(async () => {
       await result.current.runBatch({ kind: 'label', value: 'Purple' });
     });
 
-    const calls = invokeCalls('update_rating_flag_cmd');
-    expect(calls).toHaveLength(2);
-    for (const call of calls) {
-      expect(call.args).toMatchObject({
+    expect(invokeCalls('update_rating_flag_cmd')).toHaveLength(0);
+    const calls = invokeCalls('batch_update_rating_flag_cmd');
+    expect(calls).toHaveLength(1);
+    const items = (calls[0].args as { items: BatchCullItem[] }).items;
+    expect(items).toHaveLength(2);
+    for (const item of items) {
+      expect(item).toMatchObject({
         rating: 0,
         flag: 'none',
         label: 'Purple',
-        coalesce: false,
+        syncXmp: true,
       });
     }
+  });
+
+  it('部分失败时只将失败项标为未同步，成功项标为已同步', async () => {
+    const synced: string[] = [];
+    const unsynced: string[] = [];
+    const { result } = setup(['A', 'B', 'C'], () => {}, {
+      markSynced: (id) => synced.push(id),
+      markUnsynced: (id) => unsynced.push(id),
+    });
+    mockInvokeCommand('batch_update_rating_flag_cmd', {
+      succeeded: [0, 2],
+      failed: [{ index: 1, filePath: 'D:/shoot/B.ARW', reason: '磁盘只读' }],
+      processed: 3,
+      cancelled: false,
+    } satisfies BatchCullReport);
+
+    await act(async () => {
+      await result.current.runBatch({ kind: 'rate', value: 5 });
+    });
+
+    expect(synced).toEqual(['A', 'C']);
+    expect(unsynced).toEqual(['B']);
   });
 });
 
@@ -108,28 +158,44 @@ describe('useBatchOps —— 撤销命令（FR-04）', () => {
     expect(pushed[0].items[0].after).toEqual({ rating: 0, flag: 'none', label: '' });
   });
 
-  it('中途跳过剩余：命令只含已处理的照片，未碰过的不进撤销栈', async () => {
+  it('中途跳过剩余：发 cancel_batch_cull_cmd，且命令只含已处理的照片', async () => {
     const pushed: CullCommand[] = [];
-    let writes = 0;
-    let hook: { current: ReturnType<typeof useBatchOps> } | null = null;
+    const cancelSpy = vi.fn();
+    let resolveBatch: (r: BatchCullReport) => void = () => {};
 
+    const { result } = setup(['A', 'B', 'C'], (c) => pushed.push(c));
     setInvokeHandler(async (command) => {
-      if (command === 'update_rating_flag_cmd') {
-        writes++;
-        // 第一张写完后请求「跳过剩余」：第二圈的循环头会读到这个标志。
-        if (writes === 1) hook?.current.skipRemaining();
+      if (command === 'batch_update_rating_flag_cmd') {
+        return new Promise<BatchCullReport>((r) => {
+          resolveBatch = r;
+        });
+      }
+      if (command === 'cancel_batch_cull_cmd') {
+        cancelSpy();
+        return undefined;
       }
       return true;
     });
 
-    const { result } = setup(['A', 'B', 'C'], (c) => pushed.push(c));
-    hook = result;
-
-    await act(async () => {
-      await result.current.runBatch({ kind: 'rate', value: 5 });
+    let running: Promise<void> | null = null;
+    act(() => {
+      running = result.current.runBatch({ kind: 'rate', value: 5 });
     });
 
-    expect(writes).toBe(1);
+    await waitFor(() => expect(invokeCalls('batch_update_rating_flag_cmd')).toHaveLength(1));
+
+    await act(async () => {
+      result.current.skipRemaining();
+      resolveBatch({
+        succeeded: [0],
+        failed: [],
+        processed: 1,
+        cancelled: true,
+      });
+      await running;
+    });
+
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
     expect(pushed).toHaveLength(1);
     expect(pushed[0].items).toHaveLength(1);
     expect(pushed[0].items[0].id).toBe('A');

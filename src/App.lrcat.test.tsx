@@ -54,7 +54,12 @@ function mockStartup() {
     failed: [],
   });
   mockInvokeCommand('read_lrcat_cmd', lrcatResult);
-  mockInvokeCommand('update_rating_flag_cmd', true);
+  mockInvokeCommand('batch_update_rating_flag_cmd', {
+    succeeded: [0],
+    failed: [],
+    processed: 1,
+    cancelled: false,
+  });
 }
 
 async function renderApp() {
@@ -98,14 +103,17 @@ describe('App —— Lightroom 导入', () => {
     const applyBtn = await screen.findByRole('button', { name: '导入 1 张' });
     fireEvent.click(applyBtn);
 
-    await waitFor(() => expect(invokeCalls('update_rating_flag_cmd')).toHaveLength(1));
-    expect(invokeCalls('update_rating_flag_cmd')[0].args).toMatchObject({
-      filePath: 'D:/shoot/JPG/IMG_0001.jpg',
-      rating: 5,
-      flag: 'pick',
-      label: 'Red',
-      syncXmp: true,
-      coalesce: false,
+    await waitFor(() => expect(invokeCalls('batch_update_rating_flag_cmd')).toHaveLength(1));
+    expect(invokeCalls('batch_update_rating_flag_cmd')[0].args).toMatchObject({
+      items: [
+        {
+          filePath: 'D:/shoot/JPG/IMG_0001.jpg',
+          rating: 5,
+          flag: 'pick',
+          label: 'Red',
+          syncXmp: true,
+        },
+      ],
     });
   });
 });
