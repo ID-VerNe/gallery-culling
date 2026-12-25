@@ -547,6 +547,86 @@ fn merge_acr_tone(existing: &str, meta: &XmpMetadata) -> Option<String> {
     Some(out)
 }
 
+/// 核心 XMP 元数据（评级/色标/镜头/焦距/光圈）的序列化结果。
+///
+/// 由 `serialize_core_metadata` 统一产出，`merge_acr_metadata` 与
+/// `build_our_description` 共用同一份口径，避免两条写路径静默漂移。
+struct SerializedCoreMetadata {
+    /// 6 空格缩进、`\n` 结尾的 XML 元素体，按
+    /// `xmp:Rating` → `xmp:Label` → `aux:Lens` / `aux:LensModel` → `exif:FocalLength` → `exif:FNumber`
+    /// 顺序拼装。
+    body: String,
+    /// 本次实际写出的元素标签名（供 `merge_acr_metadata` 清理旧同名元素，不误删未写出的字段）。
+    emitted_tags: Vec<&'static str>,
+    /// 是否写出了 `aux:*` 元素（决定 ACR 块是否需要补 `xmlns:aux`）。
+    uses_aux: bool,
+    /// 是否写出了 `exif:*` 元素（决定 ACR 块是否需要补 `xmlns:exif`）。
+    uses_exif: bool,
+}
+
+fn serialize_core_metadata(meta: &XmpMetadata, write_label: bool) -> SerializedCoreMetadata {
+    // reject 用 -1（Lightroom 惯例）；LUMEN RAW 与 Lightroom 都按此读回。
+    let rating: i32 = if meta.rejected {
+        -1
+    } else {
+        meta.rating.min(5) as i32
+    };
+
+    let mut emitted_tags: Vec<&'static str> = vec!["xmp:Rating"];
+    let mut body = String::new();
+    body.push_str(&format!("      <xmp:Rating>{}</xmp:Rating>\n", rating));
+
+    if write_label && !meta.label.is_empty() {
+        emitted_tags.push("xmp:Label");
+        body.push_str(&format!("      <xmp:Label>{}</xmp:Label>\n", meta.label));
+    }
+
+    let lens = meta
+        .lens_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty());
+    if let Some(lens) = lens {
+        emitted_tags.push("aux:Lens");
+        emitted_tags.push("aux:LensModel");
+        body.push_str(&format!("      <aux:Lens>{}</aux:Lens>\n", lens));
+        body.push_str(&format!("      <aux:LensModel>{}</aux:LensModel>\n", lens));
+    }
+
+    let focal = meta
+        .focal_length
+        .as_deref()
+        .map(str::trim)
+        .filter(|f| !f.is_empty());
+    if let Some(focal) = focal {
+        emitted_tags.push("exif:FocalLength");
+        body.push_str(&format!(
+            "      <exif:FocalLength>{}</exif:FocalLength>\n",
+            focal
+        ));
+    }
+
+    let aperture = meta
+        .aperture
+        .as_deref()
+        .map(str::trim)
+        .filter(|a| !a.is_empty());
+    if let Some(aperture) = aperture {
+        emitted_tags.push("exif:FNumber");
+        body.push_str(&format!(
+            "      <exif:FNumber>{}</exif:FNumber>\n",
+            aperture
+        ));
+    }
+
+    SerializedCoreMetadata {
+        body,
+        emitted_tags,
+        uses_aux: lens.is_some(),
+        uses_exif: focal.is_some() || aperture.is_some(),
+    }
+}
+
 /// 把评级/色标/镜头/焦距/光圈并入已有 ACR settings 主块（issue #209 R1）。
 ///
 /// ACR 点「完成」会删除独立的第二个 `rdf:Description`（#208 A1 实机证据），
@@ -560,62 +640,9 @@ fn merge_acr_metadata(existing: &str, meta: &XmpMetadata, write_label: bool) -> 
     let (open_start, _) = find_acr_settings_block_open(existing)?;
     let (_, block_end) = find_acr_settings_block_range(existing)?;
 
-    // reject 用 -1（Lightroom 惯例）；与 `build_our_description` 同一口径。
-    let rating: i32 = if meta.rejected {
-        -1
-    } else {
-        meta.rating.min(5) as i32
-    };
+    let core = serialize_core_metadata(meta, write_label);
 
-    let mut remove_tags: Vec<&str> = vec!["xmp:Rating"];
-    let mut body = String::new();
-    body.push_str(&format!("      <xmp:Rating>{}</xmp:Rating>\n", rating));
-
-    let write_label_tag = write_label && !meta.label.is_empty();
-    if write_label_tag {
-        remove_tags.push("xmp:Label");
-        body.push_str(&format!("      <xmp:Label>{}</xmp:Label>\n", meta.label));
-    }
-
-    let lens = meta
-        .lens_model
-        .as_deref()
-        .map(str::trim)
-        .filter(|l| !l.is_empty());
-    if let Some(lens) = lens {
-        remove_tags.push("aux:Lens");
-        remove_tags.push("aux:LensModel");
-        body.push_str(&format!("      <aux:Lens>{}</aux:Lens>\n", lens));
-        body.push_str(&format!("      <aux:LensModel>{}</aux:LensModel>\n", lens));
-    }
-
-    let focal = meta
-        .focal_length
-        .as_deref()
-        .map(str::trim)
-        .filter(|f| !f.is_empty());
-    if let Some(focal) = focal {
-        remove_tags.push("exif:FocalLength");
-        body.push_str(&format!(
-            "      <exif:FocalLength>{}</exif:FocalLength>\n",
-            focal
-        ));
-    }
-
-    let aperture = meta
-        .aperture
-        .as_deref()
-        .map(str::trim)
-        .filter(|a| !a.is_empty());
-    if let Some(aperture) = aperture {
-        remove_tags.push("exif:FNumber");
-        body.push_str(&format!(
-            "      <exif:FNumber>{}</exif:FNumber>\n",
-            aperture
-        ));
-    }
-
-    let cleaned = remove_elements_in_range(existing, open_start, block_end, &remove_tags);
+    let cleaned = remove_elements_in_range(existing, open_start, block_end, &core.emitted_tags);
 
     let (start, open_end) = find_acr_settings_block_open(&cleaned)?;
     let mut open_tag = cleaned[start..open_end].to_string();
@@ -624,8 +651,8 @@ fn merge_acr_metadata(existing: &str, meta: &XmpMetadata, write_label: bool) -> 
     for prefix in ["xmp", "aux", "exif"] {
         let used = match prefix {
             "xmp" => true,
-            "aux" => lens.is_some(),
-            "exif" => focal.is_some() || aperture.is_some(),
+            "aux" => core.uses_aux,
+            "exif" => core.uses_exif,
             _ => false,
         };
         if !used {
@@ -640,10 +667,10 @@ fn merge_acr_metadata(existing: &str, meta: &XmpMetadata, write_label: bool) -> 
         }
     }
 
-    let mut out = String::with_capacity(cleaned.len() + open_tag.len() + body.len());
+    let mut out = String::with_capacity(cleaned.len() + open_tag.len() + core.body.len());
     out.push_str(&cleaned[..start]);
     out.push_str(&open_tag);
-    out.push_str(&body);
+    out.push_str(&core.body);
     out.push_str(&cleaned[open_end..]);
     Some(out)
 }
@@ -671,55 +698,7 @@ fn remove_our_block(doc: &str) -> String {
 /// `write_label = false` 用于「本方块之外已经有一份 `xmp:Label`」的情形：
 /// `xmp:Label` 是单值属性，两边各写一份等于同一属性两个值，读谁取决于实现细节。
 fn build_our_description(meta: &XmpMetadata, write_label: bool, acr_settings: bool) -> String {
-    // reject 用 -1（Lightroom 惯例）；LUMEN RAW 与 Lightroom 都按此读回
-    let rating: i32 = if meta.rejected {
-        -1
-    } else {
-        meta.rating.min(5) as i32
-    };
-
-    let label_tag = if write_label && !meta.label.is_empty() {
-        format!("      <xmp:Label>{}</xmp:Label>\n", meta.label)
-    } else {
-        String::new()
-    };
-
-    let lens_tag = if let Some(lens) = &meta.lens_model {
-        if !lens.trim().is_empty() {
-            format!(
-                "      <aux:Lens>{}</aux:Lens>\n      <aux:LensModel>{}</aux:LensModel>\n",
-                lens.trim(),
-                lens.trim()
-            )
-        } else {
-            String::new()
-        }
-    } else {
-        String::new()
-    };
-
-    let focal_tag = if let Some(focal) = &meta.focal_length {
-        if !focal.trim().is_empty() {
-            format!(
-                "      <exif:FocalLength>{}</exif:FocalLength>\n",
-                focal.trim()
-            )
-        } else {
-            String::new()
-        }
-    } else {
-        String::new()
-    };
-
-    let aperture_tag = if let Some(aperture) = &meta.aperture {
-        if !aperture.trim().is_empty() {
-            format!("      <exif:FNumber>{}</exif:FNumber>\n", aperture.trim())
-        } else {
-            String::new()
-        }
-    } else {
-        String::new()
-    };
+    let core = serialize_core_metadata(meta, write_label);
 
     let mut crs_tags = String::new();
     if !acr_settings {
@@ -763,11 +742,11 @@ fn build_our_description(meta: &XmpMetadata, write_label: bool, acr_settings: bo
 
     format!(
         "\x20   <rdf:Description rdf:about=\"\"\n\
-        {}\x20     <xmp:Rating>{}</xmp:Rating>\n\
-        {}{}{}{}{}\
+        {}{}{}\
         \x20   </rdf:Description>\n",
         xmlns_declarations(),
-        rating, label_tag, lens_tag, focal_tag, aperture_tag, crs_tags
+        core.body,
+        crs_tags
     )
 }
 
@@ -2801,5 +2780,133 @@ mod tests {
         let acr = acr_settings_doc("", "");
         assert!(has_acr_settings_block(&acr));
         assert!(find_acr_settings_block_open(&acr).is_some());
+    }
+
+    #[test]
+    fn core_serializer_handles_rejected_clamped_rating_and_exact_tag_order() {
+        let meta = XmpMetadata {
+            rating: 9,
+            rejected: true,
+            label: "  Red  ".into(),
+            lens_model: Some("  RF 50mm & F1.2  ".into()),
+            focal_length: Some(" 50mm ".into()),
+            aperture: Some(" f/1.2 ".into()),
+            ..Default::default()
+        };
+
+        let expected_body = concat!(
+            "      <xmp:Rating>-1</xmp:Rating>\n",
+            "      <xmp:Label>  Red  </xmp:Label>\n",
+            "      <aux:Lens>RF 50mm & F1.2</aux:Lens>\n",
+            "      <aux:LensModel>RF 50mm & F1.2</aux:LensModel>\n",
+            "      <exif:FocalLength>50mm</exif:FocalLength>\n",
+            "      <exif:FNumber>f/1.2</exif:FNumber>\n",
+        );
+
+        let core = serialize_core_metadata(&meta, true);
+        assert_eq!(core.body, expected_body);
+        assert_eq!(
+            core.emitted_tags,
+            vec![
+                "xmp:Rating",
+                "xmp:Label",
+                "aux:Lens",
+                "aux:LensModel",
+                "exif:FocalLength",
+                "exif:FNumber",
+            ]
+        );
+        assert!(core.uses_aux);
+        assert!(core.uses_exif);
+
+        // 两条写路径必须包含完全一致的核心标签序列与缩进。
+        let standalone = build_our_description(&meta, true, false);
+        assert!(
+            standalone.contains(expected_body),
+            "build_our_description 核心标签块不匹配: {}",
+            standalone
+        );
+
+        let acr_doc = acr_settings_doc("", "");
+        let merged = merge_acr_metadata(&acr_doc, &meta, true).expect("ACR 合并应成功");
+        assert!(
+            merged.contains(expected_body),
+            "merge_acr_metadata 核心标签块不匹配: {}",
+            merged
+        );
+        assert!(merged.contains("xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\""));
+        assert!(merged.contains("xmlns:aux=\"http://ns.adobe.com/exif/1.0/aux/\""));
+        assert!(merged.contains("xmlns:exif=\"http://ns.adobe.com/exif/1.0/\""));
+
+        // 未 rejected 时 rating 上限钳制在 5。
+        let clamped_meta = XmpMetadata {
+            rating: 9,
+            rejected: false,
+            ..Default::default()
+        };
+        let clamped = serialize_core_metadata(&clamped_meta, true);
+        assert_eq!(clamped.body, "      <xmp:Rating>5</xmp:Rating>\n");
+        assert_eq!(clamped.emitted_tags, vec!["xmp:Rating"]);
+        assert!(!clamped.uses_aux);
+        assert!(!clamped.uses_exif);
+    }
+
+    #[test]
+    fn core_serializer_skips_suppressed_or_empty_label_and_whitespace_optionals_on_both_paths() {
+        let meta = XmpMetadata {
+            rating: 3,
+            rejected: false,
+            label: "Green".into(),
+            lens_model: Some("   \t  ".into()),
+            focal_length: Some(" ".into()),
+            aperture: Some("\n".into()),
+            ..Default::default()
+        };
+
+        // write_label = false 且可选字段全为空白时，只写 xmp:Rating。
+        let core = serialize_core_metadata(&meta, false);
+        assert_eq!(core.body, "      <xmp:Rating>3</xmp:Rating>\n");
+        assert_eq!(core.emitted_tags, vec!["xmp:Rating"]);
+        assert!(!core.uses_aux);
+        assert!(!core.uses_exif);
+
+        let standalone = build_our_description(&meta, false, false);
+        assert!(standalone.contains("      <xmp:Rating>3</xmp:Rating>\n"));
+        assert!(!standalone.contains("<xmp:Label>"));
+        assert!(!standalone.contains("<aux:Lens>"));
+        assert!(!standalone.contains("<aux:LensModel>"));
+        assert!(!standalone.contains("<exif:FocalLength>"));
+        assert!(!standalone.contains("<exif:FNumber>"));
+
+        // ACR 块已有色标与镜头时，未写出的标签不得被误删，也不应补无用的 xmlns:aux / xmlns:exif。
+        let acr_with_existing = acr_settings_doc(
+            "",
+            "      <xmp:Label>Blue</xmp:Label>\n      <aux:Lens>Existing Lens</aux:Lens>\n",
+        );
+        let merged = merge_acr_metadata(&acr_with_existing, &meta, false).expect("ACR 合并应成功");
+        assert!(merged.contains("      <xmp:Rating>3</xmp:Rating>\n"));
+        assert!(
+            merged.contains("<xmp:Label>Blue</xmp:Label>"),
+            "write_label=false 时不得删除 ACR 块内既有色标: {}",
+            merged
+        );
+        assert!(
+            merged.contains("<aux:Lens>Existing Lens</aux:Lens>"),
+            "空白 lens_model 不得删除 ACR 块内既有镜头: {}",
+            merged
+        );
+        assert!(merged.contains("xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\""));
+        assert!(!merged.contains("xmlns:aux=\""));
+        assert!(!merged.contains("xmlns:exif=\""));
+
+        // write_label = true 但 label 为空串时同样不写 xmp:Label。
+        let empty_label_meta = XmpMetadata {
+            rating: 2,
+            label: String::new(),
+            ..Default::default()
+        };
+        let empty_core = serialize_core_metadata(&empty_label_meta, true);
+        assert_eq!(empty_core.body, "      <xmp:Rating>2</xmp:Rating>\n");
+        assert_eq!(empty_core.emitted_tags, vec!["xmp:Rating"]);
     }
 }
