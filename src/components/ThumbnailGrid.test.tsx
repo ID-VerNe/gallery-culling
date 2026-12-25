@@ -175,7 +175,10 @@ describe('ThumbnailGrid —— 色标色点（FR-02）', () => {
 
     const cell = await screen.findByRole('option', { name: /色标红/ });
     const dot = within(cell).getByRole('img', { name: '色标：红' });
-    expect(dot.className).toContain('bg-rose-500');
+    const svg = dot.querySelector('svg[data-label="Red"]');
+    expect(svg).not.toBeNull();
+    expect(svg).toHaveAttribute('data-label-shape', 'circle');
+    expect(svg!.firstElementChild?.getAttribute('class')).toContain('fill-rose-500');
   });
 
   it('无色标的格子不渲染色点', async () => {

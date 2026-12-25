@@ -85,4 +85,21 @@ describe('LabelDots —— 色点鼠标入口（SH-01）', () => {
       'ring-2 ring-white/80',
     );
   });
+
+  it('五个色标按钮各自渲染互不相同的几何形状 SVG，且 SVG 保持 aria-hidden', () => {
+    render(<LabelDots label="" onSelect={vi.fn()} />);
+
+    const buttons = screen.getAllByRole('button');
+    expect(buttons).toHaveLength(5);
+
+    const shapes = buttons.map((button) => {
+      const svg = button.querySelector('svg');
+      expect(svg).not.toBeNull();
+      expect(svg).toHaveAttribute('aria-hidden', 'true');
+      return svg!.getAttribute('data-label-shape');
+    });
+
+    expect(shapes).toEqual(['circle', 'triangle', 'square', 'diamond', 'star']);
+    expect(new Set(shapes).size).toBe(5);
+  });
 });

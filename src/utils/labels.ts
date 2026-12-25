@@ -33,6 +33,26 @@ export const LABEL_DOT_CLASS: Record<ColorLabel, string> = {
   Purple: 'bg-violet-400',
 };
 
+/** 色标 SVG 填充色，与 `LABEL_DOT_CLASS` 同源色阶。 */
+export const LABEL_FILL_CLASS: Record<ColorLabel, string> = {
+  Red: 'fill-rose-500',
+  Yellow: 'fill-amber-400',
+  Green: 'fill-emerald-500',
+  Blue: 'fill-sky-500',
+  Purple: 'fill-violet-400',
+};
+
+/** 五色色标对应的几何形状，提供不依赖色相的辨识线索（WCAG 2.2 SC 1.4.1 / G111）。 */
+export type LabelShape = 'circle' | 'triangle' | 'square' | 'diamond' | 'star';
+
+export const LABEL_SHAPES: Record<ColorLabel, LabelShape> = {
+  Red: 'circle',
+  Yellow: 'triangle',
+  Green: 'square',
+  Blue: 'diamond',
+  Purple: 'star',
+};
+
 /**
  * 快捷键：`Shift+1…5` 依次对应红/黄/绿/蓝/紫（issue #61）。
  *

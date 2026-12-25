@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Star, Check, X, Pin, Target, Wand2 } from 'lucide-react';
 import { PhotoGroupInfo } from '../types';
-import { LABEL_DOT_CLASS, LABEL_NAMES, isColorLabel } from '../utils/labels';
+import { LABEL_NAMES, isColorLabel } from '../utils/labels';
+import { ColorLabelBadge } from './ColorLabelBadge';
 import { GRID_THUMB_WIDTH, type ThumbnailLoader } from './thumbnailLoader';
 
 /** Stable, valid HTML id for a grid option, derived from the group id. */
@@ -210,12 +211,12 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
             </div>
           ) : null}
 
-          {/* 色标色点：与旗标角标并排，而不是替换它 —— 红标和淘汰是两回事 */}
+          {/* 色标徽章：与旗标角标并排，而不是替换它 —— 红标和淘汰是两回事 */}
           {isColorLabel(group.label) && (
-            <span
-              className={`w-2.5 h-2.5 rounded-full ring-1 ring-black/50 shadow-sm ${LABEL_DOT_CLASS[group.label]}`}
-              role="img"
-              aria-label={`色标：${LABEL_NAMES[group.label]}`}
+            <ColorLabelBadge
+              label={group.label}
+              size="sm"
+              ariaLabel={`色标：${LABEL_NAMES[group.label]}`}
               title={`色标：${LABEL_NAMES[group.label]}`}
             />
           )}

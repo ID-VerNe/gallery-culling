@@ -2,11 +2,11 @@ import React from 'react';
 import type { ColorLabel } from '../types';
 import {
   COLOR_LABELS,
-  LABEL_DOT_CLASS,
   LABEL_NAMES,
   LABEL_SHORTCUTS,
   isColorLabel,
 } from '../utils/labels';
+import { ColorLabelBadge } from './ColorLabelBadge';
 import { STATUS_DOT_BUTTON } from './viewportBarStyles';
 
 interface LabelDotsProps {
@@ -56,10 +56,7 @@ export const LabelDots: React.FC<LabelDotsProps> = ({ label, onSelect, scopeName
             aria-label={accessibleName}
             aria-pressed={pressed}
           >
-            <span
-              className={`block w-3 h-3 rounded-full ${LABEL_DOT_CLASS[color]}`}
-              aria-hidden="true"
-            />
+            <ColorLabelBadge label={color} size="md" />
           </button>
         );
       })}

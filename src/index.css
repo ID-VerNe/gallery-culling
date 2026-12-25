@@ -216,6 +216,15 @@
   [role='progressbar'] > * {
     background-color: Highlight;
   }
+
+  /* 色标几何形状：强制色模式下用系统前景色填充、系统底色外描边，保证在界面与照片上均清晰可辨。 */
+  .color-label-badge {
+    filter: none;
+  }
+  .color-label-badge > * {
+    fill: CanvasText;
+    stroke: Canvas;
+  }
 }
 
 /* ---------------------------------------------------------------

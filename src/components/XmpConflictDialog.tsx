@@ -13,7 +13,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { Modal } from './Modal';
-import { isColorLabel, LABEL_DOT_CLASS, labelName } from '../utils/labels';
+import { isColorLabel, labelName } from '../utils/labels';
+import { ColorLabelBadge } from './ColorLabelBadge';
 import { fileNameOf } from '../utils/pathNormalize';
 import type {
   CullStateSnapshot,
@@ -47,10 +48,7 @@ const StateView: React.FC<{ state: CullStateSnapshot }> = ({ state }) => (
     {state.flag === 'reject' && <span className="text-rose-300">淘汰</span>}
     {isColorLabel(state.label) && (
       <span className="flex items-center gap-1 text-white/70">
-        <span
-          className={`w-2 h-2 rounded-full ${LABEL_DOT_CLASS[state.label]}`}
-          aria-hidden="true"
-        />
+        <ColorLabelBadge label={state.label} size="xs" />
         {labelName(state.label)}标
       </span>
     )}

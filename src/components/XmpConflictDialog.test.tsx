@@ -64,6 +64,10 @@ describe('XmpConflictDialog —— 默认值与可见性', () => {
     // 第二张的磁盘值带淘汰与红标
     expect(screen.getAllByText('淘汰').length).toBeGreaterThan(0);
     expect(screen.getAllByText('红标').length).toBeGreaterThan(0);
+    const labelSvg = document.querySelector('svg[data-label="Red"]');
+    expect(labelSvg).not.toBeNull();
+    expect(labelSvg).toHaveAttribute('data-label-shape', 'circle');
+    expect(labelSvg).toHaveAttribute('aria-hidden', 'true');
   });
 
   it('空列表不渲染（刷新回来的 conflicts 可能被裁决清空，弹窗不该留个空壳）', () => {
