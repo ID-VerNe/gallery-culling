@@ -79,3 +79,72 @@ describe('材质三档令牌（issue #18 · PC-1 + PC-3）', () => {
     );
   });
 });
+
+function parseRgbTriplet(css, tokenName) {
+  const match = css.match(new RegExp(`${tokenName}\\s*:\\s*(\\d{1,3})\\s+(\\d{1,3})\\s+(\\d{1,3})\\s*;`));
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
+}
+
+describe('不透明模态面板令牌与对比视口画布统一', () => {
+  it('design-tokens.css 定义不透明 --color-bg-panel-rgb 通道三元组且暗于 Toast 底色', () => {
+    const tokens = readSrc('src/styles/design-tokens.css');
+    const panelRgb = parseRgbTriplet(tokens, '--color-bg-panel-rgb');
+    const toastRgb = parseRgbTriplet(tokens, '--color-bg-toast-rgb');
+    const baseRgb = parseRgbTriplet(tokens, '--color-bg-base-rgb');
+
+    expect(panelRgb).not.toBeNull();
+    expect(toastRgb).not.toBeNull();
+    expect(baseRgb).not.toBeNull();
+    // 模态层级应介于画布底色与 Toast 浮层之间（避免半透明透图，同时不压过 Toast）。
+    expect(panelRgb[0]).toBeGreaterThan(baseRgb[0]);
+    expect(panelRgb[0]).toBeLessThan(toastRgb[0]);
+    expect(tokens).not.toMatch(/--color-bg-panel\s*:/);
+  });
+
+  it('tailwind.config.js 把 background.panel 映射成 --color-bg-panel-rgb + <alpha-value>', () => {
+    const cfg = readSrc('tailwind.config.js');
+    expect(cfg).toMatch(/panel:\s*['"]rgb\(var\(--color-bg-panel-rgb\)\s*\/\s*<alpha-value>\)['"]/);
+  });
+
+  it('prefers-contrast: more 抬升 --color-bg-panel-rgb 且保持低于高对比 Toast 底色', () => {
+    const tokens = readSrc('src/styles/design-tokens.css');
+    const css = readSrc('src/index.css');
+    const contrastBlock = css.match(/@media\s*\(prefers-contrast:\s*more\)\s*\{[\s\S]*?\n\}/);
+    expect(contrastBlock).not.toBeNull();
+
+    const defaultPanel = parseRgbTriplet(tokens, '--color-bg-panel-rgb');
+    const hcPanel = parseRgbTriplet(contrastBlock[0], '--color-bg-panel-rgb');
+    const hcToast = parseRgbTriplet(contrastBlock[0], '--color-bg-toast-rgb');
+
+    expect(defaultPanel).not.toBeNull();
+    expect(hcPanel).not.toBeNull();
+    expect(hcToast).not.toBeNull();
+    expect(hcPanel[0]).toBeGreaterThan(defaultPanel[0]);
+    expect(hcPanel[0]).toBeLessThan(hcToast[0]);
+  });
+
+  it('Modal 面板使用 bg-background-panel', () => {
+    const modal = readSrc('src/components/Modal.tsx');
+    expect(modal).toContain('bg-background-panel');
+  });
+
+  it('SplitCompareViewport 与 BeforeAfterViewport 外壳及照片窗格统一走 bg-background-base', () => {
+    const sc = readSrc('src/components/SplitCompareViewport.tsx');
+    const ba = readSrc('src/components/BeforeAfterViewport.tsx');
+
+    // 不得残留裸 bg-background-surface（允许 bg-background-surface-hover 交互态）。
+    expect(sc).not.toMatch(/\bbg-background-surface(?![-\w])/);
+    expect(ba).not.toMatch(/\bbg-background-surface(?![-\w])/);
+
+    // 外壳与所有 data-viewport-photo 窗格均使用 bg-background-base。
+    expect(sc).toContain('className="flex-1 flex flex-col h-full w-full bg-background-base relative"');
+    expect(sc).toMatch(/data-viewport-photo[\s\S]*?bg-background-base/);
+
+    expect(ba).toContain('className="flex-1 flex flex-col h-full w-full bg-background-base relative select-none"');
+    const baPhotoPanes = [...ba.matchAll(/data-viewport-photo[\s\S]*?className=\{`([^`]+)`\}/g)];
+    expect(baPhotoPanes).toHaveLength(2);
+    for (const [, cls] of baPhotoPanes) {
+      expect(cls).toContain('bg-background-base');
+    }
+  });
+});
