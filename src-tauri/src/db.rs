@@ -43,6 +43,7 @@ pub(crate) fn settings_pairs(settings: &AppSettings) -> Vec<(&'static str, Strin
         ("lumen_cli_path", settings.lumen_cli_path.clone()),
         ("lumen_expect_ai", settings.lumen_expect_ai.to_string()),
         ("tone_auto_save", settings.tone_auto_save.to_string()),
+        ("shortcut_preset", settings.shortcut_preset.clone()),
     ]
 }
 
@@ -68,6 +69,11 @@ pub(crate) fn apply_setting(settings: &mut AppSettings, key: &str, value: &str) 
         "tone_auto_save" => {
             if let Ok(v) = value.parse::<bool>() {
                 settings.tone_auto_save = v;
+            }
+        }
+        "shortcut_preset" => {
+            if matches!(value, "left_hand" | "lightroom_classic") {
+                settings.shortcut_preset = value.to_string();
             }
         }
         _ => {}
@@ -1303,10 +1309,14 @@ mod tests {
         );
         // issue #67：调色自动保存默认开启，且必须与其它键一起落盘
         assert_eq!(map.get("tone_auto_save").map(String::as_str), Some("true"));
+        assert_eq!(
+            map.get("shortcut_preset").map(String::as_str),
+            Some("left_hand")
+        );
         // 既有 5 键不回归
         assert!(map.contains_key("photoshop_path"));
         assert!(map.contains_key("thumbnail_width"));
-        assert_eq!(map.len(), 9);
+        assert_eq!(map.len(), 10);
     }
 
     #[test]
@@ -1385,6 +1395,28 @@ mod tests {
         let (db, path) = temp_db("tone_auto_save_missing");
         let loaded = db.load_settings().unwrap();
         assert!(loaded.tone_auto_save);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn shortcut_preset_roundtrip_and_invalid_value_guard() {
+        let (db, path) = temp_db("shortcut_preset_reload");
+        // 老库缺键时回落 left_hand
+        let initial = db.load_settings().unwrap();
+        assert_eq!(initial.shortcut_preset, "left_hand");
+
+        // 切到 lightroom_classic 并跨重载保留
+        let mut s = AppSettings::default();
+        s.shortcut_preset = "lightroom_classic".to_string();
+        db.save_settings(&s).unwrap();
+        let loaded = db.load_settings().unwrap();
+        assert_eq!(loaded.shortcut_preset, "lightroom_classic");
+
+        // 非法值不得污染当前预设
+        let mut guarded = loaded;
+        apply_setting(&mut guarded, "shortcut_preset", "invalid_preset");
+        assert_eq!(guarded.shortcut_preset, "lightroom_classic");
+
         let _ = std::fs::remove_file(&path);
     }
 

@@ -49,6 +49,7 @@ import {
 } from './types';
 import { DEFAULT_TONE } from './utils/autoTone';
 import { isToneAutoSaveEnabled } from './utils/toneAutoSave';
+import { resolveShortcutPreset } from './utils/shortcutCatalog';
 import { sortAlbumGroups, toAlbumItems } from './utils/albumGroups';
 import { isSameDir } from './utils/pathNormalize';
 import { usesExifField } from './utils/queryMatch';
@@ -641,7 +642,9 @@ function AppShell() {
     applyLabel,
   ]);
 
-  // Register single-handed keyboard shortcuts
+  const shortcutPreset = resolveShortcutPreset(settings);
+
+  // Register keyboard shortcuts (left-hand default or Lightroom Classic preset)
   useKeyboardShortcuts({
     onPrev: guardedPrev,
     onNext: guardedNext,
@@ -672,6 +675,7 @@ function AppShell() {
     onOpenExport: () => setIsExportOpen(true),
     onUndo: () => void handleUndo(),
     onRedo: () => void handleRedo(),
+    shortcutPreset,
   });
 
   // Empty-state copy. "No folder loaded" and "filter matched nothing" are
@@ -953,6 +957,7 @@ function AppShell() {
           external.viewMode !== 'split' ? handleHoldOriginalStart : undefined
         }
         onHoldOriginalEnd={external.viewMode !== 'split' ? handleHoldOriginalEnd : undefined}
+        shortcutPreset={shortcutPreset}
       />
 
       {/* Batch Export Modal */}
@@ -1034,6 +1039,7 @@ function AppShell() {
       <ShortcutHelpModal
         isOpen={isShortcutHelpOpen}
         onClose={() => setIsShortcutHelpOpen(false)}
+        shortcutPreset={shortcutPreset}
       />
 
       {updateDialog}

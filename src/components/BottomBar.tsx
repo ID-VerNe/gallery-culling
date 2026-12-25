@@ -1,5 +1,5 @@
 import React from 'react';
-import { PhotoGroupInfo, ToneAdjustments, type ColorLabel } from '../types';
+import { PhotoGroupInfo, ToneAdjustments, type ColorLabel, type ShortcutPreset } from '../types';
 import {
   Check,
   ExternalLink,
@@ -18,7 +18,13 @@ import {
   Maximize,
 } from 'lucide-react';
 // 键位表单一归属（issue #51）：速查行按 id 从目录取，不在此另写一份文案。
-import { BAR_SHORTCUT_IDS, findShortcut } from '../utils/shortcutCatalog';
+import {
+  BAR_SHORTCUT_IDS,
+  DEFAULT_SHORTCUT_PRESET,
+  SHORTCUT_PRESET_LABELS,
+  SHORTCUT_PRESET_SHORT_LABELS,
+  findShortcut,
+} from '../utils/shortcutCatalog';
 import { LABEL_NAMES, isColorLabel } from '../utils/labels';
 import { LabelDots } from './LabelDots';
 import {
@@ -59,10 +65,6 @@ export interface StatusZoom {
   onZoomIn: () => void;
   onReset: () => void;
 }
-
-/** 帮助 / 元数据入口的键帽也从目录派生（issue #61 起 `?` → `F1`、`M` → `G`）。 */
-const HELP_KEYS = findShortcut('help')?.keys ?? 'F1';
-const LENS_META_KEYS = findShortcut('lens-meta')?.keys ?? 'G';
 
 interface BottomBarProps {
   /** 一个或多个窗格；空数组 = 未加载照片。 */
@@ -109,6 +111,8 @@ interface BottomBarProps {
    */
   onHoldOriginalStart?: () => void;
   onHoldOriginalEnd?: () => void;
+  /** 当前生效的快捷键方案预设（缺省左手单手方案）。 */
+  shortcutPreset?: ShortcutPreset;
 }
 
 /**
@@ -144,7 +148,14 @@ export const BottomBar: React.FC<BottomBarProps> = ({
   onTogglePinCurrent,
   onHoldOriginalStart,
   onHoldOriginalEnd,
+  shortcutPreset = DEFAULT_SHORTCUT_PRESET,
 }) => {
+  const helpKeys = findShortcut('help', shortcutPreset)?.keys ?? 'F1';
+  const lensMetaKeys = findShortcut('lens-meta', shortcutPreset)?.keys ?? 'G';
+  const holdOriginalTitle =
+    shortcutPreset === 'lightroom_classic'
+      ? '按住查看原片（也可按住 \\ 或 V）'
+      : '按住查看原片（也可按住 V）';
   const humanIndex = totalCount > 0 ? currentIndex + 1 : 0;
   const counterText = searchActive
     ? `宫格筛选 ${searchResultCount}/${totalCount} · 当前 ${humanIndex}/${totalCount}`
@@ -185,8 +196,16 @@ export const BottomBar: React.FC<BottomBarProps> = ({
           aria-label="常用快捷键提示"
         >
           {/* issue #51：文案来自 `src/utils/shortcutCatalog.ts`，这里只按 id 取。 */}
+          <span
+            data-shortcut-preset={shortcutPreset}
+            className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] text-white/75 shrink-0"
+            title={`当前快捷键方案：${SHORTCUT_PRESET_LABELS[shortcutPreset]}`}
+          >
+            {SHORTCUT_PRESET_SHORT_LABELS[shortcutPreset]}
+          </span>
+          <Separator />
           {BAR_SHORTCUT_IDS.map((id) => {
-            const item = findShortcut(id);
+            const item = findShortcut(id, shortcutPreset);
             if (!item) return null;
             return (
               <React.Fragment key={id}>
@@ -198,10 +217,10 @@ export const BottomBar: React.FC<BottomBarProps> = ({
           <button
             onClick={onOpenShortcutHelp}
             className={`${STATUS_BUTTON} px-0.5`}
-            title={`查看全部快捷键（${HELP_KEYS}）`}
+            title={`查看全部快捷键（${helpKeys}）`}
             aria-label="查看全部快捷键"
           >
-            <KeyCap>{HELP_KEYS}</KeyCap>
+            <KeyCap>{helpKeys}</KeyCap>
             <span>全部快捷键</span>
           </button>
         </div>
@@ -252,7 +271,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
           <button
             onClick={onOpenMetadataModal}
             className={`${STATUS_BUTTON} ${twoPane ? 'hidden 2xl:flex' : 'hidden lg:flex'}`}
-            title={`编辑镜头元数据（${LENS_META_KEYS}）`}
+            title={`编辑镜头元数据（${lensMetaKeys}）`}
             aria-label="编辑镜头元数据"
           >
             <Sliders className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -294,7 +313,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
             onPointerLeave={onHoldOriginalEnd}
             onPointerCancel={onHoldOriginalEnd}
             className={`${STATUS_BUTTON} ${twoPane ? 'hidden 2xl:flex' : 'hidden lg:flex'}`}
-            title="按住查看原片（也可按住 V）"
+            title={holdOriginalTitle}
             aria-label="按住查看原片"
           >
             <Eye className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -345,7 +364,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
         <button
           onClick={onOpenShortcutHelp}
           className={STATUS_ICON_BUTTON}
-          title={`查看全部快捷键（${HELP_KEYS}）`}
+          title={`查看全部快捷键（${helpKeys}）`}
           aria-label="查看全部快捷键"
         >
           <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
