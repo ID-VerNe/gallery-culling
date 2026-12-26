@@ -6,6 +6,7 @@ import type {
   AlbumOpenResult,
   AlbumSaveResult,
   AppSettings,
+  BatchMetadataResult,
   CullFlag,
   ExportItem,
   ExportOutcome,
@@ -276,8 +277,8 @@ export const api = {
     lensModel?: string,
     focalLength?: string,
     aperture?: string,
-  ): Promise<number> => {
-    return await invoke<number>('batch_update_metadata_cmd', {
+  ): Promise<BatchMetadataResult> => {
+    return await invoke<BatchMetadataResult>('batch_update_metadata_cmd', {
       filePaths,
       lensModel: lensModel || null,
       focalLength: focalLength || null,

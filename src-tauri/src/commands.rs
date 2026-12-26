@@ -106,10 +106,10 @@ pub use cullcheck::{
 };
 
 pub use xmprw::{
-    __cmd__batch_update_metadata_cmd, __cmd__update_rating_flag_cmd,
-    __tauri_command_name_batch_update_metadata_cmd,
-    __tauri_command_name_update_rating_flag_cmd,
-    batch_update_metadata_cmd, update_rating_flag_cmd,
+    __cmd__batch_update_metadata_cmd, __cmd__cancel_metadata_batch_cmd,
+    __cmd__update_rating_flag_cmd, __tauri_command_name_batch_update_metadata_cmd,
+    __tauri_command_name_cancel_metadata_batch_cmd, __tauri_command_name_update_rating_flag_cmd,
+    batch_update_metadata_cmd, cancel_metadata_batch_cmd, update_rating_flag_cmd,
 };
 
 pub use xmprefresh::{
