@@ -153,15 +153,20 @@ export function runOne(row, spawn = spawnSync) {
   return result.status ?? 1;
 }
 
-/** 片内逐条串行跑；返回 { results: [{row, status, seconds}], elapsed }。 */
-export function runRows(rows, failFast = false) {
+/**
+ * 片内逐条串行跑；返回 { results: [{row, status, seconds}], elapsed }。
+ *
+ * `runner` 可注入，便于单测在不启动子进程的情况下覆盖 `--fail-fast` 等分支。
+ */
+export function runRows(rows, failFast = false, runner = runOne) {
   const results = [];
   const total = rows.length;
   const started = Date.now();
 
-  rows.forEach((row, index) => {
+  for (let index = 0; index < total; index += 1) {
+    const row = rows[index];
     const tick = Date.now();
-    const code = runOne(row);
+    const code = runner(row);
     const seconds = (Date.now() - tick) / 1000;
     const status = code === 0 ? PASSED : FAILED;
     results.push({ row, status, seconds });
@@ -171,8 +176,9 @@ export function runRows(rows, failFast = false) {
         results.push({ row: rest, status: SKIPPED, seconds: 0 });
       }
       console.log(`  后续 ${total - index - 1} 条未执行（--fail-fast）`);
+      break;
     }
-  });
+  }
 
   return { results, elapsed: (Date.now() - started) / 1000 };
 }

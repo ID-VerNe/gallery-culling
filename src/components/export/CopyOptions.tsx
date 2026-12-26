@@ -26,7 +26,7 @@ export const CopyOptions: React.FC<CopyOptionsProps> = ({
     <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-background-base p-2.5 rounded border border-border-default">
       <label
         htmlFor="export-include-raw"
-        className="focus-ring flex items-center gap-2 cursor-pointer rounded p-1 hover:bg-background-surface-hover transition-colors"
+        className="focus-ring-within flex items-center gap-2 cursor-pointer rounded p-1 hover:bg-background-surface-hover transition-colors"
       >
         <input
           id="export-include-raw"
@@ -41,7 +41,7 @@ export const CopyOptions: React.FC<CopyOptionsProps> = ({
 
       <label
         htmlFor="export-include-jpg"
-        className="focus-ring flex items-center gap-2 cursor-pointer rounded p-1 hover:bg-background-surface-hover transition-colors"
+        className="focus-ring-within flex items-center gap-2 cursor-pointer rounded p-1 hover:bg-background-surface-hover transition-colors"
       >
         <input
           id="export-include-jpg"

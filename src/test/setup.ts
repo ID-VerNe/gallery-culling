@@ -222,6 +222,20 @@ export function simulateOsFullscreenChange(fullscreen: boolean): void {
   }
 }
 
+type DragDropPayload =
+  | { type: 'enter'; paths: string[]; position: { x: number; y: number } }
+  | { type: 'over'; position: { x: number; y: number } }
+  | { type: 'drop'; paths: string[]; position: { x: number; y: number } }
+  | { type: 'leave' };
+
+type DragDropHandler = (event: { payload: DragDropPayload }) => void;
+const dragDropHandlers = new Set<DragDropHandler>();
+
+/** 触发一次 Tauri 窗口拖放事件，供拖放打开文件夹的集成用例使用。 */
+export function emitDragDropEvent(payload: DragDropPayload): void {
+  dragDropHandlers.forEach((h) => h({ payload }));
+}
+
 /** 清空窗口钩子状态（套件之间隔离）。 */
 export function resetMockWindow(): void {
   closeRequestedHandler = null;
@@ -230,6 +244,7 @@ export function resetMockWindow(): void {
   destroyError = null;
   mockFullscreen = false;
   resizeHandlers = [];
+  dragDropHandlers.clear();
 }
 
 vi.mock('@tauri-apps/api/window', () => ({
@@ -253,6 +268,18 @@ vi.mock('@tauri-apps/api/window', () => ({
       resizeHandlers.push(handler);
       return () => {
         resizeHandlers = resizeHandlers.filter((h) => h !== handler);
+      };
+    }),
+  }),
+}));
+
+vi.mock('@tauri-apps/api/webviewWindow', () => ({
+  getCurrentWebviewWindow: () => ({
+    label: 'main',
+    onDragDropEvent: vi.fn(async (handler: DragDropHandler) => {
+      dragDropHandlers.add(handler);
+      return () => {
+        dragDropHandlers.delete(handler);
       };
     }),
   }),
@@ -329,30 +356,6 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
   save: vi.fn(async () => null),
   message: vi.fn(async () => undefined),
   confirm: vi.fn(async () => false),
-}));
-
-vi.mock('@tauri-apps/plugin-fs', () => ({
-  readFile: vi.fn(async () => new Uint8Array()),
-  writeFile: vi.fn(async () => undefined),
-  exists: vi.fn(async () => false),
-  mkdir: vi.fn(async () => undefined),
-  readDir: vi.fn(async () => []),
-  remove: vi.fn(async () => undefined),
-}));
-
-vi.mock('@tauri-apps/plugin-shell', () => ({
-  Command: class {
-    execute() {
-      return Promise.resolve({ code: 0, stdout: '', stderr: '' });
-    }
-  },
-  open: vi.fn(async () => null),
-}));
-
-vi.mock('@tauri-apps/plugin-os', () => ({
-  platform: vi.fn(async () => 'windows'),
-  arch: vi.fn(async () => 'x86_64'),
-  type: vi.fn(async () => 'Windows'),
 }));
 
 vi.mock('@tauri-apps/plugin-opener', () => ({

@@ -1,3 +1,26 @@
+import type { AppSettings, ShortcutPreset } from '../types';
+
+export const DEFAULT_SHORTCUT_PRESET: ShortcutPreset = 'left_hand';
+
+export const SHORTCUT_PRESET_LABELS: Record<ShortcutPreset, string> = {
+  left_hand: '左手单手方案',
+  lightroom_classic: 'Lightroom Classic 兼容',
+};
+
+export const SHORTCUT_PRESET_SHORT_LABELS: Record<ShortcutPreset, string> = {
+  left_hand: '左手方案',
+  lightroom_classic: 'LR 方案',
+};
+
+/** 归一化快捷键方案：缺键或非法值一律回落左手单手方案，确保升级用户零行为漂移。 */
+export function resolveShortcutPreset(
+  settings?: Pick<AppSettings, 'shortcutPreset'> | null,
+): ShortcutPreset {
+  return settings?.shortcutPreset === 'lightroom_classic'
+    ? 'lightroom_classic'
+    : DEFAULT_SHORTCUT_PRESET;
+}
+
 /**
  * 键位目录（issue #51 / #61）—— 快捷键字符串与文案的**单一事实来源**。
  *
@@ -93,6 +116,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { id: 'toggle-sidebar', keys: 'Tab', label: '收起 / 展开右侧边栏' },
       { id: 'fullscreen', keys: 'F11 / Shift + F', label: '进入 / 退出全屏看图（裸 F 为保留）' },
       { id: 'lights-out', keys: 'L', label: '切换关灯模式（正常 / 柔和暗场 / 纯黑暗房）' },
+      { id: 'clipping-overlay', keys: 'J', label: '切换高光 / 暗部溢出警告叠加层' },
       { id: 'help', keys: 'F1', label: '打开 / 关闭快捷键帮助' },
       {
         id: 'escape',
@@ -166,13 +190,57 @@ export const BAR_SHORTCUT_IDS: readonly string[] = [
   'hold-original',
 ];
 
-const SHORTCUT_BY_ID = new Map(
-  [...SHORTCUT_GROUPS.flatMap((group) => group.items), ...MOUSE_SHORTCUTS].map(
-    (item) => [item.id, item] as const,
-  ),
-);
+const LIGHTROOM_CLASSIC_OVERRIDES: Record<string, Partial<Pick<ShortcutItem, 'keys' | 'label'>>> = {
+  prev: { keys: '← / A' },
+  next: { keys: '→ / D' },
+  search: { keys: '/ 或 Ctrl/⌘ + F' },
+  clear: { keys: 'U / 0 / R' },
+  pick: { keys: 'P', label: '标记保留 (Pick)（也支持 F）' },
+  'label-left': {
+    keys: '6 ~ 9',
+    label: '色标：红 / 黄 / 绿 / 蓝（Shift + 1 ~ 5 含紫，再按一次取消）',
+  },
+  'hold-original': { keys: '\\（按住）', label: '临时查看原片（也支持按住 V）' },
+  help: { keys: '?', label: '打开 / 关闭快捷键帮助（也支持 F1）' },
+};
 
-/** 按 id 取条目；不存在返回 `undefined`（底栏与用例都会在缺失时显式报错）。 */
-export function findShortcut(id: string): ShortcutItem | undefined {
-  return SHORTCUT_BY_ID.get(id);
+const LIGHTROOM_CLASSIC_GROUPS: ShortcutGroup[] = SHORTCUT_GROUPS.map((group) => ({
+  ...group,
+  items: group.items.map((item) => {
+    const override = LIGHTROOM_CLASSIC_OVERRIDES[item.id];
+    return override ? { ...item, ...override } : item;
+  }),
+}));
+
+const GROUPS_BY_PRESET: Record<ShortcutPreset, ShortcutGroup[]> = {
+  left_hand: SHORTCUT_GROUPS,
+  lightroom_classic: LIGHTROOM_CLASSIC_GROUPS,
+};
+
+/** 按快捷键方案获取分组键位表（默认左手单手方案）。 */
+export function getShortcutGroups(
+  preset: ShortcutPreset = DEFAULT_SHORTCUT_PRESET,
+): ShortcutGroup[] {
+  return GROUPS_BY_PRESET[preset] ?? SHORTCUT_GROUPS;
+}
+
+const SHORTCUT_BY_PRESET: Record<ShortcutPreset, Map<string, ShortcutItem>> = {
+  left_hand: new Map(
+    [...SHORTCUT_GROUPS.flatMap((group) => group.items), ...MOUSE_SHORTCUTS].map(
+      (item) => [item.id, item] as const,
+    ),
+  ),
+  lightroom_classic: new Map(
+    [...LIGHTROOM_CLASSIC_GROUPS.flatMap((group) => group.items), ...MOUSE_SHORTCUTS].map(
+      (item) => [item.id, item] as const,
+    ),
+  ),
+};
+
+/** 按 id 与方案取条目；不存在返回 `undefined`（底栏与用例都会在缺失时显式报错）。 */
+export function findShortcut(
+  id: string,
+  preset: ShortcutPreset = DEFAULT_SHORTCUT_PRESET,
+): ShortcutItem | undefined {
+  return (SHORTCUT_BY_PRESET[preset] ?? SHORTCUT_BY_PRESET.left_hand).get(id);
 }

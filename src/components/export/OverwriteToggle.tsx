@@ -23,7 +23,7 @@ export const OverwriteToggle: React.FC<OverwriteToggleProps> = ({
 }) => (
   <label
     htmlFor="export-overwrite"
-    className={`focus-ring flex items-start gap-2 rounded p-1 transition-colors ${
+    className={`focus-ring-within flex items-start gap-2 rounded p-1 transition-colors ${
       disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-background-surface-hover'
     }`}
   >
