@@ -135,7 +135,7 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
         onPointerUp={bind.onPointerUp}
         onPointerCancel={bind.onPointerUp}
         onDoubleClick={bind.onDoubleClick}
-        className={`relative flex-1 bg-background-surface overflow-hidden flex items-center justify-center border-r border-border-subtle last:border-r-0 select-none ${
+        className={`relative flex-1 bg-background-base overflow-hidden flex items-center justify-center border-r border-border-subtle last:border-r-0 select-none ${
           zoom.isDragging ? 'cursor-grabbing' : 'cursor-grab'
         } ${isPinned ? 'ring-2 ring-inset ring-amber-500/50' : ''}`}
       >
@@ -239,7 +239,7 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full w-full bg-background-surface relative">
+    <div className="flex-1 flex flex-col h-full w-full bg-background-base relative">
       {/* Top Sync & Compare Control Bar */}
       <ViewportHeaderBar
         icon={<Columns2 className="w-4 h-4 text-white shrink-0" aria-hidden="true" />}

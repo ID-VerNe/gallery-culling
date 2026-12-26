@@ -1,7 +1,9 @@
-import { useState, useMemo, useCallback, useRef } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { FolderOpen } from 'lucide-react';
 import { TopBar } from './components/TopBar';
 import { ThumbnailGrid } from './components/ThumbnailGrid';
-import { PreviewViewport, type PreviewZoomApi } from './components/PreviewViewport';
+import { PreviewViewport } from './components/PreviewViewport';
 import { BeforeAfterViewport } from './components/BeforeAfterViewport';
 import { SplitCompareViewport } from './components/SplitCompareViewport';
 import { TonalAdjuster } from './components/TonalAdjuster';
@@ -32,6 +34,7 @@ import { useXmpRefresh } from './hooks/useXmpRefresh';
 import { useAlbum } from './hooks/useAlbum';
 import { useLrcatImport } from './hooks/useLrcatImport';
 import { useToneEditing } from './hooks/useToneEditing';
+import { useHistogramAnalysis } from './hooks/useHistogramAnalysis';
 import { useSidebarCrossFade, type SidebarPanel } from './hooks/useSidebarCrossFade';
 import { useToneBatch } from './hooks/useToneBatch';
 import { useTaskMutex, useActivity, TaskMutexProvider } from './hooks/useTaskMutex';
@@ -40,15 +43,21 @@ import { toLumenGateStatus, useLumenStatus } from './hooks/useLumenStatus';
 import { useLumenOrchestration } from './hooks/useLumenOrchestration';
 import { useExternalApps } from './hooks/useExternalApps';
 import { useScanSessionPolicy } from './hooks/useScanSessionPolicy';
-import { selectStatusPanes, selectStatusZoom } from './utils/statusViewModel';
+import { selectStatusPanes } from './utils/statusViewModel';
+import {
+  createPreviewZoomStore,
+  type PreviewZoomStore,
+} from './utils/previewZoomStore';
 import { selectViewportEmptyState } from './utils/viewportEmptyState';
 import {
   PhotoGroupInfo,
+  RecentFolderEntry,
   SortOrder,
   ToneAdjustments,
 } from './types';
 import { DEFAULT_TONE } from './utils/autoTone';
 import { isToneAutoSaveEnabled } from './utils/toneAutoSave';
+import { resolveShortcutPreset } from './utils/shortcutCatalog';
 import { sortAlbumGroups, toAlbumItems } from './utils/albumGroups';
 import { isSameDir } from './utils/pathNormalize';
 import { usesExifField } from './utils/queryMatch';
@@ -70,21 +79,32 @@ function AppShell() {
   // 暂存 startupHistoryRef，扫描完成时作兜底（扫描时读回为空才用），
   // 与 userMovedDuringScan 的“用户优先”不冲突。经由回调异步触发，
   // 此时后面声明的 startupHistoryRef 已初始化（与 setJpgFolder 同模式）。
-  const { settings, applySettings, persistFolders, lumenRefreshToken } =
-    useAppSettings((s) => {
-      if (s.defaultJpgFolder) {
-        setJpgFolder(s.defaultJpgFolder);
-        const folder = s.defaultJpgFolder;
-        void api
-          .loadSession(folder)
-          .then((h) => {
-            if (h) startupHistoryRef.current = { folder, index: h[0] };
-          })
-          .catch(() => {});
-      }
-      if (s.defaultRawFolder) setRawFolder(s.defaultRawFolder);
-      if (s.sortOrder) setSortOrder(s.sortOrder as SortOrder);
-    });
+  const {
+    settings,
+    recentFolders,
+    applySettings,
+    persistFolders,
+    persistIncludeSubfolders,
+    removeRecentFolder,
+    clearRecentFolders,
+    lumenRefreshToken,
+  } = useAppSettings((s) => {
+    if (s.defaultJpgFolder) {
+      setJpgFolder(s.defaultJpgFolder);
+      const folder = s.defaultJpgFolder;
+      void api
+        .loadSession(folder)
+        .then((h) => {
+          if (h) startupHistoryRef.current = { folder, index: h[0] };
+        })
+        .catch(() => {});
+    }
+    if (s.defaultRawFolder) setRawFolder(s.defaultRawFolder);
+    if (s.sortOrder) setSortOrder(s.sortOrder as SortOrder);
+    if (typeof s.includeSubfolders === 'boolean') {
+      setIncludeSubfolders(s.includeSubfolders);
+    }
+  });
   const {
     dialog: updateDialog,
     currentVersion,
@@ -277,12 +297,14 @@ function AppShell() {
     // 重新扫描后旧命令指向的照片可能已不在列表里，撤销会写到一个不该碰的文件上。
     beforeScan: clearCullUndo,
     persistFolders,
+    persistIncludeSubfolders,
     getSelectedIndex,
   });
   const {
     jpgFolder,
     rawFolder,
     sortOrder,
+    includeSubfolders,
     isLoading,
     scanError,
     scanTask,
@@ -291,16 +313,93 @@ function AppShell() {
     handleBrowseJpg,
     handleBrowseRaw,
     handleBrowseAuto,
+    openFolderPath,
+    openRecentFolder,
     handleJpgFolderChange,
     handleRawFolderChange,
+    handleToggleIncludeSubfolders,
     folderDetection,
     setJpgFolder,
     setRawFolder,
+    setIncludeSubfolders,
     setSortOrder,
     handleSortOrderChange,
     dismissScanError,
   } = scan;
   const [isHoldOriginal, setIsHoldOriginal] = useState(false);
+  const [previewImageEl, setPreviewImageEl] = useState<HTMLImageElement | null>(null);
+  const [previewLoadToken, setPreviewLoadToken] = useState(0);
+  const [showHighlightClipping, setShowHighlightClipping] = useState(false);
+  const [showShadowClipping, setShowShadowClipping] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [missingRecentEntry, setMissingRecentEntry] = useState<RecentFolderEntry | null>(null);
+
+  const scanBusyReason = useCallback((): string | null => {
+    if (isLoading || scanTask.isRunning) {
+      return '正在扫描照片，请等待完成或取消后再打开其他文件夹。';
+    }
+    return mutex.blockReason('scan');
+  }, [isLoading, scanTask.isRunning, mutex]);
+
+  const handleSelectRecentFolder = useCallback(
+    (entry: RecentFolderEntry) => {
+      const blocked = scanBusyReason();
+      if (blocked) {
+        toast.info(blocked);
+        return;
+      }
+      void openRecentFolder(entry).then((ok) => {
+        if (!ok) setMissingRecentEntry(entry);
+      });
+    },
+    [scanBusyReason, openRecentFolder, toast],
+  );
+
+  // Tauri 窗口拖放监听：拖入悬停显示全视口遮罩，放下后直接识别并扫描首个目录。
+  const dropActionRef = useRef<(path: string) => void>(() => {});
+  dropActionRef.current = (path: string) => {
+    const blocked = scanBusyReason();
+    if (blocked) {
+      toast.info(blocked);
+      return;
+    }
+    void openFolderPath(path);
+  };
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    try {
+      const win = getCurrentWebviewWindow();
+      void win
+        .onDragDropEvent((event) => {
+          if (disposed) return;
+          const { payload } = event;
+          if (payload.type === 'enter' || payload.type === 'over') {
+            setIsDragOver(true);
+          } else if (payload.type === 'leave') {
+            setIsDragOver(false);
+          } else if (payload.type === 'drop') {
+            setIsDragOver(false);
+            const firstPath = payload.paths[0];
+            if (firstPath) {
+              dropActionRef.current(firstPath);
+            }
+          }
+        })
+        .then((fn) => {
+          if (disposed) fn();
+          else unlisten = fn;
+        })
+        .catch(() => {});
+    } catch {
+      // 非 Tauri 浏览器预览环境（如无头截图）下静默降级。
+    }
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   // LUMEN RAW engine handshake (P0). Zero requests while disabled — the hook
   // itself owns the 1.5s delay and the silent degradation.
@@ -518,6 +617,41 @@ function AppShell() {
     setIsHoldOriginal(false);
   }, []);
 
+  const handlePreviewImageElement = useCallback(
+    (el: HTMLImageElement | null) => {
+      setPreviewImage(el);
+      setPreviewImageEl(el);
+    },
+    [setPreviewImage],
+  );
+
+  const handlePreviewImageLoaded = useCallback(() => {
+    setPreviewLoadToken((t) => t + 1);
+  }, []);
+
+  const handleToggleClipping = useCallback(() => {
+    const next = !(showHighlightClipping || showShadowClipping);
+    setShowHighlightClipping(next);
+    setShowShadowClipping(next);
+  }, [showHighlightClipping, showShadowClipping]);
+
+  const handleToggleHighlightClipping = useCallback(() => {
+    setShowHighlightClipping((prev) => !prev);
+  }, []);
+
+  const handleToggleShadowClipping = useCallback(() => {
+    setShowShadowClipping((prev) => !prev);
+  }, []);
+
+  const { histogram, status: histogramStatus } = useHistogramAnalysis({
+    imgElement: external.viewMode === 'single' ? previewImageEl : null,
+    photoId: currentGroup?.id,
+    imageLoadToken: previewLoadToken,
+    tone: currentTone,
+    isHoldOriginal,
+    enabled: tonalPanelVisible,
+  });
+
   // Save session when index changes — debounced (M-17).
   //
   // 原先 `selectedIndex` 每变一次就一次 IPC + 一次 SQLite 写：连按方向键约
@@ -592,18 +726,26 @@ function AppShell() {
   const handleToggleOneToOne = useCallback(() => oneToOneRef.current(), []);
 
   /**
-   * 状态栏缩放组（issue #62）：单图视口把缩放面交给宿主，读数和按钮画在
-   * 窗口底栏；双图 / 前后对照顶部已有自己的控制条，不占用底栏。
+   * 状态栏缩放组（issue #62）：单图视口把缩放面交给外部订阅 store，
+   * 仅由 BottomBarZoomControls 叶子订阅，避免每次滚轮缩放触发 AppShell 整树重渲染。
    */
-  const [previewZoom, setPreviewZoom] = useState<PreviewZoomApi | null>(null);
-  const statusZoom = useMemo(
-    () =>
-      selectStatusZoom({
-        viewMode: external.viewMode,
-        currentGroup,
-        previewZoom,
-      }),
-    [external.viewMode, currentGroup, previewZoom],
+  const previewZoomStoreRef = useRef<PreviewZoomStore | null>(null);
+  if (!previewZoomStoreRef.current) {
+    previewZoomStoreRef.current = createPreviewZoomStore();
+  }
+  const previewZoomStore = previewZoomStoreRef.current;
+
+  const handleFilterReset = useCallback(() => {
+    setFilterMode('all');
+  }, [setFilterMode]);
+
+  const handleSearchOpenChange = useCallback(
+    (open: boolean) => {
+      setGridSearchOpen(open);
+      if (!open) setGridSearch('');
+      else setGridSearchFocusToken((t) => t + 1);
+    },
+    [setGridSearchOpen, setGridSearch, setGridSearchFocusToken],
   );
 
   /**
@@ -641,7 +783,9 @@ function AppShell() {
     applyLabel,
   ]);
 
-  // Register single-handed keyboard shortcuts
+  const shortcutPreset = resolveShortcutPreset(settings);
+
+  // Register keyboard shortcuts (left-hand default or Lightroom Classic preset)
   useKeyboardShortcuts({
     onPrev: guardedPrev,
     onNext: guardedNext,
@@ -664,6 +808,7 @@ function AppShell() {
     onOpenMetadataModal: () => setIsMetadataOpen(true),
     onToggleBeforeAfter: external.toggleBeforeAfter,
     onToggleTonalPanel: handleToggleTonalPanel,
+    onToggleClipping: handleToggleClipping,
     onToggleOneToOne: handleToggleOneToOne,
     onHoldOriginalStart: handleHoldOriginalStart,
     onHoldOriginalEnd: handleHoldOriginalEnd,
@@ -672,6 +817,7 @@ function AppShell() {
     onOpenExport: () => setIsExportOpen(true),
     onUndo: () => void handleUndo(),
     onRedo: () => void handleRedo(),
+    shortcutPreset,
   });
 
   // Empty-state copy. "No folder loaded" and "filter matched nothing" are
@@ -683,12 +829,14 @@ function AppShell() {
         filteredCount: filteredGroups.length,
         onBrowseAuto: handleBrowseAuto,
         onShowAll: () => setFilterMode('all'),
+        recentFolders,
+        onSelectRecentFolder: handleSelectRecentFolder,
       }),
-    [groups.length, filteredGroups.length, handleBrowseAuto],
+    [groups.length, filteredGroups.length, handleBrowseAuto, recentFolders, handleSelectRecentFolder],
   );
 
   return (
-    <div className="flex flex-col h-screen w-screen bg-background-base text-white overflow-hidden antialiased">
+    <div className="relative flex flex-col h-screen w-screen bg-background-base text-white overflow-hidden antialiased">
       {/* Top Controls Bar */}
       <TopBar
         jpgFolder={jpgFolder}
@@ -698,7 +846,13 @@ function AppShell() {
         onBrowseJpg={handleBrowseJpg}
         onBrowseRaw={handleBrowseRaw}
         onBrowseAuto={handleBrowseAuto}
+        recentFolders={recentFolders}
+        onSelectRecentFolder={handleSelectRecentFolder}
+        onRemoveRecentFolder={removeRecentFolder}
+        onClearRecentFolders={clearRecentFolders}
         folderDetection={folderDetection}
+        includeSubfolders={includeSubfolders}
+        onToggleIncludeSubfolders={handleToggleIncludeSubfolders}
         onScan={handleScan}
         isLoading={isLoading || scanTask.isRunning}
         scanProgress={
@@ -784,9 +938,12 @@ function AppShell() {
             lumenStatus={lumenStatus}
             onPrev={guardedPrev}
             onNext={guardedNext}
-            onZoomApi={setPreviewZoom}
+            onZoomApi={previewZoomStore.set}
             emptyState={viewportEmptyState}
-            onImageElement={setPreviewImage}
+            onImageElement={handlePreviewImageElement}
+            onImageLoaded={handlePreviewImageLoaded}
+            showHighlightClipping={showHighlightClipping}
+            showShadowClipping={showShadowClipping}
             oneToOneRef={oneToOneRef}
           />
         )}
@@ -876,6 +1033,12 @@ function AppShell() {
                       void toneBatch.runApplyTone({ writeLumen })
                     }
                     applying={toneBatch.toneBatchProgress !== null}
+                    histogram={histogram}
+                    histogramStatus={histogramStatus}
+                    showHighlightClipping={showHighlightClipping}
+                    showShadowClipping={showShadowClipping}
+                    onToggleHighlightClipping={handleToggleHighlightClipping}
+                    onToggleShadowClipping={handleToggleShadowClipping}
                   />
                 </div>
               );
@@ -897,7 +1060,7 @@ function AppShell() {
                   searchOpen={gridSearchOpen}
                   searchFocusToken={gridSearchFocusToken}
                   onSearchQueryChange={setGridSearch}
-                  onFilterReset={() => setFilterMode('all')}
+                  onFilterReset={handleFilterReset}
                   queryParse={queryParse}
                   queryExifMissing={
                     // 只在查询用到相机参数时才算 —— 否则一打开选片集就先提示
@@ -905,11 +1068,7 @@ function AppShell() {
                     // （后端读配对 JPG，0.14 ms/张），非 0 才值得说出来。
                     usesExifField(queryParse) ? groups.filter((g) => !g.exif).length : 0
                   }
-                  onSearchOpenChange={(open) => {
-                    setGridSearchOpen(open);
-                    if (!open) setGridSearch('');
-                    else setGridSearchFocusToken((t) => t + 1);
-                  }}
+                  onSearchOpenChange={handleSearchOpenChange}
                   totalLoaded={filteredGroups.length}
                   candidateId={rightCompareGroup?.id}
                   /* B1：多选（Ctrl/Shift 点选、Ctrl+A、方向键重置为单选） */
@@ -928,7 +1087,8 @@ function AppShell() {
       {/* Bottom Status Bar（issue #62：常驻文档流，三视口共用） */}
       <BottomBar
         panes={statusPanes}
-        zoom={statusZoom}
+        zoomStore={previewZoomStore}
+        viewMode={external.viewMode}
         currentGroup={currentGroup}
         currentIndex={selectedIndex}
         totalCount={filteredGroups.length}
@@ -955,6 +1115,7 @@ function AppShell() {
           external.viewMode !== 'split' ? handleHoldOriginalStart : undefined
         }
         onHoldOriginalEnd={external.viewMode !== 'split' ? handleHoldOriginalEnd : undefined}
+        shortcutPreset={shortcutPreset}
       />
 
       {/* Batch Export Modal */}
@@ -1036,6 +1197,7 @@ function AppShell() {
       <ShortcutHelpModal
         isOpen={isShortcutHelpOpen}
         onClose={() => setIsShortcutHelpOpen(false)}
+        shortcutPreset={shortcutPreset}
       />
 
       {updateDialog}
@@ -1094,6 +1256,45 @@ function AppShell() {
         onCancel={xmpRefresh.dismissConflicts}
         onApply={(choices) => void xmpRefresh.resolveConflicts(choices)}
       />
+
+      {/* 最近文件夹已不存在时提示移除失效记录 */}
+      <ConfirmDialog
+        isOpen={missingRecentEntry !== null}
+        onClose={() => setMissingRecentEntry(null)}
+        onConfirm={() => {
+          if (missingRecentEntry) removeRecentFolder(missingRecentEntry);
+          setMissingRecentEntry(null);
+        }}
+        title="移除失效的最近文件夹"
+        message={
+          missingRecentEntry
+            ? `文件夹「${missingRecentEntry.label}」（${missingRecentEntry.jpgFolder}）无法访问，可能已被移动或删除。\n\n是否将其从最近文件夹列表中移除？`
+            : ''
+        }
+        confirmLabel="移除记录"
+        cancelLabel="保留"
+        destructive
+      />
+
+      {/* 全视口拖放遮罩：拖入悬停时立刻给出明确反馈 */}
+      {isDragOver && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="window-drop-overlay"
+          className="fixed inset-0 z-50 pointer-events-none bg-background-base/80 backdrop-blur-sm flex items-center justify-center p-8"
+        >
+          <div className="w-full max-w-[460px] border-2 border-dashed border-white/40 rounded-2xl bg-background-toast px-10 py-8 flex flex-col items-center gap-3 text-center shadow-2xl">
+            <div className="w-14 h-14 rounded-2xl bg-background-surface-hover border border-border-default flex items-center justify-center">
+              <FolderOpen className="w-7 h-7 text-white" aria-hidden="true" />
+            </div>
+            <div className="text-base font-semibold text-white">松开以打开照片文件夹</div>
+            <div className="text-xs text-white/60">
+              自动识别 JPG / RAW 并立即开始扫描
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

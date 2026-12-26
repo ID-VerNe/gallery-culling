@@ -1,5 +1,5 @@
-import React from 'react';
-import { PhotoGroupInfo, ToneAdjustments, type ColorLabel } from '../types';
+import React, { useSyncExternalStore } from 'react';
+import { PhotoGroupInfo, ToneAdjustments, type ColorLabel, type ShortcutPreset, type ViewMode } from '../types';
 import {
   Check,
   ExternalLink,
@@ -18,8 +18,16 @@ import {
   RotateCcw,
 } from 'lucide-react';
 // 键位表单一归属（issue #51）：速查行按 id 从目录取，不在此另写一份文案。
-import { BAR_SHORTCUT_IDS, findShortcut } from '../utils/shortcutCatalog';
+import {
+  BAR_SHORTCUT_IDS,
+  DEFAULT_SHORTCUT_PRESET,
+  SHORTCUT_PRESET_LABELS,
+  SHORTCUT_PRESET_SHORT_LABELS,
+  findShortcut,
+} from '../utils/shortcutCatalog';
 import { LABEL_NAMES, isColorLabel } from '../utils/labels';
+import type { PreviewZoomStore } from '../utils/previewZoomStore';
+import { selectStatusZoom } from '../utils/statusViewModel';
 import { LabelDots } from './LabelDots';
 import {
   STATUS_BAR,
@@ -60,10 +68,6 @@ export interface StatusZoom {
   onReset: () => void;
 }
 
-/** 帮助 / 元数据入口的键帽也从目录派生（issue #61 起 `?` → `F1`、`M` → `G`）。 */
-const HELP_KEYS = findShortcut('help')?.keys ?? 'F1';
-const LENS_META_KEYS = findShortcut('lens-meta')?.keys ?? 'G';
-
 interface BottomBarProps {
   /** 一个或多个窗格；空数组 = 未加载照片。 */
   panes?: StatusPane[];
@@ -83,6 +87,10 @@ interface BottomBarProps {
   searchResultCount?: number;
   /** 单图缩放读数与按钮（双图 / 前后对照各自顶部已有控制条，不传）。 */
   zoom?: StatusZoom;
+  /** 单图缩放外部订阅 store：仅由 BottomBarZoomControls 叶子订阅，避免缩放牵连 AppShell 重渲染。 */
+  zoomStore?: PreviewZoomStore;
+  /** 当前视口模式，供 BottomBarZoomControls 经 selectStatusZoom 判断是否展示缩放组。 */
+  viewMode?: ViewMode;
   /**
    * 多步撤销/重做（FR-04）。`1..5/f/x/r` 按下即写 `.xmp`，键盘有
    * `Ctrl/Cmd+Z` 与 `Ctrl/Cmd+Shift+Z`，这里给鼠标用户同样的入口 —— 否则
@@ -109,6 +117,8 @@ interface BottomBarProps {
    */
   onHoldOriginalStart?: () => void;
   onHoldOriginalEnd?: () => void;
+  /** 当前生效的快捷键方案预设（缺省左手单手方案）。 */
+  shortcutPreset?: ShortcutPreset;
 }
 
 /**
@@ -134,6 +144,8 @@ export const BottomBar: React.FC<BottomBarProps> = ({
   searchActive = false,
   searchResultCount = 0,
   zoom,
+  zoomStore,
+  viewMode,
   onUndo,
   canUndo = false,
   undoSummary = '',
@@ -144,7 +156,14 @@ export const BottomBar: React.FC<BottomBarProps> = ({
   onTogglePinCurrent,
   onHoldOriginalStart,
   onHoldOriginalEnd,
+  shortcutPreset = DEFAULT_SHORTCUT_PRESET,
 }) => {
+  const helpKeys = findShortcut('help', shortcutPreset)?.keys ?? 'F1';
+  const lensMetaKeys = findShortcut('lens-meta', shortcutPreset)?.keys ?? 'G';
+  const holdOriginalTitle =
+    shortcutPreset === 'lightroom_classic'
+      ? '按住查看原片（也可按住 \\ 或 V）'
+      : '按住查看原片（也可按住 V）';
   const humanIndex = totalCount > 0 ? currentIndex + 1 : 0;
   const counterText = searchActive
     ? `宫格筛选 ${searchResultCount}/${totalCount} · 当前 ${humanIndex}/${totalCount}`
@@ -185,8 +204,16 @@ export const BottomBar: React.FC<BottomBarProps> = ({
           aria-label="常用快捷键提示"
         >
           {/* issue #51：文案来自 `src/utils/shortcutCatalog.ts`，这里只按 id 取。 */}
+          <span
+            data-shortcut-preset={shortcutPreset}
+            className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] text-white/75 shrink-0"
+            title={`当前快捷键方案：${SHORTCUT_PRESET_LABELS[shortcutPreset]}`}
+          >
+            {SHORTCUT_PRESET_SHORT_LABELS[shortcutPreset]}
+          </span>
+          <Separator />
           {BAR_SHORTCUT_IDS.map((id) => {
-            const item = findShortcut(id);
+            const item = findShortcut(id, shortcutPreset);
             if (!item) return null;
             return (
               <React.Fragment key={id}>
@@ -198,10 +225,10 @@ export const BottomBar: React.FC<BottomBarProps> = ({
           <button
             onClick={onOpenShortcutHelp}
             className={`${STATUS_BUTTON} px-0.5`}
-            title={`查看全部快捷键（${HELP_KEYS}）`}
+            title={`查看全部快捷键（${helpKeys}）`}
             aria-label="查看全部快捷键"
           >
-            <KeyCap>{HELP_KEYS}</KeyCap>
+            <KeyCap>{helpKeys}</KeyCap>
             <span>全部快捷键</span>
           </button>
         </div>
@@ -209,32 +236,12 @@ export const BottomBar: React.FC<BottomBarProps> = ({
 
       {/* 右：缩放（单图）+ 计数 + 全局动作 */}
       <div className="flex items-center gap-2 select-none shrink-0">
-        {zoom && (
-          <div className="hidden xl:flex items-center gap-1" role="group" aria-label="缩放控制">
-            <button type="button" onClick={zoom.onZoomOut} disabled={zoom.atMin} className={STATUS_ICON_BUTTON} aria-label="缩小">
-              <ZoomOut className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-            <span
-              className={`${STATUS_VALUE} text-[11px] min-w-[3.25rem] text-center`}
-              aria-label={`当前缩放 ${zoom.label}${zoom.atMax ? '，已最大' : zoom.atMin ? '，已最小' : ''}`}
-            >
-              {zoom.label}
-              {zoom.atMax ? '·最大' : zoom.atMin ? '·最小' : ''}
-            </span>
-            <button type="button" onClick={zoom.onZoomIn} disabled={zoom.atMax} className={STATUS_ICON_BUTTON} aria-label="放大">
-              <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={zoom.onReset}
-              className={STATUS_ICON_BUTTON}
-              title={`重置缩放与平移（当前 ${zoom.label}）`}
-              aria-label={`重置缩放与平移（当前 ${zoom.label}）`}
-            >
-              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        )}
+        <BottomBarZoomControls
+          zoom={zoom}
+          zoomStore={zoomStore}
+          viewMode={viewMode}
+          currentGroup={currentGroup}
+        />
 
         {searchActive && (
           <span
@@ -258,7 +265,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
           <button
             onClick={onOpenMetadataModal}
             className={`${STATUS_BUTTON} ${twoPane ? 'hidden 2xl:flex' : 'hidden lg:flex'}`}
-            title={`编辑镜头元数据（${LENS_META_KEYS}）`}
+            title={`编辑镜头元数据（${lensMetaKeys}）`}
             aria-label="编辑镜头元数据"
           >
             <Sliders className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -300,7 +307,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
             onPointerLeave={onHoldOriginalEnd}
             onPointerCancel={onHoldOriginalEnd}
             className={`${STATUS_BUTTON} ${twoPane ? 'hidden 2xl:flex' : 'hidden lg:flex'}`}
-            title="按住查看原片（也可按住 V）"
+            title={holdOriginalTitle}
             aria-label="按住查看原片"
           >
             <Eye className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -351,13 +358,89 @@ export const BottomBar: React.FC<BottomBarProps> = ({
         <button
           onClick={onOpenShortcutHelp}
           className={STATUS_ICON_BUTTON}
-          title={`查看全部快捷键（${HELP_KEYS}）`}
+          title={`查看全部快捷键（${helpKeys}）`}
           aria-label="查看全部快捷键"
         >
           <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
         </button>
       </div>
     </footer>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+
+const NOOP_SUBSCRIBE = () => () => {};
+const NULL_SNAPSHOT = () => null;
+
+export interface BottomBarZoomControlsProps {
+  zoom?: StatusZoom;
+  zoomStore?: PreviewZoomStore;
+  viewMode?: ViewMode;
+  currentGroup?: PhotoGroupInfo;
+}
+
+export const BottomBarZoomControls: React.FC<BottomBarZoomControlsProps> = ({
+  zoom,
+  zoomStore,
+  viewMode,
+  currentGroup,
+}) => {
+  const previewZoom = useSyncExternalStore(
+    zoomStore ? zoomStore.subscribe : NOOP_SUBSCRIBE,
+    zoomStore ? zoomStore.getSnapshot : NULL_SNAPSHOT,
+    NULL_SNAPSHOT,
+  );
+
+  const resolvedZoom =
+    zoom ??
+    (zoomStore
+      ? selectStatusZoom({
+          viewMode: viewMode ?? 'single',
+          currentGroup,
+          previewZoom,
+        })
+      : undefined);
+
+  if (!resolvedZoom) return null;
+
+  return (
+    <div className="hidden xl:flex items-center gap-1" role="group" aria-label="缩放控制">
+      <button
+        type="button"
+        onClick={resolvedZoom.onZoomOut}
+        disabled={resolvedZoom.atMin}
+        className={STATUS_ICON_BUTTON}
+        aria-label="缩小"
+      >
+        <ZoomOut className="w-3.5 h-3.5" aria-hidden="true" />
+      </button>
+      <span
+        className={`${STATUS_VALUE} text-[11px] min-w-[3.25rem] text-center`}
+        aria-label={`当前缩放 ${resolvedZoom.label}${resolvedZoom.atMax ? '，已最大' : resolvedZoom.atMin ? '，已最小' : ''}`}
+      >
+        {resolvedZoom.label}
+        {resolvedZoom.atMax ? '·最大' : resolvedZoom.atMin ? '·最小' : ''}
+      </span>
+      <button
+        type="button"
+        onClick={resolvedZoom.onZoomIn}
+        disabled={resolvedZoom.atMax}
+        className={STATUS_ICON_BUTTON}
+        aria-label="放大"
+      >
+        <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        onClick={resolvedZoom.onReset}
+        className={STATUS_ICON_BUTTON}
+        title={`重置缩放与平移（当前 ${resolvedZoom.label}）`}
+        aria-label={`重置缩放与平移（当前 ${resolvedZoom.label}）`}
+      >
+        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+      </button>
+    </div>
   );
 };
 
@@ -426,9 +509,25 @@ const StatusPaneView: React.FC<{ pane: StatusPane; twoPane: boolean }> = ({ pane
             {slot}
           </span>
         )}
-        <span className={`${STATUS_VALUE} font-semibold truncate max-w-[6rem] xl:max-w-[9rem]`}>
+        <span
+          className={`${STATUS_VALUE} font-semibold shrink-0 truncate max-w-[6rem] xl:max-w-[9rem]`}
+          title={
+            group.relativeDir
+              ? `${group.relativeDir}/${group.baseName}`
+              : group.baseName
+          }
+        >
           {group.baseName}
         </span>
+        {group.relativeDir && (
+          <span
+            data-testid="status-relative-dir"
+            className="hidden 2xl:inline-block px-1.5 py-0.5 rounded bg-white/10 border border-border-default font-mono text-[10px] leading-tight text-white/70 truncate max-w-[8rem] shrink-0"
+            title={group.relativeDir}
+          >
+            {group.relativeDir}
+          </span>
+        )}
         <STATUS_TEXT className={twoPane ? 'hidden xl:inline' : undefined}>
           {statusText(group.status)}
         </STATUS_TEXT>

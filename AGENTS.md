@@ -49,7 +49,7 @@ npm run parity                             # CI 等价复跑：在被推送 sha 
 | 10 | `static` | `check-lens-parity.mjs` | 出厂镜头预设前后端一致（issue #125）：解析 TS 的 BUILTIN_LENS_PRESETS 与 Rust 的 builtin_lens_presets() 渲染成有序三元组逐条比对；改后端默认值而前端未同步时兜底/恢复默认会把旧表写回 DB，只有这条能变红 |
 | 11 | `static` | `check-watermark.mjs` | 水印预设名四份一致 + 尺寸 8/35/14（issue #126）：解析 Rust 的 PRESET_NAMES/parse 臂/SIZE_MIN·MAX，与 TS 的 WATERMARK_PRESETS/WatermarkPresetName/三尺寸常量逐字比对；前端多加一名后端未改即整批拒绝，只有这条能提前变红 |
 | 12 | `unit` | `vitest` | 前端全量用例；--pool=vmForks 见 vitest.config.ts 的 pool 说明（Windows 上的既定跑法）。直指包内入口而非 `npx vitest`：本地缺席时 npx 会去 registry 装 vitest@5（另一个大版本，可能真报绿），绕过了 package-lock（issue #24） |
-| 13 | `rust` | `cargo test --lib` | 后端全量单测（真 tmpdir，不 mock fs）；7 例真机冒烟默认 ignored |
+| 13 | `rust` | `cargo test` | 后端全量测试与构建校验：执行 lib 单测与集成契约测试（真 tmpdir，不 mock fs），同时编译 ignored e2e 用例与二进制入口（不执行 ignored 用例） |
 
 共 13 个 CI 门禁，分 3 个分片（static 11、unit 1、rust 1）；manual 2、support 1 见 `scripts/gates.json`。
 <!-- gates:ci:end -->
@@ -176,25 +176,26 @@ npm run parity                             # CI 等价复跑：在被推送 sha 
    $env:RELEASE_NOTES = Get-Content notes.txt -Raw
    node scripts/release.mjs --publish
    ```
-   构建之后自动接续：提交 `updater.json`（仓库根，tracked）→ push master（**老客户端读 master 的 raw 地址，推上去即触发更新弹窗**）→ 打 annotated tag 指向该提交 → REST 建 draft Release（`gh release create` 在本项目的 GraphQL 会返回 EOF）→ **只传 NSIS setup.exe**（MSI 不传）→ 置为已发布 → 核对资产 digest 与 `releases/latest`。末尾打印结构化终态：
+   构建之后自动接续：校验 `master` 分支与 `updater.json` 版本/远端签名 → 确认目标提交已在 `origin/master` 并打 annotated tag 推送 → REST 建 draft Release（`gh release create` 在本项目的 GraphQL 会返回 EOF）→ **只传 NSIS setup.exe**（MSI 不传）→ 置为已发布（`draft=false`）→ 核对资产 digest 与 `releases/latest` → **最后**提交 `updater.json`（仓库根，tracked）并 push `origin/master`（**老客户端读 master 的 raw 地址，安装包已公开并复核通过后再推清单，消除 404 空窗**）。末尾打印结构化终态：
    ```
    version=vX.Y.Z / tag=vX.Y.Z -> <sha> / release=<url> / asset=<name> size=<bytes>
    digest=sha256:<hex> match=yes|no / latest=vX.Y.Z match=yes|no / status=PUBLISHED|FAILED
    ```
-   **失败即非 0 退出**并打印 `stage=<步骤>`；**只允许在 `master` 分支执行**（tag 打在 HEAD、清单必须进 master，其它分支直接中止）。幂等——重跑会跳过已提交 / 已打 tag / 已上传且 digest 一致的步骤（清单除 `pub_date` 外没变化时沿用旧 `pub_date`）。但构建产物不可逐字节复现：**tag 已存在而本次重建的签名不同时，脚本在提交前就中止、不 push 任何东西**——这种情况请 bump 版本号重发，而不是硬重跑。
+   **失败即非 0 退出**并打印 `stage=<步骤>`（`release` / `asset` / `publish` / `verify` 任一阶段失败都不会把 `updater.json` 推到 `origin/master`）；**只允许在 `master` 分支执行**（tag 打在 HEAD、清单必须进 master，其它分支直接中止）。幂等——重跑会按既有 tag / Release / 资产 digest / `origin/master` 清单签名跳过已完成步骤（清单除 `pub_date` 外没变化时沿用旧 `pub_date`）。但构建产物不可逐字节复现：**重建产物的签名或 digest 与已发布版本不一致时，脚本在推送 `updater.json` 前即中止、不 push 任何东西**——这种情况请 bump 版本号重发，而不是硬重跑。
    `RELEASE_NOTES` 会写进 `updater.json` 的 `notes`（客户端更新弹窗文案），缺省为「🚀 应用有新版本发布啦！」。不带 `--publish` 时行为与历史一致（只构建），收尾打印手工步骤。
-5. 手工退路（`--publish` 不可用时逐条执行；签名私钥 `updater.key` 为 gitignored）：
-   - 提交 `updater.json` 并 push。
-   - 打 annotated tag，**指向 updater.json 的提交**，message = 版本号：
+5. 手工退路（`--publish` 不可用时逐条执行；签名私钥 `updater.key` 为 gitignored，**务必先发 Release 再推 `updater.json`**）：
+   - 确认版本提交已 push 到 `origin/master`，给该提交打 annotated tag，message = 版本号：
      ```powershell
      git tag -a v2.0.3 -m "v2.0.3"; git push origin v2.0.3
      ```
-   - 建 Release 并上传资产（**只传 NSIS setup.exe**，走 REST，别用 `gh release create`）：
+   - 建 draft Release、上传资产（**只传 NSIS setup.exe**，走 REST，别用 `gh release create`）并置为已发布：
      ```powershell
-     gh api -X POST repos/ID-VerNe/gallery-culling/releases -f tag_name=v2.0.3 -f name=v2.0.3 -f body="$(Get-Content release-notes.md -Raw)"
+     $rel = gh api -X POST repos/ID-VerNe/gallery-culling/releases -f tag_name=v2.0.3 -f name=v2.0.3 -f body="$(Get-Content release-notes.md -Raw)" -F draft=true -F prerelease=false | ConvertFrom-Json
      gh release upload v2.0.3 "src-tauri/target/release/bundle/nsis/gallery-culling_2.0.3_x64-setup.exe"
+     gh api -X PATCH "repos/ID-VerNe/gallery-culling/releases/$($rel.id)" -F draft=false
      ```
-   - 核对 `gh api repos/ID-VerNe/gallery-culling/releases/latest` 已指向本版本。
+   - 核对 `gh api repos/ID-VerNe/gallery-culling/releases/latest` 已指向本版本且资产 digest 与本地一致。
+   - **最后**提交 `updater.json` 并 push 到 `master`（老客户端读 `master` 的 raw 地址，推上去即触发更新弹窗）。
 
 ## 6. 文档索引
 

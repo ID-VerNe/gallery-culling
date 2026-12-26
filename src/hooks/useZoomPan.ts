@@ -128,9 +128,9 @@ export function useZoomPan(
       leaveOneToOne();
       cancelInertia();
       setTransition(SETTLE);
-      setScale(clampScale(scale * factor));
+      setScale((prev) => clampScale(prev * factor));
     },
-    [scale, leaveOneToOne, cancelInertia],
+    [leaveOneToOne, cancelInertia],
   );
 
   /**

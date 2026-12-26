@@ -93,6 +93,16 @@ export interface PhotoGroupInfo {
   retouched: boolean;
   exif?: ExifData;
   thumbnailPath?: string;
+  /** 递归扫描时的相对子目录路径（如 `"Day1/CardA"`）；根目录平铺扫描时缺省。 */
+  relativeDir?: string;
+}
+
+export type ShortcutPreset = 'left_hand' | 'lightroom_classic';
+export interface RecentFolderEntry {
+  jpgFolder: string;
+  rawFolder: string;
+  label: string;
+  lastOpenedAt: number;
 }
 
 export interface AppSettings {
@@ -112,6 +122,15 @@ export interface AppSettings {
    * 只有显式 `false` 才是用户主动关闭。判定口径统一走 `isToneAutoSaveEnabled`。
    */
   toneAutoSave?: boolean;
+  /**
+   * 快捷键方案预设。缺省 = `'left_hand'`（左手单手方案，保持 issue #61 默认行为）；
+   * 选 `'lightroom_classic'` 时恢复标准 Lightroom Classic 选片键位。
+   */
+  shortcutPreset?: ShortcutPreset;
+  /** 是否递归扫描嵌套子目录（默认关闭，保持平铺扫描向后兼容）。 */
+  includeSubfolders?: boolean;
+  /** 最近打开的文件夹历史（最多 10 条，按最近打开时间倒序）。 */
+  recentFolders?: RecentFolderEntry[];
 }
 
 /**
@@ -141,13 +160,6 @@ export interface LumenDetailResult {
   /** 本次是否命中磁盘缓存（true = 没花那 6–8 秒） */
   cached: boolean;
   elapsedMs: number;
-}
-
-/** LUMEN RAW 侧调色 recipe（宿主调色面板的初始态） */
-export interface LumenRecipe {
-  available: boolean;
-  tone: ToneAdjustments;
-  monochrome: boolean;
 }
 
 /** AI 蒙版内的局部调色（lumen masks[].adjustments 子集） */
@@ -342,8 +354,28 @@ export interface ExportProgressPayload {
   current: string;
 }
 
-/** 任务类型：扫描或批量导出。用于选择取消命令与进度事件名。 */
-export type TaskKind = 'scan' | 'export';
+/** 批量元数据写入中单个失败项的明细（与 Rust `MetadataFailure` 对齐）。 */
+export interface MetadataFailure {
+  path: string;
+  reason: string;
+}
+
+/** 批量元数据写入结果（与 Rust `BatchMetadataResult` 对齐）。 */
+export interface BatchMetadataResult {
+  succeeded: string[];
+  failed: MetadataFailure[];
+  cancelled: boolean;
+}
+
+/** `metadata-batch-progress` 事件的负载。 */
+export interface MetadataBatchProgressPayload {
+  processed: number;
+  total: number;
+  current: string;
+}
+
+/** 任务类型：扫描、批量导出或批量元数据写入。用于选择取消命令与进度事件名。 */
+export type TaskKind = 'scan' | 'export' | 'metadata';
 
 /** 归一化后的进度（两种事件负载的统一形状，供 hook 与进度条消费）。 */
 export interface TaskProgress {

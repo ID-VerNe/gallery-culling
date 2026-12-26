@@ -11,28 +11,48 @@
  * 条与对话框面板（`Modal.tsx` 的 `rounded-xl` / 12px）刻意分属两个层级，不拍平。
  */
 import React from 'react';
+import { Folder } from 'lucide-react';
 import type { ExifData } from '../types';
 
-export const ExifCapsule: React.FC<{ exif: ExifData | undefined }> = ({ exif }) => {
-  if (!exif) return null;
+export const ExifCapsule: React.FC<{
+  exif: ExifData | undefined;
+  relativeDir?: string;
+}> = ({ exif, relativeDir }) => {
+  if (!exif && !relativeDir) return null;
 
   return (
     <div className="absolute top-3 right-3 bg-background-base/85 backdrop-blur-lg px-3.5 py-2.5 rounded-md text-xs text-white/85 flex flex-col gap-1 border border-border-default pointer-events-auto select-text max-w-[16rem]">
-      <div className="font-semibold text-white truncate">
-        {exif.cameraModel || exif.cameraMake || '未知相机'}
-      </div>
-      {exif.lensModel && (
-        <div className="text-[11px] text-white/70 truncate">{exif.lensModel}</div>
+      {exif && (
+        <>
+          <div className="font-semibold text-white truncate">
+            {exif.cameraModel || exif.cameraMake || '未知相机'}
+          </div>
+          {exif.lensModel && (
+            <div className="text-[11px] text-white/70 truncate">{exif.lensModel}</div>
+          )}
+          <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-white/80 mt-0.5 flex-wrap">
+            {exif.focalLength && <span>{exif.focalLength}</span>}
+            {exif.aperture && <span>{exif.aperture}</span>}
+            {exif.shutterSpeed && <span>{exif.shutterSpeed}</span>}
+            {exif.iso && <span>ISO{exif.iso}</span>}
+          </div>
+          {exif.dateTime && (
+            <div className="text-[10px] text-white/70 font-mono tabular-nums mt-0.5">
+              {exif.dateTime}
+            </div>
+          )}
+        </>
       )}
-      <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-white/80 mt-0.5 flex-wrap">
-        {exif.focalLength && <span>{exif.focalLength}</span>}
-        {exif.aperture && <span>{exif.aperture}</span>}
-        {exif.shutterSpeed && <span>{exif.shutterSpeed}</span>}
-        {exif.iso && <span>ISO{exif.iso}</span>}
-      </div>
-      {exif.dateTime && (
-        <div className="text-[10px] text-white/70 font-mono tabular-nums mt-0.5">
-          {exif.dateTime}
+      {relativeDir && (
+        <div
+          data-testid="exif-relative-dir"
+          className={`${
+            exif ? 'mt-1 pt-1.5 border-t border-border-default ' : ''
+          }flex items-center gap-1.5 text-[10px] font-mono text-white/70`}
+          title={relativeDir}
+        >
+          <Folder className="w-3 h-3 shrink-0 text-white/60" aria-hidden="true" />
+          <span className="truncate">{relativeDir}</span>
         </div>
       )}
     </div>

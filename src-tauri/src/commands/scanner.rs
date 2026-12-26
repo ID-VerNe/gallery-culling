@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use tauri::{Emitter, State};
 
 use crate::models::{FolderProbe, FolderScanResult};
-use crate::scanner::{probe_folder, scan_folders};
+use crate::scanner::{probe_folder_with_options, scan_folders_with_options};
 
 use super::{blocking, AppState, ProgressThrottle};
 
@@ -35,8 +35,15 @@ pub fn cancel_scan_cmd(state: State<'_, AppState>) -> Result<(), String> {
 /// 只读一次目录名、不读 EXIF/XMP、不递归；供「打开文件夹」在选目录后
 /// 自动配置两个源。放在 Rust 侧是为了扩展名白名单只有一份。
 #[tauri::command]
-pub async fn probe_folder_cmd(folder: String) -> Result<FolderProbe, String> {
-    blocking("目录识别任务异常", move || probe_folder(&folder)).await
+pub async fn probe_folder_cmd(
+    folder: String,
+    recursive: Option<bool>,
+) -> Result<FolderProbe, String> {
+    let recursive = recursive.unwrap_or(false);
+    blocking("目录识别任务异常", move || {
+        probe_folder_with_options(&folder, recursive)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -46,6 +53,7 @@ pub async fn scan_folders_cmd(
     jpg_folder: String,
     raw_folder: Option<String>,
     sort_order: Option<String>,
+    recursive: Option<bool>,
 ) -> Result<FolderScanResult, String> {
     // FR-09：必须在碰取消标志**之前**抢占。重入时如果先 `store(false)`，
     // 会把正在跑的第一次扫描的取消请求抹掉 —— 用户点了取消，任务却继续。
@@ -54,6 +62,7 @@ pub async fn scan_folders_cmd(
         .try_begin(crate::taskgate::Activity::Scan)
         .map_err(|e| e.to_string())?;
     let sort = sort_order.unwrap_or_else(|| "time_filename".to_string());
+    let recursive = recursive.unwrap_or(false);
     let cancel = state.scan_cancel.clone();
     cancel.store(false, Ordering::SeqCst); // 复位上一轮遗留的取消标志
 
@@ -71,10 +80,11 @@ pub async fn scan_folders_cmd(
     let db = state.db.clone();
     let result = blocking("扫描任务异常", move || {
         let mut throttle = ProgressThrottle::new();
-        let result = scan_folders(
+        let result = scan_folders_with_options(
             &jpg_folder,
             raw_folder.as_deref(),
             &sort,
+            recursive,
             &cancel,
             |phase, processed, total| {
                 if throttle.should_emit(phase, processed, total) {

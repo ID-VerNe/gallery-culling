@@ -322,6 +322,17 @@ describe('底栏速查（issue #51）', () => {
     fireEvent.click(entry);
     expect(onOpenShortcutHelp).toHaveBeenCalledTimes(1);
   });
+
+  it('Lightroom Classic 预设下底栏速查与帮助键帽实时切换并显示方案徽章', () => {
+    renderBar({ shortcutPreset: 'lightroom_classic' });
+    expect(barKeyCaps()).toEqual(['1 ~ 5', 'P', 'X', '6 ~ 9', 'T', '\\（按住）']);
+    expect(screen.getByText('LR 方案')).toBeInTheDocument();
+
+    const entries = screen.getAllByRole('button', { name: '查看全部快捷键' });
+    for (const entry of entries) {
+      expect(entry).toHaveAttribute('title', '查看全部快捷键（?）');
+    }
+  });
 });
 
 /* -------------------------------------------------------------------------- */
@@ -427,5 +438,20 @@ describe('issue #32 —— 状态栏里的鼠标入口与键位可达性', () =>
 
     fireEvent.click(resetBtn);
     expect(onReset).toHaveBeenCalledTimes(1);
+  });
+
+  it('嵌套子目录照片在底栏显示相对目录徽标并在文件名 tooltip 中包含子目录路径', () => {
+    const nestedGroup = makeGroup('Day1/CardA/DSC04812', {
+      baseName: 'DSC04812',
+      relativeDir: 'Day1/CardA',
+    });
+    renderBar({
+      panes: [makePane({ group: nestedGroup })],
+      currentGroup: nestedGroup,
+    });
+
+    const filenameEl = screen.getByText('DSC04812');
+    expect(filenameEl).toHaveAttribute('title', 'Day1/CardA/DSC04812');
+    expect(screen.getByTestId('status-relative-dir')).toHaveTextContent('Day1/CardA');
   });
 });

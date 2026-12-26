@@ -1,4 +1,9 @@
 import { ToneAdjustments } from '../types';
+import {
+  analyzeHistogramFromImageData,
+  DEFAULT_HISTOGRAM_SAMPLE_SIZE,
+  sampleImagePixels,
+} from './imageAnalysis';
 
 export const DEFAULT_TONE: ToneAdjustments = {
   exposure: 0,
@@ -19,26 +24,22 @@ export const DEFAULT_TONE: ToneAdjustments = {
  */
 export function computeAutoTone(imgElement: HTMLImageElement): ToneAdjustments | null {
   try {
-    const canvas = document.createElement('canvas');
-    const sampleSize = 128;
-    canvas.width = sampleSize;
-    canvas.height = sampleSize;
+    const imageData = sampleImagePixels(imgElement, {
+      sampleSize: DEFAULT_HISTOGRAM_SAMPLE_SIZE,
+      toneFilter: 'none',
+    });
+    if (!imageData) return null;
 
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return null;
-
-    ctx.drawImage(imgElement, 0, 0, sampleSize, sampleSize);
-    const imageData = ctx.getImageData(0, 0, sampleSize, sampleSize);
     const data = imageData.data;
-    const totalPixels = sampleSize * sampleSize;
+    const analysis = analyzeHistogramFromImageData(imageData);
+    const totalPixels = analysis.totalPixels;
+    const histogram = analysis.luma;
 
     let logSum = 0;
     let sumR = 0;
     let sumG = 0;
     let sumB = 0;
     let validColorCount = 0;
-
-    const histogram = new Uint32Array(256);
 
     for (let i = 0; i < data.length; i += 4) {
       const r = data[i];
@@ -47,7 +48,6 @@ export function computeAutoTone(imgElement: HTMLImageElement): ToneAdjustments |
 
       // Perceptual luminance (Rec. 709)
       const lum = Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b);
-      histogram[lum]++;
 
       // Accumulate for log-average luminance (avoid log(0))
       logSum += Math.log(1.0 + lum);
