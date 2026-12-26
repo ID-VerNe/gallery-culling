@@ -66,7 +66,7 @@ beforeEach(() => {
 });
 
 describe('App 侧边栏折叠、全屏看图与关灯模式', () => {
-  it('按 Tab 或点击右边沿手柄可收起/展开 390px 右侧边栏，且打开调色面板自动展开', async () => {
+  it('按 Ctrl+B 或点击右边沿手柄可收起/展开 390px 右侧边栏，裸 Tab 不拦截焦点遍历，且打开调色面板自动展开', async () => {
     mockStartup();
     await scanPhotos();
 
@@ -74,9 +74,14 @@ describe('App 侧边栏折叠、全屏看图与关灯模式', () => {
     const handle = screen.getByTestId('sidebar-collapse-handle');
     expect(sidebar).toHaveAttribute('data-collapsed', 'false');
     expect(sidebar.className).toContain('w-[390px]');
+    expect(handle).toHaveAttribute('aria-keyshortcuts', 'Control+B');
 
-    // 按 Tab 收起边栏
-    fireEvent.keyDown(document.body, { key: 'Tab' });
+    // 裸 Tab 绝不拦截、不收起侧栏，保留主界面键盘焦点遍历
+    expect(fireEvent.keyDown(document.body, { key: 'Tab' })).toBe(true);
+    expect(sidebar).toHaveAttribute('data-collapsed', 'false');
+
+    // 按 Ctrl+B 收起边栏
+    fireEvent.keyDown(document.body, { key: 'b', ctrlKey: true });
     expect(sidebar).toHaveAttribute('data-collapsed', 'true');
     expect(sidebar.className).toContain('w-0');
 
@@ -86,7 +91,7 @@ describe('App 侧边栏折叠、全屏看图与关灯模式', () => {
     expect(sidebar.className).toContain('w-[390px]');
 
     // 再次收起，再按 E 打开调色面板应自动展开边栏并显示调色面板
-    fireEvent.keyDown(document.body, { key: 'Tab' });
+    fireEvent.keyDown(document.body, { key: 'b', ctrlKey: true });
     expect(sidebar).toHaveAttribute('data-collapsed', 'true');
 
     fireEvent.keyDown(document.body, { key: 'e' });
@@ -106,13 +111,13 @@ describe('App 侧边栏折叠、全屏看图与关灯模式', () => {
     ).toBeInTheDocument();
 
     // 折叠并展开边栏，双图对比的钉选状态保持不变
-    fireEvent.keyDown(document.body, { key: 'Tab' });
+    fireEvent.keyDown(document.body, { key: 'b', ctrlKey: true });
     expect(screen.getByTestId('right-sidebar')).toHaveAttribute('data-collapsed', 'true');
     expect(
       screen.getByRole('button', { name: '取消将 DSC04821 锁定为对比基准' }),
     ).toBeInTheDocument();
 
-    fireEvent.keyDown(document.body, { key: 'Tab' });
+    fireEvent.keyDown(document.body, { key: 'b', ctrlKey: true });
     expect(screen.getByTestId('right-sidebar')).toHaveAttribute('data-collapsed', 'false');
     expect(
       screen.getByRole('button', { name: '取消将 DSC04821 锁定为对比基准' }),
@@ -120,7 +125,7 @@ describe('App 侧边栏折叠、全屏看图与关灯模式', () => {
 
     // 切换到前后对照视图同样可折叠边栏
     fireEvent.keyDown(document.body, { key: 't' });
-    fireEvent.keyDown(document.body, { key: 'Tab' });
+    fireEvent.keyDown(document.body, { key: 'b', ctrlKey: true });
     expect(screen.getByTestId('right-sidebar')).toHaveAttribute('data-collapsed', 'true');
   });
 

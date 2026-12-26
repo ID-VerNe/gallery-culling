@@ -100,7 +100,7 @@ interface KeyboardShortcutsProps {
    * issue #61 删除了 `Ctrl+Y`：`Y` 在键盘右半区，不属于左手可达入口。
    */
   onRedo?: () => void;
-  /** 收起 / 展开右侧边栏，绑定 `Tab`（弹窗与表单控件内让位）。 */
+  /** 收起 / 展开右侧边栏，绑定 `Ctrl/Cmd+B`（弹窗与表单控件内让位；裸 `Tab` 留给原生键盘焦点遍历）。 */
   onToggleSidebar?: () => void;
   /** 进入 / 退出全屏看图，绑定 `F11` 与 `Shift+F`（裸 `F` 保持为保留）。 */
   onToggleFullscreen?: () => void;
@@ -274,6 +274,23 @@ export function useKeyboardShortcuts({
         return;
       }
 
+      // 5.7 收起 / 展开右侧边栏：Ctrl/Cmd+B（裸 B 为切换基准；裸 Tab 留给原生键盘焦点遍历）。
+      //     位于步骤 1（模态弹窗）与步骤 4（表单控件）之后，避免劫持弹窗与表单内操作；
+      //     同时忽略 Shift 与长按 repeat，防止误触或反复闪烁。
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        (e.key === 'b' || e.key === 'B')
+      ) {
+        if (e.repeat) return;
+        if (onToggleSidebar) {
+          e.preventDefault();
+          onToggleSidebar();
+        }
+        return;
+      }
+
       // 6 组合键让路（Ctrl+X/Ctrl+P 等不再误触评级/旗标并写盘）；Ctrl/Cmd+F 显式豁免。
       if ((e.ctrlKey || e.metaKey || e.altKey) && e.key !== 'f') return;
 
@@ -335,17 +352,7 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      // 6.9 Tab 收起 / 展开右侧边栏（已在步骤 1 排除模态、步骤 4 排除表单控件）。
-      if (e.key === 'Tab' && !e.shiftKey) {
-        if (e.repeat) return;
-        if (onToggleSidebar) {
-          e.preventDefault();
-          onToggleSidebar();
-        }
-        return;
-      }
-
-      // 6.10 F11 / Shift+F 切换全屏看图（早于 `case 'f'`，保持裸 F 为保留）。
+      // 6.9 F11 / Shift+F 切换全屏看图（早于 `case 'f'`，保持裸 F 为保留）。
       if (e.key === 'F11') {
         if (e.repeat) return;
         if (onToggleFullscreen) {

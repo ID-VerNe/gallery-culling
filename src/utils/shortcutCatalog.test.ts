@@ -72,7 +72,7 @@ describe('键位目录（issue #51 / #61）', () => {
       'base-current': '空格',
       swap: 'S',
       'lens-meta': 'G',
-      'toggle-sidebar': 'Tab',
+      'toggle-sidebar': 'Ctrl/⌘ + B',
       fullscreen: 'F11 / Shift + F',
       'lights-out': 'L',
       help: 'F1',

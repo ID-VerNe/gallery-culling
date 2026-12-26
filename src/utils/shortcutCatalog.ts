@@ -113,7 +113,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
         label: '1:1 细节（裸 Z，不是撤销；RAW-only 首次需 6–8 秒，再按回适应）',
       },
       { id: 'hold-original', keys: 'V（按住）', label: '临时查看原片', barLabel: '看原片' },
-      { id: 'toggle-sidebar', keys: 'Tab', label: '收起 / 展开右侧边栏' },
+      { id: 'toggle-sidebar', keys: 'Ctrl/⌘ + B', label: '收起 / 展开右侧边栏（裸 B 为切换基准）' },
       { id: 'fullscreen', keys: 'F11 / Shift + F', label: '进入 / 退出全屏看图（裸 F 为保留）' },
       { id: 'lights-out', keys: 'L', label: '切换关灯模式（正常 / 柔和暗场 / 纯黑暗房）' },
       { id: 'clipping-overlay', keys: 'J', label: '切换高光 / 暗部溢出警告叠加层' },

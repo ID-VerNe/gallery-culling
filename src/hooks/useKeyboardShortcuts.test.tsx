@@ -984,6 +984,7 @@ describe('侧边栏折叠、全屏看图与关灯模式快捷键', () => {
       onFlag: vi.fn(),
       onOpenExternal: vi.fn(),
       onToggleCompare: vi.fn(),
+      onTogglePinReference: vi.fn(),
       onToggleSidebar: vi.fn(),
       onToggleFullscreen: vi.fn(),
       onCycleLightsOut: vi.fn(),
@@ -992,30 +993,44 @@ describe('侧边栏折叠、全屏看图与关灯模式快捷键', () => {
     return handlers;
   }
 
-  it('Tab 切换右侧边栏，且不劫持弹窗、输入框或下拉框内的焦点导航', () => {
+  it('Ctrl/Cmd+B 切换右侧边栏，裸 Tab / Shift+Tab 保留给主界面原生焦点遍历，且裸 B 仍切换基准', () => {
     const h = setupLoupe();
 
-    // 全局按下 Tab 触发收起/展开，并阻止默认焦点跳转。
-    expect(fireEvent.keyDown(document.body, { key: 'Tab' })).toBe(false);
-    expect(h.onToggleSidebar).toHaveBeenCalledTimes(1);
+    // 全局按下 Ctrl+B / Cmd+B 触发收起/展开并阻止默认行为。
+    expect(fireEvent.keyDown(document.body, { key: 'b', ctrlKey: true })).toBe(false);
+    expect(fireEvent.keyDown(document.body, { key: 'B', metaKey: true })).toBe(false);
+    expect(h.onToggleSidebar).toHaveBeenCalledTimes(2);
+    expect(h.onTogglePinReference).not.toHaveBeenCalled();
 
-    // Shift+Tab 不触发折叠（留给反向焦点导航）。
+    // 长按重复、带 Shift 或 Alt 组合均不误触。
+    expect(fireEvent.keyDown(document.body, { key: 'b', ctrlKey: true, repeat: true })).toBe(true);
+    expect(fireEvent.keyDown(document.body, { key: 'B', ctrlKey: true, shiftKey: true })).toBe(true);
+    expect(fireEvent.keyDown(document.body, { key: 'b', ctrlKey: true, altKey: true })).toBe(true);
+    expect(h.onToggleSidebar).toHaveBeenCalledTimes(2);
+
+    // 裸 Tab 与 Shift+Tab 绝不拦截、不 preventDefault，保留主界面键盘焦点遍历。
+    expect(fireEvent.keyDown(document.body, { key: 'Tab' })).toBe(true);
     expect(fireEvent.keyDown(document.body, { key: 'Tab', shiftKey: true })).toBe(true);
-    expect(h.onToggleSidebar).toHaveBeenCalledTimes(1);
+    expect(h.onToggleSidebar).toHaveBeenCalledTimes(2);
 
-    // 输入框、下拉框、模态弹窗内 Tab 均让位。
+    // 裸 B 仍映射到切换基准，不触发侧栏折叠。
+    expect(fireEvent.keyDown(document.body, { key: 'b' })).toBe(false);
+    expect(h.onTogglePinReference).toHaveBeenCalledTimes(1);
+    expect(h.onToggleSidebar).toHaveBeenCalledTimes(2);
+
+    // 输入框、下拉框、模态弹窗内 Ctrl+B 均让位。
     const input = mount(document.createElement('input'));
-    expect(fireEvent.keyDown(input, { key: 'Tab' })).toBe(true);
+    expect(fireEvent.keyDown(input, { key: 'b', ctrlKey: true })).toBe(true);
 
     const select = mount(document.createElement('select'));
-    expect(fireEvent.keyDown(select, { key: 'Tab' })).toBe(true);
+    expect(fireEvent.keyDown(select, { key: 'b', ctrlKey: true })).toBe(true);
 
     const dialog = mount(document.createElement('div'));
     dialog.setAttribute('role', 'dialog');
     dialog.setAttribute('aria-modal', 'true');
-    expect(fireEvent.keyDown(dialog, { key: 'Tab' })).toBe(true);
+    expect(fireEvent.keyDown(dialog, { key: 'b', ctrlKey: true })).toBe(true);
 
-    expect(h.onToggleSidebar).toHaveBeenCalledTimes(1);
+    expect(h.onToggleSidebar).toHaveBeenCalledTimes(2);
   });
 
   it('F11 与 Shift+F 切换全屏看图，同时裸 F 仍映射为保留 (Pick)', () => {

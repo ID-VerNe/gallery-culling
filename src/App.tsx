@@ -1091,8 +1091,8 @@ function AppShell() {
             onClick={handleToggleSidebar}
             aria-label={sidebarCollapsed ? '展开右侧边栏' : '收起右侧边栏'}
             aria-expanded={!sidebarCollapsed}
-            aria-keyshortcuts="Tab"
-            title={sidebarCollapsed ? '展开右侧边栏 (Tab)' : '收起右侧边栏 (Tab)'}
+            aria-keyshortcuts="Control+B"
+            title={sidebarCollapsed ? '展开右侧边栏 (Ctrl/⌘ + B)' : '收起右侧边栏 (Ctrl/⌘ + B)'}
             className="focus-ring group absolute right-1 top-1/2 -translate-y-1/2 z-20 flex items-center justify-center py-4 px-1.5 rounded-full cursor-pointer"
           >
             <span
@@ -1110,6 +1110,7 @@ function AppShell() {
           data-testid="right-sidebar"
           data-collapsed={sidebarCollapsed ? 'true' : 'false'}
           aria-hidden={sidebarCollapsed ? 'true' : undefined}
+          inert={sidebarCollapsed}
           className={`relative h-full shrink-0 overflow-hidden transition-opacity duration-200 ${
             lightsOutMode === 'black' ? 'bg-black' : 'bg-background-base'
           } ${
