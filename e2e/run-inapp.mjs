@@ -4,7 +4,6 @@
  * 为什么不用 Playwright：本机 WebView2 的 `--remote-debugging-port` **只服务
  * 第一个 HTTP 请求**，第二个请求（`/json/list`）就永久卡死 → `connectOverCDP`
  * 必然超时（详见 `.plan/lumen-preset-autotone-console-diagnosis-2026-10-15.md`）。
- * 旧编排器 `e2e/run.mjs` 仍在等 CDP 页面 target，因此在本机只会白等到超时。
  *
  * 因此改为：**应用内**执行场景（`src/devtools/e2eRunner.ts`）→ 每步日志同源
  * POST 到 Vite 的 `/__e2e_log` → 本脚本读 `e2e/.tmp/e2e-app.log` 断言 UI 部分，
@@ -321,9 +320,8 @@ function checkDetailCache(R) {
 /**
  * 两段进程场景的编排（issue #108 / #107 的「重启」接线）。
  *
- * 为什么不走 `lib/app.mjs` 的 `restartApp`：它靠 CDP 重连页面，而本机 WebView2
- * 的 CDP 端口只服务第一个请求（见文件头说明）。这里走**应用内驱动的零 CDP
- * 重启路径**：`closeAppGracefully`（真窗口优雅关窗，触发 onCloseRequested →
+ * 本机 WebView2 的 CDP 端口只服务第一个请求（见文件头说明），因此这里走
+ * **应用内驱动的零 CDP 重启路径**：`closeAppGracefully`（真窗口优雅关窗，触发 onCloseRequested →
  * 会话 flush）→ `killDevTree`（整棵回收，否则 npm/vite 残留抢 1420）→
  * `spawnDevTree` 同数据目录重开。**数据目录中途不能重置** —— 会话恢复与缓存
  * 复用要证明的正是「跨进程活着」。
