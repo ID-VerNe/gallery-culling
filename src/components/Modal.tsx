@@ -81,6 +81,8 @@ export const Modal: React.FC<ModalProps> = ({
   const panelRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
+  /** 每次打开周期只执行一次初始聚焦，避免重渲染抢走用户当前焦点，且允许退场中重开再次聚焦。 */
+  const hasFocusedThisOpenRef = useRef(false);
   /** 本实例在弹窗栈中的标识。 */
   const instanceRef = useRef<symbol | null>(null);
 
@@ -181,34 +183,50 @@ export const Modal: React.FC<ModalProps> = ({
     };
   }, [isOpen]);
 
-  // Move focus into the dialog on open; give it back on close.
+  // Capture the invoking trigger when opening; restore focus immediately on close/unmount.
   useEffect(() => {
     if (!isOpen) return;
 
     restoreFocusRef.current = document.activeElement as HTMLElement | null;
 
+    return () => {
+      const restore = restoreFocusRef.current;
+      // Only restore if the element is still mounted in the document.
+      if (restore && document.contains(restore)) {
+        restore.focus();
+      }
+    };
+  }, [isOpen]);
+
+  // Move initial focus into the dialog once both `isOpen` and `mounted` are true.
+  useEffect(() => {
+    if (!isOpen) {
+      hasFocusedThisOpenRef.current = false;
+      return;
+    }
+    if (!mounted || hasFocusedThisOpenRef.current) return;
+
     const panel = panelRef.current;
+    if (!panel) return;
+
+    hasFocusedThisOpenRef.current = true;
+
     // D5：优先聚焦显式 ref；否则跳过 header 关闭按钮（DOM 序在 body 输入之前，
     // 否则打开设置/导出时焦点会落在右上角 X），聚焦 body 内首个可聚焦元素。
     const focusableIn = (root: HTMLElement | null): HTMLElement[] =>
       Array.from(root?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []).filter(
         (el) => !el.hasAttribute('data-modal-close'),
       );
+    const explicit = initialFocusRef?.current;
+    const explicitTarget =
+      explicit && !explicit.hasAttribute('disabled') ? explicit : null;
     const target =
-      initialFocusRef?.current ??
+      explicitTarget ??
       focusableIn(bodyRef.current)[0] ??
       focusableIn(panel)[0] ??
       panel;
-    target?.focus();
-
-    return () => {
-      const restore = restoreFocusRef.current;
-      // Only restore if the element is still mounted and still visible.
-      if (restore && document.contains(restore)) {
-        restore.focus();
-      }
-    };
-  }, [isOpen]);
+    target.focus();
+  }, [isOpen, mounted, initialFocusRef]);
 
   // Escape to dismiss + Tab trap.
   useEffect(() => {
@@ -233,16 +251,20 @@ export const Modal: React.FC<ModalProps> = ({
       const focusable = Array.from(
         panel.querySelectorAll<HTMLElement>(FOCUSABLE),
       ).filter((el) => el.offsetParent !== null || el === document.activeElement);
-      if (focusable.length === 0) return;
+      if (focusable.length === 0) {
+        e.preventDefault();
+        panel.focus();
+        return;
+      }
 
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
       const active = document.activeElement;
 
-      if (e.shiftKey && (active === first || !panel.contains(active))) {
+      if (e.shiftKey && (active === first || active === panel || !panel.contains(active))) {
         e.preventDefault();
         last.focus();
-      } else if (!e.shiftKey && active === last) {
+      } else if (!e.shiftKey && (active === last || !panel.contains(active))) {
         e.preventDefault();
         first.focus();
       }

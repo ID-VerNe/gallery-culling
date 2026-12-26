@@ -43,46 +43,69 @@ export function resolveSigningCredentials({ env = {}, keyFileContent = null, key
   );
 }
 
+/** 检查已跟踪文件工作区洁净度的 git 命令：忽略未跟踪文件（如本地常驻笔记），避免误阻断发版。 */
+export const WORKTREE_STATUS_CMD = 'git status --porcelain --untracked-files=no';
+
 /**
- * 工作区洁净判定（纯函数）：打包前必须没有未提交的本地改动。
+ * 工作区洁净判定（纯函数）：打包前必须没有已跟踪文件的未提交改动。
  *
  * 为什么要拦：`publishRelease()` 只提交 `updater.json` 并给 HEAD 打 tag，
- * 若工作区有未提交改动，它们会被编译进 NSIS 安装包，却不在已打 tag 的代码里。
+ * 若工作区有已跟踪文件的未提交改动，它们会被编译进 NSIS 安装包，却不在已打 tag 的代码里。
+ * 未跟踪文件（`?? `，如本地常驻笔记）不参与编译或提交，一律忽略，不误阻断发版。
  */
 export function decideCleanWorktree({ statusOutput = '' } = {}) {
   const lines = String(statusOutput || '')
     .split(/\r?\n/)
     .map((line) => line.trimEnd())
-    .filter((line) => line.trim().length > 0);
+    .filter((line) => line.trim().length > 0 && !line.startsWith('?? '));
   if (lines.length === 0) return { action: 'ok' };
   const preview = lines.slice(0, 5).join('\n  ');
   const more = lines.length > 5 ? `\n  …（共 ${lines.length} 项未提交改动）` : '';
   throw new Error(
-    `❌ Git 工作区不干净，禁止在含未提交改动的状态下打包或发版：\n  ${preview}${more}\n` +
+    `❌ Git 工作区存在已跟踪文件的未提交改动，禁止打包或发版：\n  ${preview}${more}\n` +
       '下一步：运行 `git status` 检查变更，提交（`git commit`）或暂存（`git stash`）后再重跑发版。',
   );
 }
 
 /**
- * `--publish` 预检的 tag 与 `origin/master` 关系判定（纯函数）。
+ * `--publish` 预检的 tag 与 `origin/master` 关系判定（纯函数，对齐 #250 发版顺序）。
  *
- * 在 12 分钟构建之前提前拦下两类必然失败的情况：
- * 1. 同名 tag 已存在，但指向的不是当前 HEAD（忘 bump 版本），或 `origin/master` 不含该提交；
- *    若 tag 已存在且指向当前 HEAD 且在 `origin/master` 上，则允许幂等续跑（构建后再核对签名）。
- * 2. 新版本尚无 tag，但本地 `master` 落后或分叉于 `origin/master`（构建完 push 必被拒）。
+ * 在 12 分钟构建之前提前拦下必然失败的情况：
+ * 1. 同名 tag 已存在：
+ *    - 若 `origin/master` 不含该 tag 提交，直接中止；
+ *    - 若 `origin/master:updater.json` 已发布本版本（`originHasTag=true`，完整重跑）：
+ *      按 #250 顺序 `updater.json` 是在打 tag 之后提交的，此时 `HEAD` 领先于 tag 属于正常状态，
+ *      放行到构建后再由 `decideOriginManifest()` 核对签名；
+ *    - 否则（半途失败重跑，`origin/master` 尚无本版本清单）：
+ *      要求 `HEAD` 已推送到 `origin/master`、tag 指向当前 `HEAD`，且本地未落后/分叉于 `origin/master`。
+ * 2. 新版本尚无 tag：
+ *    - 要求当前 `HEAD` 已存在于 `origin/master`（#250 先在 `origin/master` 已有提交上打 tag）；
+ *    - 要求本地 `master` 未落后或分叉于 `origin/master`（最后一步 push `updater.json` 才不会被拒）。
  */
 export function decidePublishPreflightState({
   tag,
   existingTagSha = null,
   headSha = null,
+  originHasTag = false,
   tagIsAncestorOfOriginMaster = true,
+  headIsAncestorOfOriginMaster = true,
   originMasterIsAncestorOfHead = true,
 } = {}) {
   if (existingTagSha) {
     if (!tagIsAncestorOfOriginMaster) {
       throw new Error(
-        '❌ tag 已在，但 origin/master 不含该提交：清单没进 master，发布中止。\n' +
+        '❌ tag 已在，但 origin/master 不含该提交：远端基线不一致，发布中止。\n' +
           '下一步：确认远端 master 是否被回滚 / 分叉，修复后重跑。',
+      );
+    }
+    if (originHasTag) {
+      return { action: 'rerun' };
+    }
+    if (!headIsAncestorOfOriginMaster) {
+      const shortHead = headSha ? String(headSha).slice(0, 7) : '（未知）';
+      throw new Error(
+        `❌ 当前 HEAD（${shortHead}）尚未存在于 origin/master：不能给未推送的提交打 tag。\n` +
+          '下一步：先将版本提交 push 到 origin/master 后重跑（本次没有 push updater.json）。',
       );
     }
     if (headSha && existingTagSha !== headSha) {
@@ -93,7 +116,20 @@ export function decidePublishPreflightState({
           '或切回已打 tag 的提交后再续跑。',
       );
     }
+    if (!originMasterIsAncestorOfHead) {
+      throw new Error(
+        '❌ 本地 master 与 origin/master 已分叉或落后：直接构建后 push 会被拒绝。\n' +
+          '下一步：先运行 `git fetch origin && git pull --rebase origin master` 同步远端提交，确认干净后重跑发版。',
+      );
+    }
     return { action: 'rerun' };
+  }
+  if (!headIsAncestorOfOriginMaster) {
+    const shortHead = headSha ? String(headSha).slice(0, 7) : '（未知）';
+    throw new Error(
+      `❌ 当前 HEAD（${shortHead}）尚未存在于 origin/master：不能给未推送的提交打 tag。\n` +
+        '下一步：先将版本提交 push 到 origin/master 后重跑（本次没有 push updater.json）。',
+    );
   }
   if (!originMasterIsAncestorOfHead) {
     throw new Error(
@@ -172,13 +208,27 @@ export function runPublishPreflight({
     stage = 'tag';
     const existingTagSha = run(`git tag --list ${tag}`) ? run(`git rev-list -n1 ${tag}`) : null;
     const headSha = run('git rev-parse HEAD') || null;
+    let originHasTag = false;
+    if (existingTagSha) {
+      try {
+        const originUpdater = JSON.parse(run('git show origin/master:updater.json'));
+        originHasTag = originUpdater?.version === tag;
+      } catch {
+        originHasTag = false;
+      }
+    }
     const tagIsAncestorOfOriginMaster = existingTagSha ? isAncestor(existingTagSha, 'origin/master') : true;
-    const originMasterIsAncestorOfHead = existingTagSha ? true : isAncestor('origin/master', 'HEAD');
+    const needHeadChecks = !existingTagSha || !originHasTag;
+    const headIsAncestorOfOriginMaster =
+      needHeadChecks && headSha ? isAncestor(headSha, 'origin/master') : true;
+    const originMasterIsAncestorOfHead = needHeadChecks ? isAncestor('origin/master', 'HEAD') : true;
     return decidePublishPreflightState({
       tag,
       existingTagSha,
       headSha,
+      originHasTag,
       tagIsAncestorOfOriginMaster,
+      headIsAncestorOfOriginMaster,
       originMasterIsAncestorOfHead,
     });
   } catch (err) {
@@ -314,6 +364,28 @@ export function decideUpdaterVersion({ confVersion, updaterVersion }) {
 }
 
 /**
+ * 校验 `origin/master` 上已发布的 `updater.json`：
+ * - 若远端尚未发布本版本（无文件或版本号不同），则待 Release 复核通过后再提交并 push；
+ * - 若远端已发布本版本且签名一致，说明是同一份产物的幂等重跑，跳过提交与 push；
+ * - 若远端已发布本版本但签名不同（重建产物不可逐字节复现），必须在任何远端变更前中止。
+ */
+export function decideOriginManifest({ originUpdater, freshUpdater, tag }) {
+  if (!originUpdater || originUpdater.version !== tag) {
+    return { action: 'publish' };
+  }
+  const originSig = originUpdater?.platforms?.['windows-x86_64']?.signature ?? '';
+  const freshSig = freshUpdater?.platforms?.['windows-x86_64']?.signature ?? '';
+  if (originSig !== freshSig) {
+    throw new Error(
+      `❌ origin/master 的 updater.json 已发布 ${tag}，但本次重建的签名与已发布清单不一致：不能把新清单推到 master。\n` +
+        '原因：重建产物不可逐字节复现，签名会变；已发出的 tag / Release 资产必须保持同一份签名。\n' +
+        '下一步：为本次构建 bump 版本号后重发（本次没有 push 任何东西）。',
+    );
+  }
+  return { action: 'skip' };
+}
+
+/**
  * tag 决策：已发出的 tag 指向别的提交时**只中止、不挪 tag**。
  * 重写已发布的 tag 会让已经下载过旧资产的用户拿到另一份文件，且远端 reflog 无法解释。
  */
@@ -321,7 +393,7 @@ export function decideTag({ existingTagSha, updaterSha }) {
   if (!existingTagSha) return { action: 'create' };
   if (existingTagSha === updaterSha) return { action: 'exists' };
   throw new Error(
-    `❌ tag 已存在，但指向 ${String(existingTagSha).slice(0, 7)}，本次 updater.json 提交是 ` +
+    `❌ tag 已存在，但指向 ${String(existingTagSha).slice(0, 7)}，本次目标提交是 ` +
       `${String(updaterSha).slice(0, 7)}：不挪 tag。\n` +
       '下一步：确认这个 tag 是否属于别的版本；本次请换一个新版本号，或人工删除远端 tag 后重跑（脚本不替你删）。',
   );
@@ -422,11 +494,13 @@ export function summarizePublish(facts = {}) {
  * `--publish` 全链（issue #83）：把 AGENTS.md §5 的第 4-7 步从「手工命令行」变成脚本动作。
  *
  * 设计口径：
- * - **幂等**：每一步先探测再动作。重跑时已提交的清单跳过提交、已指向本提交的 tag 跳过打 tag、
- *   已上传且 digest 一致的资产跳过上传；`latest` 与 digest 每次都要复核。
- * - **顺序**：建 Release 走 **REST** 并先置 draft，资产传完再 `draft=false`——
- *   规避本项目历史上 `gh release create` 的 GraphQL EOF，也避免「Release 已可见但没资产」的空窗。
- * - **失败**：打印 `status=FAILED stage=<步骤>` 后抛错，由 main 转 exit 1；不做任何远端回滚。
+ * - **幂等**：每一步先探测再动作。重跑时已指向本提交的 tag 跳过打 tag、已上传且 digest 一致的资产
+ *   跳过上传、`origin/master` 已有同版本同签名清单时跳过提交与 push；`latest` 与 digest 每次都要复核。
+ * - **顺序**：先在 `origin/master` 已有提交上打 tag，再走 **REST** 建 draft Release、传 NSIS 安装包、
+ *   置 `draft=false` 并复核 `releases/latest` 与资产 `sha256`，**全部通过后**才提交并 push `updater.json`——
+ *   规避本项目历史上 `gh release create` 的 GraphQL EOF，也彻底消除客户端读到新清单却下载 404 的空窗。
+ * - **失败**：打印 `status=FAILED stage=<步骤>` 后抛错，由 main 转 exit 1；不做任何远端回滚，
+ *   且 `release`/`asset`/`publish`/`verify` 任一步失败都不会把 `updater.json` 推上 `origin/master`。
  */
 export function publishRelease({
   rootDir = path.join(__dirname, '..'),
@@ -463,74 +537,64 @@ export function publishRelease({
     // 0. 分支闸门：`--publish` 只在 master 上跑（tag 打在 HEAD，清单要进 master）。
     decidePublishBranch({ currentBranch: run('git rev-parse --abbrev-ref HEAD') });
 
-    // 1. 清单版本自检：宁可中止，也不把旧 updater.json 提交进新 Release。
+    // 1. 清单版本与远端签名自检：宁可中止，也不把旧清单或签名不匹配的重建清单推给老客户端。
     stage = 'manifest';
     const updater = JSON.parse(fs.readFileSync(path.join(rootDir, 'updater.json'), 'utf8'));
     decideUpdaterVersion({ confVersion: version, updaterVersion: updater.version });
 
-    // 2. tag 探测（**必须早于提交**）：同一版本重复发版时，先判断能不能安全续跑。
-    //
-    //    构建产物不可逐字节复现（NSIS / PE 时间戳都会变），重建必然换签名。所以「tag 已存在」
-    //    只有一种合法续跑：本次构建的签名与已提交清单里的签名一致。否则先 commit + push
-    //    等于把「新签名 + 旧资产」的清单推给老客户端，更新校验必失败——比直接中止更糟。
+    let originUpdater = null;
+    try {
+      originUpdater = runJson('git show origin/master:updater.json');
+    } catch {
+      // 首次发布（origin/master 尚无 updater.json）按未发布处理。
+      originUpdater = null;
+    }
+    const originManifestDecision = decideOriginManifest({
+      originUpdater,
+      freshUpdater: updater,
+      tag,
+    });
+
+    // 2. annotated tag（先于 Release，且不推 updater.json）：目标提交必须已经在 origin/master 上。
     stage = 'tag';
     const existingTagSha = run(`git tag --list ${tag}`) ? run(`git rev-list -n1 ${tag}`) : null;
     if (existingTagSha) {
-      const committedSig =
-        runJson(`git show ${tag}:updater.json`)?.platforms?.['windows-x86_64']?.signature ?? '';
-      const freshSig = updater?.platforms?.['windows-x86_64']?.signature ?? '';
-      if (committedSig !== freshSig) {
-        throw new Error(
-          `❌ tag ${tag} 已存在，但本次重建的签名与已提交清单不一致：不能把新清单推到 master。\n` +
-            '原因：重建产物不可逐字节复现，签名会变；已发出的 tag / Release 资产必须保持同一份签名。\n' +
-            '下一步：为本次构建 bump 版本号后重发（本次没有 push 任何东西）。',
-        );
-      }
       try {
         run(`git merge-base --is-ancestor ${existingTagSha} origin/master`);
       } catch {
         throw new Error(
-          '❌ tag 已在，但 origin/master 不含该提交：清单没进 master，发布中止。\n' +
+          '❌ tag 已在，但 origin/master 不含该提交：远端基线不一致，发布中止。\n' +
             '下一步：确认远端 master 是否被回滚 / 分叉，修复后重跑。',
-        );
-      }
-      // 签名一致 → 同一份产物，安全续跑：不再提交、不再 push，直接用已提交的那个 commit。
-      facts.commitSha = existingTagSha;
-      console.log('ℹ️ tag 已存在且签名一致，跳过提交与 push（续跑同一份产物）。');
-    } else {
-      // 3. 提交 updater.json 并 push：老客户端读 master 的 raw 地址，推上去才触发更新弹窗。
-      stage = 'commit';
-      if (run('git status --porcelain updater.json')) {
-        run('git add updater.json');
-        // 带 pathspec：只提交清单，不把别人暂存区里的东西卷进发布提交。
-        run(`git commit -m "chore(release): 更新 updater.json 至 ${tag}" -- updater.json`);
-        console.log('📝 已提交 updater.json。');
-      } else {
-        console.log('ℹ️ updater.json 无变更，跳过提交。');
-      }
-      run('git push origin master');
-      facts.commitSha = run('git rev-parse HEAD');
-      // push 之后必须确认远端 master 就是本提交：push 被拒或被别的分支截胡时，
-      // 后面的 tag / Release 会全部「成功」，但老客户端永远读不到这份清单。
-      if (run('git rev-parse origin/master') !== facts.commitSha) {
-        throw new Error(
-          '❌ push 之后 origin/master 不等于本次提交：清单没能进 master，发布中止。\n' +
-            '下一步：`git status` 确认分支与远端是否分叉，处理完再重跑。',
         );
       }
     }
 
-    // 4. annotated tag：已存在则必须指向同一提交（续跑路径下天然成立）。
+    if (existingTagSha && originManifestDecision.action === 'skip') {
+      // origin/master 已有同版本同签名清单（完整重跑）：直接复用既有 tag 指向的提交。
+      facts.commitSha = existingTagSha;
+    } else {
+      const headSha = run('git rev-parse HEAD');
+      try {
+        run(`git merge-base --is-ancestor ${headSha} origin/master`);
+      } catch {
+        throw new Error(
+          `❌ 当前 HEAD（${headSha.slice(0, 7)}）尚未存在于 origin/master：不能给未推送的提交打 tag。\n` +
+            '下一步：先将版本提交 push 到 origin/master 后重跑（本次没有 push updater.json）。',
+        );
+      }
+      facts.commitSha = headSha;
+    }
+
     const tagDecision = decideTag({ existingTagSha, updaterSha: facts.commitSha });
     if (tagDecision.action === 'create') {
       run(`git tag -a ${tag} -m "${tag}" ${facts.commitSha}`);
       run(`git push origin ${tag}`);
       console.log(`🏷️ 已创建并推送 annotated tag ${tag}。`);
     } else {
-      console.log(`ℹ️ tag ${tag} 已存在且指向本次提交，跳过。`);
+      console.log(`ℹ️ tag ${tag} 已存在且指向目标提交，跳过。`);
     }
 
-    // 5. Release：先 REST 建 draft，资产传完再发布。
+    // 3. Release：先 REST 建 draft，资产传完再发布。
     stage = 'release';
     const repo = run('gh repo view --json nameWithOwner --jq .nameWithOwner');
     let release = null;
@@ -571,7 +635,7 @@ export function publishRelease({
       console.log(`📦 已通过 REST 创建 draft Release ${tag}（id=${releaseId}）。`);
     }
 
-    // 6. 资产：只传 NSIS setup.exe（MSI 不传，AGENTS.md §5）。
+    // 4. 资产：只传 NSIS setup.exe（MSI 不传，AGENTS.md §5）。
     stage = 'asset';
     const setupExe = path.join(
       rootDir,
@@ -600,14 +664,14 @@ export function publishRelease({
       console.log('ℹ️ Release 上已有同名资产且 digest 一致，跳过上传。');
     }
 
-    // 7. 发布：draft → false，`releases/latest` 才会指向本版本。
+    // 5. 发布：draft → false，`releases/latest` 才会指向本版本。
     stage = 'publish';
     if (releaseDraft) {
       run(`gh api -X PATCH repos/${repo}/releases/${releaseId} -F draft=false`);
       console.log(`🚀 已将 Release ${tag} 置为已发布。`);
     }
 
-    // 8. 复核：digest 与 latest 都是「用户真的能装到这个版本」的必要条件。
+    // 6. 复核：digest 与 latest 都是「用户真的能装到这个版本」的必要条件，必须早于推送 updater.json。
     stage = 'verify';
     const finalRelease = runJson(`gh api repos/${repo}/releases/tags/${tag}`);
     facts.releaseUrl = finalRelease.html_url || facts.releaseUrl;
@@ -623,6 +687,32 @@ export function publishRelease({
           `本地 ${facts.localDigest}）：不能确认用户装到的是同一份安装包。\n` +
           '下一步：稍等片刻重跑（已上传资产会按 digest 跳过）；仍不一致说明上传的是另一份文件。',
       );
+    }
+
+    // 7. 最后一步才提交并推送 updater.json：老客户端读 master 的 raw 地址，
+    //    此时安装包已公开且 digest / latest 均已复核通过，彻底消除 404 空窗。
+    stage = 'commit';
+    if (originManifestDecision.action === 'skip') {
+      console.log('ℹ️ origin/master 的 updater.json 已是本版本且签名一致，跳过提交与 push。');
+    } else {
+      if (run('git status --porcelain updater.json')) {
+        run('git add updater.json');
+        // 带 pathspec：只提交清单，不把别人暂存区里的东西卷进发布提交。
+        run(`git commit -m "chore(release): 更新 updater.json 至 ${tag}" -- updater.json`);
+        console.log('📝 已提交 updater.json。');
+      } else {
+        console.log('ℹ️ updater.json 无变更，跳过提交。');
+      }
+      run('git push origin master');
+      const pushedSha = run('git rev-parse HEAD');
+      // push 之后必须确认远端 master 就是本提交：push 被拒或被别的分支截胡时，
+      // 老客户端将永远读不到这份清单。
+      if (run('git rev-parse origin/master') !== pushedSha) {
+        throw new Error(
+          '❌ push 之后 origin/master 不等于本次提交：清单没能进 master，发布中止。\n' +
+            '下一步：`git status` 确认分支与远端是否分叉，处理完再重跑。',
+        );
+      }
     }
 
     facts.status = 'PUBLISHED';
@@ -658,13 +748,13 @@ export async function main({
   const keyFileContent = fs.existsSync(keyPath) ? fs.readFileSync(keyPath, 'utf8') : null;
   const signing = resolveSigningCredentials({ env, keyFileContent, keyPath });
 
-  // 2b. 检查 Git 工作区是否干净：防止未提交的本地改动被编进安装包。
+  // 2b. 检查 Git 工作区是否干净（仅已跟踪文件，忽略本地未跟踪笔记）：防止未提交的代码改动被编进安装包。
   let worktreeStatus;
   try {
-    worktreeStatus = String(exec('git status --porcelain', { cwd: rootDir, encoding: 'utf8' }) ?? '');
+    worktreeStatus = String(exec(WORKTREE_STATUS_CMD, { cwd: rootDir, encoding: 'utf8' }) ?? '');
   } catch (err) {
     throw new Error(
-      `❌ 无法检查 Git 工作区状态（\`git status --porcelain\` 执行失败）：${err.message}\n` +
+      `❌ 无法检查 Git 工作区状态（\`${WORKTREE_STATUS_CMD}\` 执行失败）：${err.message}\n` +
         '下一步：确认当前目录是有效的 Git 仓库并手动运行 `git status` 排查后再重跑发版。',
     );
   }

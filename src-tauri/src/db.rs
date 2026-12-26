@@ -1,5 +1,6 @@
-use crate::models::{builtin_lens_presets, AppSettings, LensPreset};
-use rusqlite::{params, Connection};
+use crate::models::{builtin_lens_presets, AppSettings, LensPreset, RecentFolderEntry};
+use rusqlite::{params, params_from_iter, Connection};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -12,7 +13,7 @@ pub struct Database {
 /// 刻意**不**并进 `AppSettings`：设置弹窗的保存是「打开时读全量 → 用户改 →
 /// 整体写回」，而预设是在元数据弹窗里改的。两条写路径共用一份结构体，就会出现
 /// 「设置页开着 → 去改预设 → 回来点保存 → 预设被旧值覆盖」的静默丢数据。
-/// 独立键 + 独立命令之后，`save_settings` 只写它自己那 9 个键，永远碰不到这里。
+/// 独立键 + 独立命令之后，`save_settings` 只写它自己那 10 个键，永远碰不到这里。
 pub const LENS_PRESETS_KEY: &str = "lens_presets";
 
 /// 保存前的清洗（纯函数，save 与单测共用）：去首尾空白、丢掉没有名字的项。
@@ -39,10 +40,20 @@ pub(crate) fn settings_pairs(settings: &AppSettings) -> Vec<(&'static str, Strin
         ("photoshop_path", settings.photoshop_path.clone()),
         ("thumbnail_width", settings.thumbnail_width.to_string()),
         ("sort_order", settings.sort_order.clone()),
+        ("sort_direction", settings.sort_direction.clone()),
         ("lumen_enabled", settings.lumen_enabled.to_string()),
         ("lumen_cli_path", settings.lumen_cli_path.clone()),
         ("lumen_expect_ai", settings.lumen_expect_ai.to_string()),
         ("tone_auto_save", settings.tone_auto_save.to_string()),
+        ("shortcut_preset", settings.shortcut_preset.clone()),
+        (
+            "include_subfolders",
+            settings.include_subfolders.to_string(),
+        ),
+        (
+            "recent_folders",
+            serde_json::to_string(&settings.recent_folders).unwrap_or_else(|_| "[]".to_string()),
+        ),
     ]
 }
 
@@ -60,6 +71,11 @@ pub(crate) fn apply_setting(settings: &mut AppSettings, key: &str, value: &str) 
             }
         }
         "sort_order" => settings.sort_order = value.to_string(),
+        "sort_direction" => {
+            if matches!(value, "asc" | "desc") {
+                settings.sort_direction = value.to_string();
+            }
+        }
         "lumen_enabled" => settings.lumen_enabled = value == "true",
         "lumen_cli_path" => settings.lumen_cli_path = value.to_string(),
         "lumen_expect_ai" => settings.lumen_expect_ai = value == "true",
@@ -68,6 +84,21 @@ pub(crate) fn apply_setting(settings: &mut AppSettings, key: &str, value: &str) 
         "tone_auto_save" => {
             if let Ok(v) = value.parse::<bool>() {
                 settings.tone_auto_save = v;
+            }
+        }
+        "shortcut_preset" => {
+            if matches!(value, "left_hand" | "lightroom_classic") {
+                settings.shortcut_preset = value.to_string();
+            }
+        }
+        "include_subfolders" => {
+            if let Ok(v) = value.parse::<bool>() {
+                settings.include_subfolders = v;
+            }
+        }
+        "recent_folders" => {
+            if let Ok(entries) = serde_json::from_str::<Vec<RecentFolderEntry>>(value) {
+                settings.recent_folders = entries;
             }
         }
         _ => {}
@@ -228,8 +259,21 @@ impl Database {
             })
             .map_err(|e| e.to_string())?;
 
+        let mut has_sort_direction = false;
         for row in rows.flatten() {
+            if row.0 == "sort_direction" {
+                has_sort_direction = true;
+            }
             apply_setting(&mut settings, &row.0, &row.1);
+        }
+
+        // 老库没有 sort_direction 键：星级排序原先固定降序，其余键升序，避免升级后星级翻成升序。
+        if !has_sort_direction {
+            settings.sort_direction = if settings.sort_order == "rating" {
+                "desc".to_string()
+            } else {
+                "asc".to_string()
+            };
         }
 
         Ok(settings)
@@ -524,6 +568,50 @@ impl Database {
         Ok(rows.next().and_then(|r| r.ok()))
     }
 
+    /// 批量查询多个侧边栏的游标：只持一次连接锁，按 500 条分片执行 `IN` 查询。
+    ///
+    /// 供 `xmprefresh::refresh` 在进入主循环前一次性预取，消除 10k 张时的 N+1 锁竞争与
+    /// 重复 `prepare` 开销。
+    pub fn lookup_xmp_cursors<S: AsRef<str>>(
+        &self,
+        sidecar_paths: &[S],
+    ) -> Result<HashMap<String, XmpCursor>, String> {
+        if sidecar_paths.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut cursors = HashMap::new();
+
+        for chunk in sidecar_paths.chunks(XMP_CURSOR_LOOKUP_CHUNK_SIZE) {
+            let placeholders = vec!["?"; chunk.len()].join(", ");
+            let sql = format!(
+                "SELECT sidecar_path, mtime_ms, rating, flag, label, retouched
+                 FROM xmp_cursor WHERE sidecar_path IN ({})",
+                placeholders
+            );
+            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params_from_iter(chunk.iter().map(AsRef::as_ref)), |row| {
+                    Ok(XmpCursor {
+                        sidecar_path: row.get::<_, String>(0)?,
+                        mtime_ms: row.get::<_, i64>(1)?,
+                        rating: row.get::<_, i64>(2)?.max(0) as u8,
+                        flag: row.get::<_, String>(3)?,
+                        label: row.get::<_, String>(4)?,
+                        retouched: row.get::<_, i64>(5).unwrap_or(0) != 0,
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+
+            for row in rows {
+                let cursor = row.map_err(|e| e.to_string())?;
+                cursors.insert(cursor.sidecar_path.clone(), cursor);
+            }
+        }
+
+        Ok(cursors)
+    }
+
     /// 侧边栏已消失时清掉游标：留着会让每次刷新都重复判一次「外部删除」。
     pub fn delete_xmp_cursor(&self, sidecar_path: &str) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
@@ -532,6 +620,86 @@ impl Database {
             params![sidecar_path],
         )
         .map_err(|e| format!("删除 XMP 游标失败: {}", e))?;
+        Ok(())
+    }
+
+    /// 批量提交一次 XMP 刷新的全部库改动（删 pending + 写游标 + 删游标）：**单事务 + 预编译语句**。
+    ///
+    /// 与 `upsert_xmp_cursors` 同理：刷新主循环里逐行自动提交会在首刷或批量改动时触发
+    /// 数百/数千次 fsync，卡住主流程且长时间争抢连接锁。全部先在无锁评估阶段收集，
+    /// 最后一次性落盘。
+    /// 注意 `pending_deletes` 传入的是刷新时读到的完整快照：只删除内容与时间戳仍与快照
+    /// 完全一致的那一行（compare-and-delete），防止把刷新中途用户新打分的意图误删。
+    pub fn apply_xmp_refresh_batch(
+        &self,
+        pending_deletes: &[PendingWrite],
+        cursor_upserts: &[XmpCursor],
+        cursor_deletes: &[String],
+    ) -> Result<(), String> {
+        if pending_deletes.is_empty() && cursor_upserts.is_empty() && cursor_deletes.is_empty() {
+            return Ok(());
+        }
+
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| format!("开启刷新批次事务失败: {}", e))?;
+
+        if !pending_deletes.is_empty() {
+            let mut stmt = tx
+                .prepare(
+                    "DELETE FROM pending_xmp
+                     WHERE photo_path = ?1 AND rating = ?2 AND flag = ?3 AND label = ?4 AND updated_at = ?5",
+                )
+                .map_err(|e| format!("准备删除待写盘语句失败: {}", e))?;
+            for p in pending_deletes {
+                stmt.execute(params![
+                    &p.photo_path,
+                    p.rating as i64,
+                    &p.flag,
+                    &p.label,
+                    p.updated_at
+                ])
+                .map_err(|e| format!("删除待写盘记录失败（{}）: {}", p.photo_path, e))?;
+            }
+        }
+
+        if !cursor_upserts.is_empty() {
+            let now = now_secs();
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO xmp_cursor (sidecar_path, mtime_ms, rating, flag, label, retouched, seen_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                     ON CONFLICT(sidecar_path) DO UPDATE SET
+                        mtime_ms = ?2, rating = ?3, flag = ?4, label = ?5, retouched = ?6, seen_at = ?7",
+                )
+                .map_err(|e| format!("准备写入 XMP 游标语句失败: {}", e))?;
+            for cursor in cursor_upserts {
+                stmt.execute(params![
+                    cursor.sidecar_path,
+                    cursor.mtime_ms,
+                    cursor.rating as i64,
+                    cursor.flag,
+                    cursor.label,
+                    cursor.retouched as i64,
+                    now
+                ])
+                .map_err(|e| format!("写入 XMP 游标失败（{}）: {}", cursor.sidecar_path, e))?;
+            }
+        }
+
+        if !cursor_deletes.is_empty() {
+            let mut stmt = tx
+                .prepare("DELETE FROM xmp_cursor WHERE sidecar_path = ?1")
+                .map_err(|e| format!("准备删除 XMP 游标语句失败: {}", e))?;
+            for sidecar_path in cursor_deletes {
+                stmt.execute(params![sidecar_path])
+                    .map_err(|e| format!("删除 XMP 游标失败（{}）: {}", sidecar_path, e))?;
+            }
+        }
+
+        tx.commit()
+            .map_err(|e| format!("提交刷新批次事务失败: {}", e))?;
         Ok(())
     }
 
@@ -621,6 +789,10 @@ fn ensure_column(conn: &Connection, table: &str, column: &str, decl: &str) -> Re
     .map_err(|e| format!("为 {}.{} 补列失败: {}", table, column, e))?;
     Ok(())
 }
+
+/// 批量 `IN (...)` 游标查询的单片上限：远低于 SQLite 默认 999 / 32766 变量上限，
+/// 跨平台安全，同时把 10,000 张压缩到 20 次查询且只持一次锁。
+const XMP_CURSOR_LOOKUP_CHUNK_SIZE: usize = 500;
 
 /// 数据目录覆盖口子（issue #81，issue #98 沿用）。
 ///
@@ -1303,10 +1475,20 @@ mod tests {
         );
         // issue #67：调色自动保存默认开启，且必须与其它键一起落盘
         assert_eq!(map.get("tone_auto_save").map(String::as_str), Some("true"));
+        assert_eq!(
+            map.get("shortcut_preset").map(String::as_str),
+            Some("left_hand")
+        );
         // 既有 5 键不回归
         assert!(map.contains_key("photoshop_path"));
         assert!(map.contains_key("thumbnail_width"));
-        assert_eq!(map.len(), 9);
+        assert_eq!(
+            map.get("include_subfolders").map(String::as_str),
+            Some("false")
+        );
+        assert_eq!(map.get("recent_folders").map(String::as_str), Some("[]"));
+        assert_eq!(map.get("sort_direction").map(String::as_str), Some("asc"));
+        assert_eq!(map.len(), 13);
     }
 
     #[test]
@@ -1388,6 +1570,48 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    #[test]
+    fn shortcut_preset_roundtrip_and_invalid_value_guard() {
+        let (db, path) = temp_db("shortcut_preset_reload");
+        // 老库缺键时回落 left_hand
+        let initial = db.load_settings().unwrap();
+        assert_eq!(initial.shortcut_preset, "left_hand");
+
+        // 切到 lightroom_classic 并跨重载保留
+        let mut s = AppSettings::default();
+        s.shortcut_preset = "lightroom_classic".to_string();
+        db.save_settings(&s).unwrap();
+        let loaded = db.load_settings().unwrap();
+        assert_eq!(loaded.shortcut_preset, "lightroom_classic");
+
+        // 非法值不得污染当前预设
+        let mut guarded = loaded;
+        apply_setting(&mut guarded, "shortcut_preset", "invalid_preset");
+        assert_eq!(guarded.shortcut_preset, "lightroom_classic");
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn include_subfolders_defaults_off_and_persists_on() {
+        let mut s = AppSettings::default();
+        assert!(!s.include_subfolders, "默认必须关闭，保持平铺扫描向后兼容");
+
+        apply_setting(&mut s, "include_subfolders", "true");
+        assert!(s.include_subfolders);
+        apply_setting(&mut s, "include_subfolders", "not-a-bool");
+        assert!(s.include_subfolders, "垃圾值不能覆盖已保存的布尔状态");
+        apply_setting(&mut s, "include_subfolders", "false");
+        assert!(!s.include_subfolders);
+
+        let (db, path) = temp_db("include_subfolders_reload");
+        assert!(!db.load_settings().unwrap().include_subfolders);
+        s.include_subfolders = true;
+        db.save_settings(&s).unwrap();
+        assert!(db.load_settings().unwrap().include_subfolders);
+        let _ = std::fs::remove_file(&path);
+    }
+
     fn cursor(path: &str, mtime: i64, rating: u8, flag: &str, label: &str) -> XmpCursor {
         XmpCursor {
             sidecar_path: path.to_string(),
@@ -1463,6 +1687,153 @@ mod tests {
         assert_eq!(a.mtime_ms, 11);
         assert_eq!(a.rating, 4);
         assert_eq!(a.flag, "reject");
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 批量查游标必须跨 500 条分片边界（> 1,000 条）完整返回，不撞 SQLite 变量上限。
+    #[test]
+    fn lookup_xmp_cursors_chunks_over_1000_paths() {
+        let (db, path) = temp_db("cursor_lookup_chunks");
+
+        assert!(
+            db.lookup_xmp_cursors::<&str>(&[]).unwrap().is_empty(),
+            "空切片直接返回空 map"
+        );
+
+        let total = 1_250usize;
+        let seed: Vec<XmpCursor> = (0..total)
+            .map(|i| XmpCursor {
+                sidecar_path: format!("C:/p/chunk_{:04}.xmp", i),
+                mtime_ms: 1000 + i as i64,
+                rating: (i % 6) as u8,
+                flag: if i % 3 == 0 { "pick" } else { "none" }.to_string(),
+                label: if i % 2 == 0 { "Blue" } else { "" }.to_string(),
+                retouched: i % 5 == 0,
+            })
+            .collect();
+        db.upsert_xmp_cursors(&seed).unwrap();
+
+        let mut query_paths: Vec<String> = seed.iter().map(|c| c.sidecar_path.clone()).collect();
+        for i in 0..100 {
+            query_paths.push(format!("C:/p/missing_{:04}.xmp", i));
+        }
+
+        let got = db.lookup_xmp_cursors(&query_paths).unwrap();
+        assert_eq!(got.len(), total, "应恰好命中全部 1,250 条已存在游标");
+        for expected in &seed {
+            assert_eq!(got.get(&expected.sidecar_path), Some(expected));
+        }
+        assert!(!got.contains_key("C:/p/missing_0000.xmp"));
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 刷新批次提交：单事务同时完成 pending 删除、游标 upsert 与游标删除；任一步失败全量回滚。
+    #[test]
+    fn apply_xmp_refresh_batch_commits_and_rolls_back_atomically() {
+        let (db, path) = temp_db("refresh_batch_atomic");
+
+        // 空批次是空操作
+        db.apply_xmp_refresh_batch(&[], &[], &[])
+            .expect("空批次应直接返回");
+
+        db.enqueue_pending("C:/p/synced.ARW", 4, "pick", "Red", 100, None)
+            .unwrap();
+        db.enqueue_pending("C:/p/keep.ARW", 2, "none", "", 101, None)
+            .unwrap();
+        db.upsert_xmp_cursors(&[
+            cursor("C:/p/update.xmp", 1000, 2, "none", ""),
+            cursor("C:/p/remove.xmp", 1000, 3, "pick", ""),
+        ])
+        .unwrap();
+
+        let mut updated = cursor("C:/p/update.xmp", 2000, 5, "pick", "Blue");
+        updated.retouched = true;
+        let inserted = cursor("C:/p/new.xmp", 3000, 1, "none", "");
+
+        let pw_synced = db.lookup_pending("C:/p/synced.ARW").unwrap().unwrap();
+        db.apply_xmp_refresh_batch(
+            std::slice::from_ref(&pw_synced),
+            &[updated.clone(), inserted.clone()],
+            &["C:/p/remove.xmp".to_string()],
+        )
+        .expect("混合批次应提交成功");
+
+        assert!(db.lookup_pending("C:/p/synced.ARW").unwrap().is_none());
+        assert!(db.lookup_pending("C:/p/keep.ARW").unwrap().is_some());
+        assert_eq!(
+            db.lookup_xmp_cursor("C:/p/update.xmp").unwrap(),
+            Some(updated)
+        );
+        assert_eq!(
+            db.lookup_xmp_cursor("C:/p/new.xmp").unwrap(),
+            Some(inserted)
+        );
+        assert!(db.lookup_xmp_cursor("C:/p/remove.xmp").unwrap().is_none());
+
+        // 原子性验证：触发器在最后一步 delete_xmp_cursor 报错时，前面的 pending 删除与 cursor 写入必须全部回滚
+        db.upsert_xmp_cursor(&cursor("C:/p/fail_del.xmp", 500, 3, "none", ""))
+            .unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute_batch(
+                "CREATE TRIGGER fail_cursor_delete BEFORE DELETE ON xmp_cursor
+                 BEGIN
+                     SELECT RAISE(ABORT, 'simulated delete failure');
+                 END;",
+            )
+            .unwrap();
+        }
+
+        let pw_keep = db.lookup_pending("C:/p/keep.ARW").unwrap().unwrap();
+        let err = db.apply_xmp_refresh_batch(
+            std::slice::from_ref(&pw_keep),
+            &[cursor("C:/p/rolled_back.xmp", 999, 5, "none", "")],
+            &["C:/p/fail_del.xmp".to_string()],
+        );
+        assert!(err.is_err(), "触发器应导致批次失败");
+        assert!(
+            db.lookup_pending("C:/p/keep.ARW").unwrap().is_some(),
+            "事务回滚后 pending 删除必须撤销"
+        );
+        assert!(
+            db.lookup_xmp_cursor("C:/p/rolled_back.xmp")
+                .unwrap()
+                .is_none(),
+            "事务回滚后新游标写入必须撤销"
+        );
+        assert!(
+            db.lookup_xmp_cursor("C:/p/fail_del.xmp").unwrap().is_some(),
+            "被中止的游标删除必须保留原行"
+        );
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 竞态保护：批次提交时只删与快照完全一致的 pending 行；刷新中途用户新打的评级不得被误删。
+    #[test]
+    fn apply_xmp_refresh_batch_compare_and_delete_keeps_newer_intent() {
+        let (db, path) = temp_db("refresh_batch_compare_delete");
+        db.enqueue_pending("C:/p/race.ARW", 3, "none", "", 100, None)
+            .unwrap();
+        let old_snapshot = db.lookup_pending("C:/p/race.ARW").unwrap().unwrap();
+
+        // 模拟刷新主循环读完快照后、批次事务提交前，用户把星级改成了 5。
+        db.enqueue_pending("C:/p/race.ARW", 5, "pick", "Red", 200, None)
+            .unwrap();
+
+        db.apply_xmp_refresh_batch(std::slice::from_ref(&old_snapshot), &[], &[])
+            .unwrap();
+        let after = db.lookup_pending("C:/p/race.ARW").unwrap();
+        assert!(after.is_some(), "新评级意图不能被旧快照的条件删除误删");
+        assert_eq!(after.as_ref().unwrap().rating, 5);
+
+        // 用最新快照删除则能正常删掉已同步意图。
+        let latest = after.unwrap();
+        db.apply_xmp_refresh_batch(std::slice::from_ref(&latest), &[], &[])
+            .unwrap();
+        assert!(db.lookup_pending("C:/p/race.ARW").unwrap().is_none());
 
         let _ = std::fs::remove_file(&path);
     }
@@ -1610,7 +1981,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// 设置弹窗保存（整体写回 9 个键）不能把预设冲掉。
+    /// 设置弹窗保存（整体写回 10 个键）不能把预设冲掉。
     ///
     /// 这条锁住 ADR-013 的选型：预设用**独立键**，两条写路径互不干扰。
     #[test]
@@ -1662,5 +2033,110 @@ mod tests {
     #[test]
     fn now_secs_is_positive() {
         assert!(now_secs() > 0, "now_secs 应为当前 Unix 秒，必须 > 0");
+    }
+
+    #[test]
+    fn recent_folders_roundtrip_and_legacy_default() {
+        let (db, path) = temp_db("recent_folders_roundtrip");
+
+        // 老库没有 recent_folders 键时，默认返回空数组。
+        let legacy = db.load_settings().unwrap();
+        assert!(legacy.recent_folders.is_empty());
+
+        let entries = vec![
+            RecentFolderEntry {
+                jpg_folder: r"D:\Photos\2026-12-20_京都街拍".to_string(),
+                raw_folder: r"D:\Photos\2026-12-20_京都街拍".to_string(),
+                label: "2026-12-20_京都街拍".to_string(),
+                last_opened_at: 1_700_000_200,
+            },
+            RecentFolderEntry {
+                jpg_folder: r"E:\Shoots\2026-12-14_人像棚拍\JPG".to_string(),
+                raw_folder: r"E:\Shoots\2026-12-14_人像棚拍\RAW".to_string(),
+                label: "JPG".to_string(),
+                last_opened_at: 1_700_000_100,
+            },
+        ];
+
+        let mut settings = AppSettings::default();
+        settings.recent_folders = entries.clone();
+        db.save_settings(&settings).unwrap();
+
+        let loaded = db.load_settings().unwrap();
+        assert_eq!(loaded.recent_folders, entries);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn recent_folders_corrupt_json_falls_back_to_empty() {
+        let (db, path) = temp_db("recent_folders_corrupt");
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)",
+                params!["recent_folders", "{not valid json"],
+            )
+            .unwrap();
+        }
+
+        let loaded = db.load_settings().unwrap();
+        assert!(loaded.recent_folders.is_empty());
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn sort_direction_roundtrip_and_invalid_guard() {
+        let mut s = AppSettings::default();
+        s.sort_order = "rating".to_string();
+        s.sort_direction = "desc".to_string();
+        let map: std::collections::HashMap<_, _> = settings_pairs(&s).into_iter().collect();
+        assert_eq!(map.get("sort_direction").map(String::as_str), Some("desc"));
+        assert_eq!(map.len(), 13);
+
+        let mut restored = AppSettings::default();
+        for (k, v) in &map {
+            apply_setting(&mut restored, k, v);
+        }
+        assert_eq!(restored.sort_direction, "desc");
+
+        apply_setting(&mut restored, "sort_direction", "sideways");
+        assert_eq!(restored.sort_direction, "desc", "非法方向值必须忽略");
+    }
+
+    #[test]
+    fn legacy_db_without_sort_direction_falls_back_by_sort_order() {
+        let dir = std::env::temp_dir().join(format!(
+            "gallery-sort-dir-test-{}-{}.db",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        {
+            let db = Database::open(&dir).unwrap();
+            let mut s = AppSettings::default();
+            s.sort_order = "rating".to_string();
+            s.sort_direction = "desc".to_string();
+            db.save_settings(&s).unwrap();
+            db.conn
+                .lock()
+                .unwrap()
+                .execute("DELETE FROM settings WHERE key = 'sort_direction'", [])
+                .unwrap();
+
+            let loaded = db.load_settings().unwrap();
+            assert_eq!(loaded.sort_order, "rating");
+            assert_eq!(loaded.sort_direction, "desc", "老库星级排序缺方向键必须回落降序");
+
+            db.save_settings(&AppSettings { sort_order: "filename".to_string(), ..AppSettings::default() }).unwrap();
+            db.conn
+                .lock()
+                .unwrap()
+                .execute("DELETE FROM settings WHERE key = 'sort_direction'", [])
+                .unwrap();
+            let loaded2 = db.load_settings().unwrap();
+            assert_eq!(loaded2.sort_direction, "asc", "非星级老库缺方向键回落升序");
+        }
+        let _ = std::fs::remove_file(&dir);
     }
 }

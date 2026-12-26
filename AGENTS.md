@@ -49,7 +49,7 @@ npm run parity                             # CI 等价复跑：在被推送 sha 
 | 10 | `static` | `check-lens-parity.mjs` | 出厂镜头预设前后端一致（issue #125）：解析 TS 的 BUILTIN_LENS_PRESETS 与 Rust 的 builtin_lens_presets() 渲染成有序三元组逐条比对；改后端默认值而前端未同步时兜底/恢复默认会把旧表写回 DB，只有这条能变红 |
 | 11 | `static` | `check-watermark.mjs` | 水印预设名四份一致 + 尺寸 8/35/14（issue #126）：解析 Rust 的 PRESET_NAMES/parse 臂/SIZE_MIN·MAX，与 TS 的 WATERMARK_PRESETS/WatermarkPresetName/三尺寸常量逐字比对；前端多加一名后端未改即整批拒绝，只有这条能提前变红 |
 | 12 | `unit` | `vitest` | 前端全量用例；--pool=vmForks 见 vitest.config.ts 的 pool 说明（Windows 上的既定跑法）。直指包内入口而非 `npx vitest`：本地缺席时 npx 会去 registry 装 vitest@5（另一个大版本，可能真报绿），绕过了 package-lock（issue #24） |
-| 13 | `rust` | `cargo test --lib` | 后端全量单测（真 tmpdir，不 mock fs）；7 例真机冒烟默认 ignored |
+| 13 | `rust` | `cargo test` | 后端全量测试与构建校验：执行 lib 单测与集成契约测试（真 tmpdir，不 mock fs），同时编译 ignored e2e 用例与二进制入口（不执行 ignored 用例） |
 
 共 13 个 CI 门禁，分 3 个分片（static 11、unit 1、rust 1）；manual 2、support 1 见 `scripts/gates.json`。
 <!-- gates:ci:end -->
@@ -139,7 +139,7 @@ npm run parity                             # CI 等价复跑：在被推送 sha 
 ## 4. 环境坑（每个都真实踩过）
 
 - **WebView2 崩溃红线（踩过两次：10-15、10-17）**：`main.rs` 只在 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` **未设置**时才写 `--in-process-gpu`。任何地方裸 set 这个变量都会把它抹掉 → GPU 子进程 STATIC_INIT 连崩 → 浏览器进程自杀 → 白屏 + `msedgewebview2 has stopped working`。加参数**必须**走 `e2e/lib/app.mjs` 的 `webviewArgs()`（显式前置 `--in-process-gpu`）。
-- **e2e 只有应用内驱动这条路能跑**：本机 WebView2 CDP 只服务第一个请求，`e2e/run.mjs`（Playwright）的 `appPageReady()` 永远 false，只会白等超时。真窗口用例走 `npm run e2e:render` / `e2e:preset`（`e2e/run-inapp.mjs` + `src/devtools/e2eRunner.ts` + Vite `/__e2e_log`）。
+- **e2e 只有应用内驱动这条路能跑**：本机 WebView2 CDP 只服务第一个请求，外部 CDP/Playwright 路线不可用。真窗口用例走 `npm run e2e:render` / `e2e:preset`（`e2e/run-inapp.mjs` + `src/devtools/e2eRunner.ts` + Vite `/__e2e_log`）。
 - **vitest Windows pool 竞态**：必须 `--pool=vmForks`（`vitest.config.ts` 有注释）。
 - **shebang + CRLF 会让 vitest 炸出无栈 SyntaxError（2026-11-01 首次 CI 实证）**：`autocrlf` 检出的 `.mjs` 若首行是 `#!...`，vitest 模块管线吐 `SyntaxError: Invalid or unexpected token`（不带任何栈），而 `node --check`、esbuild、原生 import 全都能过——极易误判为文件损坏。对策两条：`scripts/*.mjs` 一律不带 shebang（调用点全是显式 `node`）；`.gitattributes` 强制 `*.mjs text eol=lf`。用例锁在 `scripts/gates.test.mjs`。
 - **clippy 的 "error deleting lock file 拒绝访问 (os error 5)" 是 incremental 锁环境噪音**，不是 lint。判断干净要先 grep 掉它，再看有无源码告警。
@@ -169,11 +169,11 @@ npm run parity                             # CI 等价复跑：在被推送 sha 
 > **发版前先确认 sidecar 产物到位**：`node scripts/prepare-sidecar.mjs` 必须打印「与锁文件一致」。换机器 / 清空 `src-tauri/binaries/` 后先用 `LUMEN_SIDECAR_SRC` 复制（见 §4）；产物与 `src-tauri/sidecar.lock.json` 不一致时**禁止发版**——那说明装进去的是另一个引擎。
 
 1. 版本号同步更新：`package.json`、`package-lock.json` 与 `src-tauri/tauri.conf.json`（`Cargo.toml` 的 lib 版本恒为 1.0.0，**不跟随**；`check-version-sync.mjs` 会校验三处一致）。版本约定 `vX.Y.Z`。
-2. bump 提交并 push，确保 Git 工作区干净（`git status --porcelain` 为空）。
+2. bump 提交并 push，确保已跟踪文件无未提交改动（`git status --porcelain --untracked-files=no` 为空；本地未跟踪笔记不阻断发版）。
 3. **发版前快速预检 + 门禁 + 真窗口 e2e（均在 12 分钟构建之前）**：`scripts/release.mjs` 按以下顺序执行，任一失败即中止、**不启动构建也不修改 `updater.json`**：
    - **签名凭据预检**：优先读取环境变量 `TAURI_SIGNING_PRIVATE_KEY`（并原样保留已设置的 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`），未设置时回落读取仓库根 `updater.key`（gitignored）；两者皆缺失时立即中止。
-   - **工作区洁净预检**：执行 `git status --porcelain`，有未提交改动或未跟踪文件即中止，防止本地未提交代码被编进安装包。
-   - **`--publish` 预检**：仅在带 `--publish` 时提前校验当前分支为 `master`、同名 tag 冲突（仅允许指向当前 `HEAD` 且已被 `origin/master` 包含的幂等续跑）以及本地 `master` 未落后或分叉于 `origin/master`。
+   - **工作区洁净预检**：执行 `git status --porcelain --untracked-files=no`，仅检查已跟踪文件的未提交改动（忽略本地常驻笔记等未跟踪文件），有未提交改动即中止，防止本地未提交代码被编进安装包。
+   - **`--publish` 预检**：仅在带 `--publish` 时提前校验当前分支为 `master`、当前 `HEAD` 已推送到 `origin/master` 且未落后/分叉，以及同名 tag 无冲突（允许 `origin/master` 已发布本版本的完整重跑，或 `tag` 指向当前 `HEAD` 的半途续跑）。
    - **全量门禁**：执行 `npm run gates`（覆盖 `check-version-sync.mjs`、静态检查、前端单测与 Rust 单测），不允许跳过。
    - **真窗口 e2e**：执行 `npm run e2e:ui`（ui-contract），**红则中止**；确需跳过只能用 `SKIP_E2E=1` 并在发布输出留痕。
 4. 签名构建 + 发布后半段（thin LTO 首编约 12 分钟）。**推荐一条命令跑完**（`--publish`，issue #83）：
@@ -181,25 +181,26 @@ npm run parity                             # CI 等价复跑：在被推送 sha 
    $env:RELEASE_NOTES = Get-Content notes.txt -Raw
    node scripts/release.mjs --publish
    ```
-   构建之后自动接续：提交 `updater.json`（仓库根，tracked）→ push master（**老客户端读 master 的 raw 地址，推上去即触发更新弹窗**）→ 打 annotated tag 指向该提交 → REST 建 draft Release（`gh release create` 在本项目的 GraphQL 会返回 EOF）→ **只传 NSIS setup.exe**（MSI 不传）→ 置为已发布 → 核对资产 digest 与 `releases/latest`。末尾打印结构化终态：
+   构建之后自动接续：校验 `master` 分支与 `updater.json` 版本/远端签名 → 确认目标提交已在 `origin/master` 并打 annotated tag 推送 → REST 建 draft Release（`gh release create` 在本项目的 GraphQL 会返回 EOF）→ **只传 NSIS setup.exe**（MSI 不传）→ 置为已发布（`draft=false`）→ 核对资产 digest 与 `releases/latest` → **最后**提交 `updater.json`（仓库根，tracked）并 push `origin/master`（**老客户端读 master 的 raw 地址，安装包已公开并复核通过后再推清单，消除 404 空窗**）。末尾打印结构化终态：
    ```
    version=vX.Y.Z / tag=vX.Y.Z -> <sha> / release=<url> / asset=<name> size=<bytes>
    digest=sha256:<hex> match=yes|no / latest=vX.Y.Z match=yes|no / status=PUBLISHED|FAILED
    ```
-   **失败即非 0 退出**并打印 `stage=<步骤>`；**只允许在 `master` 分支执行**（tag 打在 HEAD、清单必须进 master，其它分支直接中止）。幂等——重跑会跳过已提交 / 已打 tag / 已上传且 digest 一致的步骤（清单除 `pub_date` 外没变化时沿用旧 `pub_date`）。但构建产物不可逐字节复现：**tag 已存在而本次重建的签名不同时，脚本在提交前就中止、不 push 任何东西**——这种情况请 bump 版本号重发，而不是硬重跑。
+   **失败即非 0 退出**并打印 `stage=<步骤>`（`release` / `asset` / `publish` / `verify` 任一阶段失败都不会把 `updater.json` 推到 `origin/master`）；**只允许在 `master` 分支执行**（tag 打在 HEAD、清单必须进 master，其它分支直接中止）。幂等——重跑会按既有 tag / Release / 资产 digest / `origin/master` 清单签名跳过已完成步骤（清单除 `pub_date` 外没变化时沿用旧 `pub_date`）。但构建产物不可逐字节复现：**重建产物的签名或 digest 与已发布版本不一致时，脚本在推送 `updater.json` 前即中止、不 push 任何东西**——这种情况请 bump 版本号重发，而不是硬重跑。
    `RELEASE_NOTES` 会写进 `updater.json` 的 `notes`（客户端更新弹窗文案），缺省为「🚀 应用有新版本发布啦！」。不带 `--publish` 时行为与历史一致（只构建），收尾打印手工步骤。
-5. 手工退路（`--publish` 不可用时逐条执行；签名私钥 `updater.key` 为 gitignored）：
-   - 提交 `updater.json` 并 push。
-   - 打 annotated tag，**指向 updater.json 的提交**，message = 版本号：
+5. 手工退路（`--publish` 不可用时逐条执行；签名私钥 `updater.key` 为 gitignored，**务必先发 Release 再推 `updater.json`**）：
+   - 确认版本提交已 push 到 `origin/master`，给该提交打 annotated tag，message = 版本号：
      ```powershell
      git tag -a v2.0.3 -m "v2.0.3"; git push origin v2.0.3
      ```
-   - 建 Release 并上传资产（**只传 NSIS setup.exe**，走 REST，别用 `gh release create`）：
+   - 建 draft Release、上传资产（**只传 NSIS setup.exe**，走 REST，别用 `gh release create`）并置为已发布：
      ```powershell
-     gh api -X POST repos/ID-VerNe/gallery-culling/releases -f tag_name=v2.0.3 -f name=v2.0.3 -f body="$(Get-Content release-notes.md -Raw)"
+     $rel = gh api -X POST repos/ID-VerNe/gallery-culling/releases -f tag_name=v2.0.3 -f name=v2.0.3 -f body="$(Get-Content release-notes.md -Raw)" -F draft=true -F prerelease=false | ConvertFrom-Json
      gh release upload v2.0.3 "src-tauri/target/release/bundle/nsis/gallery-culling_2.0.3_x64-setup.exe"
+     gh api -X PATCH "repos/ID-VerNe/gallery-culling/releases/$($rel.id)" -F draft=false
      ```
-   - 核对 `gh api repos/ID-VerNe/gallery-culling/releases/latest` 已指向本版本。
+   - 核对 `gh api repos/ID-VerNe/gallery-culling/releases/latest` 已指向本版本且资产 digest 与本地一致。
+   - **最后**提交 `updater.json` 并 push 到 `master`（老客户端读 `master` 的 raw 地址，推上去即触发更新弹窗）。
 
 ## 6. 文档索引
 
@@ -220,7 +221,7 @@ npm run parity                             # CI 等价复跑：在被推送 sha 
 | `.plan/rendered-export-design-2026-10-17.md`、`rendered-export-ux-ui-plan-2026-10-17.md` | 成片导出设计与 UX 方案 |
 | `docs/lumen-benchmark-2026-10-18.md` | 与 LUMEN 的 26 项能力对照矩阵（含「读法」与 10-19 更新行） |
 | `.handoffs/` | 交接文档 |
-| `e2e/README.md` | e2e 双体系说明（为何只有应用内驱动可用） |
+| `e2e/README.md` | e2e 应用内驱动说明（为何不走 CDP） |
 
 ## 7. 工作习惯
 

@@ -18,6 +18,7 @@ import { api } from '../services/api';
 import { useToast } from '../components/Toast';
 import { useTaskMutex } from './useTaskMutex';
 import { groupPath } from '../utils/groupPath';
+import { normalizeCullState } from '../utils/cullTransition';
 import { parentDirOf } from '../utils/pathNormalize';
 import {
   planLrcatImport,
@@ -186,21 +187,27 @@ export function useLrcatImport({
             setProgress({ processed: i + 1, total: writes.length });
             continue;
           }
+          const normalized = normalizeCullState({
+            rating: photo.rating,
+            flag: photo.flag,
+            label: photo.label,
+          });
           try {
             // coalesce=false：每张只改一次，没必要等 400ms 静默窗口。
-            await api.updateRatingFlag(
-              path,
-              photo.rating,
-              photo.flag,
-              true,
-              false,
-              photo.label,
-            );
+            await api.updateRatingFlag({
+              filePath: path,
+              rating: normalized.rating,
+              flag: normalized.flag,
+              label: normalized.label,
+              syncXmp: true,
+              coalesce: false,
+              jpgPath: group.jpg?.path,
+            });
             written += 1;
             onGroupPatchedRef.current(group.id, {
-              rating: photo.rating,
-              flag: photo.flag as PhotoGroupInfo['flag'],
-              label: photo.label,
+              rating: normalized.rating,
+              flag: normalized.flag,
+              label: normalized.label,
             });
           } catch (err) {
             failed.push({

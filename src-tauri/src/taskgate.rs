@@ -32,6 +32,7 @@ pub enum Activity {
     Render,
     Ai,
     Refresh,
+    BatchWrite,
 }
 
 impl Activity {
@@ -43,21 +44,23 @@ impl Activity {
             Activity::Render => "渲染导出",
             Activity::Ai => "AI 蒙版",
             Activity::Refresh => "读取 XMP",
+            Activity::BatchWrite => "批量写盘",
         }
     }
 }
 
-/// 后端这四种活动两两互斥。
+/// 后端这六种活动两两互斥。
 ///
-/// 它们分别对应：共享取消标志（Scan/Export）、共享 LUMEN 编辑态
-/// （Render/Ai）、以及读同一批文件。将来若加入「可与扫描并行」的活动
-/// （例如缩略图），**不能**直接塞进这个列表，要改成显式邻接表。
-const EXCLUSIVE: [Activity; 5] = [
+/// 它们分别对应：共享取消标志（Scan/Export/BatchWrite）、共享 LUMEN 编辑态
+/// （Render/Ai）、以及读写同一批侧边栏文件（Refresh/BatchWrite）。将来若加入
+/// 「可与扫描并行」的活动（例如缩略图），**不能**直接塞进这个列表，要改成显式邻接表。
+const EXCLUSIVE: [Activity; 6] = [
     Activity::Scan,
     Activity::Export,
     Activity::Render,
     Activity::Ai,
     Activity::Refresh,
+    Activity::BatchWrite,
 ];
 
 /// 两个活动是否不能同时存在。**自反**：同一活动也不允许开两份。
@@ -242,6 +245,27 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn batch_write_is_mutually_exclusive_with_other_activities() {
+        let gate = TaskGate::new();
+        for blocker in [
+            Activity::Scan,
+            Activity::Export,
+            Activity::Render,
+            Activity::Ai,
+            Activity::Refresh,
+            Activity::BatchWrite,
+        ] {
+            let _g = gate.try_begin(blocker).unwrap();
+            let err = gate.try_begin(Activity::BatchWrite).unwrap_err();
+            assert_eq!(err.activity, Activity::BatchWrite);
+            assert_eq!(err.blockers, vec![blocker]);
+            assert!(err.to_string().starts_with(E_BUSY));
+            assert!(err.to_string().contains("暂时不能批量写盘"));
+        }
+        assert!(gate.try_begin(Activity::BatchWrite).is_ok());
     }
 
     #[test]

@@ -91,11 +91,11 @@
       "why": "前端全量用例；--pool=vmForks 见 vitest.config.ts 的 pool 说明（Windows 上的既定跑法）。直指包内入口而非 `npx vitest`：本地缺席时 npx 会去 registry 装 vitest@5（另一个大版本，可能真报绿），绕过了 package-lock（issue #24）"
     },
     {
-      "name": "cargo test --lib",
-      "cmd": ["cargo", "test", "--lib"],
+      "name": "cargo test",
+      "cmd": ["cargo", "test"],
       "cwd": "src-tauri",
       "shard": "rust",
-      "why": "后端全量单测（真 tmpdir，不 mock fs）；7 例真机冒烟默认 ignored"
+      "why": "后端全量测试与构建校验：执行 lib 单测与集成契约测试（真 tmpdir，不 mock fs），同时编译 ignored e2e 用例与二进制入口（不执行 ignored 用例）"
     }
   ],
   "manual": [

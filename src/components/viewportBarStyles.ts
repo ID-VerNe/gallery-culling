@@ -47,7 +47,7 @@ export const STATUS_BAR =
  * `overflow-hidden` 是 issue #99 的兜底：分组内部再怎么压缩，内容也不许溢出到
  * 相邻区域 —— 文件头注释要求「不横向滚动」「宁可少显示」，宁可裁掉尾部也不叠字。
  */
-export const STATUS_PANE = 'flex items-center gap-3 min-w-0 overflow-hidden';
+export const STATUS_PANE = 'flex items-center gap-3 min-w-0 overflow-hidden py-1 pr-1';
 
 /**
  * 承载可变长文本（文件名 / 状态 / 体积 / EXIF）的分组几何契约（issue #99）。
