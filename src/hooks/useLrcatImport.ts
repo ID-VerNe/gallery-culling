@@ -19,6 +19,7 @@ import { api } from '../services/api';
 import { useToast } from '../components/Toast';
 import { useTaskMutex } from './useTaskMutex';
 import { groupPath } from '../utils/groupPath';
+import { normalizeCullState } from '../utils/cullTransition';
 import { parentDirOf } from '../utils/pathNormalize';
 import {
   planLrcatImport,
@@ -191,12 +192,25 @@ export function useLrcatImport({
           });
           continue;
         }
-        planned.push(item);
+        const normalized = normalizeCullState({
+          rating: item.photo.rating,
+          flag: item.photo.flag as PhotoGroupInfo['flag'],
+          label: item.photo.label,
+        });
+        planned.push({
+          ...item,
+          photo: {
+            ...item.photo,
+            rating: normalized.rating,
+            flag: normalized.flag,
+            label: normalized.label,
+          },
+        });
         batchItems.push({
           filePath: path,
-          rating: item.photo.rating,
-          flag: item.photo.flag,
-          label: item.photo.label,
+          rating: normalized.rating,
+          flag: normalized.flag,
+          label: normalized.label,
           syncXmp: true,
           jpgPath: item.group.jpg?.path,
         });

@@ -19,12 +19,12 @@ use crate::cullstore;
 use crate::db::{Database, PendingWrite, RatingSyncEntry, XmpCursor};
 use crate::lumen;
 use crate::models::AppSettings;
-use crate::syncqueue::{Intent, IntentSink};
+use crate::syncqueue::{Coalescer, Intent, IntentSink, Outcome};
+use crate::taskgate::Activity;
 use crate::xmp;
 use crate::xmp::{update_xmp_metadata, write_xmp};
 
 use super::{blocking, lumen_exe, AppState, ProgressThrottle};
-
 /// 批量评级/旗标落盘每块大小：兼顾进度刷新、取消响应与磁盘/事务摊销。
 pub const BATCH_CULL_CHUNK_SIZE: usize = 64;
 
@@ -147,6 +147,72 @@ impl IntentSink for DiskSink {
     }
 }
 
+/// 校验星级与淘汰旗标是否互斥：XMP 把淘汰编码为 `Rating=-1`（读回即 0 星），
+/// 正星级与 `reject` 不可同时落盘；在入队前直接拦截，避免写入矛盾意图或静默丢星。
+fn validate_rating_flag_pair(rating: u8, flag: &str) -> Result<(), String> {
+    if flag == "reject" && rating > 0 {
+        return Err(format!(
+            "非法状态：星级（{} 星）与淘汰标记（reject）互斥，请先解除淘汰或将星级归零",
+            rating
+        ));
+    }
+    Ok(())
+}
+
+/// `update_rating_flag_cmd` 的核心校验、入队与落盘路径（不含 Tauri `State` 壳，便于单测直接覆盖命令边界）。
+#[allow(clippy::too_many_arguments)]
+fn submit_rating_flag(
+    db: &Database,
+    queue: &Coalescer,
+    file_path: &str,
+    rating: u8,
+    flag: String,
+    label: Option<String>,
+    sync_xmp: bool,
+    coalesce: bool,
+    jpg_path: Option<String>,
+) -> Result<Outcome, String> {
+    let path = Path::new(file_path);
+
+    // 路径与旗标先验：非法输入不该进队列，更不该在 pending 表里留垃圾。
+    if path
+        .parent()
+        .map(|p| p.as_os_str().is_empty())
+        .unwrap_or(true)
+    {
+        return Err(format!("无法确定照片所在目录: {}", file_path));
+    }
+    cullstore::validate_flag(&flag)?;
+    validate_rating_flag_pair(rating, &flag)?;
+    // 色标先归一（小写/别名 → Lightroom 的规范色名），非法值直接拒。
+    // `None` 按"无色标"处理：命令契约是**整组状态**，不是增量补丁。
+    let label = xmp::validate_label(label.as_deref().unwrap_or(""))?.to_string();
+
+    // 先记意图（同步、极快），再交给合并队列。进程在这里被杀也不丢。
+    db.enqueue_pending(
+        file_path,
+        rating,
+        &flag,
+        &label,
+        crate::db::now_secs(),
+        jpg_path.as_deref(),
+    )?;
+
+    let outcome = queue.submit(
+        Intent {
+            photo_path: path.to_path_buf(),
+            rating,
+            flag,
+            label,
+            sync_xmp,
+            jpg_path: jpg_path.map(PathBuf::from),
+        },
+        coalesce,
+    )?;
+
+    Ok(outcome)
+}
+
 #[tauri::command]
 pub async fn update_rating_flag_cmd(
     state: State<'_, AppState>,
@@ -164,41 +230,16 @@ pub async fn update_rating_flag_cmd(
     let queue = Arc::clone(&state.sync);
 
     blocking("更新评级任务异常", move || {
-        let path = Path::new(&file_path);
-
-        // 路径与旗标先验：非法输入不该进队列，更不该在 pending 表里留垃圾。
-        if path
-            .parent()
-            .map(|p| p.as_os_str().is_empty())
-            .unwrap_or(true)
-        {
-            return Err(format!("无法确定照片所在目录: {}", file_path));
-        }
-        cullstore::validate_flag(&flag)?;
-        // 色标先归一（小写/别名 → Lightroom 的规范色名），非法值直接拒。
-        // `None` 按"无色标"处理：命令契约是**整组状态**，不是增量补丁。
-        let label = xmp::validate_label(label.as_deref().unwrap_or(""))?.to_string();
-
-        // 先记意图（同步、极快），再交给合并队列。进程在这里被杀也不丢。
-        db.enqueue_pending(
+        let outcome = submit_rating_flag(
+            &db,
+            &queue,
             &file_path,
             rating,
-            &flag,
-            &label,
-            crate::db::now_secs(),
-            jpg_path.as_deref(),
-        )?;
-
-        let outcome = queue.submit(
-            Intent {
-                photo_path: path.to_path_buf(),
-                rating,
-                flag,
-                label,
-                sync_xmp,
-                jpg_path: jpg_path.map(PathBuf::from),
-            },
+            flag,
+            label,
+            sync_xmp,
             coalesce.unwrap_or(true),
+            jpg_path,
         )?;
 
         // 落盘失败直接上报：界面已乐观更新，调用方负责提示「可能丢失」。
@@ -324,6 +365,14 @@ where
                     continue;
                 }
             };
+            if let Err(e) = validate_rating_flag_pair(item.rating, &normalized_flag) {
+                report.failed.push(BatchCullFailure {
+                    index: global_idx,
+                    file_path: item.file_path.clone(),
+                    reason: e,
+                });
+                continue;
+            }
             let normalized_label = match xmp::validate_label(item.label.as_deref().unwrap_or("")) {
                 Ok(l) => l.to_string(),
                 Err(e) => {
@@ -522,26 +571,166 @@ pub async fn batch_update_rating_flag_cmd(
     .await
 }
 
+/// 批量元数据写入中单个失败项的明细。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MetadataFailure {
+    pub path: String,
+    pub reason: String,
+}
+
+/// 批量元数据写入结果（与前端 `BatchMetadataResult` 对齐）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct BatchMetadataResult {
+    pub succeeded: Vec<String>,
+    pub failed: Vec<MetadataFailure>,
+    pub cancelled: bool,
+}
+
+/// `metadata-batch-progress` 事件负载。
+#[derive(Clone, serde::Serialize)]
+pub struct MetadataBatchProgress {
+    pub processed: usize,
+    pub total: usize,
+    pub current: String,
+}
+
+/// 请求取消正在进行的批量元数据写入（幂等，在下一个文件边界生效）。
+#[tauri::command]
+pub fn cancel_metadata_batch_cmd(state: State<'_, AppState>) -> Result<(), String> {
+    state.metadata_cancel.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+/// 为刚写完镜头元数据的 sidecar 构造最新游标：
+/// 已有游标时保留其评级/旗标/色标/精修状态，只推进 mtime；
+/// 无游标时从磁盘读回实际状态，避免下次增量刷新误判或重复解析。
+fn build_metadata_cursor(db: &Database, photo_path: &Path, xmp_path: &Path) -> Option<XmpCursor> {
+    let mtime_ms = crate::db::file_mtime_ms(xmp_path)?;
+    let sidecar_path = xmp_path.to_string_lossy().to_string();
+    if let Ok(Some(mut existing)) = db.lookup_xmp_cursor(&sidecar_path) {
+        existing.mtime_ms = mtime_ms;
+        return Some(existing);
+    }
+    let meta = xmp::read_xmp_full(xmp_path).unwrap_or_default();
+    let rating = if meta.rejected { 0 } else { meta.rating };
+    let flag = xmp::flag_from_xmp(&meta);
+    let retouched = meta.acr_edited || xmp::is_acr_edited_with_pair(photo_path, None);
+    Some(XmpCursor {
+        sidecar_path,
+        mtime_ms,
+        rating,
+        flag,
+        label: meta.label,
+        retouched,
+    })
+}
+
+/// 批量写入镜头元数据的核心实现（抽离以便单测直接覆盖真实文件系统与 SQLite）。
+pub fn batch_update_metadata_inner(
+    db: &Database,
+    file_paths: Vec<String>,
+    lens_model: Option<&str>,
+    focal_length: Option<&str>,
+    aperture: Option<&str>,
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(usize, usize, &str),
+) -> BatchMetadataResult {
+    let total = file_paths.len();
+    let mut result = BatchMetadataResult::default();
+    let mut cursors: Vec<XmpCursor> = Vec::new();
+    let mut processed = 0usize;
+
+    on_progress(0, total, "");
+
+    for file_path in file_paths {
+        if cancel.load(Ordering::SeqCst) {
+            result.cancelled = true;
+            break;
+        }
+
+        let path = Path::new(&file_path);
+        let current_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&file_path);
+
+        if !path.exists() {
+            result.failed.push(MetadataFailure {
+                path: file_path.clone(),
+                reason: "文件不存在".to_string(),
+            });
+        } else {
+            match update_xmp_metadata(path, lens_model, focal_length, aperture) {
+                Ok(xmp_path) => {
+                    result.succeeded.push(file_path.clone());
+                    if let Some(cursor) = build_metadata_cursor(db, path, &xmp_path) {
+                        cursors.push(cursor);
+                    }
+                }
+                Err(reason) => {
+                    result.failed.push(MetadataFailure {
+                        path: file_path.clone(),
+                        reason,
+                    });
+                }
+            }
+        }
+
+        processed += 1;
+        on_progress(processed, total, current_name);
+    }
+
+    if !cursors.is_empty() {
+        if let Err(e) = db.upsert_xmp_cursors(&cursors) {
+            eprintln!("批量更新元数据后推进 XMP 游标失败（已忽略）: {}", e);
+        }
+    }
+
+    on_progress(processed, total, "");
+    result
+}
+
 #[tauri::command]
 pub async fn batch_update_metadata_cmd(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
     file_paths: Vec<String>,
     lens_model: Option<String>,
     focal_length: Option<String>,
     aperture: Option<String>,
-) -> Result<usize, String> {
-    blocking("批量更新元数据任务异常", move || {
-        let mut count = 0;
-        let lens = lens_model.as_deref();
-        let focal = focal_length.as_deref();
-        let ap = aperture.as_deref();
+) -> Result<BatchMetadataResult, String> {
+    let _guard = state
+        .tasks
+        .try_begin(Activity::BatchWrite)
+        .map_err(|e| e.to_string())?;
+    let cancel = state.metadata_cancel.clone();
+    cancel.store(false, Ordering::SeqCst);
+    let db = state.db.clone();
+    let app_for_progress = app.clone();
 
-        for file_path in file_paths {
-            let path = Path::new(&file_path);
-            if path.exists() && update_xmp_metadata(path, lens, focal, ap).is_ok() {
-                count += 1;
-            }
-        }
-        Ok::<_, String>(count)
+    blocking("批量更新元数据任务异常", move || {
+        let mut throttle = ProgressThrottle::new();
+        let res = batch_update_metadata_inner(
+            &db,
+            file_paths,
+            lens_model.as_deref(),
+            focal_length.as_deref(),
+            aperture.as_deref(),
+            &cancel,
+            |processed, total, current| {
+                if throttle.should_emit("metadata", processed, total) {
+                    let _ = app_for_progress.emit(
+                        "metadata-batch-progress",
+                        MetadataBatchProgress {
+                            processed,
+                            total,
+                            current: current.to_string(),
+                        },
+                    );
+                }
+            },
+        );
+        Ok::<_, String>(res)
     })
     .await
 }
@@ -866,7 +1055,7 @@ mod tests {
             },
             BatchCullItem {
                 file_path: p2_raw.to_string_lossy().to_string(),
-                rating: 5,
+                rating: 0,
                 flag: "reject".into(),
                 label: Some("Blue".into()),
                 sync_xmp: true,
@@ -938,6 +1127,7 @@ mod tests {
         let good_photo = good_dir.join("OK_001.ARW");
         let bad_photo = bad_dir.join("BAD_001.ARW");
         let invalid_flag_photo = good_dir.join("INV_001.ARW");
+        let contradictory_photo = good_dir.join("CONTRA_001.ARW");
 
         let db = Database::open(&dir.join("test.db")).unwrap();
         let settings = AppSettings {
@@ -972,6 +1162,14 @@ mod tests {
                 sync_xmp: true,
                 jpg_path: None,
             },
+            BatchCullItem {
+                file_path: contradictory_photo.to_string_lossy().to_string(),
+                rating: 4,
+                flag: "reject".into(),
+                label: None,
+                sync_xmp: true,
+                jpg_path: None,
+            },
         ];
 
         let report = execute_batch_cull(
@@ -985,11 +1183,15 @@ mod tests {
         );
 
         assert_eq!(report.succeeded, vec![2]);
-        assert_eq!(report.failed.len(), 2);
-        assert_eq!(report.processed, 3);
+        assert_eq!(report.failed.len(), 3);
+        assert_eq!(report.processed, 4);
         assert!(!report.cancelled);
+        assert!(report
+            .failed
+            .iter()
+            .any(|f| f.index == 3 && f.reason.contains("互斥")));
 
-        // 坏目录失败后其 pending_xmp 必须保留，好目录的已清理。
+        // 坏目录失败后其 pending_xmp 必须保留，好目录的已清理，矛盾载荷不得进入 pending。
         assert!(db
             .lookup_pending(&bad_photo.to_string_lossy())
             .unwrap()
@@ -998,11 +1200,183 @@ mod tests {
             .lookup_pending(&good_photo.to_string_lossy())
             .unwrap()
             .is_none());
+        assert!(db
+            .lookup_pending(&contradictory_photo.to_string_lossy())
+            .unwrap()
+            .is_none());
+        assert!(!crate::xmp::get_xmp_path(&contradictory_photo).exists());
         assert_eq!(
             cullstore::load(&good_dir)
                 .get("OK_001")
                 .map(|e| e.flag.as_str()),
             Some("pick")
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 命令边界必须拦截矛盾的 `(rating > 0, flag == "reject")` 载荷：
+    /// 不得落入 pending 表，也不得写出 XMP 静默丢星。
+    #[test]
+    fn submit_rejects_positive_rating_with_reject_flag() {
+        let dir = temp_dir("reject_contradictory");
+        let photo = dir.join("DSC_0099.ARW");
+        let xmp_path = crate::xmp::get_xmp_path(&photo);
+        let db = Database::open(&dir.join("test.db")).expect("临时库");
+        let queue = queue_for(&db);
+
+        let err = submit_rating_flag(
+            &db,
+            &queue,
+            &photo.to_string_lossy(),
+            4,
+            "reject".to_string(),
+            Some(String::new()),
+            true,
+            false,
+            None,
+        )
+        .expect_err("正星级与 reject 互斥，命令边界必须拒绝");
+        assert!(err.contains("互斥"), "错误信息应说明互斥原因: {}", err);
+        assert_eq!(
+            db.count_pending().expect("计数"),
+            0,
+            "被拦截的矛盾意图不得写入 pending 表"
+        );
+        assert!(!xmp_path.exists(), "被拦截的矛盾意图不得写出 XMP 侧边栏");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 合法组合放行：`(0, "reject")` 与 `(4, "pick")` 均可落盘，且分目录 `jpg_path`
+    /// 能让 `xmp_cursor.retouched` 正确识别 JPG 旁的 `.acr`。
+    #[test]
+    fn submit_allows_valid_pairs_and_preserves_split_folder_retouched() {
+        let dir = temp_dir("submit_valid_pair");
+        let raw_dir = dir.join("RAW");
+        let jpg_dir = dir.join("JPG");
+        fs::create_dir_all(&raw_dir).expect("建 RAW 目录");
+        fs::create_dir_all(&jpg_dir).expect("建 JPG 目录");
+        let raw = raw_dir.join("IMG_0100.ARW");
+        let jpg = jpg_dir.join("IMG_0100.jpg");
+        fs::write(jpg.with_extension("acr"), b"acr").expect("写 JPG 旁 .acr");
+
+        let db = Database::open(&dir.join("test.db")).expect("临时库");
+        let queue = queue_for(&db);
+
+        let reject_outcome = submit_rating_flag(
+            &db,
+            &queue,
+            &raw.to_string_lossy(),
+            0,
+            "reject".to_string(),
+            Some(String::new()),
+            true,
+            false,
+            Some(jpg.to_string_lossy().to_string()),
+        )
+        .expect("0 星 + reject 合法");
+        reject_outcome.result.expect("reject 写盘成功");
+
+        let rate_outcome = submit_rating_flag(
+            &db,
+            &queue,
+            &raw.to_string_lossy(),
+            4,
+            "none".to_string(),
+            Some("Red".to_string()),
+            true,
+            false,
+            Some(jpg.to_string_lossy().to_string()),
+        )
+        .expect("4 星 + none 合法");
+        rate_outcome.result.expect("打星写盘成功");
+
+        let sidecar = crate::xmp::get_xmp_path(&raw);
+        let meta = crate::xmp::read_xmp_full(&sidecar).expect("读回侧边栏");
+        assert_eq!(meta.rating, 4);
+        assert!(!meta.rejected);
+        assert_eq!(meta.label, "Red");
+
+        let cursor = db
+            .lookup_xmp_cursor(&sidecar.to_string_lossy())
+            .expect("查游标")
+            .expect("写盘后必须有游标");
+        assert_eq!(cursor.rating, 4);
+        assert_eq!(cursor.flag, "none");
+        assert!(
+            cursor.retouched,
+            "分目录配对 JPG 旁的 .acr 必须保持已修状态"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn batch_metadata_all_succeed_updates_cursors_and_preserves_existing_fields() {
+        let dir = temp_dir("batch_meta_ok");
+        let p1 = dir.join("DSC_0101.ARW");
+        let p2 = dir.join("DSC_0102.ARW");
+        fs::write(&p1, b"raw1").expect("写照片1");
+        fs::write(&p2, b"raw2").expect("写照片2");
+
+        // p1 已有旧游标（5 星 / pick / Blue / retouched=true），推进后应保留这些字段。
+        let db = Database::open(&dir.join("test.db")).expect("临时库");
+        let s1 = xmp::get_xmp_path(&p1).to_string_lossy().to_string();
+        db.upsert_xmp_cursor(&XmpCursor {
+            sidecar_path: s1.clone(),
+            mtime_ms: 1,
+            rating: 5,
+            flag: "pick".to_string(),
+            label: "Blue".to_string(),
+            retouched: true,
+        })
+        .expect("预置游标");
+
+        // p2 没有游标，但磁盘上已有含评级与色标的 sidecar，应从磁盘读回。
+        xmp::write_xmp(&p2, 3, "none", Some("Yellow")).expect("预置 p2 XMP");
+
+        let cancel = AtomicBool::new(false);
+        let mut progress_calls = Vec::new();
+        let res = batch_update_metadata_inner(
+            &db,
+            vec![
+                p1.to_string_lossy().to_string(),
+                p2.to_string_lossy().to_string(),
+            ],
+            Some("Voigtlander 50mm F2"),
+            Some("50mm"),
+            Some("f/2.0"),
+            &cancel,
+            |processed, total, _| progress_calls.push((processed, total)),
+        );
+
+        assert!(!res.cancelled);
+        assert!(res.failed.is_empty());
+        assert_eq!(res.succeeded.len(), 2);
+        assert_eq!(progress_calls.first(), Some(&(0, 2)));
+        assert_eq!(progress_calls.last(), Some(&(2, 2)));
+
+        let c1 = db
+            .lookup_xmp_cursor(&s1)
+            .expect("查游标1")
+            .expect("p1 游标应存在");
+        assert!(c1.mtime_ms > 1, "mtime 应已推进");
+        assert_eq!(c1.rating, 5);
+        assert_eq!(c1.flag, "pick");
+        assert_eq!(c1.label, "Blue");
+        assert!(c1.retouched);
+
+        let s2 = xmp::get_xmp_path(&p2).to_string_lossy().to_string();
+        let c2 = db
+            .lookup_xmp_cursor(&s2)
+            .expect("查游标2")
+            .expect("p2 游标应创建");
+        assert_eq!(c2.rating, 3);
+        assert_eq!(c2.label, "Yellow");
+        assert_eq!(
+            c2.mtime_ms,
+            crate::db::file_mtime_ms(&xmp::get_xmp_path(&p2)).unwrap()
         );
 
         let _ = fs::remove_dir_all(&dir);
@@ -1105,6 +1479,52 @@ mod tests {
             "每块应只有 2 次 SQLite 事务（enqueue + commit），实际 {} 次",
             tx_count
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn batch_metadata_partial_failure_records_errors_and_only_syncs_succeeded_cursors() {
+        let dir = temp_dir("batch_meta_partial");
+        let ok_photo = dir.join("DSC_0201.ARW");
+        let missing_photo = dir.join("DSC_0202.ARW");
+        let blocked_photo = dir.join("DSC_0203.ARW");
+        fs::write(&ok_photo, b"raw_ok").expect("写正常照片");
+        fs::write(&blocked_photo, b"raw_blocked").expect("写受阻照片");
+        // 把目标 sidecar 路径占成目录，使写入在各平台必然失败。
+        fs::create_dir_all(xmp::get_xmp_path(&blocked_photo)).expect("造同名目录阻断写入");
+
+        let db = Database::open(&dir.join("test.db")).expect("临时库");
+        let cancel = AtomicBool::new(false);
+        let res = batch_update_metadata_inner(
+            &db,
+            vec![
+                ok_photo.to_string_lossy().to_string(),
+                missing_photo.to_string_lossy().to_string(),
+                blocked_photo.to_string_lossy().to_string(),
+            ],
+            Some("Zeiss 35mm F2"),
+            Some("35mm"),
+            Some("f/2.0"),
+            &cancel,
+            |_, _, _| {},
+        );
+
+        assert!(!res.cancelled);
+        assert_eq!(res.succeeded, vec![ok_photo.to_string_lossy().to_string()]);
+        assert_eq!(res.failed.len(), 2);
+        assert_eq!(res.failed[0].path, missing_photo.to_string_lossy());
+        assert_eq!(res.failed[0].reason, "文件不存在");
+        assert_eq!(res.failed[1].path, blocked_photo.to_string_lossy());
+        assert!(!res.failed[1].reason.is_empty());
+
+        // 只有成功文件推进了游标。
+        let ok_sidecar = xmp::get_xmp_path(&ok_photo).to_string_lossy().to_string();
+        assert!(db.lookup_xmp_cursor(&ok_sidecar).unwrap().is_some());
+        let missing_sidecar = xmp::get_xmp_path(&missing_photo)
+            .to_string_lossy()
+            .to_string();
+        assert!(db.lookup_xmp_cursor(&missing_sidecar).unwrap().is_none());
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1214,6 +1634,50 @@ mod tests {
         assert_eq!(batch_rewrites, expected_chunks);
         assert_eq!(seq_tx, 1500);
         assert_eq!(batch_tx, expected_chunks * 2);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn batch_metadata_cancel_stops_at_boundary_and_commits_written_cursors() {
+        let dir = temp_dir("batch_meta_cancel");
+        let p1 = dir.join("DSC_0301.ARW");
+        let p2 = dir.join("DSC_0302.ARW");
+        let p3 = dir.join("DSC_0303.ARW");
+        fs::write(&p1, b"raw1").expect("写照片1");
+        fs::write(&p2, b"raw2").expect("写照片2");
+        fs::write(&p3, b"raw3").expect("写照片3");
+
+        let db = Database::open(&dir.join("test.db")).expect("临时库");
+        let cancel = AtomicBool::new(false);
+        let res = batch_update_metadata_inner(
+            &db,
+            vec![
+                p1.to_string_lossy().to_string(),
+                p2.to_string_lossy().to_string(),
+                p3.to_string_lossy().to_string(),
+            ],
+            Some("Leica 28mm F2.8"),
+            Some("28mm"),
+            Some("f/2.8"),
+            &cancel,
+            |processed, _, _| {
+                if processed == 1 {
+                    cancel.store(true, Ordering::SeqCst);
+                }
+            },
+        );
+
+        assert!(res.cancelled);
+        assert!(res.failed.is_empty());
+        assert_eq!(res.succeeded, vec![p1.to_string_lossy().to_string()]);
+        assert!(xmp::get_xmp_path(&p1).exists());
+        assert!(!xmp::get_xmp_path(&p2).exists());
+        assert!(!xmp::get_xmp_path(&p3).exists());
+
+        // 已写完的第 1 张必须提交游标。
+        let s1 = xmp::get_xmp_path(&p1).to_string_lossy().to_string();
+        assert!(db.lookup_xmp_cursor(&s1).unwrap().is_some());
 
         let _ = fs::remove_dir_all(&dir);
     }

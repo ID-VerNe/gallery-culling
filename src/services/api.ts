@@ -8,6 +8,8 @@ import type {
   AppSettings,
   BatchCullItem,
   BatchCullReport,
+  BatchMetadataResult,
+  CullFlag,
   ExportItem,
   ExportOutcome,
   FolderProbe,
@@ -19,7 +21,6 @@ import type {
   LumenMaskResult,
   LumenPreviewResult,
   LumenRatingSyncResult,
-  LumenRecipe,
   LumenStatus,
   LrcatReadResult,
   LensPreset,
@@ -34,14 +35,33 @@ import type {
   XmpResolveReport,
 } from '../types';
 
+/**
+ * `api.updateRatingFlag` 的结构化入参。
+ *
+ * `jpgPath` 刻意声明为**必填键**（无配对时显式传 `undefined`），防止调用方
+ * 顺手漏传导致分目录摆放下的 `.acr` 精修游标被覆写为 `false`（issue #206）。
+ */
+export interface UpdateRatingFlagParams {
+  filePath: string;
+  rating: number;
+  flag: CullFlag;
+  label?: string;
+  syncXmp?: boolean;
+  coalesce?: boolean;
+  jpgPath: string | undefined;
+}
+
 export const api = {
   /**
    * 识别一个目录是只有 JPG / 只有 RAW / 混合 / 空（#66）。
    *
-   * 只数扩展名，不读 EXIF/XMP、不递归；扩展名白名单在 Rust 侧唯一一份。
+   * 只数扩展名，不读 EXIF/XMP；扩展名白名单在 Rust 侧唯一一份。
    */
-  probeFolder: async (folder: string): Promise<FolderProbe> => {
-    return await invoke<FolderProbe>('probe_folder_cmd', { folder });
+  probeFolder: async (folder: string, recursive?: boolean): Promise<FolderProbe> => {
+    return await invoke<FolderProbe>('probe_folder_cmd', {
+      folder,
+      ...(recursive !== undefined ? { recursive } : {}),
+    });
   },
 
   /**
@@ -51,11 +71,13 @@ export const api = {
     jpgFolder: string,
     rawFolder?: string,
     sortOrder?: string,
+    recursive?: boolean,
   ): Promise<FolderScanResult> => {
     return await invoke<FolderScanResult>('scan_folders_cmd', {
       jpgFolder,
       rawFolder: rawFolder || null,
       sortOrder: sortOrder || null,
+      ...(recursive !== undefined ? { recursive } : {}),
     });
   },
 
@@ -81,15 +103,15 @@ export const api = {
    * 省略它等于告诉后端「这张照片没有色标」，会把 Lightroom 里的色标清掉 ——
    * 只有明确要清色标时才传空串。
    */
-  updateRatingFlag: async (
-    filePath: string,
-    rating: number,
-    flag: string,
-    syncXmp: boolean = true,
-    coalesce: boolean = true,
-    label?: string,
-    jpgPath?: string,
-  ): Promise<boolean> => {
+  updateRatingFlag: async ({
+    filePath,
+    rating,
+    flag,
+    label,
+    syncXmp = true,
+    coalesce = true,
+    jpgPath,
+  }: UpdateRatingFlagParams): Promise<boolean> => {
     return await invoke<boolean>('update_rating_flag_cmd', {
       filePath,
       rating,
@@ -274,8 +296,8 @@ export const api = {
     lensModel?: string,
     focalLength?: string,
     aperture?: string,
-  ): Promise<number> => {
-    return await invoke<number>('batch_update_metadata_cmd', {
+  ): Promise<BatchMetadataResult> => {
+    return await invoke<BatchMetadataResult>('batch_update_metadata_cmd', {
       filePaths,
       lensModel: lensModel || null,
       focalLength: focalLength || null,
@@ -486,19 +508,6 @@ export const api = {
    */
   syncLumenRatings: async (folder: string): Promise<LumenRatingSyncResult> => {
     return await invoke<LumenRatingSyncResult>('lumen_sync_ratings_cmd', { folder });
-  },
-
-  /** 读取 LUMEN RAW 侧 recipe（available=false 表示引擎不可用） */
-  getLumenRecipe: async (filePath: string): Promise<LumenRecipe> => {
-    return await invoke<LumenRecipe>('lumen_get_recipe_cmd', { filePath });
-  },
-
-  /** 把调色滑杆写入 LUMEN RAW recipe */
-  applyLumenRecipe: async (filePath: string, changes: unknown): Promise<void> => {
-    await invoke('lumen_apply_recipe_cmd', {
-      filePath,
-      recipeJson: JSON.stringify(changes),
-    });
   },
 
   /** 探测 sidecar 能力（命令表 + 预设 + AI 可用性） */

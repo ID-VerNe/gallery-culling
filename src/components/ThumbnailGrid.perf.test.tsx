@@ -12,7 +12,7 @@
  * 像素**；真实像素与掉帧仍需实机验证。
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { gridRowHeight, resetThumbnailLoaderForTest, ThumbnailGrid } from './ThumbnailGrid';
 import {
   invokeCount,
@@ -194,5 +194,63 @@ describe('N-09 缩略图 IPC 去重与缓存', () => {
         'asset://localhost/recovered.jpg',
       ),
     );
+  });
+
+  it('卸载格子会取消排队中的缩略图加载，且重挂后可正常加载无陈旧缓存', async () => {
+    const dispatched: string[] = [];
+    const resolvers = new Map<string, (value: string) => void>();
+
+    setInvokeHandler((command, args) => {
+      if (command !== 'get_thumbnail_cmd') {
+        throw new Error(`unexpected command in test: ${command}`);
+      }
+      const filePath = String(args?.filePath);
+      dispatched.push(filePath);
+      return new Promise<string>((resolve) => {
+        resolvers.set(filePath, resolve);
+      });
+    });
+
+    // 12 张照片：虚拟窗口一次挂载全部 12 格（4 行），前 8 格占满并发槽，后 4 格排队。
+    const batchA = Array.from({ length: 12 }, (_, i) => group(`abort-a-${i}`));
+    const batchB = [group('abort-b-visible')];
+
+    const view = render(grid(batchA));
+    await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(12));
+    // 并发上限 8：后 4 格仍在排队，未发 IPC
+    expect(invokeCount('get_thumbnail_cmd')).toBe(8);
+    const queuedPaths = batchA
+      .map((g) => g.raw!.path)
+      .filter((p) => !dispatched.includes(p));
+    expect(queuedPaths).toHaveLength(4);
+
+    // 模拟快速滚动切到 batchB：batchA 全部卸载 -> 排队的 4 格被 AbortController 取消
+    view.rerender(grid(batchB));
+    await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(1));
+
+    // 放行所有在途请求，batchB 的可见格应优先完成，被取消的 4 格不应发出 IPC
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    };
+    await act(async () => {
+      while (resolvers.size > 0) {
+        const [p, res] = resolvers.entries().next().value as [string, (v: string) => void];
+        resolvers.delete(p);
+        res(`thumb-${p}`);
+        await flushMicrotasks();
+      }
+    });
+
+    await waitFor(() => expect(document.querySelectorAll('img')).toHaveLength(1));
+    for (const cancelledPath of queuedPaths) {
+      expect(dispatched).not.toContain(cancelledPath);
+    }
+
+    // 滚回被取消的那 4 格：因未写入缓存，重挂后应重新发 IPC 并渲染出图片
+    setInvokeHandler(null);
+    mockInvokeCommand('get_thumbnail_cmd', (args) => `recovered-${String(args?.filePath)}`);
+    const remounted = batchA.filter((g) => queuedPaths.includes(g.raw!.path));
+    view.rerender(grid(remounted));
+    await waitFor(() => expect(document.querySelectorAll('img')).toHaveLength(4));
   });
 });

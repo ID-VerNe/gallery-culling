@@ -26,6 +26,8 @@ pub struct AppState {
     pub export_cancel: Arc<AtomicBool>,
     /// 批量评级/旗标落盘取消标志（协作式轮询）。置位后在下一批次边界尽早返回。
     pub batch_cull_cancel: Arc<AtomicBool>,
+    /// 批量元数据写入取消标志（协作式轮询）。置位后在下一个文件边界提前返回。
+    pub metadata_cancel: Arc<AtomicBool>,
     /// 写盘合并队列（FR-03）：同一照片的连续改动折叠成一次落盘。
     pub sync: Arc<syncqueue::Coalescer>,
     /// 任务槽（FR-09）：扫描/导出/渲染/AI 互斥，重入返回 E_BUSY。
@@ -51,6 +53,7 @@ impl AppState {
             scan_cancel: Arc::new(AtomicBool::new(false)),
             export_cancel: Arc::new(AtomicBool::new(false)),
             batch_cull_cancel: Arc::new(AtomicBool::new(false)),
+            metadata_cancel: Arc::new(AtomicBool::new(false)),
             sync: Arc::new(syncqueue::Coalescer::new(sink)),
             tasks: crate::taskgate::TaskGate::new(),
             detail_busy: Arc::new(AtomicBool::new(false)),
@@ -184,6 +187,9 @@ mod state_tests {
             .load(std::sync::atomic::Ordering::SeqCst));
         assert!(!state
             .batch_cull_cancel
+            .load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!state
+            .metadata_cancel
             .load(std::sync::atomic::Ordering::SeqCst));
         assert!(!state.detail_busy.load(std::sync::atomic::Ordering::SeqCst));
     }

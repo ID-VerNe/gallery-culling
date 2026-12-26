@@ -11,6 +11,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { useExportForm } from './useExportForm';
+import { EXPORT_FILTERS } from '../components/export/exportFilters';
 import { makeFile, makeGroup } from '../test/factories';
 import type { CullFlag, FilterMode, PhotoGroupInfo } from '../types';
 import { parseQuery } from '../utils/queryMatch';
@@ -511,5 +512,220 @@ describe('导出范围「当前筛选结果」', () => {
     const { result } = setupQuery('rating>=3');
     expect(result.current.countsByFilter.current_query).toBe(1);
     expect(result.current.countsByFilter.all).toBe(4);
+  });
+});
+
+describe('enabled 开关（弹窗关闭时跳过派生）', () => {
+  it('初始 enabled=false：返回空默认值，且变更 groups/filterMode/queryParse 时零谓词调用', () => {
+    const spies = EXPORT_FILTERS.map((f) => vi.spyOn(f, 'test'));
+    try {
+      const { result, rerender } = renderHook(
+        ({
+          list,
+          filterMode,
+          query,
+        }: {
+          list: PhotoGroupInfo[];
+          filterMode: FilterMode;
+          query: string;
+        }) =>
+          useExportForm({
+            groups: list,
+            lumenAvailable: true,
+            filterMode,
+            queryParse: parseQuery(query),
+            enabled: false,
+          }),
+        {
+          initialProps: { list: groups, filterMode: 'all' as FilterMode, query: '' },
+        },
+      );
+
+      expect(result.current.candidates).toEqual([]);
+      expect(result.current.countsByFilter).toEqual({
+        pick_or_rated: 0,
+        pick_only: 0,
+        star3_plus: 0,
+        raw_only: 0,
+        current_query: 0,
+        all: 0,
+      });
+      expect(result.current.jpgOnlyCount).toBe(0);
+      expect(result.current.expectedFileCount).toBe(0);
+      expect(result.current.targetIsSourceDir).toBe(false);
+
+      // 模拟关闭弹窗期间持续打星、切筛选、输入搜索词
+      rerender({
+        list: [...groups, mk('F', { flag: 'pick', rating: 4 })],
+        filterMode: 'pick',
+        query: 'rating>=3',
+      });
+      rerender({
+        list: [mk('G', { rating: 5, xmp: true })],
+        filterMode: 'all',
+        query: 'ratng:3',
+      });
+
+      const totalCalls = spies.reduce((sum, s) => sum + s.mock.calls.length, 0);
+      expect(totalCalls).toBe(0);
+      // 依然保持空默认值
+      expect(result.current.candidates).toEqual([]);
+      expect(result.current.countsByFilter.all).toBe(0);
+    } finally {
+      spies.forEach((s) => s.mockRestore());
+    }
+  });
+
+  it('enabled 从 false 变为 true 时立即基于最新 groups/filterMode/queryParse 重算', () => {
+    const { result, rerender } = renderHook(
+      ({
+        list,
+        filterMode,
+        query,
+        enabled,
+      }: {
+        list: PhotoGroupInfo[];
+        filterMode: FilterMode;
+        query: string;
+        enabled: boolean;
+      }) =>
+        useExportForm({
+          groups: list,
+          lumenAvailable: true,
+          filterMode,
+          queryParse: parseQuery(query),
+          enabled,
+        }),
+      {
+        initialProps: {
+          list: groups,
+          filterMode: 'all' as FilterMode,
+          query: '',
+          enabled: false,
+        },
+      },
+    );
+
+    // 关闭期间设置目标目录为源目录，并切到 current_query
+    act(() => {
+      result.current.setTargetFolder('D:/shoot/JPG');
+      result.current.setFilter('current_query');
+    });
+    expect(result.current.targetIsSourceDir).toBe(false);
+
+    // 打开时传入更新后的 groups 与查询（含淘汰守卫与非法查询检验）
+    const nextGroups = [
+      ...groups,
+      mk('F', { rating: 4, raw: false }),
+      mk('G', { flag: 'reject', rating: 5 }),
+    ];
+    rerender({
+      list: nextGroups,
+      filterMode: 'all',
+      query: 'rating>=4',
+      enabled: true,
+    });
+
+    // B(5★, RAW+JPG) 与 F(4★, JPG-only) 命中；D/G 均被淘汰守卫排除
+    expect(result.current.candidates.map((g) => g.baseName)).toEqual(['B', 'F']);
+    expect(result.current.countsByFilter).toEqual({
+      pick_or_rated: 3, // A, B, F
+      pick_only: 1, // A
+      star3_plus: 2, // B, F
+      raw_only: 3, // A, B, C
+      current_query: 2, // B, F
+      all: 5, // A, B, C, E, F
+    });
+    expect(result.current.jpgOnlyCount).toBe(1); // F 无 RAW
+    expect(result.current.expectedFileCount).toBe(3); // B(RAW+JPG) + F(JPG)
+    expect(result.current.targetIsSourceDir).toBe(true);
+    expect(result.current.validation).toContain('不能是源照片所在目录');
+
+    // 非法查询守卫在打开后同样生效
+    rerender({
+      list: nextGroups,
+      filterMode: 'all',
+      query: 'ratng:4',
+      enabled: true,
+    });
+    expect(result.current.candidates).toEqual([]);
+    expect(result.current.countsByFilter.current_query).toBe(0);
+  });
+
+  it('enabled 从 true 变为 false：保留上次派生快照且后续变更不触发任何谓词；重开后表单状态完整且计数刷新', () => {
+    const spies = EXPORT_FILTERS.map((f) => vi.spyOn(f, 'test'));
+    try {
+      const { result, rerender } = renderHook(
+        ({ list, enabled }: { list: PhotoGroupInfo[]; enabled: boolean }) =>
+          useExportForm({
+            groups: list,
+            lumenAvailable: true,
+            enabled,
+          }),
+        {
+          initialProps: { list: groups, enabled: true },
+        },
+      );
+
+      // 打开时调整多项表单状态
+      act(() => {
+        result.current.setTargetFolder('D:/out');
+        result.current.setMode('render');
+        result.current.setFilter('all');
+        result.current.setOverwrite(true);
+        result.current.setRenderFormat('tif');
+        result.current.setRenderLongEdge(2560);
+        result.current.setWatermarkEnabled(true);
+        result.current.setWatermarkPreset('noir');
+        result.current.setWatermarkSize(24);
+      });
+
+      const snapshotBeforeClose = {
+        candidates: result.current.candidates,
+        countsByFilter: result.current.countsByFilter,
+        jpgOnlyCount: result.current.jpgOnlyCount,
+        expectedFileCount: result.current.expectedFileCount,
+        targetIsSourceDir: result.current.targetIsSourceDir,
+      };
+      expect(snapshotBeforeClose.candidates.map((g) => g.baseName)).toEqual(['A', 'B', 'C', 'E']);
+      expect(snapshotBeforeClose.countsByFilter.all).toBe(4);
+      expect(snapshotBeforeClose.jpgOnlyCount).toBe(1);
+      expect(snapshotBeforeClose.expectedFileCount).toBe(4);
+
+      // 关闭弹窗并清空 spy 计数
+      spies.forEach((s) => s.mockClear());
+      rerender({ list: groups, enabled: false });
+
+      // 退场期间快照保持不变
+      expect(result.current.candidates).toBe(snapshotBeforeClose.candidates);
+      expect(result.current.countsByFilter).toBe(snapshotBeforeClose.countsByFilter);
+      expect(result.current.jpgOnlyCount).toBe(snapshotBeforeClose.jpgOnlyCount);
+      expect(result.current.expectedFileCount).toBe(snapshotBeforeClose.expectedFileCount);
+      expect(result.current.targetIsSourceDir).toBe(snapshotBeforeClose.targetIsSourceDir);
+
+      // 关闭期间继续改动照片集合：零谓词调用且快照不闪烁
+      const updatedGroups = [...groups, mk('F', { flag: 'pick', rating: 5 })];
+      rerender({ list: updatedGroups, enabled: false });
+      const closedCalls = spies.reduce((sum, s) => sum + s.mock.calls.length, 0);
+      expect(closedCalls).toBe(0);
+      expect(result.current.countsByFilter.all).toBe(4);
+
+      // 重新打开：所有表单状态保留，派生计数立即刷新
+      rerender({ list: updatedGroups, enabled: true });
+      expect(result.current.targetFolder).toBe('D:/out');
+      expect(result.current.mode).toBe('render');
+      expect(result.current.filter).toBe('all');
+      expect(result.current.overwrite).toBe(true);
+      expect(result.current.renderFormat).toBe('tif');
+      expect(result.current.renderLongEdge).toBe(2560);
+      expect(result.current.watermarkEnabled).toBe(true);
+      expect(result.current.watermarkPreset).toBe('noir');
+      expect(result.current.watermarkSize).toBe(24);
+      expect(result.current.countsByFilter.all).toBe(5);
+      expect(result.current.candidates.map((g) => g.baseName)).toEqual(['A', 'B', 'C', 'E', 'F']);
+      expect(result.current.expectedFileCount).toBe(5);
+    } finally {
+      spies.forEach((s) => s.mockRestore());
+    }
   });
 });

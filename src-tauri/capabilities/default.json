@@ -10,7 +10,6 @@
     "core:window:allow-destroy",
     "process:allow-restart",
     "dialog:default",
-    "opener:default",
-    "fs:default"
+    "opener:default"
   ]
 }
