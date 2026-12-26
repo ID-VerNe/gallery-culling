@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { useFolderScan } from './useFolderScan';
-import { mockInvokeCommand } from '../test/setup';
+import { invokeCount, lastInvokeArgs, mockInvokeCommand } from '../test/setup';
 import { makeFile, makeGroup } from '../test/factories';
 import type { FolderProbe } from '../types';
 
@@ -192,5 +192,102 @@ describe('useFolderScan —— 单目录自动识别', () => {
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.folderDetection).toMatchObject({ mode: 'mixed', jpgCount: 2, rawCount: 2 });
+  });
+
+  it('切换包含子目录开关会立即持久化，并将 recursive=true 透传给 probe 与 scan', async () => {
+    const persistIncludeSubfolders = vi.fn();
+    const o = { ...opts(), persistIncludeSubfolders };
+    mockInvokeCommand('probe_folder_cmd', probe('mixed', { subdirCount: 3 }));
+    mockInvokeCommand('scan_folders_cmd', {
+      groups: [
+        makeGroup('Day1/CardA/DSC00001', {
+          baseName: 'DSC00001',
+          relativeDir: 'Day1/CardA',
+          status: 'COMPLETE',
+          jpg: file('DSC00001.jpg'),
+          raw: file('DSC00001.arw'),
+        }),
+      ],
+      totalCount: 1,
+      jpgFolder: 'D:/2026-Wedding',
+      rawFolder: 'D:/2026-Wedding',
+    });
+    mockInvokeCommand('load_session_cmd', null);
+
+    const { result } = renderHook(() => useFolderScan(o));
+    expect(result.current.includeSubfolders).toBe(false);
+
+    act(() => result.current.handleToggleIncludeSubfolders());
+    expect(result.current.includeSubfolders).toBe(true);
+    expect(persistIncludeSubfolders).toHaveBeenCalledWith(true);
+
+    chooseFolder('D:/2026-Wedding');
+    await act(async () => {
+      await result.current.handleBrowseAuto();
+    });
+    expect(lastInvokeArgs('probe_folder_cmd')).toMatchObject({
+      folder: 'D:/2026-Wedding',
+      recursive: true,
+    });
+
+    await act(async () => {
+      await result.current.handleScan();
+    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(lastInvokeArgs('scan_folders_cmd')).toMatchObject({
+      jpgFolder: 'D:/2026-Wedding',
+      recursive: true,
+    });
+    expect(result.current.folderDetection?.subdirCount).toBe(1);
+    expect(o.persistFolders).toHaveBeenCalledWith(
+      'D:/2026-Wedding',
+      'D:/2026-Wedding',
+      'time_filename',
+      true,
+      'asc',
+    );
+  });
+
+  it('初次扫描按当前 sortOrder 与 sortDirection 排序，修改排序状态不触发重新扫描', async () => {
+    const o = opts();
+    mockInvokeCommand('scan_folders_cmd', {
+      groups: [
+        makeGroup('a', { baseName: 'A', exif: { cameraModel: 'Sony A7R V' } }),
+        makeGroup('b', { baseName: 'B', exif: { cameraModel: 'Canon R5' } }),
+        makeGroup('c', { baseName: 'C', exif: undefined }),
+      ],
+      totalCount: 3,
+      jpgFolder: 'D:/shoot',
+      rawFolder: '',
+    });
+    mockInvokeCommand('load_session_cmd', null);
+
+    const { result } = renderHook(() => useFolderScan(o));
+    act(() => {
+      result.current.setJpgFolder('D:/shoot');
+      result.current.setSortOrder('camera_model');
+      result.current.setSortDirection('desc');
+    });
+
+    // 修改 sortOrder / sortDirection 不应自动触发 scan_folders_cmd
+    expect(invokeCount('scan_folders_cmd')).toBe(0);
+
+    await act(async () => {
+      await result.current.handleScan();
+    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(invokeCount('scan_folders_cmd')).toBe(1);
+    const scannedGroups = o.onScanned.mock.calls[0][0] as Array<{ baseName: string }>;
+    // camera_model desc：Sony -> Canon -> 缺失在末尾
+    expect(scannedGroups.map((g) => g.baseName)).toEqual(['A', 'B', 'C']);
+
+    // 扫描后再修改 sortOrder / sortDirection 依然零重扫
+    act(() => {
+      result.current.setSortOrder('flag');
+      result.current.setSortDirection('asc');
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(invokeCount('scan_folders_cmd')).toBe(1);
   });
 });

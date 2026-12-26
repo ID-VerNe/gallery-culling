@@ -76,7 +76,7 @@ export const RenderOptions: React.FC<RenderOptionsProps> = ({
               <label
                 key={f.value}
                 htmlFor={`export-format-${f.value}`}
-                className="focus-ring flex items-center gap-2 cursor-pointer rounded p-1 hover:bg-background-surface-hover transition-colors"
+                className="focus-ring-within flex items-center gap-2 cursor-pointer rounded p-1 hover:bg-background-surface-hover transition-colors"
               >
                 <input
                   id={`export-format-${f.value}`}

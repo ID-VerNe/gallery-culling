@@ -8,13 +8,23 @@
  *  4. 目标 == 1 张时无需二次确认，直接写盘。
  */
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MetadataEditorModal } from './MetadataEditorModal';
-import { invokeCount, lastInvokeArgs, mockInvokeCommand } from '../test/setup';
+import { TaskMutexProvider, useActivity } from '../hooks/useTaskMutex';
+import { blockReason, type TaskActivity } from '../utils/taskMutex';
+import {
+  emitMockEvent,
+  invokeCalls,
+  invokeCount,
+  lastInvokeArgs,
+  mockInvokeCommand,
+} from '../test/setup';
 import { makeGroup, makeFile } from '../test/factories';
+import type { BatchMetadataResult } from '../types';
 
 const BATCH_CMD = 'batch_update_metadata_cmd';
+const CANCEL_CMD = 'cancel_metadata_batch_cmd';
 
 function makeEditorGroup(id: string) {
   return makeGroup(id, {
@@ -31,9 +41,31 @@ const GROUP_2 = makeEditorGroup('IMG_0002');
 const GROUP_3 = makeEditorGroup('IMG_0003');
 const ALL_GROUPS = [GROUP_1, GROUP_2, GROUP_3];
 
-function setup() {
-  // 后端返回「已写入张数」；这里给足，组件只把它拼进成功文案。
-  mockInvokeCommand(BATCH_CMD, ALL_GROUPS.length);
+function ActiveBlocker({ activity }: { activity?: TaskActivity }) {
+  useActivity(activity ?? 'scan', Boolean(activity));
+  return null;
+}
+
+function setup(options?: {
+  batchResult?:
+    | BatchMetadataResult
+    | ((args: Record<string, unknown> | undefined) => BatchMetadataResult | Promise<BatchMetadataResult>);
+  activeBlocker?: TaskActivity;
+}) {
+  const defaultHandler = (args: Record<string, unknown> | undefined): BatchMetadataResult => ({
+    succeeded: ((args?.filePaths as string[]) ?? []),
+    failed: [],
+    cancelled: false,
+  });
+
+  if (typeof options?.batchResult === 'function') {
+    mockInvokeCommand(BATCH_CMD, options.batchResult);
+  } else if (options?.batchResult) {
+    mockInvokeCommand(BATCH_CMD, options.batchResult);
+  } else {
+    mockInvokeCommand(BATCH_CMD, defaultHandler);
+  }
+  mockInvokeCommand(CANCEL_CMD, null);
   // 镜头预设是另一条独立命令（ADR-013）。本文件只关心同步范围，
   // 显式声明成空列表 —— 否则未注册命令的告警会淹掉真实失败。
   mockInvokeCommand('get_lens_presets_cmd', []);
@@ -44,15 +76,18 @@ function setup() {
   const user = userEvent.setup();
 
   render(
-    <MetadataEditorModal
-      isOpen
-      onClose={onClose}
-      currentGroup={GROUP_1}
-      filteredGroups={ALL_GROUPS}
-      allGroups={ALL_GROUPS}
-      onMetadataUpdated={onMetadataUpdated}
-      onError={onError}
-    />,
+    <TaskMutexProvider>
+      <ActiveBlocker activity={options?.activeBlocker} />
+      <MetadataEditorModal
+        isOpen
+        onClose={onClose}
+        currentGroup={GROUP_1}
+        filteredGroups={ALL_GROUPS}
+        allGroups={ALL_GROUPS}
+        onMetadataUpdated={onMetadataUpdated}
+        onError={onError}
+      />
+    </TaskMutexProvider>,
   );
 
   return { user, onClose, onError, onMetadataUpdated };
@@ -61,6 +96,14 @@ function setup() {
 const currentRadio = () => screen.getByRole('radio', { name: /仅当前选中照片/ });
 const allRadio = () => screen.getByRole('radio', { name: /全部扫描照片/ });
 const primaryButton = () => screen.getByRole('button', { name: /确认并同步/ });
+
+async function submitAllScope(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(allRadio());
+  await user.click(primaryButton());
+  await user.click(
+    screen.getByRole('button', { name: new RegExp(`仍然覆盖 ${ALL_GROUPS.length} 张`) }),
+  );
+}
 
 describe('MetadataEditorModal —— 批量同步范围（H-03）', () => {
   it('默认同步范围是「仅当前照片」', () => {
@@ -89,20 +132,27 @@ describe('MetadataEditorModal —— 批量同步范围（H-03）', () => {
   });
 
   it('二次确认通过后才调用 batchUpdateMetadata，且 filePaths 数 == 全部照片数', async () => {
-    const { user } = setup();
+    const { user, onMetadataUpdated } = setup();
 
-    await user.click(allRadio());
-    await user.click(primaryButton());
-
-    // 二次确认里的确认按钮
-    await user.click(
-      screen.getByRole('button', { name: new RegExp(`仍然覆盖 ${ALL_GROUPS.length} 张`) }),
-    );
+    await submitAllScope(user);
 
     await waitFor(() => expect(invokeCount(BATCH_CMD)).toBe(1));
 
     const args = lastInvokeArgs(BATCH_CMD) as { filePaths: string[] } | undefined;
     expect(args?.filePaths).toHaveLength(ALL_GROUPS.length);
+
+    // 全部成功：更新全部目标分组并显示绿色 status 横幅。
+    await waitFor(() =>
+      expect(onMetadataUpdated).toHaveBeenCalledWith(
+        ['IMG_0001', 'IMG_0002', 'IMG_0003'],
+        'Voigtlander APO-LANTHAR 50mm F2',
+        '50mm',
+        'f/2.0',
+      ),
+    );
+    const statusBanner = await screen.findByRole('status');
+    expect(statusBanner).toHaveTextContent('已写入「全部扫描照片」的 3 张照片的 XMP 侧边栏。');
+    expect(statusBanner.className).toContain('emerald');
   });
 
   it('张数为 1 时不需要二次确认，直接提交', async () => {
@@ -116,5 +166,154 @@ describe('MetadataEditorModal —— 批量同步范围（H-03）', () => {
 
     const args = lastInvokeArgs(BATCH_CMD) as { filePaths: string[] } | undefined;
     expect(args?.filePaths).toHaveLength(1);
+  });
+});
+
+describe('MetadataEditorModal —— 结构化失败反馈、重试、取消与互斥', () => {
+  it('部分失败时只回写成功分组、显示琥珀色 alert，并允许仅重试失败项', async () => {
+    let attempt = 0;
+    const { user, onMetadataUpdated } = setup({
+      batchResult: (args) => {
+        attempt += 1;
+        if (attempt === 1) {
+          return {
+            succeeded: [GROUP_1.raw!.path],
+            failed: [
+              { path: GROUP_2.raw!.path, reason: '权限被拒绝' },
+              { path: GROUP_3.raw!.path, reason: '文件不存在' },
+            ],
+            cancelled: false,
+          };
+        }
+        return {
+          succeeded: (args?.filePaths as string[]) ?? [],
+          failed: [],
+          cancelled: false,
+        };
+      },
+    });
+
+    await submitAllScope(user);
+
+    const alertBanner = await screen.findByRole('alert');
+    expect(alertBanner.className).toContain('amber');
+    expect(alertBanner).toHaveTextContent('部分失败：已写入 1 张，2 张失败。');
+    expect(alertBanner).toHaveTextContent('权限被拒绝');
+    expect(alertBanner).toHaveTextContent('文件不存在');
+
+    // 只更新了成功的那 1 张，不得污染失败的 2 张内存 EXIF。
+    expect(onMetadataUpdated).toHaveBeenCalledTimes(1);
+    expect(onMetadataUpdated).toHaveBeenCalledWith(
+      ['IMG_0001'],
+      'Voigtlander APO-LANTHAR 50mm F2',
+      '50mm',
+      'f/2.0',
+    );
+
+    // 点击「重试失败的 2 张」只传失败路径。
+    await user.click(screen.getByRole('button', { name: /重试失败的 2 张/ }));
+
+    await waitFor(() => expect(invokeCount(BATCH_CMD)).toBe(2));
+    const retryArgs = invokeCalls(BATCH_CMD)[1]?.args as { filePaths: string[] } | undefined;
+    expect(retryArgs?.filePaths).toEqual([GROUP_2.raw!.path, GROUP_3.raw!.path]);
+
+    // 重试成功后只回写新成功的 2 张，并切回绿色 status 横幅。
+    await waitFor(() => expect(onMetadataUpdated).toHaveBeenCalledTimes(2));
+    expect(onMetadataUpdated).toHaveBeenLastCalledWith(
+      ['IMG_0002', 'IMG_0003'],
+      'Voigtlander APO-LANTHAR 50mm F2',
+      '50mm',
+      'f/2.0',
+    );
+    const statusBanner = await screen.findByRole('status');
+    expect(statusBanner.className).toContain('emerald');
+  });
+
+  it('全部失败时不调用 onMetadataUpdated 且不显示绿色成功横幅', async () => {
+    const { user, onMetadataUpdated } = setup({
+      batchResult: {
+        succeeded: [],
+        failed: [{ path: GROUP_1.raw!.path, reason: '只读文件系统' }],
+        cancelled: false,
+      },
+    });
+
+    await user.click(primaryButton());
+
+    const alertBanner = await screen.findByRole('alert');
+    expect(alertBanner).toHaveTextContent('写入失败：共 1 张照片未能写入 XMP。');
+    expect(alertBanner).toHaveTextContent('只读文件系统');
+    expect(onMetadataUpdated).not.toHaveBeenCalled();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('写入过程中展示实时进度与取消按钮，取消后仅回写已写完的文件并展示中性状态', async () => {
+    let resolveBatch!: (value: BatchMetadataResult) => void;
+    const { user, onMetadataUpdated } = setup({
+      batchResult: () =>
+        new Promise<BatchMetadataResult>((resolve) => {
+          resolveBatch = resolve;
+        }),
+    });
+
+    await submitAllScope(user);
+
+    await waitFor(() => expect(invokeCount(BATCH_CMD)).toBe(1));
+    expect(screen.getByRole('progressbar')).toBeInTheDocument();
+
+    act(() => {
+      emitMockEvent('metadata-batch-progress', {
+        processed: 1,
+        total: 3,
+        current: 'IMG_0001.RW2',
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('1 / 3（33%）')).toBeInTheDocument();
+    });
+
+    // 点击进度条里的取消按钮触发 cancel_metadata_batch_cmd
+    const cancelButtons = screen.getAllByRole('button', { name: '取消' });
+    const activeCancel = cancelButtons.find((btn) => !(btn as HTMLButtonElement).disabled);
+    expect(activeCancel).toBeDefined();
+    await user.click(activeCancel!);
+    await waitFor(() => expect(invokeCount(CANCEL_CMD)).toBe(1));
+
+    // 后端在文件边界停止并返回部分成功 + cancelled=true
+    await act(async () => {
+      resolveBatch({
+        succeeded: [GROUP_1.raw!.path],
+        failed: [],
+        cancelled: true,
+      });
+    });
+
+    const statusBanner = await screen.findByRole('status');
+    expect(statusBanner).toHaveTextContent('已取消：取消前已写入 1 张，其余照片未修改。');
+    expect(statusBanner.className).not.toContain('emerald');
+    expect(onMetadataUpdated).toHaveBeenCalledWith(
+      ['IMG_0001'],
+      'Voigtlander APO-LANTHAR 50mm F2',
+      '50mm',
+      'f/2.0',
+    );
+  });
+
+  it.each<TaskActivity>([
+    'scan',
+    'export',
+    'render',
+    'ai',
+    'apply-tone',
+    'refresh',
+    'album',
+  ])('当 %s 活动正在运行时禁用提交并展示互斥原因', async (blocker) => {
+    setup({ activeBlocker: blocker });
+
+    const expectedReason = blockReason('batch-write', [blocker])!;
+    expect(await screen.findByText(expectedReason)).toBeInTheDocument();
+    expect(primaryButton()).toBeDisabled();
+    expect(invokeCount(BATCH_CMD)).toBe(0);
   });
 });

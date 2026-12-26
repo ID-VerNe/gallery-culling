@@ -14,7 +14,9 @@ function renderToolbar(overrides: Partial<ComponentProps<typeof ToolbarRow>> = {
     filterMode: 'all',
     onFilterChange: vi.fn(),
     sortOrder: 'time_filename',
+    sortDirection: 'asc',
     onSortChange: vi.fn(),
+    onToggleSortDirection: vi.fn(),
     viewMode: 'single',
     onViewModeChange: vi.fn(),
     onOpenExportModal: vi.fn(),
@@ -202,5 +204,67 @@ describe('ToolbarRow —— 更多工具溢出菜单', () => {
     const xmpItem = screen.getByRole('menuitem', { name: '从 XMP 重新读取' });
     expect(xmpItem).toBeDisabled();
     expect(xmpItem).toHaveTextContent('读取中…');
+  });
+});
+
+describe('ToolbarRow —— 排序键与升降序切换按钮', () => {
+  it('渲染全部 6 个排序选项并支持切换', () => {
+    const onSortChange = vi.fn();
+    renderToolbar({ onSortChange });
+
+    const select = screen.getByLabelText('照片排序方式') as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => o.value)).toEqual([
+      'time_filename',
+      'filename',
+      'rating',
+      'flag',
+      'color_label',
+      'camera_model',
+    ]);
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual([
+      '拍摄时间排序',
+      '文件名排序',
+      '星级最高优先',
+      '标记状态',
+      '色标',
+      '相机型号',
+    ]);
+
+    fireEvent.change(select, { target: { value: 'camera_model' } });
+    expect(onSortChange).toHaveBeenCalledWith('camera_model');
+  });
+
+  it('方向切换按钮具备正确的 aria-label、aria-pressed、title 并响应点击', () => {
+    const onToggle = vi.fn();
+    const { rerender } = renderToolbar({
+      sortDirection: 'asc',
+      onToggleSortDirection: onToggle,
+    });
+
+    const ascBtn = screen.getByRole('button', { name: '切换排序方向（当前升序）' });
+    expect(ascBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(ascBtn).toHaveAttribute('title', '当前升序，点击切换降序');
+
+    fireEvent.click(ascBtn);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ToolbarRow
+        filterMode="all"
+        onFilterChange={vi.fn()}
+        sortOrder="rating"
+        sortDirection="desc"
+        onSortChange={vi.fn()}
+        onToggleSortDirection={onToggle}
+        viewMode="single"
+        onViewModeChange={vi.fn()}
+        onOpenExportModal={vi.fn()}
+        tonalPanelVisible={false}
+      />,
+    );
+
+    const descBtn = screen.getByRole('button', { name: '切换排序方向（当前降序）' });
+    expect(descBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(descBtn).toHaveAttribute('title', '当前降序，点击切换升序');
   });
 });

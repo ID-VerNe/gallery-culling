@@ -7,7 +7,7 @@
 //! 改名会静默破坏前端读数。
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::{Emitter, State};
@@ -765,6 +765,39 @@ fn apply_watermark(
     }
 }
 
+/// 校验成片导出项的 `base_name` 必须是严格的单段普通文件名（防路径穿越 CWE-22）。
+///
+/// 拒绝空串、NUL 字节、任意平台路径分隔符（`/` 与 `\`）、Windows 盘符前缀（如 `C:foo`）、
+/// `.` / `..`，以及 `Path::components()` 不恰好为单个 `Component::Normal` 的输入。
+fn validate_export_base_name(base_name: &str) -> Result<(), String> {
+    if base_name.is_empty() {
+        return Err("无效的导出文件名：文件名不能为空，请检查源文件名后重试".to_string());
+    }
+    if base_name.contains('\0') || base_name.contains('/') || base_name.contains('\\') {
+        return Err(format!(
+            "无效的导出文件名「{}」：仅允许单个文件名，不能包含路径分隔符或空字符，请检查源文件名后重试",
+            base_name
+        ));
+    }
+    let bytes = base_name.as_bytes();
+    let has_windows_drive_prefix =
+        bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    if has_windows_drive_prefix || matches!(base_name, "." | "..") {
+        return Err(format!(
+            "无效的导出文件名「{}」：仅允许单个文件名，不能包含盘符或目录引用，请检查源文件名后重试",
+            base_name
+        ));
+    }
+    let mut components = Path::new(base_name).components();
+    match (components.next(), components.next()) {
+        (Some(Component::Normal(_)), None) => Ok(()),
+        _ => Err(format!(
+            "无效的导出文件名「{}」：仅允许单个普通文件名，请检查源文件名后重试",
+            base_name
+        )),
+    }
+}
+
 /// `too_many_arguments` 豁免：十个参数依次是输出形态（format/quality/long_edge）、
 /// 策略（overwrite）、取消（cancel）、水印方案，以及两个注入（render/on_progress）。
 /// 收成 `Options` 结构体会让测试里每次调用多包一层，而这里最珍视的正是
@@ -803,6 +836,16 @@ pub fn render_export_items(
             break;
         }
         on_progress(idx, total, item.base_name.as_str());
+
+        if let Err(reason) = validate_export_base_name(&item.base_name) {
+            let src_label = item
+                .raw_path
+                .as_deref()
+                .or(item.jpg_path.as_deref())
+                .unwrap_or(&item.base_name);
+            staging.record_failure(Path::new(src_label), Path::new(""), reason);
+            continue;
+        }
 
         // 源：优先 RAW，其次 JPG。两者都没有 → 如实记失败。
         // 不静默跳过：用户勾了这张却什么都没得到，必须能看见原因。
@@ -2371,5 +2414,222 @@ mod tests {
         assert!(json["items"][0]["watermark"].is_null());
         assert!(json["items"][0]["warning"].is_null());
         assert!(json["render"]["watermark"].is_null());
+    }
+
+    // ---- item.base_name 单段文件名校验（CWE-22 防护）----
+
+    #[test]
+    fn validate_export_base_name_accepts_single_component_and_rejects_traversal() {
+        for valid in ["DSC04339", "a.b", "IMG (1)", "风景_001", "a..b"] {
+            assert!(
+                validate_export_base_name(valid).is_ok(),
+                "正常文件名应放行: {}",
+                valid
+            );
+        }
+        for invalid in [
+            "",
+            ".",
+            "..",
+            "../escaped",
+            "..\\escaped",
+            "sub/escaped",
+            r"sub\escaped",
+            "/etc/passwd",
+            "C:foo",
+            "c:",
+            r"C:\foo",
+            r"\\server\share",
+            "bad\0name",
+        ] {
+            assert!(
+                validate_export_base_name(invalid).is_err(),
+                "非法文件名应被拒绝: {:?}",
+                invalid
+            );
+        }
+    }
+
+    #[test]
+    fn render_rejects_traversal_absolute_and_source_overwrite_base_names() {
+        let work = unique_dir("base_name_sec");
+        let src_dir = work.join("src");
+        let dst_dir = work.join("out");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::create_dir_all(&dst_dir).unwrap();
+
+        let src_photo = src_dir.join("photo.jpg");
+        fs::write(&src_photo, b"ORIGINAL_SOURCE_CONTENT").unwrap();
+        let src_photo_str = src_photo.to_string_lossy().to_string();
+
+        let canary_escaped = work.join("canary-escaped.jpg");
+        let canary_abs = work.join("canary-abs.jpg");
+
+        let items = vec![
+            // Case 1: relative traversal
+            ExportItem {
+                base_name: "../canary-escaped".to_string(),
+                jpg_path: Some(src_photo_str.clone()),
+                raw_path: None,
+            },
+            // Case 2: absolute path override
+            ExportItem {
+                base_name: work.join("canary-abs").to_string_lossy().to_string(),
+                jpg_path: Some(src_photo_str.clone()),
+                raw_path: None,
+            },
+            // Case 3: source-directory guard bypass
+            ExportItem {
+                base_name: src_dir.join("photo").to_string_lossy().to_string(),
+                jpg_path: Some(src_photo_str.clone()),
+                raw_path: None,
+            },
+            // Subdirectory with `/`
+            ExportItem {
+                base_name: "sub/escaped".to_string(),
+                jpg_path: Some(src_photo_str.clone()),
+                raw_path: None,
+            },
+            // Subdirectory with `\` (rejected on all platforms)
+            ExportItem {
+                base_name: r"sub\escaped".to_string(),
+                jpg_path: Some(src_photo_str.clone()),
+                raw_path: None,
+            },
+            // Windows drive prefix (rejected on all platforms)
+            ExportItem {
+                base_name: "C:escaped".to_string(),
+                jpg_path: Some(src_photo_str.clone()),
+                raw_path: None,
+            },
+            // UNC path (rejected on all platforms)
+            ExportItem {
+                base_name: r"\\server\share".to_string(),
+                jpg_path: Some(src_photo_str.clone()),
+                raw_path: None,
+            },
+            // Special dot components & empty & NUL
+            ExportItem {
+                base_name: ".".to_string(),
+                jpg_path: Some(src_photo_str.clone()),
+                raw_path: None,
+            },
+            ExportItem {
+                base_name: "..".to_string(),
+                jpg_path: Some(src_photo_str.clone()),
+                raw_path: None,
+            },
+            ExportItem {
+                base_name: String::new(),
+                jpg_path: Some(src_photo_str.clone()),
+                raw_path: None,
+            },
+            ExportItem {
+                base_name: "bad\0name".to_string(),
+                jpg_path: Some(src_photo_str.clone()),
+                raw_path: None,
+            },
+            // Invalid base_name with no source path must also fail without joining onto target_folder
+            ExportItem {
+                base_name: "../no-source-escape".to_string(),
+                jpg_path: None,
+                raw_path: None,
+            },
+        ];
+
+        let mut render_calls = 0usize;
+        let no_cancel = AtomicBool::new(false);
+        let outcome = render_export_items(
+            items,
+            &dst_dir,
+            "jpg",
+            92,
+            None,
+            true,
+            &no_cancel,
+            None,
+            |_src, out| {
+                render_calls += 1;
+                fs::write(out, b"OVERWRITTEN").map_err(|e| e.to_string())
+            },
+            |_, _, _| {},
+        )
+        .expect("单条非法 base_name 应记为失败而非整批 panic");
+
+        assert_eq!(render_calls, 0, "非法 base_name 不得调用渲染器");
+        assert_eq!(outcome.exported, 0, "非法 base_name 不得计入已导出");
+        assert_eq!(
+            outcome.failed.len(),
+            12,
+            "每条非法 base_name 都应记入 failed"
+        );
+        assert!(!canary_escaped.exists(), "不得通过 ../ 逃逸到目标目录外");
+        assert!(!canary_abs.exists(), "不得通过绝对路径写到目标目录外");
+        assert_eq!(
+            fs::read(&src_photo).unwrap(),
+            b"ORIGINAL_SOURCE_CONTENT",
+            "源文件不得被覆盖"
+        );
+        let mut entries = dir_entries(&dst_dir);
+        entries.retain(|n| n != EXPORT_MANIFEST_NAME);
+        assert!(
+            entries.is_empty(),
+            "目标目录不得残留导出文件或临时目录，实际: {:?}",
+            entries
+        );
+
+        let manifest = read_manifest(&dst_dir);
+        assert_eq!(manifest["status"], "failed");
+        let manifest_items = manifest["items"].as_array().unwrap();
+        assert_eq!(manifest_items.len(), 12);
+        for row in manifest_items {
+            assert_eq!(row["result"], "failed");
+            assert_eq!(row["dst"], "", "非法 base_name 不得拼接进目标路径");
+        }
+
+        let _ = fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn render_allows_normal_and_unicode_base_names() {
+        let src_dir = unique_dir("base_name_ok_src");
+        let dst_dir = unique_dir("base_name_ok_dst");
+
+        let names = ["DSC04339", "a.b", "风景_001"];
+        let items: Vec<ExportItem> = names
+            .iter()
+            .map(|name| {
+                let raw = src_dir.join(format!("{}.CR2", name));
+                fs::write(&raw, b"RAW").unwrap();
+                item_with_raw(name, &raw)
+            })
+            .collect();
+
+        let no_cancel = AtomicBool::new(false);
+        let outcome = render_export_items(
+            items,
+            &dst_dir,
+            "jpg",
+            92,
+            None,
+            false,
+            &no_cancel,
+            None,
+            fake_render,
+            |_, _, _| {},
+        )
+        .expect("正常文件名不应报错");
+
+        assert_eq!(outcome.exported, names.len());
+        assert!(outcome.failed.is_empty());
+        for name in names {
+            assert_eq!(
+                fs::read(dst_dir.join(format!("{}.jpg", name))).unwrap(),
+                b"RENDERED"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
     }
 }

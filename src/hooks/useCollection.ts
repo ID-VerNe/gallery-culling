@@ -151,6 +151,18 @@ export function useCollection() {
     [filteredGroups, selectedIndex],
   );
 
+  /**
+   * 内存重排（切换排序键或升降序）：记下当前选中照片的 id，重排后由
+   * `useEffect([filteredGroups])` 按 id 找回同一张，避免按数字下标跳走。
+   */
+  const reorderGroups = useCallback(
+    (updater: (prev: PhotoGroupInfo[]) => PhotoGroupInfo[]) => {
+      preferredSelectIdRef.current = filteredGroups[selectedIndex]?.id ?? null;
+      setGroups(updater);
+    },
+    [filteredGroups, selectedIndex],
+  );
+
   // Selection navigation (aware of pinned compare mode)
   //
   // 「有基准且基准在左」的对比模式下，± 作用在**对比候选**上而不是当前照片 ——
@@ -217,6 +229,7 @@ export function useCollection() {
     gridSearchOpen,
     gridSearchFocusToken,
     handleFilterChange,
+    reorderGroups,
     handlePrev,
     handleNext,
     handleSelectPhoto,

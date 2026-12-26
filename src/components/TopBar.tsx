@@ -23,7 +23,13 @@ export const TopBar: React.FC<TopBarProps> = ({
   onBrowseJpg,
   onBrowseRaw,
   onBrowseAuto,
+  recentFolders,
+  onSelectRecentFolder,
+  onRemoveRecentFolder,
+  onClearRecentFolders,
   folderDetection,
+  includeSubfolders,
+  onToggleIncludeSubfolders,
   onScan,
   isLoading,
   scanProgress,
@@ -37,7 +43,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   onFilterChange,
   filterCounts,
   sortOrder,
+  sortDirection,
   onSortChange,
+  onToggleSortDirection,
   viewMode,
   onViewModeChange,
   onOpenExportModal,
@@ -72,7 +80,13 @@ export const TopBar: React.FC<TopBarProps> = ({
       onBrowseJpg={onBrowseJpg}
       onBrowseRaw={onBrowseRaw}
       onBrowseAuto={onBrowseAuto}
+      recentFolders={recentFolders}
+      onSelectRecentFolder={onSelectRecentFolder}
+      onRemoveRecentFolder={onRemoveRecentFolder}
+      onClearRecentFolders={onClearRecentFolders}
       folderDetection={folderDetection}
+      includeSubfolders={includeSubfolders}
+      onToggleIncludeSubfolders={onToggleIncludeSubfolders}
       onScan={onScan}
       isLoading={isLoading}
       scanProgress={scanProgress}
@@ -91,7 +105,9 @@ export const TopBar: React.FC<TopBarProps> = ({
       onFilterChange={onFilterChange}
       filterCounts={filterCounts}
       sortOrder={sortOrder}
+      sortDirection={sortDirection}
       onSortChange={onSortChange}
+      onToggleSortDirection={onToggleSortDirection}
       viewMode={viewMode}
       onViewModeChange={onViewModeChange}
       onOpenExportModal={onOpenExportModal}

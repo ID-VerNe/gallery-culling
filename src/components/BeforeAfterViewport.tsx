@@ -91,7 +91,7 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
   const afterBind = zoom.bindPane('after');
 
   return (
-    <div className="flex-1 flex flex-col h-full w-full bg-background-surface relative select-none">
+    <div className="flex-1 flex flex-col h-full w-full bg-background-base relative select-none">
       {/* Top Header Control Bar */}
       <div className="h-9 bg-background-base border-b border-border-default flex items-center justify-between gap-2 px-3 text-xs text-white/80">
         <div className="flex items-center gap-2 font-medium min-w-0">
@@ -161,7 +161,7 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
           onPointerUp={beforeBind.onPointerUp}
           onPointerCancel={beforeBind.onPointerUp}
           onDoubleClick={beforeBind.onDoubleClick}
-          className={`relative flex-1 bg-background-surface overflow-hidden flex items-center justify-center border-r border-border-subtle ${
+          className={`relative flex-1 bg-background-base overflow-hidden flex items-center justify-center border-r border-border-subtle ${
             zoom.isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
         >
@@ -191,7 +191,7 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
           {beforeImage.loading && <RawRenderingBanner />}
 
           {/* V-07：与 Preview 视口对齐的 EXIF 胶囊（原先只有 Preview 有）。 */}
-          <ExifCapsule exif={group.exif} />
+          <ExifCapsule exif={group.exif} relativeDir={group.relativeDir} />
 
           {/* Before Badge */}
           <div className="absolute top-3 left-3 bg-background-base/85 backdrop-blur-xl px-3 py-1.5 rounded-md text-xs text-white/80 flex items-center gap-2 border border-white/15 select-text">
@@ -214,7 +214,7 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
           onPointerUp={afterBind.onPointerUp}
           onPointerCancel={afterBind.onPointerUp}
           onDoubleClick={afterBind.onDoubleClick}
-          className={`relative flex-1 bg-background-surface overflow-hidden flex items-center justify-center ${
+          className={`relative flex-1 bg-background-base overflow-hidden flex items-center justify-center ${
             zoom.isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
         >

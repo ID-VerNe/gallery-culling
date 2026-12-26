@@ -235,28 +235,11 @@ fn resolve_luminar_result(
 /// `TIFF directory is missing required "ImageLength"`，画布空白或进程崩溃）。
 /// RAW 没有配对 JPG 时无法在 Rust 侧解码，给出可执行的下一步而不是空画布。
 fn luminar_target_source(file_path: &Path) -> Result<PathBuf, String> {
-    let ext = file_path
+    let is_raw = file_path
         .extension()
         .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let is_raw = matches!(
-        ext.as_str(),
-        "arw"
-            | "cr2"
-            | "cr3"
-            | "nef"
-            | "dng"
-            | "orf"
-            | "rw2"
-            | "pef"
-            | "raf"
-            | "srw"
-            | "nrw"
-            | "kdc"
-            | "mrw"
-            | "x3f"
-    );
+        .map(crate::scanner::is_raw_extension)
+        .unwrap_or(false);
     if !is_raw {
         return Ok(file_path.to_path_buf());
     }
@@ -693,6 +676,100 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&no_pair);
+    }
+
+    #[test]
+    fn luminar_raw_sr2与srf支持配对jpg与缺失报错() {
+        let dir = luminar_test_dir("raw-pair-sony-legacy");
+        fs::create_dir_all(&dir).unwrap();
+
+        let sr2 = dir.join("IMG_0003.SR2");
+        let sr2_jpg = dir.join("IMG_0003.JPG");
+        fs::write(&sr2, b"raw").unwrap();
+        fs::write(&sr2_jpg, b"jpg").unwrap();
+        assert_eq!(luminar_target_source(&sr2).unwrap(), sr2_jpg);
+
+        let srf = dir.join("IMG_0004.srf");
+        let srf_jpg = dir.join("IMG_0004.jpeg");
+        fs::write(&srf, b"raw").unwrap();
+        fs::write(&srf_jpg, b"jpg").unwrap();
+        assert_eq!(luminar_target_source(&srf).unwrap(), srf_jpg);
+
+        let no_pair = luminar_test_dir("raw-no-pair-sony-legacy");
+        fs::create_dir_all(&no_pair).unwrap();
+        for name in ["IMG_0005.sr2", "IMG_0006.SRF"] {
+            let lonely = no_pair.join(name);
+            fs::write(&lonely, b"raw").unwrap();
+            let err = luminar_target_source(&lonely).unwrap_err();
+            assert!(
+                err.contains("同名"),
+                "{name} 缺少配对 JPG 时应 fail-closed 并提示补配对 JPG: {err}"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&no_pair);
+    }
+
+    #[test]
+    fn luminar_raw_扩展名判定与scanner保持一致() {
+        let paired_dir = luminar_test_dir("raw-parity-paired");
+        let lonely_dir = luminar_test_dir("raw-parity-lonely");
+        fs::create_dir_all(&paired_dir).unwrap();
+        fs::create_dir_all(&lonely_dir).unwrap();
+
+        let cases = [
+            "arw", "ARW", "cr2", "cr3", "nef", "dng", "orf", "rw2", "raf", "pef", "sr2", "SR2",
+            "srf", "SRF", "x3f", "jpg", "png", "tif", "srw", "nrw", "kdc", "mrw",
+        ];
+
+        for (idx, ext) in cases.iter().enumerate() {
+            let stem = format!("IMG_{idx:04}");
+            let paired_file = paired_dir.join(format!("{stem}.{ext}"));
+            let paired_jpg = paired_dir.join(format!("{stem}.jpg"));
+            fs::write(&paired_file, b"data").unwrap();
+            if !ext.eq_ignore_ascii_case("jpg") {
+                fs::write(&paired_jpg, b"jpg").unwrap();
+            }
+
+            let lonely_file = lonely_dir.join(format!("{stem}.{ext}"));
+            fs::write(&lonely_file, b"data").unwrap();
+
+            if crate::scanner::is_raw_extension(ext) {
+                assert_eq!(
+                    luminar_target_source(&paired_file).unwrap(),
+                    paired_jpg,
+                    "scanner 识别为 RAW 的扩展名 .{ext} 应优先选择配对 JPG"
+                );
+                let err = luminar_target_source(&lonely_file).unwrap_err();
+                assert!(
+                    err.contains("同名"),
+                    "scanner 识别为 RAW 的扩展名 .{ext} 无配对 JPG 时应报错: {err}"
+                );
+            } else {
+                assert_eq!(
+                    luminar_target_source(&paired_file).unwrap(),
+                    paired_file,
+                    "非 scanner RAW 扩展名 .{ext} 应原样透传"
+                );
+                assert_eq!(
+                    luminar_target_source(&lonely_file).unwrap(),
+                    lonely_file,
+                    "非 scanner RAW 扩展名 .{ext} 无配对 JPG 时也应原样透传"
+                );
+            }
+        }
+
+        let no_ext = lonely_dir.join("IMG_NOEXT");
+        fs::write(&no_ext, b"data").unwrap();
+        assert_eq!(
+            luminar_target_source(&no_ext).unwrap(),
+            no_ext,
+            "无扩展名文件应原样透传"
+        );
+
+        let _ = fs::remove_dir_all(&paired_dir);
+        let _ = fs::remove_dir_all(&lonely_dir);
     }
 
     /// issue #233：底稿必须是真 TIFF（Luminar 的 ImageReader 直接打开它）。
