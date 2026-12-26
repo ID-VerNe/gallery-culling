@@ -13,6 +13,20 @@ use serde::{Deserialize, Serialize};
 /// 宫格宽度是独立产品值（`ThumbnailGrid` 的 `GRID_THUMB_WIDTH`），数值巧合一致但不引用本常量。
 pub const DEFAULT_THUMBNAIL_WIDTH: u32 = 200;
 
+/// 快捷键方案默认值：老库或旧前端缺键时一律回落左手单手方案。
+pub fn default_shortcut_preset() -> String {
+    "left_hand".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentFolderEntry {
+    pub jpg_folder: String,
+    pub raw_folder: String,
+    pub label: String,
+    pub last_opened_at: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -39,6 +53,16 @@ pub struct AppSettings {
     /// 默认关闭；老库缺键或老前端未传该字段时保持 `false`。
     #[serde(default)]
     pub auto_advance: bool,
+    /// 快捷键方案预设：`"left_hand"`（默认）或 `"lightroom_classic"`。
+    /// 老库缺键或旧前端未传该字段时默认回落 `"left_hand"`。
+    #[serde(default = "default_shortcut_preset")]
+    pub shortcut_preset: String,
+    /// 是否递归扫描嵌套子目录（默认关闭，保持平铺扫描向后兼容）。
+    #[serde(default)]
+    pub include_subfolders: bool,
+    /// 最近打开的文件夹历史（最多 10 条，按最近打开时间倒序）。
+    #[serde(default)]
+    pub recent_folders: Vec<RecentFolderEntry>,
 }
 
 impl Default for AppSettings {
@@ -55,6 +79,9 @@ impl Default for AppSettings {
             lumen_expect_ai: false,
             tone_auto_save: true,
             auto_advance: false,
+            shortcut_preset: default_shortcut_preset(),
+            include_subfolders: false,
+            recent_folders: Vec::new(),
         }
     }
 }
@@ -124,5 +151,23 @@ mod thumbnail_width_tests {
     fn default_thumbnail_width_is_the_constant() {
         assert_eq!(DEFAULT_THUMBNAIL_WIDTH, 200);
         assert_eq!(AppSettings::default().thumbnail_width, 200);
+    }
+
+    #[test]
+    fn shortcut_preset_defaults_to_left_hand_when_missing_in_json() {
+        assert_eq!(AppSettings::default().shortcut_preset, "left_hand");
+        let raw = r#"{
+            "defaultJpgFolder": "",
+            "defaultRawFolder": "",
+            "photoshopPath": "",
+            "thumbnailWidth": 200,
+            "sortOrder": "time_filename",
+            "lumenEnabled": true,
+            "lumenCliPath": "",
+            "lumenExpectAi": false,
+            "toneAutoSave": true
+        }"#;
+        let parsed: AppSettings = serde_json::from_str(raw).unwrap();
+        assert_eq!(parsed.shortcut_preset, "left_hand");
     }
 }

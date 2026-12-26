@@ -16,6 +16,9 @@ import { useAiMask } from '../hooks/useAiMask';
 import { useToneBatchEntry } from '../hooks/useToneBatchEntry';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ToneSliders } from './ToneSliders';
+import { HistogramPanel } from './HistogramPanel';
+import type { HistogramData } from '../utils/imageAnalysis';
+import type { HistogramStatus } from '../hooks/useHistogramAnalysis';
 
 /** AI 蒙版可选区域（中文展示，英文 id 落进 .lumen 工程）。 */
 const MASK_REGIONS: Array<{ id: string; label: string }> = [
@@ -85,6 +88,18 @@ interface TonalAdjusterProps {
   onApplyToSelected?: (opts: { writeLumen: boolean }) => void;
   /** FR-07：批量套用进行中（按钮禁用，避免开出第二批）。 */
   applying?: boolean;
+  /** 实时 RGB 与亮度直方图数据（null 表示尚未采样或不可用）。 */
+  histogram?: HistogramData | null;
+  /** 直方图状态（idle / ready / unavailable）。 */
+  histogramStatus?: HistogramStatus;
+  /** 高光溢出叠加层是否开启。 */
+  showHighlightClipping?: boolean;
+  /** 暗部溢出叠加层是否开启。 */
+  showShadowClipping?: boolean;
+  /** 独立切换高光溢出警告叠加层。 */
+  onToggleHighlightClipping?: () => void;
+  /** 独立切换暗部溢出警告叠加层。 */
+  onToggleShadowClipping?: () => void;
 }
 
 export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
@@ -111,6 +126,12 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
   selectedCount = 0,
   onApplyToSelected,
   applying = false,
+  histogram = null,
+  histogramStatus = 'idle',
+  showHighlightClipping = false,
+  showShadowClipping = false,
+  onToggleHighlightClipping,
+  onToggleShadowClipping,
 }) => {
   const [saveFeedback, setSaveFeedback] = useState(false);
   /** 保存失败提示（统一命令的 rejection 出口） */
@@ -256,6 +277,16 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
           <X className="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
+
+      {/* Live RGB & Luminance Histogram with Clipping Warning Toggles */}
+      <HistogramPanel
+        histogram={histogram}
+        status={histogramStatus}
+        showHighlightClipping={showHighlightClipping}
+        showShadowClipping={showShadowClipping}
+        onToggleHighlightClipping={onToggleHighlightClipping}
+        onToggleShadowClipping={onToggleShadowClipping}
+      />
 
       {/* Sliders Container —— 纯展示子组件（issue #115 · PA），只传 tone/onChange */}
       <ToneSliders tone={tone} onChange={onChange} />

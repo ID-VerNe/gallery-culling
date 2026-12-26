@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MetadataEditorModal } from './MetadataEditorModal';
+import { TaskMutexProvider } from '../hooks/useTaskMutex';
 import { mockInvokeCommand } from '../test/setup';
 import { makeGroup, makeFile } from '../test/factories';
 import type { LensPreset } from '../types';
@@ -31,21 +32,27 @@ const GROUP = makeGroup('IMG_0001', {
 function setup(presets: LensPreset[] = CUSTOM_PRESETS) {
   mockInvokeCommand(GET_PRESETS, presets);
   mockInvokeCommand(SAVE_PRESETS, true);
-  mockInvokeCommand(BATCH_CMD, 1);
+  mockInvokeCommand(BATCH_CMD, {
+    succeeded: ['D:/shoot/RAW/IMG_0001.RW2'],
+    failed: [],
+    cancelled: false,
+  });
 
   const onError = vi.fn();
   const user = userEvent.setup();
 
   render(
-    <MetadataEditorModal
-      isOpen
-      onClose={vi.fn()}
-      currentGroup={GROUP}
-      filteredGroups={[GROUP]}
-      allGroups={[GROUP]}
-      onMetadataUpdated={vi.fn()}
-      onError={onError}
-    />,
+    <TaskMutexProvider>
+      <MetadataEditorModal
+        isOpen
+        onClose={vi.fn()}
+        currentGroup={GROUP}
+        filteredGroups={[GROUP]}
+        allGroups={[GROUP]}
+        onMetadataUpdated={vi.fn()}
+        onError={onError}
+      />
+    </TaskMutexProvider>,
   );
 
   return { user, onError };

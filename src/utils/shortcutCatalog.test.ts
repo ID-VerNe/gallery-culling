@@ -14,6 +14,8 @@ import {
   MOUSE_SHORTCUTS,
   SHORTCUT_GROUPS,
   findShortcut,
+  getShortcutGroups,
+  resolveShortcutPreset,
 } from './shortcutCatalog';
 
 const allItems = [...SHORTCUT_GROUPS.flatMap((group) => group.items), ...MOUSE_SHORTCUTS];
@@ -63,6 +65,7 @@ describe('键位目录（issue #51 / #61）', () => {
       tone: 'E',
       'zoom-1to1': 'Z',
       'hold-original': 'V（按住）',
+      'clipping-overlay': 'J',
       'base-left': 'Q',
       'base-right': 'Shift + Q',
       'base-toggle': 'B',
@@ -136,5 +139,33 @@ describe('键位目录（issue #51 / #61）', () => {
     expect(item).toBeDefined();
     expect(item!.keys).toBe('CapsLock');
     expect(item!.label).toContain('自动前进');
+  });
+
+  it('resolveShortcutPreset 缺键或非法值一律回落 left_hand', () => {
+    expect(resolveShortcutPreset(null)).toBe('left_hand');
+    expect(resolveShortcutPreset(undefined)).toBe('left_hand');
+    expect(resolveShortcutPreset({})).toBe('left_hand');
+    expect(resolveShortcutPreset({ shortcutPreset: 'left_hand' })).toBe('left_hand');
+    expect(resolveShortcutPreset({ shortcutPreset: 'lightroom_classic' })).toBe('lightroom_classic');
+  });
+
+  it('getShortcutGroups 与 findShortcut 在 lightroom_classic 预设下返回恢复的 Lightroom 键位', () => {
+    expect(getShortcutGroups('left_hand')).toBe(SHORTCUT_GROUPS);
+
+    const lrGroups = getShortcutGroups('lightroom_classic');
+    const lrIds = lrGroups.flatMap((group) => group.items.map((item) => item.id));
+    expect(new Set(lrIds).size).toBe(lrIds.length);
+
+    expect(findShortcut('prev', 'lightroom_classic')?.keys).toBe('← / A');
+    expect(findShortcut('next', 'lightroom_classic')?.keys).toBe('→ / D');
+    expect(findShortcut('pick', 'lightroom_classic')?.keys).toBe('P');
+    expect(findShortcut('clear', 'lightroom_classic')?.keys).toBe('U / 0 / R');
+    expect(findShortcut('label-left', 'lightroom_classic')?.keys).toBe('6 ~ 9');
+    expect(findShortcut('hold-original', 'lightroom_classic')?.keys).toBe('\\（按住）');
+    expect(findShortcut('search', 'lightroom_classic')?.keys).toBe('/ 或 Ctrl/⌘ + F');
+    expect(findShortcut('help', 'lightroom_classic')?.keys).toBe('?');
+
+    const lrBarKeys = BAR_SHORTCUT_IDS.map((id) => findShortcut(id, 'lightroom_classic')!.keys);
+    expect(lrBarKeys).toEqual(['1 ~ 5', 'P', 'X', '6 ~ 9', 'T', '\\（按住）']);
   });
 });

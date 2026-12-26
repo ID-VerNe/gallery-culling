@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { useRatingFlagSync } from './useRatingFlagSync';
 import { invokeCalls, mockInvokeCommand } from '../test/setup';
-import { makeGroup, rawFile } from '../test/factories';
+import { jpgFile, makeGroup, rawFile } from '../test/factories';
 import type { PhotoGroupInfo } from '../types';
 
 const group = (overrides: Partial<PhotoGroupInfo> = {}) =>
@@ -95,6 +95,104 @@ describe('星级 toggle（issue #65）', () => {
 
     expect(onGroupPatched).toHaveBeenCalledWith('A0001', { rating: 2, flag: 'none' });
     expect(lastArgs()).toMatchObject({ rating: 2, flag: 'none' });
+  });
+
+  it('单张标记为淘汰时清除已有星级为 0，撤销恢复原星级', async () => {
+    mockInvokeCommand('check_cull_state_cmd', []);
+    const { result, onGroupPatched } = setup(
+      group({
+        status: 'COMPLETE',
+        raw: rawFile('A0001', 'ARW', 'D:/shoot/RAW'),
+        jpg: jpgFile('A0001', 'D:/shoot/JPG'),
+        rating: 3,
+        flag: 'none',
+      }),
+    );
+
+    await act(async () => {
+      await result.current.setFlag('reject');
+    });
+
+    expect(onGroupPatched).toHaveBeenCalledWith('A0001', { rating: 0, flag: 'reject' });
+    expect(lastArgs()).toMatchObject({
+      filePath: 'D:/shoot/RAW/A0001.ARW',
+      rating: 0,
+      flag: 'reject',
+      jpgPath: 'D:/shoot/JPG/A0001.jpg',
+    });
+
+    await act(async () => {
+      await result.current.undo();
+    });
+
+    expect(onGroupPatched).toHaveBeenLastCalledWith('A0001', {
+      rating: 3,
+      flag: 'none',
+      label: '',
+    });
+    expect(lastArgs()).toMatchObject({
+      filePath: 'D:/shoot/RAW/A0001.ARW',
+      rating: 3,
+      flag: 'none',
+      coalesce: false,
+      jpgPath: 'D:/shoot/JPG/A0001.jpg',
+    });
+  });
+
+  it('批量命令撤销/重做：恢复先前 reject + 0 星，并在撤销与重做写入中都透传 jpgPath', async () => {
+    mockInvokeCommand('check_cull_state_cmd', []);
+    const { result, onGroupPatched } = setup(group());
+
+    act(() => {
+      result.current.pushCommand({
+        summary: '设为 4 星（1 张）',
+        items: [
+          {
+            id: 'A0001',
+            path: 'D:/shoot/RAW/A0001.ARW',
+            jpgPath: 'D:/shoot/JPG/A0001.jpg',
+            before: { rating: 0, flag: 'reject', label: 'Red' },
+            after: { rating: 4, flag: 'none', label: 'Red' },
+          },
+        ],
+      });
+    });
+
+    await act(async () => {
+      await result.current.undo();
+    });
+
+    expect(onGroupPatched).toHaveBeenLastCalledWith('A0001', {
+      rating: 0,
+      flag: 'reject',
+      label: 'Red',
+    });
+    expect(lastArgs()).toMatchObject({
+      filePath: 'D:/shoot/RAW/A0001.ARW',
+      rating: 0,
+      flag: 'reject',
+      label: 'Red',
+      coalesce: false,
+      jpgPath: 'D:/shoot/JPG/A0001.jpg',
+    });
+
+    await act(async () => {
+      await result.current.redo();
+    });
+
+    expect(onGroupPatched).toHaveBeenLastCalledWith('A0001', {
+      rating: 4,
+      flag: 'none',
+      label: 'Red',
+    });
+    expect(lastArgs()).toMatchObject({
+      filePath: 'D:/shoot/RAW/A0001.ARW',
+      rating: 4,
+      flag: 'none',
+      label: 'Red',
+      coalesce: false,
+      jpgPath: 'D:/shoot/JPG/A0001.jpg',
+    });
   });
 });
 

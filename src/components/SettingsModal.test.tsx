@@ -271,3 +271,36 @@ describe('SettingsModal —— 自动前进开关', () => {
     expect(onSettingsSaved.mock.calls[0][0]).toMatchObject({ autoAdvance: false });
   });
 });
+
+describe('SettingsModal —— 快捷键方案预设切换', () => {
+  it('默认选中左手单手方案，点击 Lightroom Classic 并保存后透传 shortcutPreset', async () => {
+    const { user, onSettingsSaved } = setup();
+
+    const leftCard = await screen.findByRole('button', { name: /左手单手方案（默认）/ });
+    const lrCard = screen.getByRole('button', { name: /Lightroom Classic 兼容/ });
+
+    expect(leftCard).toHaveAttribute('aria-pressed', 'true');
+    expect(lrCard).toHaveAttribute('aria-pressed', 'false');
+
+    await user.click(lrCard);
+    expect(leftCard).toHaveAttribute('aria-pressed', 'false');
+    expect(lrCard).toHaveAttribute('aria-pressed', 'true');
+
+    await user.click(saveButton());
+    await waitFor(() => expect(onSettingsSaved).toHaveBeenCalled());
+    expect(onSettingsSaved.mock.calls[0][0]).toMatchObject({
+      shortcutPreset: 'lightroom_classic',
+    });
+  });
+
+  it('未保存的快捷键方案修改在取消时触发放弃确认弹窗', async () => {
+    const { user, onClose } = setup();
+
+    const lrCard = await screen.findByRole('button', { name: /Lightroom Classic 兼容/ });
+    await user.click(lrCard);
+
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByText(/放弃未保存/)).toBeInTheDocument();
+  });
+});
