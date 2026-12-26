@@ -32,6 +32,7 @@ import { useXmpRefresh } from './hooks/useXmpRefresh';
 import { useAlbum } from './hooks/useAlbum';
 import { useLrcatImport } from './hooks/useLrcatImport';
 import { useToneEditing } from './hooks/useToneEditing';
+import { useHistogramAnalysis } from './hooks/useHistogramAnalysis';
 import { useSidebarCrossFade, type SidebarPanel } from './hooks/useSidebarCrossFade';
 import { useToneBatch } from './hooks/useToneBatch';
 import { useTaskMutex, useActivity, TaskMutexProvider } from './hooks/useTaskMutex';
@@ -314,6 +315,10 @@ function AppShell() {
     dismissScanError,
   } = scan;
   const [isHoldOriginal, setIsHoldOriginal] = useState(false);
+  const [previewImageEl, setPreviewImageEl] = useState<HTMLImageElement | null>(null);
+  const [previewLoadToken, setPreviewLoadToken] = useState(0);
+  const [showHighlightClipping, setShowHighlightClipping] = useState(false);
+  const [showShadowClipping, setShowShadowClipping] = useState(false);
 
   // LUMEN RAW engine handshake (P0). Zero requests while disabled — the hook
   // itself owns the 1.5s delay and the silent degradation.
@@ -531,6 +536,41 @@ function AppShell() {
     setIsHoldOriginal(false);
   }, []);
 
+  const handlePreviewImageElement = useCallback(
+    (el: HTMLImageElement | null) => {
+      setPreviewImage(el);
+      setPreviewImageEl(el);
+    },
+    [setPreviewImage],
+  );
+
+  const handlePreviewImageLoaded = useCallback(() => {
+    setPreviewLoadToken((t) => t + 1);
+  }, []);
+
+  const handleToggleClipping = useCallback(() => {
+    const next = !(showHighlightClipping || showShadowClipping);
+    setShowHighlightClipping(next);
+    setShowShadowClipping(next);
+  }, [showHighlightClipping, showShadowClipping]);
+
+  const handleToggleHighlightClipping = useCallback(() => {
+    setShowHighlightClipping((prev) => !prev);
+  }, []);
+
+  const handleToggleShadowClipping = useCallback(() => {
+    setShowShadowClipping((prev) => !prev);
+  }, []);
+
+  const { histogram, status: histogramStatus } = useHistogramAnalysis({
+    imgElement: external.viewMode === 'single' ? previewImageEl : null,
+    photoId: currentGroup?.id,
+    imageLoadToken: previewLoadToken,
+    tone: currentTone,
+    isHoldOriginal,
+    enabled: tonalPanelVisible,
+  });
+
   // Save session when index changes — debounced (M-17).
   //
   // 原先 `selectedIndex` 每变一次就一次 IPC + 一次 SQLite 写：连按方向键约
@@ -679,6 +719,7 @@ function AppShell() {
     onOpenMetadataModal: () => setIsMetadataOpen(true),
     onToggleBeforeAfter: external.toggleBeforeAfter,
     onToggleTonalPanel: handleToggleTonalPanel,
+    onToggleClipping: handleToggleClipping,
     onToggleOneToOne: handleToggleOneToOne,
     onHoldOriginalStart: handleHoldOriginalStart,
     onHoldOriginalEnd: handleHoldOriginalEnd,
@@ -804,7 +845,10 @@ function AppShell() {
             onNext={guardedNext}
             onZoomApi={setPreviewZoom}
             emptyState={viewportEmptyState}
-            onImageElement={setPreviewImage}
+            onImageElement={handlePreviewImageElement}
+            onImageLoaded={handlePreviewImageLoaded}
+            showHighlightClipping={showHighlightClipping}
+            showShadowClipping={showShadowClipping}
             oneToOneRef={oneToOneRef}
           />
         )}
@@ -892,6 +936,12 @@ function AppShell() {
                       void toneBatch.runApplyTone({ writeLumen })
                     }
                     applying={toneBatch.toneBatchProgress !== null}
+                    histogram={histogram}
+                    histogramStatus={histogramStatus}
+                    showHighlightClipping={showHighlightClipping}
+                    showShadowClipping={showShadowClipping}
+                    onToggleHighlightClipping={handleToggleHighlightClipping}
+                    onToggleShadowClipping={handleToggleShadowClipping}
                   />
                 </div>
               );

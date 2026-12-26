@@ -1,8 +1,13 @@
 import React from 'react';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Sparkles, Wand2 } from 'lucide-react';
 import { PhotoGroupInfo, ToneAdjustments, LumenStatus } from '../types';
 import { getToneFilterString } from '../utils/autoTone';
+import {
+  clearClippingOverlay,
+  renderClippingOverlay,
+} from '../utils/imageAnalysis';
+import { HISTOGRAM_DEBOUNCE_MS } from '../hooks/useHistogramAnalysis';
 import { isFitScale } from '../utils/viewportZoom';
 import { useZoomPan } from '../hooks/useZoomPan';
 import { useViewportImage } from '../hooks/useViewportImage';
@@ -51,6 +56,12 @@ interface PreviewViewportProps {
    * 对照各有一份，`Z` 该切哪个就说不清了）。
    */
   oneToOneRef?: React.MutableRefObject<() => void>;
+  /** 是否显示高光溢出警告（红色遮罩）。 */
+  showHighlightClipping?: boolean;
+  /** 是否显示暗部溢出警告（蓝色遮罩）。 */
+  showShadowClipping?: boolean;
+  /** 图片 onLoad 完成时通知宿主，以便直方图立即重算。 */
+  onImageLoaded?: () => void;
 }
 
 /** Everything the viewports need to render a meaningful empty state. */
@@ -72,6 +83,9 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
   lumenStatus,
   lumenPreviewWidth = 1600,
   oneToOneRef,
+  showHighlightClipping = false,
+  showShadowClipping = false,
+  onImageLoaded,
   emptyState = {
     title: '未加载照片',
     description: '请选择存放 JPG 的文件夹用于浏览与选片；RAW 文件夹可选。',
@@ -79,6 +93,31 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
 }) => {
   // 缩放/平移机器（绝对系拖拽、命中光标缩放、夹紧、换图复位）。
   const zoom = useZoomPan(group?.id, onImageElement);
+  const imgElRef = useRef<HTMLImageElement | null>(null);
+  const clippingCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [imgLoadToken, setImgLoadToken] = useState(0);
+  const [overlaySize, setOverlaySize] = useState<{ width: number; height: number } | null>(null);
+
+  const setCombinedImageRef = useCallback(
+    (el: HTMLImageElement | null) => {
+      imgElRef.current = el;
+      zoom.imageRef(el);
+    },
+    [zoom.imageRef],
+  );
+
+  const syncOverlaySize = useCallback(() => {
+    const img = imgElRef.current;
+    if (img && img.offsetWidth > 0 && img.offsetHeight > 0) {
+      setOverlaySize((prev) =>
+        prev && prev.width === img.offsetWidth && prev.height === img.offsetHeight
+          ? prev
+          : { width: img.offsetWidth, height: img.offsetHeight },
+      );
+    } else {
+      setOverlaySize(null);
+    }
+  }, []);
 
   /**
    * 把缩放面交给宿主状态栏（issue #62）。
@@ -282,10 +321,6 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
     enterOneToOne(target);
   }, [zoomDoubleClickScale, zoom, enterOneToOne]);
 
-  if (!group) {
-    return <ViewportEmptyStateView emptyState={emptyState} />;
-  }
-
   // A LUMEN render is already tone-mapped: never stack the CSS tone filter on it
   // (that would develop the image twice). 细节图同样是 LUMEN 渲染的成品。
   const usingDetail = Boolean(detail.url);
@@ -293,6 +328,66 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
   const toneFilter = image.lumenActive || usingDetail
     ? 'none'
     : getToneFilterString(isHoldOriginal ? undefined : tone);
+
+  const clippingActive = showHighlightClipping || showShadowClipping;
+  const clippingImmediateKeyRef = useRef<string>('');
+
+  // 监听图片布局尺寸变化，保证溢出画布的 CSS 宽高始终与 <img> 精确贴合。
+  useEffect(() => {
+    if (!clippingActive || !displaySrc) return;
+    syncOverlaySize();
+    const img = imgElRef.current;
+    if (!img || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => syncOverlaySize());
+    ro.observe(img);
+    return () => ro.disconnect();
+  }, [clippingActive, displaySrc, imgLoadToken, syncOverlaySize]);
+
+  // 渲染高光/暗部溢出画布：切图、加载完成、按住 V 或开关切换时立即重绘；
+  // 连续拖动调色滑杆（仅 toneFilter 变化）时防抖 60ms，保持拖动顺滑。
+  useEffect(() => {
+    const canvas = clippingCanvasRef.current;
+    if (!clippingActive || !displaySrc) {
+      if (canvas) clearClippingOverlay(canvas);
+      return;
+    }
+
+    const renderNow = () => {
+      const targetCanvas = clippingCanvasRef.current;
+      const img = imgElRef.current;
+      if (!targetCanvas || !img) return;
+      renderClippingOverlay(targetCanvas, img, {
+        toneFilter,
+        showHighlights: showHighlightClipping,
+        showShadows: showShadowClipping,
+      });
+    };
+
+    const immediateKey = `${group?.id ?? ''}|${displaySrc}|${imgLoadToken}|${isHoldOriginal ? 'orig' : 'edit'}|${showHighlightClipping ? 'h1' : 'h0'}|${showShadowClipping ? 's1' : 's0'}`;
+    const isImmediate = immediateKey !== clippingImmediateKeyRef.current;
+    clippingImmediateKeyRef.current = immediateKey;
+
+    if (isImmediate) {
+      renderNow();
+      return;
+    }
+
+    const timer = window.setTimeout(renderNow, HISTOGRAM_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [
+    clippingActive,
+    displaySrc,
+    group?.id,
+    imgLoadToken,
+    isHoldOriginal,
+    showHighlightClipping,
+    showShadowClipping,
+    toneFilter,
+  ]);
+
+  if (!group) {
+    return <ViewportEmptyStateView emptyState={emptyState} />;
+  }
 
   // C1/C2：RAW-only 解码中 → 走主视图显示「正在渲染 RAW…」横幅；失败/未启用 → 明确占位而非破图。
   if (!displaySrc && !(image.rawOnly && image.loading)) {
@@ -367,10 +462,11 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
 
       {displaySrc && (
         <img
-          ref={zoom.imageRef}
+          ref={setCombinedImageRef}
           src={displaySrc}
           alt={group.baseName}
           draggable={false}
+          data-lumen-active={image.lumenActive || usingDetail ? 'true' : undefined}
           // 自动调色会对这张图做 canvas 采样（getImageData）。asset:// 是跨源
           // 资源，不带 crossOrigin 时 canvas 被污染、采样必抛 SecurityError
           // （表现为「自动按钮无反应」，2026-10-15 真窗口 e2e 复现）。asset 协议
@@ -378,6 +474,9 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
           // protocol/asset.rs），可安全启用。
           crossOrigin="anonymous"
           onLoad={() => {
+            syncOverlaySize();
+            setImgLoadToken((t) => t + 1);
+            onImageLoaded?.();
             // 细节图加载完才知道真实像素宽：此刻才能算 1:1。
             // 结果到达的 effect 已经先试过一次（缓存命中时比布局早），到这里
             // 只剩「那次没算出来」与「还没到」两种。两条路径共用同一个出口，
@@ -399,6 +498,22 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
             filter: toneFilter,
           }}
           className="max-h-full max-w-full object-contain pointer-events-none origin-center"
+        />
+      )}
+
+      {displaySrc && clippingActive && (
+        <canvas
+          ref={clippingCanvasRef}
+          data-testid="clipping-overlay-canvas"
+          aria-hidden="true"
+          style={{
+            transform: zoom.transform,
+            transition: zoom.transition,
+            ...(overlaySize
+              ? { width: `${overlaySize.width}px`, height: `${overlaySize.height}px` }
+              : {}),
+          }}
+          className="absolute max-h-full max-w-full object-contain pointer-events-none origin-center"
         />
       )}
 

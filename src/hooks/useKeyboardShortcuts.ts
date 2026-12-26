@@ -66,6 +66,8 @@ interface KeyboardShortcutsProps {
   onOpenMetadataModal?: () => void;
   onToggleBeforeAfter?: () => void;
   onToggleTonalPanel?: () => void;
+  /** 切换高光/暗部溢出警告叠加层，绑定 `J`。 */
+  onToggleClipping?: () => void;
   /**
    * 1:1 细节开关（FR-05），绑定 `Z`。
    *
@@ -120,6 +122,7 @@ export function useKeyboardShortcuts({
   onOpenMetadataModal,
   onToggleBeforeAfter,
   onToggleTonalPanel,
+  onToggleClipping,
   onToggleOneToOne,
   onHoldOriginalStart,
   onHoldOriginalEnd,
@@ -523,6 +526,16 @@ export function useKeyboardShortcuts({
           }
           break;
 
+        // Highlight & Shadow Clipping Overlay Toggle (J)
+        case 'j':
+        case 'J':
+          if (e.repeat) break;
+          if (onToggleClipping) {
+            e.preventDefault();
+            onToggleClipping();
+          }
+          break;
+
         default:
           break;
       }
@@ -585,6 +598,7 @@ export function useKeyboardShortcuts({
     onOpenMetadataModal,
     onToggleBeforeAfter,
     onToggleTonalPanel,
+    onToggleClipping,
     onToggleOneToOne,
     onHoldOriginalStart,
     onHoldOriginalEnd,
