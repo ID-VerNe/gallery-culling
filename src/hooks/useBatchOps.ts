@@ -5,13 +5,10 @@ import { groupPath } from '../utils/groupPath';
 import { createPatchBatcher } from '../utils/groupPatches';
 import { LABEL_NAMES } from '../utils/labels';
 import { FLAG_NAMES, type CullCommand, type CullItem } from '../utils/cullCommand';
-import type { ColorLabel, CullFlag, PhotoGroupInfo } from '../types';
+import { transitionCullState, type CullAction } from '../utils/cullTransition';
+import type { PhotoGroupInfo } from '../types';
 
-export type BatchAction =
-  | { kind: 'rate'; value: number }
-  | { kind: 'flag'; value: CullFlag }
-  | { kind: 'label'; value: ColorLabel }
-  | { kind: 'clear' };
+export type BatchAction = CullAction;
 
 /**
  * 批量命令的可读摘要（底栏「撤销：淘汰 3 张」与撤销 toast 共用）。
@@ -107,40 +104,36 @@ export function useBatchOps(opts: {
             setBatchProgress({ processed: i + 1, total: targets.length });
             continue;
           }
-          const nextRating =
-            action.kind === 'rate' ? action.value : action.kind === 'clear' ? 0 : g.rating;
-          const nextFlag =
-            action.kind === 'flag'
-              ? action.value
-              : action.kind === 'clear'
-                ? 'none'
-                : g.flag;
-          // 批量色标是"设为"而不是"切换"：20 张里有 3 张已是红标时，
-          // 逐张切换会让结果取决于各自原值，用户无法预期。
-          const nextLabel = action.kind === 'label' ? action.value : g.label;
+          const before = { rating: g.rating, flag: g.flag, label: g.label };
+          // 批量是"设为"而不是"切换"（toggle=false）：20 张里有 3 张已是 3 星或红标时，
+          // 逐张切换会让结果取决于各自原值，用户无法预期；但打星解淘汰 / 淘汰清星级的
+          // 互斥规则与单张完全一致，统一由 transitionCullState 计算。
+          const next = transitionCullState(before, action, { toggle: false });
 
           items.push({
             id: g.id,
             path: targetPath,
-            before: { rating: g.rating, flag: g.flag, label: g.label },
-            after: { rating: nextRating, flag: nextFlag, label: nextLabel },
+            jpgPath: g.jpg?.path,
+            before,
+            after: next,
           });
           batcher.add(g.id, {
-            rating: nextRating,
-            flag: nextFlag,
-            label: nextLabel,
+            rating: next.rating,
+            flag: next.flag,
+            label: next.label,
           });
 
           try {
             // 每张只改一次，没有「后续改动」需要等：关掉合并，直接落盘。
-            await api.updateRatingFlag(
-              targetPath,
-              nextRating,
-              nextFlag,
-              true,
-              false,
-              nextLabel,
-            );
+            await api.updateRatingFlag({
+              filePath: targetPath,
+              rating: next.rating,
+              flag: next.flag,
+              label: next.label,
+              syncXmp: true,
+              coalesce: false,
+              jpgPath: g.jpg?.path,
+            });
             markSynced(g.id);
             ok++;
           } catch (err) {

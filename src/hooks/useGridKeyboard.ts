@@ -62,6 +62,15 @@ export function useGridKeyboard(opts: {
     [onSearchQueryChange, onSearchOpenChange],
   );
 
+  const groupsRef = useRef(groups);
+  groupsRef.current = groups;
+  const activeIdsRef = useRef(activeIds);
+  activeIdsRef.current = activeIds;
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
+  const onSelectionChangeRef = useRef(onSelectionChange);
+  onSelectionChangeRef.current = onSelectionChange;
+
   /**
    * B1：多选点击模型（仅当宿主启用多选时）。
    * - 普通点击：单选，并把"当前照片"移过去（中心视口跟随）。
@@ -70,38 +79,40 @@ export function useGridKeyboard(opts: {
    */
   const handleCellClick = useCallback(
     (e: React.MouseEvent, index: number) => {
-      if (!multiSelectEnabled || !onSelectionChange) {
-        onSelect(index);
+      const handleSelectionChange = onSelectionChangeRef.current;
+      if (!multiSelectEnabled || !handleSelectionChange) {
+        onSelectRef.current(index);
         return;
       }
-      const clicked = groups[index];
+      const currentGroups = groupsRef.current;
+      const clicked = currentGroups[index];
       if (!clicked) return;
 
       if (e.shiftKey && anchorIndexRef.current >= 0) {
         const a = Math.min(anchorIndexRef.current, index);
         const b = Math.max(anchorIndexRef.current, index);
         const next = new Set<string>();
-        for (let i = a; i <= b; i++) next.add(groups[i].id);
-        onSelectionChange(next);
-        onSelect(index);
+        for (let i = a; i <= b; i++) next.add(currentGroups[i].id);
+        handleSelectionChange(next);
+        onSelectRef.current(index);
         return;
       }
 
       if (e.ctrlKey || e.metaKey) {
-        const next = new Set(activeIds);
+        const next = new Set(activeIdsRef.current);
         if (next.has(clicked.id)) next.delete(clicked.id);
         else next.add(clicked.id);
         if (next.size === 0) next.add(clicked.id);
         anchorIndexRef.current = index;
-        onSelectionChange(next);
+        handleSelectionChange(next);
         return;
       }
 
       anchorIndexRef.current = index;
-      onSelectionChange(new Set([clicked.id]));
-      onSelect(index);
+      handleSelectionChange(new Set([clicked.id]));
+      onSelectRef.current(index);
     },
-    [multiSelectEnabled, onSelectionChange, onSelect, groups, activeIds],
+    [multiSelectEnabled],
   );
 
   const handleListKeyDown = useCallback(

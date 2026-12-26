@@ -99,7 +99,7 @@ interface ThumbnailGridProps {
   onRetrySync?: (group: PhotoGroupInfo) => void;
 }
 
-export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
+export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
   groups,
   selectedIndex,
   pinnedId,
@@ -583,7 +583,7 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
                         isSelected={isSelected}
                         isPinned={isPinned}
                         isCandidate={isCandidate}
-                        onClick={(e) => handleCellClick(e, itemIndex)}
+                        onClick={handleCellClick}
                         isUnsynced={unsyncedIds?.has(group.id) ?? false}
                         onRetrySync={onRetrySync}
                         loader={loader}
@@ -612,7 +612,8 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = ({
       )}
     </div>
   );
-};
+});
+ThumbnailGrid.displayName = 'ThumbnailGrid';
 
 /* -------------------------------------------------------------------------- */
 

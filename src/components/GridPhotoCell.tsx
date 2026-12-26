@@ -24,8 +24,8 @@ export interface GridPhotoCellProps {
   isPinned: boolean;
   /** 该格是否是对比候选（钉左基准时的右视口照片）。 */
   isCandidate?: boolean;
-  /** B1：点击回调，携带事件以便识别 Ctrl/Shift 修饰键。 */
-  onClick: (e: React.MouseEvent) => void;
+  /** B1：点击回调，携带事件与索引以便识别 Ctrl/Shift 修饰键并避免每格新建闭包。 */
+  onClick: (e: React.MouseEvent, index: number) => void;
   /** B6：该格写盘失败、尚未同步到 XMP。 */
   isUnsynced?: boolean;
   /** B6：点击"未同步"角标重试。 */
@@ -34,7 +34,7 @@ export interface GridPhotoCellProps {
   loader: ThumbnailLoader;
 }
 
-export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
+export const GridPhotoCell: React.FC<GridPhotoCellProps> = React.memo(({
   group,
   index,
   total,
@@ -61,13 +61,15 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
     const targetPath = group.jpg?.path || group.raw?.path;
     if (!targetPath) return;
 
+    const controller = new AbortController();
+
     // 宫格缩略图**恒走相机内嵌图**（issue #192）：LUMEN 真实解码那张要 1.2s/张，
     // 且引擎侧单实例互斥，宫格只能一张一张排队；内嵌图 8–18ms，够「看个大概」。
     // 走带去重/缓存的 loader：并发与滚动回来的重复请求共享同一 Promise，不再重复 IPC。
     // 兜住失败的错误：磁盘/权限问题会让读取失败，没有 catch 的话格子会永远停在
     // "加载中"（这正是本模块要避免的整屏空洞）。失败态用 undefined。
     loader
-      .thumbnail(targetPath, GRID_THUMB_WIDTH)
+      .thumbnail(targetPath, GRID_THUMB_WIDTH, controller.signal)
       .then((url) => {
         if (active) setThumbSrc(url);
       })
@@ -77,6 +79,7 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [group.jpg?.path, group.raw?.path, loader]);
 
@@ -121,7 +124,7 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
       onPointerDown={() => setPressed(true)}
       onPointerUp={() => setPressed(false)}
       onPointerLeave={() => setPressed(false)}
-      onClick={onClick}
+      onClick={(e) => onClick(e, index)}
       className={`relative rounded-lg flex flex-col overflow-hidden cursor-pointer transition-[border-color,transform] border text-left bg-background-surface-hover hover:bg-white/10 ${
         pressed ? 'scale-[0.985]' : ''
       } ${
@@ -262,12 +265,26 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
 
       {/* Bottom Minimal File Stem & Badges */}
       <div className="px-1.5 py-1 bg-background-base border-t border-border-default flex items-center justify-between text-[10px] font-mono shrink-0 gap-1">
-        <span
-          className="text-white/80 truncate min-w-0"
-          title={group.baseName}
-        >
-          {group.baseName}
-        </span>
+        <div className="flex flex-col min-w-0">
+          <span
+            className="text-white/80 truncate"
+            title={
+              group.relativeDir
+                ? `${group.relativeDir}/${group.baseName}`
+                : group.baseName
+            }
+          >
+            {group.baseName}
+          </span>
+          {group.relativeDir && (
+            <span
+              className="text-[9px] leading-tight text-white/50 truncate"
+              title={group.relativeDir}
+            >
+              {group.relativeDir}
+            </span>
+          )}
+        </div>
         <div className="flex items-center gap-0.5 shrink-0">
           {group.raw && (
             <span
@@ -309,4 +326,5 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
       </div>
     </div>
   );
-};
+});
+GridPhotoCell.displayName = 'GridPhotoCell';

@@ -49,6 +49,28 @@
     outline-offset: 2px;
     border-radius: inherit;
   }
+  .focus-ring-within,
+  .focus-ring-within-input {
+    @apply outline-none;
+  }
+  .focus-ring-within:has(:focus-visible),
+  .focus-ring-within-input:has(> input:focus-visible) {
+    outline: 2px solid #ffffff;
+    outline-offset: 2px;
+    border-radius: inherit;
+  }
+  .focus-ring-within input[type="radio"]:focus,
+  .focus-ring-within input[type="checkbox"]:focus {
+    outline: none;
+  }
+  @supports not selector(:has(*)) {
+    .focus-ring-within:focus-within,
+    .focus-ring-within-input:focus-within {
+      outline: 2px solid #ffffff;
+      outline-offset: 2px;
+      border-radius: inherit;
+    }
+  }
 
   /* ---------------------------------------------------------------
      按下反馈的转场（issue #18 · PB-2 + PB-5）。
@@ -209,6 +231,20 @@
     outline-offset: 2px;
   }
 
+  .focus-ring-within:has(:focus-visible),
+  .focus-ring-within-input:has(> input:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  @supports not selector(:has(*)) {
+    .focus-ring-within:focus-within,
+    .focus-ring-within-input:focus-within {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
+    }
+  }
+
   /* 进度条：轨道加系统色描边、填充改用 Highlight，避免 bg-white/xx 被强制后消失。 */
   [role='progressbar'] {
     border: 1px solid CanvasText;
@@ -239,6 +275,9 @@
     --color-border-default: rgb(255 255 255 / 45%);
     /* PD-5：--color-border-strong 令牌零使用已删（issue #18），这里同步去掉覆盖。 */
     --color-scrollbar-thumb: rgb(255 255 255 / 40%);
+    /* 模态面板底色：高对比下从 22 22 22 抬升至 34 34 34，与暗色遮罩拉出清晰边界，
+       同时保持低于 Toast（40 40 40）的浮层层级。 */
+    --color-bg-panel-rgb: 34 34 34;
     /* Toast 底色（issue #18 · PC-3）：基线 28 28 28 在高对比下与 #0A0A0A app
        底色对比不足，这里提到 40 让面板从页面底色里浮起。原先硬编码 #1c1c1c
        绕过了这条 :root 覆盖，改令牌后恢复受控。 */

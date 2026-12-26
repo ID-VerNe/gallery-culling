@@ -15,7 +15,7 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { TaskMutexProvider, useTaskMutex, type TaskMutexApi } from './useTaskMutex';
 import { useLrcatImport } from './useLrcatImport';
 import { invokeCalls, mockInvokeCommand, mockInvokeError } from '../test/setup';
-import { makeGroup, rawFile } from '../test/factories';
+import { jpgFile, makeGroup, rawFile } from '../test/factories';
 import type { LrcatPhoto, LrcatReadResult, PhotoGroupInfo } from '../types';
 
 const { toastApi, toastCalls } = vi.hoisted(() => {
@@ -396,5 +396,67 @@ describe('useLrcatImport —— 写盘', () => {
     expect(patched.map((p) => p.id)).toEqual(groups.slice(0, 40).map((g) => g.id));
     expect(flushes.length).toBeGreaterThanOrEqual(2);
     expect(flushes.length).toBeLessThan(40);
+  });
+
+  it('分目录配对照片导入时透传 group.jpg.path，保证 .acr 精修游标不被覆写', async () => {
+    mockInvokeCommand('update_rating_flag_cmd', true);
+    const paired = makeGroup('D:/shoot/RAW/A', {
+      baseName: 'A',
+      status: 'COMPLETE',
+      raw: rawFile('A', 'ARW', 'D:/shoot/RAW'),
+      jpg: jpgFile('A', 'D:/shoot/JPG'),
+    });
+    const { result } = setup([paired]);
+
+    openMock.mockResolvedValueOnce('D:/LR/Lightroom Catalog.lrcat');
+    mockInvokeCommand(
+      'read_lrcat_cmd',
+      readResult([photo({ path: 'D:/shoot/RAW/A.ARW', rating: 4, flag: 'pick', label: 'Green' })]),
+    );
+    await act(async () => {
+      await result.current.pick();
+    });
+    await act(async () => {
+      await result.current.apply(false);
+    });
+
+    expect(writeCalls()).toHaveLength(1);
+    expect(writeCalls()[0].args).toMatchObject({
+      filePath: 'D:/shoot/RAW/A.ARW',
+      rating: 4,
+      flag: 'pick',
+      label: 'Green',
+      coalesce: false,
+      jpgPath: 'D:/shoot/JPG/A.jpg',
+    });
+  });
+
+  it('Lightroom 中同时带星级与淘汰的矛盾记录会被归一化为 0 星 + reject 再写盘与更新 UI', async () => {
+    mockInvokeCommand('update_rating_flag_cmd', true);
+    const { result, patched } = setup([group('A')]);
+
+    openMock.mockResolvedValueOnce('D:/LR/Lightroom Catalog.lrcat');
+    mockInvokeCommand(
+      'read_lrcat_cmd',
+      readResult([photo({ path: 'D:/shoot/A.ARW', rating: 4, flag: 'reject', label: 'Red' })]),
+    );
+    await act(async () => {
+      await result.current.pick();
+    });
+    await act(async () => {
+      await result.current.apply(false);
+    });
+
+    expect(writeCalls()).toHaveLength(1);
+    expect(writeCalls()[0].args).toMatchObject({
+      filePath: 'D:/shoot/A.ARW',
+      rating: 0,
+      flag: 'reject',
+      label: 'Red',
+      coalesce: false,
+    });
+    expect(patched).toEqual([
+      { id: 'D:/shoot/A', patch: { rating: 0, flag: 'reject', label: 'Red' } },
+    ]);
   });
 });
