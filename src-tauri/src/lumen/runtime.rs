@@ -3,7 +3,7 @@
 //! 线程安全：内部 Mutex；Tauri 命令在 spawn_blocking 内调用（阻塞读）。
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
@@ -441,50 +441,49 @@ impl LumenRuntime {
         self.call_rating_tool(exe, "flag_photos", &args)
     }
 
-    /// 评级工具调用：A 通道（空闲且有客户端时）→ B 通道兜底。
+    /// 评级工具调用：在 `rpc` 锁内串行化执行，A 通道（有客户端时）→ B 通道兜底。
+    ///
+    /// 绝不用 `try_lock()` 在 A 通道忙碌时回退 B 通道：否则会并发拉起第二个 sidecar
+    /// 进程写同一批图库状态，破坏单例写互斥不变量。
     fn call_rating_tool(&self, exe: &Path, tool: &str, args: &Value) -> Result<(), LumenError> {
-        let via_mcp = match self.rpc.try_lock() {
-            Ok(mut rpc_guard) => {
-                let start_gen = self.state.lock().map(|st| st.generation).unwrap_or(0);
-                if rpc_guard
-                    .as_ref()
-                    .is_some_and(|slot| slot.generation != start_gen)
-                {
+        let mut rpc_guard = self
+            .rpc
+            .lock()
+            .map_err(|_| LumenError::Io("锁中毒".into()))?;
+        let start_gen = self.state.lock().map(|st| st.generation).unwrap_or(0);
+        if rpc_guard
+            .as_ref()
+            .is_some_and(|slot| slot.generation != start_gen)
+        {
+            *rpc_guard = None;
+        }
+        if let Some(slot) = rpc_guard.as_mut() {
+            match slot.client.call_tool(tool, args) {
+                Ok(_) => return Ok(()),
+                Err(e) => {
                     *rpc_guard = None;
-                }
-                if let Some(slot) = rpc_guard.as_mut() {
-                    match slot.client.call_tool(tool, args) {
-                        Ok(_) => Ok(()),
-                        Err(e) => {
-                            *rpc_guard = None;
-                            if let Ok(mut st) = self.state.lock() {
-                                if st.generation == start_gen {
-                                    st.has_client = false;
-                                    st.version = None;
-                                    st.close_handle = None;
-                                    st.failures = st.failures.saturating_add(1);
-                                    st.last_error = Some(e.to_string());
-                                }
-                            }
-                            Err(e)
+                    let mut interrupted_by_shutdown = false;
+                    if let Ok(mut st) = self.state.lock() {
+                        if st.generation == start_gen {
+                            st.has_client = false;
+                            st.version = None;
+                            st.close_handle = None;
+                            st.failures = st.failures.saturating_add(1);
+                            st.last_error = Some(e.to_string());
+                        } else {
+                            interrupted_by_shutdown = true;
                         }
                     }
-                } else {
-                    Err(LumenError::Timeout)
+                    if interrupted_by_shutdown {
+                        return Err(e);
+                    }
                 }
             }
-            // RPC 锁正被预览/蒙版等长耗时调用占用：立即走 B 通道兜底，不排队阻塞交互
-            Err(TryLockError::WouldBlock) => Err(LumenError::Timeout),
-            Err(TryLockError::Poisoned(_)) => return Err(LumenError::Io("锁中毒".into())),
-        };
-        match via_mcp {
-            Ok(()) => Ok(()),
-            Err(_) => {
-                // B 通道兜底：`run` 收的是**命令 id**（不是 MCP 工具名）。
-                let command_id = tool_to_command_id(tool);
-                run_lumen(exe, command_id, args).map(|_| ())
-            }
         }
+        // B 通道兜底：`run` 收的是**命令 id**（不是 MCP 工具名）。
+        // 在 `rpc_guard` 仍持有期间执行，避免与其它线程并发拉起第二个 sidecar 写同一状态。
+        let command_id = tool_to_command_id(tool);
+        run_lumen(exe, command_id, args).map(|_| ())
     }
 
     /// 拉取 lumen 侧的评级（catalog 真值）：返回 path → (rating, flag)。
@@ -556,17 +555,8 @@ impl LumenRuntime {
         {
             *rpc_guard = None;
         }
-        // 达到重连上限 → 直接走兜底（防无限重启风暴）
+        // 达到重连上限 → 直接走兜底（防无限重启风暴），不再重复累加 failures 或覆盖原始 last_error
         if failures >= MAX_RESTARTS {
-            if let Ok(mut st) = self.state.lock() {
-                if st.generation == start_gen {
-                    st.failures = st.failures.saturating_add(1);
-                    st.last_error = Some(LumenError::Timeout.to_string());
-                    st.has_client = false;
-                    st.version = None;
-                    st.close_handle = None;
-                }
-            }
             return Err(LumenError::Timeout);
         }
         if rpc_guard.is_none() {
@@ -840,6 +830,8 @@ mod concurrency_tests {
     enum RpcBehavior {
         /// 握手后对第 3 条请求（tools/call）休眠 2 秒再返回成功。
         SlowTwoSecs,
+        /// 握手后对第 3 条请求休眠约 1 秒返回成功，并继续应答第 4、5 条请求（用于验证评级串行复用单 sidecar）。
+        SlowThenTwoFollowups,
         /// 握手后对第 3 条请求（tools/call）阻塞等待 stdin EOF。
         BlockUntilEof,
         /// 仅完成握手（用于并发 warm_up 单例测试）。
@@ -878,6 +870,17 @@ mod concurrency_tests {
                      echo ready>\"{}\"\r\n\
                      ping -n 3 127.0.0.1 >nul\r\n\
                      echo {{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{{\\\"ok\\\":true}}\"}}]}}}}\r\n",
+                    ready.display()
+                ),
+                RpcBehavior::SlowThenTwoFollowups => format!(
+                    "set /p dummy=\r\n\
+                     echo ready>\"{}\"\r\n\
+                     ping -n 2 127.0.0.1 >nul\r\n\
+                     echo {{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{{\\\"ok\\\":true}}\"}}]}}}}\r\n\
+                     set /p dummy=\r\n\
+                     echo {{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{{\\\"ok\\\":true}}\"}}]}}}}\r\n\
+                     set /p dummy=\r\n\
+                     echo {{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{{\\\"ok\\\":true}}\"}}]}}}}\r\n",
                     ready.display()
                 ),
                 RpcBehavior::BlockUntilEof => format!(
@@ -930,6 +933,17 @@ mod concurrency_tests {
                      printf 'ready\\n' > '{}'\n\
                      sleep 2\n\
                      printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{{\\\"ok\\\":true}}\"}}]}}}}\'\n",
+                    ready.display()
+                ),
+                RpcBehavior::SlowThenTwoFollowups => format!(
+                    "read -r dummy || exit 0\n\
+                     printf 'ready\\n' > '{}'\n\
+                     sleep 1\n\
+                     printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{{\\\"ok\\\":true}}\"}}]}}}}\'\n\
+                     read -r dummy || exit 0\n\
+                     printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{{\\\"ok\\\":true}}\"}}]}}}}\'\n\
+                     read -r dummy || exit 0\n\
+                     printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{{\\\"ok\\\":true}}\"}}]}}}}\'\n",
                     ready.display()
                 ),
                 RpcBehavior::BlockUntilEof => format!(
@@ -1099,10 +1113,10 @@ mod concurrency_tests {
         assert!(!rt.has_live_client());
     }
 
-    /// 验收 3：A 通道 RPC 忙碌时，push_rating 必须立即走 B 通道兜底，不排队等待。
+    /// 验收 3：A 通道 RPC 忙碌时，push_rating 必须串行等待并复用同一个 sidecar，不并发拉起 B 通道第二个进程。
     #[test]
-    fn push_rating_falls_back_to_channel_b_when_rpc_busy() {
-        let fx = write_scripted_sidecar("rating_fallback", RpcBehavior::BlockUntilEof);
+    fn push_rating_serializes_on_single_sidecar_when_rpc_busy() {
+        let fx = write_scripted_sidecar("rating_serialize", RpcBehavior::SlowThenTwoFollowups);
         let rt = LumenRuntime::new();
 
         let rt_bg = rt.clone();
@@ -1118,28 +1132,49 @@ mod concurrency_tests {
         wait_for_file(&fx.ready, Duration::from_secs(10));
 
         rt.push_rating(&fx.script, Path::new("photo.ARW"), 5, "pick")
-            .expect("RPC 忙碌时 push_rating 应通过 B 通道兜底成功");
+            .expect("RPC 忙碌时 push_rating 应串行复用现有 A 通道 sidecar 成功");
 
-        let log = std::fs::read_to_string(&fx.channel_b).unwrap_or_default();
-        let cmds: Vec<&str> = log.lines().map(str::trim).collect();
-        assert!(
-            cmds.contains(&"library.rate"),
-            "应通过 B 通道调用 library.rate，实际记录: {:?}",
-            cmds
-        );
-        assert!(
-            cmds.contains(&"library.flag"),
-            "应通过 B 通道调用 library.flag，实际记录: {:?}",
-            cmds
-        );
+        let rpc_res = handle.join().expect("RPC 线程不应 panic");
+        assert!(rpc_res.is_ok(), "在途 apply_recipe 应成功: {:?}", rpc_res);
+
+        let spawns = std::fs::read_to_string(&fx.spawns).unwrap_or_default();
         assert_eq!(
-            rt.failure_count(),
-            0,
-            "因 RPC 忙碌而走 B 通道兜底不应累计失败次数"
+            spawns.lines().count(),
+            1,
+            "push_rating 不应并发拉起第二个 sidecar，实际 spawn 次数: {}",
+            spawns.lines().count()
         );
+        assert!(
+            !fx.channel_b.exists(),
+            "A 通道存活且忙碌时不得回退 B 通道并发写状态"
+        );
+        assert_eq!(rt.failure_count(), 0, "正常串行复用 A 通道不应累计失败次数");
+        assert!(rt.has_live_client());
 
         rt.shutdown();
-        let _ = handle.join();
+    }
+
+    /// 验收 5：达到 MAX_RESTARTS 后，render_preview 走熔断兜底不得重复累加 failures 或覆盖原始 last_failure。
+    #[test]
+    fn render_preview_does_not_increment_failures_past_max_restarts() {
+        let rt = LumenRuntime::new();
+        let missing = tmp("max_restarts_missing").join("lumen-cli-missing.exe");
+
+        for _ in 0..(MAX_RESTARTS + 3) {
+            let _ = rt.render_preview(&missing, &serde_json::json!({ "path": "x.ARW" }));
+        }
+
+        assert_eq!(
+            rt.failure_count(),
+            MAX_RESTARTS,
+            "达到 MAX_RESTARTS 后不应继续重复累加 failures"
+        );
+        let last_err = rt.last_failure().expect("应保留失败原因");
+        assert!(
+            !last_err.contains("超时"),
+            "熔断后不应以 Timeout 覆盖原始失败原因，实际: {}",
+            last_err
+        );
     }
 
     /// 验收 4：并发 warm_up 仍保持单例不变量，最多拉起一个 sidecar 进程。
