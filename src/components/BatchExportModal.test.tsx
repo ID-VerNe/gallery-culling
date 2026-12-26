@@ -10,7 +10,9 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { BatchExportModal } from './BatchExportModal';
+import { EXPORT_FILTERS } from './export/exportFilters';
 import { TaskMutexProvider } from '../hooks/useTaskMutex';
+import { parseQuery } from '../utils/queryMatch';
 import {
   emitMockEvent,
   invokeCount,
@@ -175,5 +177,71 @@ describe('BatchExportModal —— 导出进度与取消（M-05）', () => {
     // 取消 ≠ 失败，也绝不写"已导出 N 个"这类会被误读为已落盘的措辞
     expect(status).not.toHaveTextContent('已导出');
     expect(onError).not.toHaveBeenCalled();
+  });
+});
+
+describe('BatchExportModal —— 关闭态跳过派生与退场稳定', () => {
+  it('isOpen=false 时变更 groups/filterMode/queryParse 不触发 EXPORT_FILTERS 谓词', () => {
+    const spies = EXPORT_FILTERS.map((f) => vi.spyOn(f, 'test'));
+    try {
+      const { rerender } = render(
+        <BatchExportModal
+          isOpen={false}
+          onClose={vi.fn()}
+          groups={[group]}
+          filterMode="all"
+          queryParse={parseQuery('')}
+        />,
+        { wrapper: TaskMutexProvider },
+      );
+
+      const group2 = makeGroup('g2', { baseName: 'IMG_0002', rating: 5 });
+      rerender(
+        <BatchExportModal
+          isOpen={false}
+          onClose={vi.fn()}
+          groups={[group, group2]}
+          filterMode="pick"
+          queryParse={parseQuery('rating>=3')}
+        />,
+      );
+
+      const totalCalls = spies.reduce((sum, s) => sum + s.mock.calls.length, 0);
+      expect(totalCalls).toBe(0);
+    } finally {
+      spies.forEach((s) => s.mockRestore());
+    }
+  });
+
+  it('关闭后 150ms 退场期间计数不归零，重开后保留表单输入并刷新计数', async () => {
+    const user = userEvent.setup();
+    const group2 = makeGroup('g2', { baseName: 'IMG_0002', rating: 5 });
+    const { rerender } = render(
+      <BatchExportModal isOpen onClose={vi.fn()} groups={[group]} />,
+      { wrapper: TaskMutexProvider },
+    );
+
+    // 打开时填写目标目录并切到成片模式
+    await user.type(screen.getByLabelText('目标导出目录'), 'D:/out');
+    await user.click(screen.getByLabelText(/调色成片/));
+    expect(screen.getByLabelText(/已保留或已打星/).closest('label')).toHaveTextContent('(1)');
+
+    // 关闭弹窗（进入 150ms 退场淡出，面板仍在 DOM 上）
+    rerender(<BatchExportModal isOpen={false} onClose={vi.fn()} groups={[group]} />);
+    const exitingPanel = document.querySelector('[data-modal-panel="true"]');
+    expect(exitingPanel).not.toBeNull();
+    expect(exitingPanel).toHaveTextContent('已保留或已打星 (1)');
+
+    // 退场期间集合变化，面板计数依然稳定不跳变也不归零
+    rerender(<BatchExportModal isOpen={false} onClose={vi.fn()} groups={[group, group2]} />);
+    expect(document.querySelector('[data-modal-panel="true"]')).toHaveTextContent(
+      '已保留或已打星 (1)',
+    );
+
+    // 重新打开：表单输入保留，且计数立即反映最新集合
+    rerender(<BatchExportModal isOpen onClose={vi.fn()} groups={[group, group2]} />);
+    expect(screen.getByLabelText('目标导出目录')).toHaveValue('D:/out');
+    expect(screen.getByLabelText(/调色成片/)).toBeChecked();
+    expect(screen.getByLabelText(/已保留或已打星/).closest('label')).toHaveTextContent('(2)');
   });
 });

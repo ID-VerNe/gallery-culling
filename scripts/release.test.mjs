@@ -14,6 +14,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   assertE2eUiPassed,
   decideAssetUpload,
+  decideOriginManifest,
   decidePublishBranch,
   decideTag,
   decideUpdaterVersion,
@@ -176,38 +177,57 @@ function stubPublishExec({
   tagExists = false,
   tagSha = null,
   releaseExists = false,
+  releaseDraft = false,
   assetPresent = false,
+  existingAssetDigest = null,
   finalDigest = null,
+  latestTag = 'v9.9.9',
   ghProbeError = null,
-  committedUpdater = null,
+  ghCreateError = null,
+  uploadError = null,
+  publishError = null,
+  originUpdater = undefined,
   ancestorFails = false,
+  pushMismatch = false,
 }) {
   const calls = [];
   const digest = sha256File(setupExe);
   const assetName = path.basename(setupExe);
   let probeCount = 0;
+  let headSha = 'abc1234567';
+  let originMasterSha = 'abc1234567';
+  const defaultOriginUpdater = JSON.stringify({
+    version: 'v9.9.8',
+    notes: 'prev',
+    pub_date: '2026-01-01T00:00:00.000Z',
+    platforms: { 'windows-x86_64': { signature: 'PREV-SIG', url: 'https://x/prev.exe' } },
+  });
   const exec = (cmd) => {
     calls.push(cmd);
     if (cmd === E2E_UI_CMD || cmd === 'npm run tauri build') return '';
     if (cmd === 'git rev-parse --abbrev-ref HEAD') return branch;
+    if (cmd === 'git show origin/master:updater.json') {
+      if (originUpdater === null) {
+        const err = new Error("fatal: path 'updater.json' does not exist in 'origin/master'");
+        err.status = 128;
+        throw err;
+      }
+      return originUpdater === undefined ? defaultOriginUpdater : originUpdater;
+    }
     if (cmd === 'git status --porcelain updater.json') return dirty ? ' M updater.json' : '';
-    if (cmd === 'git add updater.json' || cmd.startsWith('git commit ')) return '';
-    if (cmd === 'git push origin master') return '';
-    if (cmd === 'git rev-parse HEAD') return 'abc1234567';
-    if (cmd === 'git rev-parse origin/master') return 'abc1234567';
+    if (cmd === 'git add updater.json') return '';
+    if (cmd.startsWith('git commit ')) {
+      headSha = 'def7654321';
+      return '';
+    }
+    if (cmd === 'git push origin master') {
+      if (!pushMismatch) originMasterSha = headSha;
+      return '';
+    }
+    if (cmd === 'git rev-parse HEAD') return headSha;
+    if (cmd === 'git rev-parse origin/master') return originMasterSha;
     if (cmd.startsWith('git tag --list ')) return tagExists ? 'v9.9.9' : '';
     if (cmd.startsWith('git rev-list -n1 ')) return tagSha;
-    if (cmd === 'git show v9.9.9:updater.json') {
-      return (
-        committedUpdater ||
-        JSON.stringify({
-          version: 'v9.9.9',
-          notes: 'n',
-          pub_date: '2026-01-01T00:00:00.000Z',
-          platforms: { 'windows-x86_64': { signature: 'FAKE-SIG', url: 'https://x/y.exe' } },
-        })
-      );
-    }
     if (cmd.startsWith('git merge-base --is-ancestor ')) {
       if (ancestorFails) {
         const err = new Error('Command failed: git merge-base --is-ancestor');
@@ -229,22 +249,33 @@ function stubPublishExec({
         err.status = 1;
         throw err;
       }
-      const hasAsset = assetPresent || probeCount > 1;
+      const isInitialProbe = probeCount === 1;
+      const hasAsset = assetPresent || !isInitialProbe;
+      const assetDigest = isInitialProbe
+        ? (existingAssetDigest || digest)
+        : (finalDigest || digest);
       return JSON.stringify({
         id: 7,
-        draft: !releaseExists && probeCount === 1,
+        draft: isInitialProbe ? releaseDraft : false,
         html_url: 'https://github.com/ID-VerNe/gallery-culling/releases/tag/v9.9.9',
-        assets: hasAsset ? [{ name: assetName, size: 12, digest: finalDigest || digest }] : [],
+        assets: hasAsset ? [{ name: assetName, size: 12, digest: assetDigest }] : [],
       });
     }
     if (cmd.startsWith('gh api -X POST ') && cmd.includes('/releases ')) {
+      if (ghCreateError) throw ghCreateError;
       return JSON.stringify({ id: 7, draft: true, assets: [] });
     }
     if (cmd.includes('/releases/7/assets')) return '[]';
-    if (cmd.startsWith('gh release upload ')) return '';
-    if (cmd.startsWith('gh api -X PATCH ')) return JSON.stringify({ id: 7, draft: false });
+    if (cmd.startsWith('gh release upload ')) {
+      if (uploadError) throw uploadError;
+      return '';
+    }
+    if (cmd.startsWith('gh api -X PATCH ')) {
+      if (publishError) throw publishError;
+      return JSON.stringify({ id: 7, draft: false });
+    }
     if (cmd === 'gh api repos/ID-VerNe/gallery-culling/releases/latest --jq .tag_name') {
-      return 'v9.9.9';
+      return latestTag;
     }
     throw new Error(`桩未覆盖的命令: ${cmd}`);
   };
@@ -272,6 +303,50 @@ describe('decideUpdaterVersion —— 拒绝把旧清单发进新 Release', () =
     expect(() =>
       decideUpdaterVersion({ confVersion: '2.0.10', updaterVersion: 'v2.0.9' }),
     ).toThrow(/不一致/);
+  });
+});
+
+describe('decideOriginManifest —— 远端清单签名校验与幂等跳过', () => {
+  const makeManifest = (version, signature) => ({
+    version,
+    platforms: { 'windows-x86_64': { signature, url: 'https://x/y.exe' } },
+  });
+
+  it('远端无清单或仍是上一版本 → publish', () => {
+    expect(
+      decideOriginManifest({
+        originUpdater: null,
+        freshUpdater: makeManifest('v9.9.9', 'SIG'),
+        tag: 'v9.9.9',
+      }),
+    ).toEqual({ action: 'publish' });
+    expect(
+      decideOriginManifest({
+        originUpdater: makeManifest('v9.9.8', 'OLD'),
+        freshUpdater: makeManifest('v9.9.9', 'SIG'),
+        tag: 'v9.9.9',
+      }),
+    ).toEqual({ action: 'publish' });
+  });
+
+  it('远端已是本版本且签名一致 → skip', () => {
+    expect(
+      decideOriginManifest({
+        originUpdater: makeManifest('v9.9.9', 'SIG'),
+        freshUpdater: makeManifest('v9.9.9', 'SIG'),
+        tag: 'v9.9.9',
+      }),
+    ).toEqual({ action: 'skip' });
+  });
+
+  it('远端已是本版本但签名不一致 → 中止', () => {
+    expect(() =>
+      decideOriginManifest({
+        originUpdater: makeManifest('v9.9.9', 'OLD-SIG'),
+        freshUpdater: makeManifest('v9.9.9', 'NEW-SIG'),
+        tag: 'v9.9.9',
+      }),
+    ).toThrow(/签名与已发布清单不一致/);
   });
 });
 
@@ -420,25 +495,42 @@ describe('stabilizePubDate —— 重跑不再造新提交', () => {
 });
 
 describe('main —— --publish 全链', () => {
-  it('提交 → push → tag → 建 Release → 传资产 → 发布 → 复核，末尾打印 status=PUBLISHED', async () => {
+  it('严格顺序：tag → 建 draft Release → 传 NSIS 资产 → 发布 → 复核 → 最后提交并 push updater.json', async () => {
     const { rootDir, setupExe } = makeReleaseFixture();
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
       const { exec, calls } = stubPublishExec({ setupExe });
       await main({ rootDir, exec, env: { RELEASE_NOTES: '本次发版说明' }, argv: ['--publish'] });
 
-      expect(calls).toContain('git add updater.json');
-      expect(calls).toContain('git commit -m "chore(release): 更新 updater.json 至 v9.9.9" -- updater.json');
-      expect(calls).toContain('git push origin master');
-      expect(calls).toContain('git rev-parse origin/master');
-      expect(calls).toContain('git tag -a v9.9.9 -m "v9.9.9" abc1234567');
-      expect(calls).toContain('git push origin v9.9.9');
-      expect(calls.some((cmd) => cmd.startsWith('gh api -X POST ') && cmd.includes('/releases '))).toBe(
-        true,
+      const tagIdx = calls.indexOf('git tag -a v9.9.9 -m "v9.9.9" abc1234567');
+      const pushTagIdx = calls.indexOf('git push origin v9.9.9');
+      const createReleaseIdx = calls.findIndex(
+        (cmd) => cmd.startsWith('gh api -X POST ') && cmd.includes('/releases '),
       );
-      expect(calls.some((cmd) => cmd.startsWith('gh release upload v9.9.9 '))).toBe(true);
-      expect(calls).toContain('gh api -X PATCH repos/ID-VerNe/gallery-culling/releases/7 -F draft=false');
-      expect(calls).toContain('gh api repos/ID-VerNe/gallery-culling/releases/latest --jq .tag_name');
+      const uploadIdx = calls.findIndex((cmd) => cmd.startsWith('gh release upload v9.9.9 '));
+      const publishIdx = calls.indexOf(
+        'gh api -X PATCH repos/ID-VerNe/gallery-culling/releases/7 -F draft=false',
+      );
+      const latestIdx = calls.indexOf(
+        'gh api repos/ID-VerNe/gallery-culling/releases/latest --jq .tag_name',
+      );
+      const addIdx = calls.indexOf('git add updater.json');
+      const commitIdx = calls.indexOf(
+        'git commit -m "chore(release): 更新 updater.json 至 v9.9.9" -- updater.json',
+      );
+      const pushMasterIdx = calls.indexOf('git push origin master');
+      const verifyOriginMasterIdx = calls.indexOf('git rev-parse origin/master');
+
+      expect(tagIdx).toBeGreaterThan(-1);
+      expect(pushTagIdx).toBeGreaterThan(tagIdx);
+      expect(createReleaseIdx).toBeGreaterThan(pushTagIdx);
+      expect(uploadIdx).toBeGreaterThan(createReleaseIdx);
+      expect(publishIdx).toBeGreaterThan(uploadIdx);
+      expect(latestIdx).toBeGreaterThan(publishIdx);
+      expect(addIdx).toBeGreaterThan(latestIdx);
+      expect(commitIdx).toBeGreaterThan(addIdx);
+      expect(pushMasterIdx).toBeGreaterThan(commitIdx);
+      expect(verifyOriginMasterIdx).toBeGreaterThan(pushMasterIdx);
 
       const text = log.mock.calls.map((args) => args.join(' ')).join('\n');
       expect(text).toContain('status=PUBLISHED');
@@ -449,7 +541,7 @@ describe('main —— --publish 全链', () => {
     }
   });
 
-  it('同一版本重跑：清单无变更、tag 已指向本提交、资产 digest 一致 → 全部跳过，仍报 PUBLISHED', async () => {
+  it('同一版本完整重跑：tag / Release / 资产 / origin/master 清单均已一致 → 全部跳过，仍报 PUBLISHED', async () => {
     const { rootDir, setupExe } = makeReleaseFixture();
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
@@ -460,11 +552,18 @@ describe('main —— --publish 全链', () => {
         tagSha: 'abc1234567',
         releaseExists: true,
         assetPresent: true,
+        originUpdater: JSON.stringify({
+          version: 'v9.9.9',
+          notes: 'n',
+          pub_date: '2026-01-01T00:00:00.000Z',
+          platforms: { 'windows-x86_64': { signature: 'FAKE-SIG', url: 'https://x/y.exe' } },
+        }),
       });
       await main({ rootDir, exec, env: {}, argv: ['--publish'] });
 
       expect(calls).not.toContain('git add updater.json');
       expect(calls.some((cmd) => cmd.startsWith('git commit '))).toBe(false);
+      expect(calls).not.toContain('git push origin master');
       expect(calls.some((cmd) => cmd.startsWith('git tag -a '))).toBe(false);
       expect(calls.some((cmd) => cmd.startsWith('gh release upload '))).toBe(false);
       expect(calls.some((cmd) => cmd.startsWith('gh api -X POST ') && cmd.includes('/releases '))).toBe(
@@ -474,6 +573,66 @@ describe('main —— --publish 全链', () => {
 
       const text = log.mock.calls.map((args) => args.join(' ')).join('\n');
       expect(text).toContain('status=PUBLISHED');
+    } finally {
+      log.mockRestore();
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('半途失败后重跑：Release 与资产已就绪但 origin/master 仍是旧版 → 跳过已完成的 GitHub 步骤，复核后推 updater.json', async () => {
+    const { rootDir, setupExe } = makeReleaseFixture();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const { exec, calls } = stubPublishExec({
+        setupExe,
+        dirty: true,
+        tagExists: true,
+        tagSha: 'abc1234567',
+        releaseExists: true,
+        assetPresent: true,
+      });
+      await main({ rootDir, exec, env: {}, argv: ['--publish'] });
+
+      expect(calls.some((cmd) => cmd.startsWith('git tag -a '))).toBe(false);
+      expect(calls.some((cmd) => cmd.startsWith('gh api -X POST ') && cmd.includes('/releases '))).toBe(
+        false,
+      );
+      expect(calls.some((cmd) => cmd.startsWith('gh release upload '))).toBe(false);
+      expect(calls.some((cmd) => cmd.startsWith('gh api -X PATCH '))).toBe(false);
+
+      const latestIdx = calls.indexOf(
+        'gh api repos/ID-VerNe/gallery-culling/releases/latest --jq .tag_name',
+      );
+      const pushMasterIdx = calls.indexOf('git push origin master');
+      expect(latestIdx).toBeGreaterThan(-1);
+      expect(pushMasterIdx).toBeGreaterThan(latestIdx);
+
+      const text = log.mock.calls.map((args) => args.join(' ')).join('\n');
+      expect(text).toContain('status=PUBLISHED');
+    } finally {
+      log.mockRestore();
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('HEAD 尚未推送到 origin/master → 在 stage=tag 中止，不打 tag、不发 gh、不推 updater.json', async () => {
+    const { rootDir, setupExe } = makeReleaseFixture();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const { exec, calls } = stubPublishExec({
+        setupExe,
+        ancestorFails: true,
+      });
+      await expect(main({ rootDir, exec, env: {}, argv: ['--publish'] })).rejects.toThrow(
+        /尚未存在于 origin\/master/,
+      );
+
+      const text = log.mock.calls.map((args) => args.join(' ')).join('\n');
+      expect(text).toContain('status=FAILED');
+      expect(text).toContain('stage=tag');
+      expect(calls.some((cmd) => cmd.startsWith('git tag -a '))).toBe(false);
+      expect(calls.some((cmd) => cmd.startsWith('gh '))).toBe(false);
+      expect(calls).not.toContain('git push origin master');
     } finally {
       log.mockRestore();
       fs.rmSync(rootDir, { recursive: true, force: true });
@@ -505,8 +664,8 @@ describe('main —— --publish 全链', () => {
     }
   });
 
-  it('tag 已存在但重建签名与已提交清单不一致 → 先于提交中止，不 commit 也不 push', async () => {
-    // 重建必然换签名；若照旧先 commit+push，就会把「新签名 + 旧资产」的清单推给老客户端。
+  it('origin/master 已发布本版本但重建签名不一致 → 在 stage=manifest 中止，不打 tag、不发 gh、不 push', async () => {
+    // 重建必然换签名；必须早于任何远端变更中止，不能把「新签名 + 旧资产」推给老客户端。
     const existingUpdater = {
       version: 'v9.9.9',
       notes: 'n',
@@ -521,18 +680,19 @@ describe('main —— --publish 全链', () => {
         tagExists: true,
         tagSha: 'abc1234567',
         dirty: true,
-        committedUpdater: JSON.stringify(existingUpdater),
+        originUpdater: JSON.stringify(existingUpdater),
       });
       await expect(main({ rootDir, exec, env: {}, argv: ['--publish'] })).rejects.toThrow(
-        /签名与已提交清单不一致/,
+        /签名与已发布清单不一致/,
       );
 
       expect(calls).not.toContain('git add updater.json');
       expect(calls).not.toContain('git push origin master');
+      expect(calls.some((cmd) => cmd.startsWith('git tag '))).toBe(false);
       expect(calls.some((cmd) => cmd.startsWith('gh '))).toBe(false);
 
       const text = log.mock.calls.map((args) => args.join(' ')).join('\n');
-      expect(text).toContain('stage=tag');
+      expect(text).toContain('stage=manifest');
       expect(text).toContain('status=FAILED');
       expect(text).not.toContain('status=PUBLISHED');
     } finally {
@@ -571,13 +731,14 @@ describe('main —— --publish 全链', () => {
       expect(text).toContain('stage=branch');
       expect(calls.some((cmd) => cmd.startsWith('gh '))).toBe(false);
       expect(calls.some((cmd) => cmd.startsWith('git tag '))).toBe(false);
+      expect(calls).not.toContain('git push origin master');
     } finally {
       log.mockRestore();
       fs.rmSync(rootDir, { recursive: true, force: true });
     }
   });
 
-  it('gh 探测报的非 404 错误（如鉴权）必须原样抛出，不能被当成「Release 不存在」', async () => {
+  it('gh 探测报的非 404 错误（如鉴权）必须原样抛出，且不推 updater.json 到 master', async () => {
     const { rootDir, setupExe } = makeReleaseFixture();
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
@@ -590,19 +751,144 @@ describe('main —— --publish 全链', () => {
       );
 
       const text = log.mock.calls.map((args) => args.join(' ')).join('\n');
+      expect(text).toContain('status=FAILED');
       expect(text).toContain('stage=release');
       expect(calls.some((cmd) => cmd.startsWith('gh api -X POST '))).toBe(false);
+      expect(calls).not.toContain('git add updater.json');
+      expect(calls).not.toContain('git push origin master');
     } finally {
       log.mockRestore();
       fs.rmSync(rootDir, { recursive: true, force: true });
     }
   });
 
-  it('远端资产 digest 与本地不一致 → 中止，不报 PUBLISHED', async () => {
+  it('release 创建失败 → status=FAILED stage=release，且不提交不推 updater.json', async () => {
     const { rootDir, setupExe } = makeReleaseFixture();
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
-      const { exec } = stubPublishExec({ setupExe, finalDigest: 'sha256:deadbeef' });
+      const { exec, calls } = stubPublishExec({
+        setupExe,
+        ghCreateError: new Error('HTTP 500: Internal Server Error'),
+      });
+      await expect(main({ rootDir, exec, env: {}, argv: ['--publish'] })).rejects.toThrow(
+        /Internal Server Error/,
+      );
+
+      const text = log.mock.calls.map((args) => args.join(' ')).join('\n');
+      expect(text).toContain('status=FAILED');
+      expect(text).toContain('stage=release');
+      expect(calls).not.toContain('git add updater.json');
+      expect(calls.some((cmd) => cmd.startsWith('git commit '))).toBe(false);
+      expect(calls).not.toContain('git push origin master');
+    } finally {
+      log.mockRestore();
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('asset 上传失败 → status=FAILED stage=asset，且不提交不推 updater.json', async () => {
+    const { rootDir, setupExe } = makeReleaseFixture();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const { exec, calls } = stubPublishExec({
+        setupExe,
+        uploadError: new Error('network timeout during upload'),
+      });
+      await expect(main({ rootDir, exec, env: {}, argv: ['--publish'] })).rejects.toThrow(
+        /network timeout/,
+      );
+
+      const text = log.mock.calls.map((args) => args.join(' ')).join('\n');
+      expect(text).toContain('status=FAILED');
+      expect(text).toContain('stage=asset');
+      expect(calls).not.toContain('git add updater.json');
+      expect(calls.some((cmd) => cmd.startsWith('git commit '))).toBe(false);
+      expect(calls).not.toContain('git push origin master');
+    } finally {
+      log.mockRestore();
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('Release 已有同名资产但重建产物 digest 不一致 → stage=asset 中止，不推 updater.json', async () => {
+    const { rootDir, setupExe } = makeReleaseFixture();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const { exec, calls } = stubPublishExec({
+        setupExe,
+        tagExists: true,
+        tagSha: 'abc1234567',
+        releaseExists: true,
+        assetPresent: true,
+        existingAssetDigest: 'sha256:0000000000000000',
+      });
+      await expect(main({ rootDir, exec, env: {}, argv: ['--publish'] })).rejects.toThrow(
+        /digest 不一致/,
+      );
+
+      const text = log.mock.calls.map((args) => args.join(' ')).join('\n');
+      expect(text).toContain('status=FAILED');
+      expect(text).toContain('stage=asset');
+      expect(calls).not.toContain('git add updater.json');
+      expect(calls.some((cmd) => cmd.startsWith('git commit '))).toBe(false);
+      expect(calls).not.toContain('git push origin master');
+    } finally {
+      log.mockRestore();
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('publish（draft=false）失败 → status=FAILED stage=publish，且不提交不推 updater.json', async () => {
+    const { rootDir, setupExe } = makeReleaseFixture();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const { exec, calls } = stubPublishExec({
+        setupExe,
+        publishError: new Error('HTTP 502: Bad Gateway'),
+      });
+      await expect(main({ rootDir, exec, env: {}, argv: ['--publish'] })).rejects.toThrow(
+        /Bad Gateway/,
+      );
+
+      const text = log.mock.calls.map((args) => args.join(' ')).join('\n');
+      expect(text).toContain('status=FAILED');
+      expect(text).toContain('stage=publish');
+      expect(calls).not.toContain('git add updater.json');
+      expect(calls.some((cmd) => cmd.startsWith('git commit '))).toBe(false);
+      expect(calls).not.toContain('git push origin master');
+    } finally {
+      log.mockRestore();
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('verify 阶段 releases/latest 不匹配 → status=FAILED stage=verify，且不提交不推 updater.json', async () => {
+    const { rootDir, setupExe } = makeReleaseFixture();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const { exec, calls } = stubPublishExec({ setupExe, latestTag: 'v9.9.8' });
+      await expect(main({ rootDir, exec, env: {}, argv: ['--publish'] })).rejects.toThrow(
+        /releases\/latest 指向 v9\.9\.8/,
+      );
+
+      const text = log.mock.calls.map((args) => args.join(' ')).join('\n');
+      expect(text).toContain('status=FAILED');
+      expect(text).toContain('stage=verify');
+      expect(text).not.toContain('status=PUBLISHED');
+      expect(calls).not.toContain('git add updater.json');
+      expect(calls.some((cmd) => cmd.startsWith('git commit '))).toBe(false);
+      expect(calls).not.toContain('git push origin master');
+    } finally {
+      log.mockRestore();
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('远端资产 digest 与本地不一致 → 中止，不报 PUBLISHED，且不推 updater.json', async () => {
+    const { rootDir, setupExe } = makeReleaseFixture();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const { exec, calls } = stubPublishExec({ setupExe, finalDigest: 'sha256:deadbeef' });
       await expect(main({ rootDir, exec, env: {}, argv: ['--publish'] })).rejects.toThrow(
         /不能确认用户装到的是同一份安装包/,
       );
@@ -611,6 +897,9 @@ describe('main —— --publish 全链', () => {
       expect(text).toContain('status=FAILED');
       expect(text).toContain('stage=verify');
       expect(text).not.toContain('status=PUBLISHED');
+      expect(calls).not.toContain('git add updater.json');
+      expect(calls.some((cmd) => cmd.startsWith('git commit '))).toBe(false);
+      expect(calls).not.toContain('git push origin master');
     } finally {
       log.mockRestore();
       fs.rmSync(rootDir, { recursive: true, force: true });

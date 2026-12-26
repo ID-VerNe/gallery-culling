@@ -48,7 +48,7 @@ export const WatermarkOptions: React.FC<WatermarkOptionsProps> = ({
       <div className="flex flex-col gap-2.5 px-2.5 pb-2.5 pt-1">
         <label
           htmlFor="export-watermark-enabled"
-          className="focus-ring flex items-center gap-2 cursor-pointer rounded p-1 hover:bg-background-surface-hover transition-colors"
+          className="focus-ring-within flex items-center gap-2 cursor-pointer rounded p-1 hover:bg-background-surface-hover transition-colors"
         >
           <input
             id="export-watermark-enabled"

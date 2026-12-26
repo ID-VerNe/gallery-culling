@@ -52,27 +52,77 @@ export function judgeFmt(diffs, baseline) {
   return { ok: true, message: `PASS: cargo fmt 差异 ${diffs} 处，与基线一致。` };
 }
 
-function main() {
-  const manifest = loadManifest();
-  const baseline = manifest.fmtBaseline;
+function formatDiagnostic(result) {
+  const stderr = String(result?.stderr ?? '').trim();
+  if (stderr) return stderr;
+  return String(result?.stdout ?? '').trim();
+}
+
+/**
+ * 结合子进程状态与输出判定格式基线：`{ ok, message }`。纯函数，便于单测。
+ *
+ * `cargo fmt --check` 的合法退出码只有：
+ * - `0`：无格式差异；
+ * - `1` 且输出含 `Diff in` 头：存在格式差异，交给 `judgeFmt` 按基线判定。
+ * 其余情况（spawn 失败、信号终止、非 0/1 退出码如 manifest/语法错误 101、
+ * 或退出码 1 但零 `Diff in` 如缺 `rustfmt` / Windows `shell: true` 下缺 `cargo`）
+ * 一律 fail-closed，绝不把 0 条差异误判成「低于基线」。
+ */
+export function evaluateFmtResult(result, baseline) {
+  if (result?.error) {
+    return {
+      ok: false,
+      message: `FAIL: 跑不了 cargo fmt（${result.error.message}）——本门禁需要 Rust 工具链`,
+    };
+  }
+
+  if (result?.signal) {
+    const detail = formatDiagnostic(result);
+    return {
+      ok: false,
+      message:
+        `FAIL: cargo fmt 被信号 ${result.signal} 终止，无法判定格式基线。` +
+        (detail ? `\n${detail}` : ''),
+    };
+  }
+
+  if (result?.status !== 0 && result?.status !== 1) {
+    const detail = formatDiagnostic(result);
+    return {
+      ok: false,
+      message:
+        `FAIL: cargo fmt 执行失败（exit ${result?.status ?? 'unknown'}），非格式差异错误——请先排查 Rust 工具链、rustfmt 组件或 Cargo.toml。` +
+        (detail ? `\n${detail}` : ''),
+    };
+  }
+
+  const diffs = countFmtDiffs(`${result.stdout ?? ''}\n${result.stderr ?? ''}`);
+  if (result.status === 1 && diffs === 0) {
+    const detail = formatDiagnostic(result);
+    return {
+      ok: false,
+      message:
+        'FAIL: cargo fmt 异常退出（exit 1）且未输出任何 Diff in 格式差异——疑似缺少 cargo / rustfmt 或执行环境错误，拒绝放行。' +
+        (detail ? `\n${detail}` : ''),
+    };
+  }
+
+  return judgeFmt(diffs, baseline);
+}
+
+export function main({ spawn = spawnSync, manifest = loadManifest() } = {}) {
+  const baseline = manifest?.fmtBaseline;
   if (typeof baseline !== 'number') {
     console.error('FAIL: gates.json 缺少数字型 fmtBaseline');
     return 1;
   }
 
-  const result = spawnSync('cargo', ['fmt', '--check'], {
+  const result = spawn('cargo', ['fmt', '--check'], {
     cwd: join(ROOT, 'src-tauri'),
     encoding: 'utf8',
     shell: process.platform === 'win32',
   });
-  if (result.error) {
-    console.error(`FAIL: 跑不了 cargo fmt（${result.error.message}）——本门禁需要 Rust 工具链`);
-    return 1;
-  }
-
-  // rustfmt 有差异时退出码就是 1，所以**只能看输出**，不能看退出码。
-  const diffs = countFmtDiffs(`${result.stdout ?? ''}${result.stderr ?? ''}`);
-  const verdict = judgeFmt(diffs, baseline);
+  const verdict = evaluateFmtResult(result, baseline);
   (verdict.ok ? console.log : console.error)(verdict.message);
   return verdict.ok ? 0 : 1;
 }

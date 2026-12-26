@@ -9,7 +9,8 @@ import { act, renderHook } from '@testing-library/react';
 import { useBatchOps } from './useBatchOps';
 import { invokeCalls, mockInvokeCommand, setInvokeHandler } from '../test/setup';
 import type { CullCommand } from '../utils/cullCommand';
-import { makeGroup, rawFile } from '../test/factories';
+import { jpgFile, makeGroup, rawFile } from '../test/factories';
+import type { PhotoGroupInfo } from '../types';
 
 const group = (id: string) =>
   makeGroup(id, { status: 'RAW_ONLY', raw: rawFile(id, 'ARW', 'D:/shoot'), jpg: undefined });
@@ -133,5 +134,138 @@ describe('useBatchOps —— 撤销命令（FR-04）', () => {
     expect(pushed).toHaveLength(1);
     expect(pushed[0].items).toHaveLength(1);
     expect(pushed[0].items[0].id).toBe('A');
+  });
+});
+
+describe('useBatchOps —— 互斥转移与分目录 jpgPath', () => {
+  it('批量给含已淘汰照片的选区打星：已淘汰清为 none，已保留维持 pick，UI/撤销快照/IPC 三处一致', async () => {
+    mockInvokeCommand('update_rating_flag_cmd', true);
+    const groups: PhotoGroupInfo[] = [
+      makeGroup('A', {
+        status: 'COMPLETE',
+        raw: rawFile('A', 'ARW', 'D:/shoot/RAW'),
+        jpg: jpgFile('A', 'D:/shoot/JPG'),
+        rating: 0,
+        flag: 'reject',
+        label: 'Red',
+      }),
+      makeGroup('B', {
+        status: 'COMPLETE',
+        raw: rawFile('B', 'ARW', 'D:/shoot/RAW'),
+        jpg: jpgFile('B', 'D:/shoot/JPG'),
+        rating: 2,
+        flag: 'pick',
+        label: '',
+      }),
+    ];
+    const patched: { id: string; patch: Partial<PhotoGroupInfo> }[] = [];
+    const pushed: CullCommand[] = [];
+
+    const { result } = renderHook(() =>
+      useBatchOps({
+        filteredGroups: groups,
+        selectedIds: new Set(['A', 'B']),
+        onGroupPatched: (id, patch) => patched.push({ id, patch }),
+        markSynced: () => {},
+        markUnsynced: () => {},
+        pushCommand: (c) => pushed.push(c),
+        pendingBatch: null,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.runBatch({ kind: 'rate', value: 4 });
+    });
+
+    // React 状态补丁：A 解除 reject，B 保留 pick
+    expect(patched).toEqual([
+      { id: 'A', patch: { rating: 4, flag: 'none', label: 'Red' } },
+      { id: 'B', patch: { rating: 4, flag: 'pick', label: '' } },
+    ]);
+
+    // 撤销命令：记录 before/after 与配对 jpgPath
+    expect(pushed).toHaveLength(1);
+    expect(pushed[0].items).toEqual([
+      {
+        id: 'A',
+        path: 'D:/shoot/RAW/A.ARW',
+        jpgPath: 'D:/shoot/JPG/A.jpg',
+        before: { rating: 0, flag: 'reject', label: 'Red' },
+        after: { rating: 4, flag: 'none', label: 'Red' },
+      },
+      {
+        id: 'B',
+        path: 'D:/shoot/RAW/B.ARW',
+        jpgPath: 'D:/shoot/JPG/B.jpg',
+        before: { rating: 2, flag: 'pick', label: '' },
+        after: { rating: 4, flag: 'pick', label: '' },
+      },
+    ]);
+
+    // IPC 载荷：透传 flag='none'、jpgPath 与 coalesce=false
+    const calls = invokeCalls('update_rating_flag_cmd');
+    expect(calls).toHaveLength(2);
+    expect(calls[0].args).toMatchObject({
+      filePath: 'D:/shoot/RAW/A.ARW',
+      rating: 4,
+      flag: 'none',
+      label: 'Red',
+      coalesce: false,
+      jpgPath: 'D:/shoot/JPG/A.jpg',
+    });
+    expect(calls[1].args).toMatchObject({
+      filePath: 'D:/shoot/RAW/B.ARW',
+      rating: 4,
+      flag: 'pick',
+      label: '',
+      coalesce: false,
+      jpgPath: 'D:/shoot/JPG/B.jpg',
+    });
+  });
+
+  it('批量淘汰已评分照片：星级清零为 0，与磁盘 Rating=-1 对齐', async () => {
+    mockInvokeCommand('update_rating_flag_cmd', true);
+    const groups: PhotoGroupInfo[] = [
+      makeGroup('A', {
+        status: 'COMPLETE',
+        raw: rawFile('A', 'ARW', 'D:/shoot/RAW'),
+        jpg: jpgFile('A', 'D:/shoot/JPG'),
+        rating: 3,
+        flag: 'none',
+        label: 'Blue',
+      }),
+    ];
+    const patched: { id: string; patch: Partial<PhotoGroupInfo> }[] = [];
+    const pushed: CullCommand[] = [];
+
+    const { result } = renderHook(() =>
+      useBatchOps({
+        filteredGroups: groups,
+        selectedIds: new Set(['A']),
+        onGroupPatched: (id, patch) => patched.push({ id, patch }),
+        markSynced: () => {},
+        markUnsynced: () => {},
+        pushCommand: (c) => pushed.push(c),
+        pendingBatch: null,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.runBatch({ kind: 'flag', value: 'reject' });
+    });
+
+    expect(patched).toEqual([{ id: 'A', patch: { rating: 0, flag: 'reject', label: 'Blue' } }]);
+    expect(pushed[0].items[0]).toMatchObject({
+      jpgPath: 'D:/shoot/JPG/A.jpg',
+      before: { rating: 3, flag: 'none', label: 'Blue' },
+      after: { rating: 0, flag: 'reject', label: 'Blue' },
+    });
+    expect(invokeCalls('update_rating_flag_cmd')[0].args).toMatchObject({
+      rating: 0,
+      flag: 'reject',
+      label: 'Blue',
+      coalesce: false,
+      jpgPath: 'D:/shoot/JPG/A.jpg',
+    });
   });
 });

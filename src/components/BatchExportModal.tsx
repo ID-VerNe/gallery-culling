@@ -69,7 +69,14 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
 
   // 探测中按「可用」放行（乐观）：用户此刻多半还在填目录，真不可用时后端会逐项计入 failed。
   const lumenAvailable = lumenStatus !== 'unavailable';
-  const form = useExportForm({ groups, lumenAvailable, lumenDetail, filterMode, queryParse });
+  const form = useExportForm({
+    groups,
+    lumenAvailable,
+    lumenDetail,
+    filterMode,
+    queryParse,
+    enabled: isOpen,
+  });
   const run = useExportRun({
     mode: form.mode,
     resetSignal: form.resetSignal,
@@ -280,7 +287,7 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
             <label
               key={filter.value}
               htmlFor={`export-filter-${filter.value}`}
-              className="focus-ring flex items-center gap-2 cursor-pointer rounded p-1 hover:bg-background-surface-hover transition-colors"
+              className="focus-ring-within flex items-center gap-2 cursor-pointer rounded p-1 hover:bg-background-surface-hover transition-colors"
             >
               <input
                 id={`export-filter-${filter.value}`}
