@@ -104,7 +104,7 @@ pub(crate) fn open_album_impl(path: &str) -> Result<AlbumOpenResult, String> {
         return Err("未指定选片集路径".to_string());
     }
     let docs = album::read_album(&target)?;
-    let mut entries = album::resolve_documents(&target, &docs);
+    let mut entries = album::resolve_documents(&target, &docs)?;
     apply_disk_state(&mut entries);
     let missing = entries.iter().filter(|e| !e.exists).count();
     Ok(AlbumOpenResult {
@@ -621,17 +621,17 @@ mod tests {
     }
 
     #[test]
-    fn save_rejects_unc_and_device_paths_in_source_and_jpg() {
-        let dir = scratch("save_unc");
+    fn save_rejects_device_paths_and_allows_nas_unc() {
+        let dir = scratch("save_device_and_nas");
         let album_path = dir.join("a.galleryalbum");
         let valid_raw = dir.join("ok.ARW");
         std::fs::write(&valid_raw, b"x").unwrap();
 
         let bad_paths = [
-            r"\\127.0.0.1\share\a.ARW",
-            "//127.0.0.1/share/a.ARW",
-            r"\\?\UNC\127.0.0.1\share\a.ARW",
             r"\\.\pipe\foo",
+            r"\\.\PhysicalDrive0",
+            r"\\?\GLOBALROOT\Device\HarddiskVolume1\a.ARW",
+            r"\\?\pipe\foo",
         ];
 
         for bad in bad_paths {
@@ -645,8 +645,8 @@ mod tests {
                     label: String::new(),
                 }],
             )
-            .expect_err("主路径的 UNC / 设备路径必须拒绝");
-            assert!(err_src.contains("UNC"), "实际: {err_src}");
+            .expect_err("主路径的 Windows 设备/命名空间路径必须拒绝");
+            assert!(err_src.contains("设备"), "实际: {err_src}");
 
             let err_jpg = build_documents(
                 &album_path,
@@ -658,13 +658,32 @@ mod tests {
                     label: String::new(),
                 }],
             )
-            .expect_err("配对 JPG 的 UNC / 设备路径必须拒绝");
-            assert!(err_jpg.contains("UNC"), "实际: {err_jpg}");
+            .expect_err("配对 JPG 的 Windows 设备/命名空间路径必须拒绝");
+            assert!(err_jpg.contains("设备"), "实际: {err_jpg}");
         }
+
+        // 合法 NAS UNC 路径不应被误杀
+        let nas_path = if cfg!(windows) {
+            r"\\NAS\Photos\wedding\DSC1.ARW"
+        } else {
+            "//NAS/Photos/wedding/DSC1.ARW"
+        };
+        let docs = build_documents(
+            &album_path,
+            &[AlbumItemInput {
+                path: nas_path.to_string(),
+                jpg_path: None,
+                rating: 3,
+                flag: "pick".to_string(),
+                label: String::new(),
+            }],
+        )
+        .expect("合法 NAS UNC 路径应允许保存");
+        assert_eq!(docs[0].source, nas_path);
     }
 
     #[test]
-    fn open_rejects_traversal_and_unc_album_before_touching_sidecars() {
+    fn open_rejects_traversal_and_device_paths_and_allows_nas_unc() {
         let root = scratch("open_unsafe");
         let album_dir = root.join("album");
         std::fs::create_dir_all(&album_dir).unwrap();
@@ -677,16 +696,43 @@ mod tests {
   "application": "Gallery Culling album",
   "version": 1,
   "documents": [
-    { "source": "../outside-canary.jpg", "rating": 0, "flag": "none", "label": "" },
-    { "source": "//127.0.0.1/nonexistent/canary.jpg", "rating": 0, "flag": "none", "label": "" },
-    { "source": "\\\\127.0.0.1\\nonexistent\\canary.jpg", "rating": 0, "flag": "none", "label": "" }
+    { "source": "../outside-canary.jpg", "rating": 0, "flag": "none", "label": "" }
   ]
 }"#;
         std::fs::write(&album_path, json).unwrap();
 
         let err = open_album_impl(&album_path.to_string_lossy())
-            .expect_err("包含越界或 UNC 路径的选片集必须拒绝打开");
-        assert!(err.contains("越界") || err.contains("UNC"), "实际: {err}");
+            .expect_err("包含越界路径的选片集必须拒绝打开");
+        assert!(err.contains("越界"), "实际: {err}");
+
+        let device_album = album_dir.join("device.galleryalbum");
+        let device_json = r#"{
+  "application": "Gallery Culling album",
+  "version": 1,
+  "documents": [
+    { "source": "\\\\.\\pipe\\foo", "rating": 0, "flag": "none", "label": "" }
+  ]
+}"#;
+        std::fs::write(&device_album, device_json).unwrap();
+        let err_dev = open_album_impl(&device_album.to_string_lossy())
+            .expect_err("包含 Windows 设备路径的选片集必须拒绝打开");
+        assert!(err_dev.contains("设备"), "实际: {err_dev}");
+
+        // 合法 NAS UNC 选片集应正常打开（离线时标 missing，不报错）
+        let nas_album = album_dir.join("nas.galleryalbum");
+        let nas_json = r#"{
+  "application": "Gallery Culling album",
+  "version": 1,
+  "documents": [
+    { "source": "\\\\NAS\\Photos\\wedding\\DSC1.ARW", "rating": 4, "flag": "pick", "label": "" }
+  ]
+}"#;
+        std::fs::write(&nas_album, nas_json).unwrap();
+        let opened =
+            open_album_impl(&nas_album.to_string_lossy()).expect("合法 NAS UNC 选片集应可正常打开");
+        assert_eq!(opened.entries.len(), 1);
+        assert_eq!(opened.entries[0].source, r"\\NAS\Photos\wedding\DSC1.ARW");
+        assert_eq!(opened.entries[0].path, r"\\NAS\Photos\wedding\DSC1.ARW");
     }
 
     /// 真实素材冒烟：**打开一整本选片集要多久**。

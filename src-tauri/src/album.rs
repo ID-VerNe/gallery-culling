@@ -156,37 +156,70 @@ fn is_path_sep(b: u8) -> bool {
     b == b'\\' || b == b'/'
 }
 
-/// 判断字符串是否带有 Windows UNC / 设备命名空间前缀（`\\`、`//`、`\/`、`/\`、
-/// `\\?\UNC\`、`\\.\` 等）。跨平台按字符判定，避免在非 Windows 上解析 Windows
-/// 选片集时漏网（反之亦然）。
-fn is_unc_or_device_path(raw: &str) -> bool {
+/// 跨平台判断字符串是否是 Windows 盘符绝对路径（`C:\...` 或 `C:/...`）。
+fn is_windows_drive_abs(raw: &str) -> bool {
     let bytes = raw.as_bytes();
-    bytes.len() >= 2 && is_path_sep(bytes[0]) && is_path_sep(bytes[1])
+    bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && is_path_sep(bytes[2])
 }
 
-/// 跨平台判断字符串是否是「本地绝对路径」（Windows 盘符路径 `C:\...` / `C:/...`
-/// 或 Unix 根路径 `/...`，不含 UNC / 设备路径）。
-fn is_local_absolute_path(raw: &str) -> bool {
-    if is_unc_or_device_path(raw) {
+/// 校验 UNC 共享段 `host\share...`：主机名与共享名都必须非空且不得为 `.`/`..`/`?`。
+fn is_valid_unc_host_share(rest: &str) -> bool {
+    let mut parts = rest.split(['/', '\\']);
+    let Some(host) = parts.next() else {
         return false;
+    };
+    let Some(share) = parts.next() else {
+        return false;
+    };
+    !host.is_empty()
+        && !share.is_empty()
+        && host != "."
+        && host != ".."
+        && host != "?"
+        && share != "."
+        && share != ".."
+}
+
+/// 跨平台判断字符串是否是「绝对路径」：
+/// - 本地绝对路径：`C:\...`、`C:/...`、`/shoot/...`、`\\?\C:\...`
+/// - 合法 UNC / NAS 共享路径：`\\NAS\share\...`、`//NAS/share/...`、`\\?\UNC\NAS\share\...`
+fn is_absolute_album_path(raw: &str) -> bool {
+    if is_windows_drive_abs(raw) {
+        return true;
     }
     let bytes = raw.as_bytes();
-    let win_drive_abs = bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && is_path_sep(bytes[2]);
-    let unix_root_abs = bytes.first() == Some(&b'/');
-    win_drive_abs || unix_root_abs
+    if bytes.len() >= 2 && bytes[0] == bytes[1] && is_path_sep(bytes[0]) {
+        let rest = &raw[2..];
+        if let Some(after_q) = rest.strip_prefix(r"?\").or_else(|| rest.strip_prefix("?/")) {
+            if is_windows_drive_abs(after_q) {
+                return true;
+            }
+            if after_q.len() >= 4
+                && after_q[..3].eq_ignore_ascii_case("UNC")
+                && is_path_sep(after_q.as_bytes()[3])
+            {
+                return is_valid_unc_host_share(&after_q[4..]);
+            }
+            return false;
+        }
+        return is_valid_unc_host_share(rest);
+    }
+    bytes.first() == Some(&b'/')
 }
 
 /// 校验选片集中的单条路径（主路径 `source` 或配对 `jpg`）。
 ///
+/// 放行：
+/// - 相对路径（`wedding/DSC1.ARW`、`wedding\DSC1.ARW`、含 `..` 的文件名如 `a..b.jpg`）；
+/// - 本地绝对路径（`C:\shoot\DSC2.ARW`、`/shoot/DSC2.ARW`、`\\?\C:\shoot\DSC2.ARW`）；
+/// - 合法 NAS / SMB UNC 共享路径（`\\NAS\Photos\...`、`//NAS/Photos/...`、`\\?\UNC\NAS\Photos\...`）。
+///
 /// 拒绝：
-/// - 空字符串或纯空白；
-/// - 含 NUL 字节（`\0`）；
-/// - UNC / 设备路径（`\\host\share`、`//host/share`、`\\?\UNC\...`、`\\.\...`）；
+/// - 空字符串或纯空白、NUL 字节（`\0`）；
+/// - Windows 设备与非文件系统命名空间路径（`\\.\...`、`\\?\GLOBALROOT\...`、`\\?\pipe\...` 等）；
+/// - 残缺或混用斜杠前缀的 UNC（`\\`、`\\NAS`、`\\NAS\`、`\/...`、`/\...`）；
 /// - Windows 根相对路径（单反斜杠 `\...`）与盘符相对路径（`C:...` 无分隔符）；
-/// - 相对路径中的 `..` 上级目录遍历（同时检查 `/`、`\` 与 `Component::ParentDir`）。
+/// - 任意位置上的 `..` 上级目录遍历段（同时检查 `/`、`\` 与 `Component::ParentDir`）。
 pub fn validate_album_path(raw: &str) -> Result<(), String> {
     if raw.trim().is_empty() {
         return Err("选片集包含空路径".to_string());
@@ -194,38 +227,58 @@ pub fn validate_album_path(raw: &str) -> Result<(), String> {
     if raw.contains('\0') {
         return Err("选片集路径包含非法 NUL 字节".to_string());
     }
-    if is_unc_or_device_path(raw) {
-        return Err(format!("选片集不允许 UNC 或设备路径: {raw}"));
-    }
     let bytes = raw.as_bytes();
-    if bytes.first() == Some(&b'\\') {
+    if bytes.len() >= 2 && is_path_sep(bytes[0]) && is_path_sep(bytes[1]) {
+        if bytes[0] != bytes[1] {
+            return Err(format!("选片集路径前缀非法: {raw}"));
+        }
+        let rest = &raw[2..];
+        if rest == "." || rest.starts_with(r".\") || rest.starts_with("./") {
+            return Err(format!("选片集不允许 Windows 设备路径: {raw}"));
+        }
+        if rest == "?" || rest.starts_with(r"?\") || rest.starts_with("?/") {
+            let after_q = rest.get(2..).unwrap_or("");
+            if is_windows_drive_abs(after_q) {
+                // `\\?\C:\...` 合法超长本地路径，继续做 `..` 段检查
+            } else if after_q.len() >= 4
+                && after_q[..3].eq_ignore_ascii_case("UNC")
+                && is_path_sep(after_q.as_bytes()[3])
+            {
+                if !is_valid_unc_host_share(&after_q[4..]) {
+                    return Err(format!("选片集 UNC 路径不完整: {raw}"));
+                }
+            } else {
+                return Err(format!("选片集不允许 Windows 设备或命名空间路径: {raw}"));
+            }
+        } else if !is_valid_unc_host_share(rest) {
+            return Err(format!("选片集 UNC 路径不完整: {raw}"));
+        }
+    } else if bytes.first() == Some(&b'\\') {
         return Err(format!("选片集不允许根相对路径: {raw}"));
-    }
-    if bytes.len() >= 2
+    } else if bytes.len() >= 2
         && bytes[0].is_ascii_alphabetic()
         && bytes[1] == b':'
         && !bytes.get(2).copied().is_some_and(is_path_sep)
     {
         return Err(format!("选片集不允许盘符相对路径: {raw}"));
     }
-    if !is_local_absolute_path(raw) {
-        let has_parent_dir = raw.split(['/', '\\']).any(|seg| seg == "..")
-            || Path::new(raw)
-                .components()
-                .any(|c| matches!(c, std::path::Component::ParentDir));
-        if has_parent_dir {
-            return Err(format!("选片集不允许相对路径越界（..）: {raw}"));
-        }
+
+    let has_parent_dir = raw.split(['/', '\\']).any(|seg| seg == "..")
+        || Path::new(raw)
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir));
+    if has_parent_dir {
+        return Err(format!("选片集不允许路径越界（..）: {raw}"));
     }
     Ok(())
 }
 
-/// 把 `source` 解析成绝对路径：本地绝对路径原样返回，相对路径按 album 目录展开并校验
-/// 留在 `album_dir` 内（已存在文件额外经 `canonicalize` 拦截符号链接逃逸）。
+/// 把 `source` 解析成绝对路径：绝对路径（含合法 NAS UNC）原样返回，
+/// 相对路径按 album 目录展开并校验留在 `album_dir` 内（已存在文件额外经 `canonicalize` 拦截符号链接逃逸）。
 pub fn resolve_source(album_dir: &Path, source: &str) -> Result<PathBuf, String> {
     validate_album_path(source)?;
     let p = Path::new(source);
-    if p.is_absolute() || is_local_absolute_path(source) {
+    if p.is_absolute() || is_absolute_album_path(source) {
         return Ok(p.to_path_buf());
     }
     let base_dir = if album_dir.as_os_str().is_empty() {
@@ -347,34 +400,17 @@ pub fn read_album(path: &Path) -> Result<Vec<AlbumDoc>, String> {
     Ok(parsed.documents)
 }
 
-/// 逐条 stat：缺失只标 `exists=false`，绝不中断；非法路径或符号链接逃逸不触盘。
-pub fn resolve_documents(album_path: &Path, docs: &[AlbumDoc]) -> Vec<ResolvedDoc> {
+/// 逐条 stat：缺失只标 `exists=false`，绝不中断；
+/// 非法路径或符号链接逃逸显式返回 `Err`，不静默丢弃。
+pub fn resolve_documents(album_path: &Path, docs: &[AlbumDoc]) -> Result<Vec<ResolvedDoc>, String> {
     let dir = album_dir(album_path);
-    let one = |d: &AlbumDoc| -> ResolvedDoc {
-        let Ok(resolved) = resolve_source(dir, &d.source) else {
-            return ResolvedDoc {
-                source: d.source.clone(),
-                exists: false,
-                is_raw: false,
-                size: 0,
-                mtime: 0,
-                path: String::new(),
-                jpg_path: None,
-                jpg_exists: false,
-                jpg_size: 0,
-                jpg_mtime: 0,
-                has_xmp: false,
-                has_acr: false,
-                retouched: false,
-                tone: None,
-                exif: None,
-                rating: d.rating,
-                flag: d.flag.clone(),
-                label: d.label.clone(),
-            };
+    let one = |d: &AlbumDoc| -> Result<ResolvedDoc, String> {
+        let resolved = resolve_source(dir, &d.source)?;
+        let jpg = match d.jpg.as_deref() {
+            Some(s) => Some(resolve_source(dir, s)?),
+            None => None,
         };
         let meta = fs::metadata(&resolved).ok().filter(|m| m.is_file());
-        let jpg = d.jpg.as_deref().and_then(|s| resolve_source(dir, s).ok());
         let jpg_meta = jpg
             .as_ref()
             .and_then(|p| fs::metadata(p).ok().filter(|m| m.is_file()));
@@ -384,7 +420,7 @@ pub fn resolve_documents(album_path: &Path, docs: &[AlbumDoc]) -> Vec<ResolvedDo
         let jpg_path = jpg.as_deref().filter(|_| jpg_meta.is_some());
         let raw_path = Some(resolved.as_path()).filter(|_| meta.is_some());
         let exif = crate::scanner::read_exif_preferring_jpg(jpg_path, raw_path);
-        ResolvedDoc {
+        Ok(ResolvedDoc {
             source: d.source.clone(),
             exists: meta.is_some(),
             is_raw: is_raw_path(&resolved),
@@ -416,11 +452,12 @@ pub fn resolve_documents(album_path: &Path, docs: &[AlbumDoc]) -> Vec<ResolvedDo
             rating: d.rating,
             flag: d.flag.clone(),
             label: d.label.clone(),
-        }
+        })
     };
     match exif_pool() {
-        // `par_iter().map().collect()` **保序**（rayon 对 indexed iterator 的
-        // 保证），所以返回顺序与 `docs` 一致 —— 前端按下标认照片，乱序就张冠李戴。
+        // `par_iter().map().collect::<Result<Vec<_>, _>>()` **保序**（rayon 对
+        // indexed iterator 的保证），所以返回顺序与 `docs` 一致 —— 前端按下标认照片，
+        // 乱序就张冠李戴；遇到非法路径或符号链接逃逸显式返回 `Err`。
         Some(pool) => pool.install(|| docs.par_iter().map(one).collect()),
         None => docs.iter().map(one).collect(),
     }
@@ -650,7 +687,7 @@ mod tests {
         }];
         write_album(&album, &docs).unwrap();
 
-        let resolved = resolve_documents(&album, &docs);
+        let resolved = resolve_documents(&album, &docs).unwrap();
         assert_eq!(resolved.len(), 1);
         let exif = resolved[0]
             .exif
@@ -680,7 +717,7 @@ mod tests {
         }];
         write_album(&album, &docs).unwrap();
 
-        let resolved = resolve_documents(&album, &docs);
+        let resolved = resolve_documents(&album, &docs).unwrap();
         assert_eq!(resolved.len(), 1);
         assert!(!resolved[0].jpg_exists, "前提：JPG 不在盘上");
         let exif = resolved[0]
@@ -765,7 +802,7 @@ mod tests {
             doc("here.ARW", 4, "pick", "Green"),
             doc("gone.ARW", 0, "none", ""),
         ];
-        let out = resolve_documents(&album, &docs);
+        let out = resolve_documents(&album, &docs).unwrap();
         assert_eq!(out.len(), 2, "缺失项也要留在结果里（要能列出来）");
         assert!(out[0].exists);
         assert!(!out[1].exists);
@@ -779,7 +816,7 @@ mod tests {
         let other = scratch("absdoc_other").join("x.ARW");
         fs::write(&other, b"x").unwrap();
         let docs = vec![doc(&other.to_string_lossy(), 1, "pick", "")];
-        let out = resolve_documents(&album, &docs);
+        let out = resolve_documents(&album, &docs).unwrap();
         assert!(out[0].exists, "绝对路径必须能直接解析");
         assert_eq!(PathBuf::from(&out[0].path), other);
     }
@@ -832,7 +869,7 @@ mod tests {
             }],
         );
         write_album(&album, &docs).unwrap();
-        let out = resolve_documents(&album, &read_album(&album).unwrap());
+        let out = resolve_documents(&album, &read_album(&album).unwrap()).unwrap();
 
         assert_eq!(out[0].path, raw.to_string_lossy());
         assert_eq!(out[0].jpg_path.as_deref(), Some(jpg.to_string_lossy().as_ref()));
@@ -854,7 +891,7 @@ mod tests {
             label: String::new(),
         }];
         write_album(&album, &docs).unwrap();
-        let out = resolve_documents(&album, &read_album(&album).unwrap());
+        let out = resolve_documents(&album, &read_album(&album).unwrap()).unwrap();
         assert!(!out[0].jpg_exists);
         assert_eq!(out[0].jpg_path, None, "不存在的 JPG 不能交给前端（会渲染成破图）");
     }
@@ -868,7 +905,7 @@ mod tests {
             fs::write(dir.join(name), b"x").unwrap();
             docs.push(doc(name, 0, "none", ""));
         }
-        let out = resolve_documents(&album, &docs);
+        let out = resolve_documents(&album, &docs).unwrap();
         let flags: Vec<bool> = out.iter().map(|d| d.is_raw).collect();
         assert_eq!(
             flags,
@@ -883,7 +920,7 @@ mod tests {
         let album = dir.join("a.galleryalbum");
         let raw = dir.join("a.ARW");
         fs::write(&raw, b"x").unwrap();
-        let out = resolve_documents(&album, &[doc("a.ARW", 0, "none", "")]);
+        let out = resolve_documents(&album, &[doc("a.ARW", 0, "none", "")]).unwrap();
         assert!(!out[0].has_xmp, "格式模块不读 XMP，一律 false");
     }
 
@@ -942,7 +979,7 @@ mod tests {
         let mut d = doc("a.ARW", 0, "none", "");
         d.jpg = Some("a.JPG".to_string());
 
-        let out = resolve_documents(&album, &[d]);
+        let out = resolve_documents(&album, &[d]).unwrap();
         let exif = out[0].exif.as_ref().expect("配对 JPG 里的 EXIF 要读出来");
         assert_eq!(exif.iso.as_deref(), Some("800"));
         assert_eq!(exif.aperture.as_deref(), Some("f/2.8"));
@@ -955,7 +992,7 @@ mod tests {
         let dir = scratch("exif_src");
         let album = dir.join("a.galleryalbum");
         fs::write(dir.join("a.ARW"), minimal_jpeg_with_exif(3200)).unwrap();
-        let out = resolve_documents(&album, &[doc("a.ARW", 0, "none", "")]);
+        let out = resolve_documents(&album, &[doc("a.ARW", 0, "none", "")]).unwrap();
         let exif = out[0].exif.as_ref().expect("没有 JPG 时应读主路径");
         assert_eq!(exif.iso.as_deref(), Some("3200"));
     }
@@ -965,7 +1002,7 @@ mod tests {
         // 主路径不存在时不该 panic，也不该编一个空 EXIF 出来。
         let dir = scratch("exif_none");
         let album = dir.join("a.galleryalbum");
-        let out = resolve_documents(&album, &[doc("ghost.ARW", 0, "none", "")]);
+        let out = resolve_documents(&album, &[doc("ghost.ARW", 0, "none", "")]).unwrap();
         assert!(out[0].exif.is_none());
     }
 
@@ -984,7 +1021,7 @@ mod tests {
             })
             .collect();
 
-        let out = resolve_documents(&album, &docs);
+        let out = resolve_documents(&album, &docs).unwrap();
 
         let got: Vec<&str> = out.iter().map(|d| d.source.as_str()).collect();
         let want: Vec<&str> = docs.iter().map(|d| d.source.as_str()).collect();
@@ -1032,7 +1069,7 @@ mod tests {
     }
 
     #[test]
-    fn validate_album_path_rejects_traversal_unc_and_invalid_inputs() {
+    fn validate_album_path_allows_nas_unc_and_rejects_device_or_traversal_inputs() {
         let rejected = [
             "",
             "   ",
@@ -1042,11 +1079,22 @@ mod tests {
             "sub/../../outside.jpg",
             r"sub\..\..\outside.jpg",
             "..",
-            r"\\127.0.0.1\share\a.jpg",
-            "//127.0.0.1/share/a.jpg",
-            r"\\?\UNC\127.0.0.1\share\a.jpg",
+            r"\\NAS\Photos\..\..\secret.jpg",
+            r"\\?\C:\shoot\..\secret.jpg",
+            r"\\?\UNC\NAS\Photos\..\secret.jpg",
             r"\\.\pipe\foo",
-            r"\/127.0.0.1/share/a.jpg",
+            r"\\.\PhysicalDrive0",
+            r"\\.\C$\secret.jpg",
+            "//./pipe/foo",
+            r"\\?\GLOBALROOT\Device\HarddiskVolume1\a.jpg",
+            r"\\?\pipe\foo",
+            r"\\",
+            "//",
+            r"\\NAS",
+            r"\\NAS\",
+            "///etc/passwd",
+            r"\/NAS/share/a.jpg",
+            r"/\NAS\share\a.jpg",
             r"\root-relative.jpg",
             r"C:..\drive-relative.jpg",
             "C:drive-relative.jpg",
@@ -1065,25 +1113,43 @@ mod tests {
             r"C:\shoot\DSC2.ARW",
             "C:/shoot/DSC2.ARW",
             "/shoot/DSC2.ARW",
+            r"\\NAS\Photos\wedding\DSC1.ARW",
+            r"\\192.168.1.10\share\DSC1.ARW",
+            "//NAS/Photos/wedding/DSC1.ARW",
+            r"\\?\UNC\NAS\Photos\wedding\DSC1.ARW",
+            r"\\?\C:\shoot\DSC2.ARW",
         ];
         for ok in allowed {
             assert!(
                 validate_album_path(ok).is_ok(),
-                "合法路径不应被误杀: {ok:?}"
+                "合法路径（含 NAS UNC）不应被误杀: {ok:?}"
             );
         }
     }
 
     #[test]
-    fn read_album_rejects_traversal_and_unc_in_source_and_jpg() {
+    fn resolve_source_preserves_nas_unc_as_absolute() {
+        let dir = scratch("nas_unc");
+        let nas = r"\\NAS\Photos\wedding\DSC1.ARW";
+        assert_eq!(resolve_source(&dir, nas).unwrap(), PathBuf::from(nas));
+
+        let extended_unc = r"\\?\UNC\NAS\Photos\wedding\DSC1.ARW";
+        assert_eq!(
+            resolve_source(&dir, extended_unc).unwrap(),
+            PathBuf::from(extended_unc)
+        );
+    }
+
+    #[test]
+    fn read_album_rejects_traversal_and_device_paths_in_source_and_jpg() {
         let dir = scratch("read_unsafe");
         let bad_paths = [
             "../outside-canary.jpg",
             "sub/../../outside.jpg",
-            r"\\127.0.0.1\share\a.jpg",
-            "//127.0.0.1/share/a.jpg",
-            r"\\?\UNC\127.0.0.1\share\a.jpg",
+            r"\\NAS\share\..\..\outside.jpg",
+            r"\\.\pipe\foo",
             r"\\.\C$\secret.jpg",
+            r"\\?\GLOBALROOT\Device\HarddiskVolume1\a.jpg",
         ];
         for (idx, bad) in bad_paths.iter().enumerate() {
             let p_src = dir.join(format!("src_{idx}.galleryalbum"));
@@ -1116,10 +1182,27 @@ mod tests {
                 "read_album 必须拒绝非法 jpg: {bad}"
             );
         }
+
+        // 合法 NAS UNC 相册应正常读取，不误伤
+        let p_nas = dir.join("nas.galleryalbum");
+        let payload_nas = AlbumFile {
+            application: ALBUM_APPLICATION.to_string(),
+            version: ALBUM_VERSION,
+            documents: vec![AlbumDoc {
+                source: r"\\NAS\Photos\wedding\DSC1.ARW".to_string(),
+                jpg: Some(r"\\NAS\Photos\wedding\DSC1.JPG".to_string()),
+                rating: 3,
+                flag: "pick".to_string(),
+                label: String::new(),
+            }],
+        };
+        fs::write(&p_nas, serde_json::to_string(&payload_nas).unwrap()).unwrap();
+        let docs = read_album(&p_nas).expect("合法 NAS UNC 选片集不应被拒绝");
+        assert_eq!(docs.len(), 1);
     }
 
     #[test]
-    fn resolve_documents_refuses_to_stat_or_return_traversal_and_unc_paths() {
+    fn resolve_documents_returns_err_for_traversal_and_device_paths_instead_of_dropping() {
         let root = scratch("resolve_unsafe");
         let album_dir = root.join("album");
         fs::create_dir_all(&album_dir).unwrap();
@@ -1129,12 +1212,16 @@ mod tests {
         fs::write(&valid_raw, b"not an image").unwrap();
 
         let album = album_dir.join("pick.galleryalbum");
-        let docs = vec![
+        let bad_cases = [
             doc("../outside-canary.jpg", 0, "none", ""),
             doc("sub/../../outside-canary.jpg", 0, "none", ""),
-            doc("//127.0.0.1/nonexistent/canary.jpg", 0, "none", ""),
-            doc(r"\\127.0.0.1\nonexistent\canary.jpg", 0, "none", ""),
-            doc(r"\\?\UNC\127.0.0.1\share\a.jpg", 0, "none", ""),
+            doc(r"\\.\pipe\foo", 0, "none", ""),
+            doc(
+                r"\\?\GLOBALROOT\Device\HarddiskVolume1\a.jpg",
+                0,
+                "none",
+                "",
+            ),
             AlbumDoc {
                 source: "safe.ARW".to_string(),
                 jpg: Some("../outside-canary.jpg".to_string()),
@@ -1144,37 +1231,19 @@ mod tests {
             },
             AlbumDoc {
                 source: "safe.ARW".to_string(),
-                jpg: Some(r"\\127.0.0.1\share\a.jpg".to_string()),
+                jpg: Some(r"\\.\pipe\foo".to_string()),
                 rating: 0,
                 flag: "none".to_string(),
                 label: String::new(),
             },
         ];
 
-        let out = resolve_documents(&album, &docs);
-        assert_eq!(out.len(), docs.len());
-
-        for item in &out[..5] {
+        for bad in bad_cases {
             assert!(
-                !item.exists,
-                "越界/UNC 主路径不得 stat 命中: {}",
-                item.source
+                resolve_documents(&album, &[bad.clone()]).is_err(),
+                "resolve_documents 必须显式报错而不是静默丢弃: {:?}",
+                bad
             );
-            assert_eq!(item.size, 0);
-            assert!(
-                item.path.is_empty(),
-                "不得原样回传不安全路径: {}",
-                item.path
-            );
-            assert!(item.exif.is_none());
-        }
-
-        for item in &out[5..] {
-            assert!(item.exists, "合法主路径仍可解析");
-            assert!(!item.jpg_exists, "越界/UNC 配对 JPG 不得 stat 命中");
-            assert_eq!(item.jpg_size, 0);
-            assert_eq!(item.jpg_path, None);
-            assert!(item.exif.is_none(), "不得从越界配对 JPG 读取 EXIF");
         }
     }
 
@@ -1206,25 +1275,22 @@ mod tests {
         );
 
         let album = album_dir.join("pick.galleryalbum");
-        let docs = vec![
-            doc("link.jpg", 0, "none", ""),
-            AlbumDoc {
+        let err_src = resolve_documents(&album, &[doc("link.jpg", 0, "none", "")])
+            .expect_err("符号链接逃逸的主路径必须显式返回 Err");
+        assert!(err_src.contains("符号链接"), "实际: {err_src}");
+
+        let err_jpg = resolve_documents(
+            &album,
+            &[AlbumDoc {
                 source: "real.ARW".to_string(),
                 jpg: Some("link.jpg".to_string()),
                 rating: 0,
                 flag: "none".to_string(),
                 label: String::new(),
-            },
-        ];
-        let out = resolve_documents(&album, &docs);
-        assert!(!out[0].exists);
-        assert!(out[0].path.is_empty());
-        assert!(out[0].exif.is_none());
-
-        assert!(out[1].exists);
-        assert!(!out[1].jpg_exists);
-        assert_eq!(out[1].jpg_path, None);
-        assert!(out[1].exif.is_none());
+            }],
+        )
+        .expect_err("符号链接逃逸的配对 JPG 必须显式返回 Err，不得静默丢弃");
+        assert!(err_jpg.contains("符号链接"), "实际: {err_jpg}");
     }
 
     /// 真实 RAW_ONLY 集合的打开耗时（没有配对 JPG，只能读主路径）。
@@ -1266,7 +1332,7 @@ mod tests {
         // 跑两轮：第 1 轮接近冷缓存（用户首次打开），第 2 轮热缓存。
         for round in 1..=2 {
             let t = std::time::Instant::now();
-            let out = resolve_documents(&album, &docs);
+            let out = resolve_documents(&album, &docs).unwrap();
             let ms = t.elapsed().as_secs_f64() * 1000.0;
             let hit = out.iter().filter(|d| d.exif.is_some()).count();
             println!(
