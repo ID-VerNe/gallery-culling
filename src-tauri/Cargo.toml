@@ -39,7 +39,7 @@ trash = "5.2"
 rayon = "1.10"
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
-tokio = { version = "1", features = ["rt"] }
+tokio = { version = "1", features = ["rt", "sync"] }
 # issue #75：运行时下载 / 解压 lumen-cli 引擎包（不再随主安装包分发）。
 # reqwest 只开 blocking + rustls + system-proxy：不引入 native-tls，
 # 并让企业代理（系统代理设置）能生效。zip 只开 flate2 读 deflate，
