@@ -70,7 +70,7 @@ export interface StatusZoom {
   onReset: () => void;
 }
 
-const AUTO_ADVANCE_KEYS = findShortcut('auto-advance')?.keys ?? 'CapsLock';
+const AUTO_ADVANCE_KEYS = findShortcut('auto-advance')?.keys ?? '`';
 
 interface BottomBarProps {
   /** 一个或多个窗格；空数组 = 未加载照片。 */

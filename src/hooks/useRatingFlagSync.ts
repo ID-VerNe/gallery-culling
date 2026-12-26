@@ -262,25 +262,40 @@ export function useRatingFlagSync(opts: {
   /**
    * B1：把"打分"入口按选区状态分流。多选 ≥2 张时先弹确认（批量写盘不可轻率），
    * 否则保持原有的单张即时写入，并在乐观更新后触发可选的自动前进。
+   * 注意：重复按同星级取消评分（next.rating === 0）或显式归零时不触发自动前进。
    */
   const applyRating = useCallback(
     (rating: number) => {
       if (selectedCount > 1) setPendingBatch({ kind: 'rate', value: rating });
       else {
         void rate(rating);
-        if (currentGroup && groupPath(currentGroup)) onAutoAdvance?.();
+        if (currentGroup && groupPath(currentGroup)) {
+          const next = transitionCullState(
+            { rating: currentGroup.rating, flag: currentGroup.flag, label: currentGroup.label },
+            { kind: 'rate', value: rating },
+            { toggle: true },
+          );
+          if (next.rating > 0) onAutoAdvance?.();
+        }
       }
     },
     [selectedCount, rate, currentGroup, onAutoAdvance],
   );
 
-  /** B1：旗标入口同样的分流。 */
+  /** B1：旗标入口同样的分流；清除旗标（next.flag === 'none'）时不触发自动前进。 */
   const applyFlag = useCallback(
     (flag: CullFlag) => {
       if (selectedCount > 1) setPendingBatch({ kind: 'flag', value: flag });
       else {
         void setFlag(flag);
-        if (currentGroup && groupPath(currentGroup)) onAutoAdvance?.();
+        if (currentGroup && groupPath(currentGroup)) {
+          const next = transitionCullState(
+            { rating: currentGroup.rating, flag: currentGroup.flag, label: currentGroup.label },
+            { kind: 'flag', value: flag },
+            { toggle: true },
+          );
+          if (next.flag !== 'none') onAutoAdvance?.();
+        }
       }
     },
     [selectedCount, setFlag, currentGroup, onAutoAdvance],
@@ -288,13 +303,21 @@ export function useRatingFlagSync(opts: {
 
   /**
    * 色标入口：多选时弹批量确认（批量是"设为"而不是"切换"），否则单张切换。
+   * 重复按同色标取消（next.label === ''）或清空时不触发自动前进。
    */
   const applyLabel = useCallback(
     (label: ColorLabel) => {
       if (selectedCount > 1) setPendingBatch({ kind: 'label', value: label });
       else {
         void setLabel(label);
-        if (currentGroup && groupPath(currentGroup)) onAutoAdvance?.();
+        if (currentGroup && groupPath(currentGroup)) {
+          const next = transitionCullState(
+            { rating: currentGroup.rating, flag: currentGroup.flag, label: currentGroup.label },
+            { kind: 'label', value: label },
+            { toggle: true },
+          );
+          if (next.label !== '') onAutoAdvance?.();
+        }
       }
     },
     [selectedCount, setLabel, currentGroup, onAutoAdvance],

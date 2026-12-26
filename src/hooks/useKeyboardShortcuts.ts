@@ -101,7 +101,8 @@ interface KeyboardShortcutsProps {
    */
   onRedo?: () => void;
   /**
-   * 开关自动前进，绑定左手 `CapsLock`（与 Lightroom Classic 自动前进习惯一致）。
+   * 开关自动前进，绑定左手 `` ` ``（Backquote，1 键左侧）。
+   * 不绑定 CapsLock：WebView2 无法阻止系统大小写切换，会导致后续搜索输入全大写。
    */
   onToggleAutoAdvance?: () => void;
   /** 快捷键方案预设；缺省 `'left_hand'`，仅 `'lightroom_classic'` 启用 Lightroom 键位。 */
@@ -331,8 +332,8 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      // 6.9 CapsLock 开关自动前进（切换语义：忽略长按 repeat）。
-      if (e.key === 'CapsLock' || e.code === 'CapsLock') {
+      // 6.9 `` ` ``（Backquote）开关自动前进（切换语义：忽略长按 repeat 与 Shift+`）。
+      if ((e.code === 'Backquote' || e.key === '`') && !e.shiftKey) {
         if (e.repeat) return;
         if (onToggleAutoAdvance) {
           e.preventDefault();

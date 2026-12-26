@@ -430,7 +430,7 @@ describe('issue #32 —— 状态栏里的鼠标入口与键位可达性', () =>
     const inactiveBtn = screen.getByRole('button', { name: /自动前进：已关闭/ });
     expect(inactiveBtn).toHaveAttribute('data-auto-advance-state', 'inactive');
     expect(inactiveBtn).toHaveAttribute('aria-pressed', 'false');
-    expect(inactiveBtn).toHaveAttribute('aria-keyshortcuts', 'CapsLock');
+    expect(inactiveBtn).toHaveAttribute('aria-keyshortcuts', '`');
     fireEvent.click(inactiveBtn);
     expect(onToggleAutoAdvance).toHaveBeenCalledTimes(1);
 

@@ -186,11 +186,40 @@ describe('App —— 自动前进（persistent toggle + smart context guards）'
     expect(counterStatus()).toHaveTextContent('1 / 3');
   });
 
-  it('CapsLock 切换自动前进并持久化；Ctrl+Z 撤销后按 A 返回上一张', async () => {
+  it('取消评分或取消色标时不触发自动前进', async () => {
+    setupApp({ autoAdvance: true }, [
+      makeGroup('g1', { baseName: 'DSC_0001', rating: 4, label: 'Red' }),
+      makeGroup('g2', { baseName: 'DSC_0002' }),
+      makeGroup('g3', { baseName: 'DSC_0003' }),
+    ]);
+    await renderAndScan();
+
+    expect(counterStatus()).toHaveTextContent('1 / 3');
+
+    // 第 1 张已有 4 星，再按 4 取消评分 → 归零但停留在第 1 张
+    fireEvent.keyDown(document.body, { key: '4' });
+    await waitFor(() =>
+      expect(lastInvokeArgs('update_rating_flag_cmd')).toMatchObject({ rating: 0 }),
+    );
+    expect(counterStatus()).toHaveTextContent('1 / 3');
+
+    // 第 1 张已有 Red 色标，再按 Shift+1 取消色标 → 清空但仍停留在第 1 张
+    fireEvent.keyDown(document.body, { key: '!', code: 'Digit1', shiftKey: true });
+    await waitFor(() =>
+      expect(lastInvokeArgs('update_rating_flag_cmd')).toMatchObject({ label: '' }),
+    );
+    expect(counterStatus()).toHaveTextContent('1 / 3');
+  });
+
+  it('`（Backquote）切换自动前进并持久化（CapsLock 不触发）；Ctrl+Z 撤销后按 A 返回上一张', async () => {
     const { getPersisted } = setupApp({ autoAdvance: false });
     await renderAndScan();
 
+    // CapsLock 不应触发自动前进开关，避免影响系统大小写状态
     fireEvent.keyDown(document.body, { key: 'CapsLock', code: 'CapsLock' });
+    expect(getPersisted().autoAdvance).toBe(false);
+
+    fireEvent.keyDown(document.body, { key: '`', code: 'Backquote' });
     await waitFor(() => expect(getPersisted().autoAdvance).toBe(true));
 
     fireEvent.keyDown(document.body, { key: '5' });

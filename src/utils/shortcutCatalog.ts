@@ -82,7 +82,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       },
       {
         id: 'auto-advance',
-        keys: 'CapsLock',
+        keys: '`',
         label: '开关自动前进（评级、旗标或色标后自动切到下一张）',
       },
       {

@@ -262,4 +262,34 @@ describe('自动前进回调（useRatingFlagSync）', () => {
     });
     expect(onAutoAdvance).not.toHaveBeenCalled();
   });
+
+  it('取消评分、取消色标或清空旗标时不触发 onAutoAdvance；改为其他正星级或色标时正常触发', async () => {
+    mockInvokeCommand('update_rating_flag_cmd', true);
+    const onAutoAdvance = vi.fn();
+    const { result } = renderHook(() =>
+      useRatingFlagSync({
+        currentGroup: group({ rating: 4, flag: 'pick', label: 'Red' }),
+        onGroupPatched: vi.fn(),
+        selectedCount: 1,
+        onAutoAdvance,
+      }),
+    );
+
+    // 重复按 4 星取消评分、显式打 0 星、重复按 Red 取消色标、清旗标 none → 均不推进
+    await act(async () => {
+      result.current.applyRating(4);
+      result.current.applyRating(0);
+      result.current.applyLabel('Red');
+      result.current.applyFlag('none');
+    });
+    expect(onAutoAdvance).not.toHaveBeenCalled();
+
+    // 改为 5 星、改为 Blue 色标、设为 reject → 均正常推进
+    await act(async () => {
+      result.current.applyRating(5);
+      result.current.applyLabel('Blue');
+      result.current.applyFlag('reject');
+    });
+    expect(onAutoAdvance).toHaveBeenCalledTimes(3);
+  });
 });
