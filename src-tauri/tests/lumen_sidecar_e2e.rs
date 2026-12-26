@@ -586,7 +586,7 @@ fn e2e_unified_tone_pipeline_persists_across_processes() {
 
     // 进程 A：apply + save_project
     let rt_a = LumenRuntime::new();
-    let recipe = gallery_culling_lib::lumen::tone_to_recipe(&tone, true);
+    let recipe = gallery_culling_lib::lumen::tone_to_recipe(&tone);
     rt_a.apply_recipe(&exe, &photo, &recipe)
         .expect("apply 应成功");
     let project = rt_a
@@ -661,7 +661,7 @@ fn e2e_tone_two_sinks_agree_after_unified_write() {
 
     // 落点 2：lumen（apply + save，同进程）
     let rt = LumenRuntime::new();
-    let recipe = gallery_culling_lib::lumen::tone_to_recipe(&tone, true);
+    let recipe = gallery_culling_lib::lumen::tone_to_recipe(&tone);
     rt.apply_recipe(&exe, &photo, &recipe)
         .expect("apply 应成功");
     let project = rt.save_project(&exe, &photo).expect("save_project 应成功");

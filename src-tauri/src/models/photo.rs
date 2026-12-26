@@ -73,6 +73,9 @@ pub struct PhotoGroupInfo {
     pub retouched: bool,
     pub exif: Option<ExifData>,
     pub thumbnail_path: Option<String>,
+    /// 递归扫描时照片所在的相对子目录路径（如 `"Day1/CardA"`）；根目录平铺扫描时为 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relative_dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

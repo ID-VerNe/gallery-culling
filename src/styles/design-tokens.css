@@ -10,7 +10,10 @@
     --color-bg-surface: rgb(255 255 255 / 2%);
     --color-bg-surface-hover: rgb(255 255 255 / 5%);
     --color-bg-header: rgb(255 255 255 / 3%);
-    --color-bg-panel: rgb(255 255 255 / 6%);
+    /* 模态弹窗面板底色：不透明深灰通道三元组（22 22 22 = #161616），
+       避免亮图透过半透明 6% 白底与遮罩渗色；层级低于 Toast（28 28 28），
+       高对比覆盖见 index.css（34 34 34 < Toast 40 40 40）。 */
+    --color-bg-panel-rgb: 22 22 22;
     --color-bg-input: rgb(255 255 255 / 8%);
 
     /* Toast 面板底色（issue #18 · PC-3）：原 Toast.tsx:68 硬编码 #1c1c1c/95，

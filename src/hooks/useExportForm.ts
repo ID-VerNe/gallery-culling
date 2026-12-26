@@ -9,7 +9,7 @@
  * 为什么不把 `validation` 留在组件里：按钮的 `disabled` 与「点了按钮后的提示」
  * 必须来自同一个判断，否则会出现「按钮可点但点了报错」或反过来的割裂。
  */
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../services/api';
 import type {
   ExportMode,
@@ -40,6 +40,28 @@ import { normalizeDir, parentDirOf } from '../utils/pathNormalize';
 /** 无查询时的空解析结果（稳定引用，避免每次渲染新建）。 */
 const EMPTY_QUERY: QueryParseResult = { terms: [], errors: [], pending: [] };
 
+/** 从未打开过弹窗时的稳定空派生默认值，避免关闭态分配新数组/对象。 */
+const EMPTY_CANDIDATES: PhotoGroupInfo[] = [];
+const EMPTY_COUNTS_BY_FILTER = Object.fromEntries(
+  EXPORT_FILTERS.map((f) => [f.value, 0]),
+) as Record<ExportFilterValue, number>;
+
+interface DerivedExportSnapshot {
+  candidates: PhotoGroupInfo[];
+  countsByFilter: Record<ExportFilterValue, number>;
+  jpgOnlyCount: number;
+  expectedFileCount: number;
+  targetIsSourceDir: boolean;
+}
+
+const EMPTY_DERIVED_SNAPSHOT: DerivedExportSnapshot = {
+  candidates: EMPTY_CANDIDATES,
+  countsByFilter: EMPTY_COUNTS_BY_FILTER,
+  jpgOnlyCount: 0,
+  expectedFileCount: 0,
+  targetIsSourceDir: false,
+};
+
 export interface UseExportFormOptions {
   groups: PhotoGroupInfo[];
   /** LUMEN 引擎是否可用 —— 成片模式的硬前置。 */
@@ -54,6 +76,14 @@ export interface UseExportFormOptions {
    */
   filterMode?: FilterMode;
   queryParse?: QueryParseResult;
+  /**
+   * 是否启用派生计算（默认 `true`，保持既有调用方与单测兼容）。
+   *
+   * 弹窗关闭时传 `false`：跳过 7 次全量 filter 与 2 次 reduce，同时保留上次
+   * 派生快照，供 Modal 150ms 退场淡出时展示稳定计数；重新打开时立即用最新
+   * `groups` / `filterMode` / `queryParse` 重算。
+   */
+  enabled?: boolean;
 }
 
 export interface ExportForm {
@@ -185,6 +215,7 @@ export function useExportForm({
   lumenDetail,
   filterMode = 'all',
   queryParse,
+  enabled = true,
 }: UseExportFormOptions): ExportForm {
   const [mode, setModeRaw] = useState<ExportMode>('copy');
   const [targetFolder, setTargetFolderRaw] = useState('');
@@ -225,41 +256,51 @@ export function useExportForm({
   const setWatermarkSize = useBumpingSetter(setWatermarkSizeRaw, bump);
 
   /**
+   * 上一次 `enabled=true` 提交的派生快照。
+   *
+   * 弹窗关闭后（`enabled` 从 `true` → `false`），Modal 仍有 150ms 退场淡出期，
+   * 期间返回这份快照可避免计数闪成 0；从未打开过时返回 `EMPTY_DERIVED_SNAPSHOT`。
+   */
+  const lastSnapshotRef = useRef<DerivedExportSnapshot>(EMPTY_DERIVED_SNAPSHOT);
+
+  /**
    * `current_query` 档的求值上下文。
    *
    * 刻意用 `matchesQuery` 而不是 `matchesParsedQuery`：后者在语法出错时放行
    * 全部（宫格的行为），而导出绝不能靠猜。错误时 `queryInvalid` 让这一档
    * 候选归零，走既有的「没有候选」校验拦住导出。
    */
-  const filterContext = useMemo<ExportFilterContext>(() => {
+  const filterContext = useMemo<ExportFilterContext | null>(() => {
+    if (!enabled) return null;
     const parsed = queryParse ?? EMPTY_QUERY;
     return {
       matchesChips: (g) => matchesFilter(g, filterMode),
       matchesQuery: (g) => matchesQuery(g, parsed.terms),
       queryInvalid: parsed.errors.length > 0,
     };
-  }, [filterMode, queryParse]);
+  }, [enabled, filterMode, queryParse]);
 
   // `resolveExportFilter` 返回配置表里的常量引用，所以下面这层 useMemo 依赖是稳定的。
   const activeFilter = resolveExportFilter(filter);
-  const candidates = useMemo(
-    () => groups.filter((g) => activeFilter.test(g, filterContext)),
-    [groups, activeFilter, filterContext],
-  );
+  const candidates = useMemo(() => {
+    if (!enabled || !filterContext) return lastSnapshotRef.current.candidates;
+    return groups.filter((g) => activeFilter.test(g, filterContext));
+  }, [enabled, groups, activeFilter, filterContext]);
 
   const countsByFilter = useMemo(() => {
+    if (!enabled || !filterContext) return lastSnapshotRef.current.countsByFilter;
     const counts = {} as Record<ExportFilterValue, number>;
     for (const f of EXPORT_FILTERS) {
       counts[f.value] = groups.filter((g) => f.test(g, filterContext)).length;
     }
     return counts;
-  }, [groups, filterContext]);
+  }, [enabled, groups, filterContext]);
 
   /** 仅含 JPG 的候选组数（成片模式的二次压缩提示用）。 */
-  const jpgOnlyCount = useMemo(
-    () => candidates.reduce((n, g) => (g.raw ? n : n + 1), 0),
-    [candidates],
-  );
+  const jpgOnlyCount = useMemo(() => {
+    if (!enabled) return lastSnapshotRef.current.jpgOnlyCount;
+    return candidates.reduce((n, g) => (g.raw ? n : n + 1), 0);
+  }, [enabled, candidates]);
 
   /**
    * 预计落盘文件数 —— 逐条对齐后端 `export_items` 的复制逻辑：
@@ -269,6 +310,7 @@ export function useExportForm({
    * 成片模式一图一文件，等于候选组数（渲不出的是 failed，不在预计量里承诺）。
    */
   const expectedFileCount = useMemo(() => {
+    if (!enabled) return lastSnapshotRef.current.expectedFileCount;
     if (mode !== 'copy') return candidates.length;
     return candidates.reduce((n, g) => {
       const raw = includeRaw && g.raw ? 1 : 0;
@@ -277,13 +319,14 @@ export function useExportForm({
       const acr = includeJpg && g.jpg && g.hasAcr ? 1 : 0;
       return n + raw + xmp + jpg + acr;
     }, 0);
-  }, [mode, candidates, includeRaw, includeJpg]);
+  }, [enabled, mode, candidates, includeRaw, includeJpg]);
 
   /**
    * 目标目录 = 任一候选的源目录 → 必须拦下（`fs::copy` 同路径会截断原片）。
    * 用 `some` 早退，且不预先建 Set：候选量级在千张以内，可读性优先。
    */
   const targetIsSourceDir = useMemo(() => {
+    if (!enabled) return lastSnapshotRef.current.targetIsSourceDir;
     const target = targetFolder.trim();
     if (!target) return false;
     const normalizedTarget = normalizeDir(target);
@@ -292,7 +335,19 @@ export function useExportForm({
         (p) => p != null && normalizeDir(parentDirOf(p)) === normalizedTarget,
       ),
     );
-  }, [candidates, targetFolder]);
+  }, [enabled, candidates, targetFolder]);
+
+  // 提交后同步更新快照：确保紧随其后的关闭渲染立即拿到最新计数，同时避免在 render 期间写 ref。
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    lastSnapshotRef.current = {
+      candidates,
+      countsByFilter,
+      jpgOnlyCount,
+      expectedFileCount,
+      targetIsSourceDir,
+    };
+  }, [enabled, candidates, countsByFilter, jpgOnlyCount, expectedFileCount, targetIsSourceDir]);
 
   /** 空串 / 纯空白回落到默认值；其余交给 `clampQuality` 夹到 50–100。 */
   const quality =

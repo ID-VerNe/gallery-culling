@@ -14,16 +14,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::Value;
 use tauri::State;
 
+use super::{blocking, blocking_value, lumen_exe, require_lumen, AppState};
 use crate::cullstore;
+use crate::lumen::{self, LumenError, LumenStatus, PreviewVariant, PINNED_LUMEN_VERSION};
+use crate::models::{
+    LumenMaskResult, LumenPreviewResult, LumenRatingConflict, LumenRatingSync, MaskAdjustments,
+};
 use crate::thumbnail::get_cache_dir;
 use crate::xmp;
 use crate::xmp::{legacy_flag_from_label, read_xmp_full, write_xmp};
-use crate::lumen::{self, LumenError, LumenStatus, PreviewVariant, PINNED_LUMEN_VERSION};
-use crate::models::{
-    LumenMaskResult, LumenPreviewResult, LumenRatingConflict, LumenRatingSync, LumenRecipe, MaskAdjustments,
-    ToneAdjustments,
-};
-use super::{blocking, blocking_value, lumen_exe, require_lumen, AppState};
 
 /// 后台跑一次「确保引擎可用」，并把状态变化推给前端（issue #75）。
 ///
@@ -431,64 +430,6 @@ fn sync_ratings_impl(
 
     flush_batches(&mut flag_batches, &mut cursor_updates);
     Ok(result)
-}
-
-/// 读取 LUMEN RAW 侧调色 recipe（宿主调色面板的初始态来源）。
-#[tauri::command]
-pub async fn lumen_get_recipe_cmd(
-    state: State<'_, AppState>,
-    file_path: String,
-) -> Result<LumenRecipe, String> {
-    let settings = state.db.load_settings()?;
-    let unavailable = || LumenRecipe {
-        available: false,
-        tone: ToneAdjustments::default(),
-        monochrome: false,
-    };
-    let Some(exe) = lumen_exe(&settings) else {
-        return Ok(unavailable());
-    };
-
-    blocking("读取 recipe 任务异常", move || {
-        let out = lumen::run_lumen(
-            &exe,
-            "edit.get",
-            &serde_json::json!({ "path": file_path, "full": true }),
-        )
-        .map_err(|e| e.to_string())?;
-        let state_obj = out.get("state").cloned().unwrap_or(serde_json::Value::Null);
-        Ok::<_, String>(LumenRecipe {
-            available: true,
-            tone: lumen::recipe_to_tone(&state_obj),
-            monochrome: state_obj
-                .get("monochrome")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
-        })
-    })
-    .await
-}
-
-/// 把宿主调色面板的 6 个滑杆写入 LUMEN RAW recipe。
-#[tauri::command]
-pub async fn lumen_apply_recipe_cmd(
-    state: State<'_, AppState>,
-    file_path: String,
-    recipe_json: String,
-) -> Result<(), String> {
-    let settings = state.db.load_settings()?;
-    let exe = require_lumen(&settings)?;
-    let runtime = state.lumen.clone();
-
-    blocking("应用 recipe 任务异常", move || {
-        let changes: serde_json::Value =
-            serde_json::from_str(&recipe_json).map_err(|e| format!("调色参数格式错误: {}", e))?;
-        runtime
-            .apply_recipe(&exe, &file_path, &changes)
-            .map_err(|e| e.to_string())?;
-        Ok::<_, String>(())
-    })
-    .await
 }
 
 /// 探测 LUMEN RAW sidecar 的真实能力（命令表 + 内置预设 + AI 可用性）。

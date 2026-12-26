@@ -109,14 +109,29 @@ pub fn collect_mismatches(items: Vec<ExpectedCullState>) -> Vec<CullStateMismatc
 
 /// 撤销/重做前的检查入口。返回空数组 = 磁盘与我们以为什么一致，可以安全覆盖。
 #[tauri::command]
-pub fn check_cull_state_cmd(items: Vec<ExpectedCullState>) -> Vec<CullStateMismatch> {
-    collect_mismatches(items)
+pub async fn check_cull_state_cmd(
+    items: Vec<ExpectedCullState>,
+) -> Result<Vec<CullStateMismatch>, String> {
+    super::blocking_value("磁盘状态检查任务异常", move || {
+        collect_mismatches(items)
+    })
+    .await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+    use std::future::Future;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    fn current_thread_rt() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("建 current_thread 运行时")
+    }
 
     fn expected(over: PartialExpected) -> ExpectedCullState {
         ExpectedCullState {
@@ -294,5 +309,90 @@ mod tests {
         assert!(mismatches[0].detail.contains("色标"));
 
         let _ = fs::remove_file(&xmp_path);
+    }
+
+    #[test]
+    fn blocking_value_runs_on_worker_thread_distinct_from_caller() {
+        let rt = current_thread_rt();
+        let caller_tid = std::thread::current().id();
+        let worker_tid = rt
+            .block_on(super::super::blocking_value("线程检查", move || {
+                std::thread::current().id()
+            }))
+            .expect("blocking_value 应成功");
+        assert_ne!(worker_tid, caller_tid, "工作闭包应在独立阻塞线程执行");
+    }
+
+    #[test]
+    fn check_cull_state_cmd_offloads_500_items_without_stalling_caller_thread() {
+        let dir = std::env::temp_dir().join(format!("gc_cullcheck_async_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("建临时目录");
+
+        let mut items = Vec::with_capacity(500);
+        for i in 0..500usize {
+            let img = dir.join(format!("IMG_{i:04}.jpg"));
+            // 写 500 个真实 XMP 侧边栏，其中第 0 张制造星级差异
+            let disk_rating = if i == 0 { 4 } else { 2 };
+            xmp::write_xmp(&img, disk_rating, "none", Some("Red")).expect("写 XMP 应成功");
+            items.push(ExpectedCullState {
+                path: img.to_string_lossy().to_string(),
+                rating: 2,
+                flag: "none".to_string(),
+                label: "Red".to_string(),
+            });
+        }
+
+        // 先测同步基线（collect_mismatches），再测异步命令的调用线程阻塞时长
+        let sync_start = Instant::now();
+        let sync_mismatches = collect_mismatches(items.clone());
+        let sync_elapsed = sync_start.elapsed();
+        assert_eq!(sync_mismatches.len(), 1);
+
+        let rt = current_thread_rt();
+        let sibling_ran = Arc::new(AtomicBool::new(false));
+        let sibling_flag = Arc::clone(&sibling_ran);
+
+        let (first_poll_pending, first_poll_elapsed, async_mismatches) = rt.block_on(async {
+            let mut fut = std::pin::pin!(check_cull_state_cmd(items));
+
+            let poll_start = Instant::now();
+            let pending = std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(fut.as_mut().poll(cx).is_pending())
+            })
+            .await;
+            let poll_elapsed = poll_start.elapsed();
+
+            let sibling = tokio::task::spawn(async move {
+                sibling_flag.store(true, Ordering::SeqCst);
+            });
+            sibling.await.expect("兄弟任务应完成");
+
+            let mismatches = fut.await.expect("check_cull_state_cmd 应成功");
+            (pending, poll_elapsed, mismatches)
+        });
+
+        eprintln!(
+            "[cullcheck 500-item timing] sync_baseline={:?}, async_caller_stall={:?}",
+            sync_elapsed, first_poll_elapsed
+        );
+
+        assert!(
+            first_poll_pending,
+            "500 项 XMP 读取必须在后台阻塞线程运行，首次 poll 不应同步跑完"
+        );
+        assert!(
+            sibling_ran.load(Ordering::SeqCst),
+            "调用线程上的兄弟任务应立即获得调度"
+        );
+        assert!(
+            first_poll_elapsed < Duration::from_millis(50),
+            "调用线程首次 poll 阻塞过长: {:?}（同步基线 {:?}）",
+            first_poll_elapsed,
+            sync_elapsed
+        );
+        assert_eq!(async_mismatches, sync_mismatches);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
