@@ -1,9 +1,12 @@
 /**
  * UX-17 模态滚动锁 / UX-18 快捷键帮助搜索。
  */
+import { useRef } from 'react';
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { act, render, screen, fireEvent } from '@testing-library/react';
 import { Modal, MODAL_EXIT_MS } from './Modal';
+import { ConfirmDialog } from './ConfirmDialog';
+import { UpdateDialog } from './UpdateDialog';
 import { ShortcutHelpModal, matchesShortcut } from './ShortcutHelpModal';
 import { MOUSE_SHORTCUTS, SHORTCUT_GROUPS } from '../utils/shortcutCatalog';
 
@@ -364,5 +367,350 @@ describe('issue #41 —— 模态 presence', () => {
       rerenderModal(false);
       expect(panel()).toBeNull();
     });
+  });
+});
+
+describe('Modal —— 初始焦点、Tab 陷阱与焦点还原', () => {
+  const originalOffsetParent = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    'offsetParent',
+  );
+
+  beforeEach(() => {
+    // jsdom 无布局引擎，offsetParent 默认恒为 null；按非 display:none 返回可见锚点，
+    // 让 Tab 陷阱的可见性过滤与真实浏览器一致。
+    Object.defineProperty(HTMLElement.prototype, 'offsetParent', {
+      configurable: true,
+      get() {
+        return (this as HTMLElement).style.display === 'none' ? null : document.body;
+      },
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    if (originalOffsetParent) {
+      Object.defineProperty(HTMLElement.prototype, 'offsetParent', originalOffsetParent);
+    } else {
+      delete (HTMLElement.prototype as { offsetParent?: unknown }).offsetParent;
+    }
+  });
+
+  it('从 isOpen=false 切到 true 时聚焦 body 内首个可聚焦控件（跳过右上角关闭按钮）', () => {
+    const view = render(
+      <>
+        <button type="button">触发按钮</button>
+        <Modal
+          isOpen={false}
+          onClose={() => {}}
+          title="测试弹窗"
+          footer={<button type="button">确定</button>}
+        >
+          <input aria-label="首个输入" />
+          <button type="button">正文按钮</button>
+        </Modal>
+      </>,
+    );
+
+    const trigger = screen.getByRole('button', { name: '触发按钮' });
+    trigger.focus();
+    expect(trigger).toHaveFocus();
+
+    view.rerender(
+      <>
+        <button type="button">触发按钮</button>
+        <Modal
+          isOpen
+          onClose={() => {}}
+          title="测试弹窗"
+          footer={<button type="button">确定</button>}
+        >
+          <input aria-label="首个输入" />
+          <button type="button">正文按钮</button>
+        </Modal>
+      </>,
+    );
+
+    expect(screen.getByLabelText('首个输入')).toHaveFocus();
+    expect(screen.getByRole('button', { name: '关闭弹窗' })).not.toHaveFocus();
+  });
+
+  it('从 isOpen=false 切到 true 时优先聚焦 initialFocusRef（含 UpdateDialog 的 laterRef）', () => {
+    function CustomModal({ isOpen }: { isOpen: boolean }) {
+      const targetRef = useRef<HTMLButtonElement>(null);
+      return (
+        <>
+          <button type="button">打开自定义</button>
+          <Modal
+            isOpen={isOpen}
+            onClose={() => {}}
+            title="自定义焦点"
+            initialFocusRef={targetRef}
+            footer={
+              <button ref={targetRef} type="button">
+                指定焦点按钮
+              </button>
+            }
+          >
+            <input aria-label="正文输入" />
+          </Modal>
+        </>
+      );
+    }
+
+    const customView = render(<CustomModal isOpen={false} />);
+    screen.getByRole('button', { name: '打开自定义' }).focus();
+    customView.rerender(<CustomModal isOpen />);
+    expect(screen.getByRole('button', { name: '指定焦点按钮' })).toHaveFocus();
+    customView.unmount();
+
+    const updateProps = {
+      version: '2.0.21',
+      body: '更新日志',
+      phase: 'idle' as const,
+      progressText: '',
+      error: null,
+      skipChecked: false,
+      onSkipCheckedChange: vi.fn(),
+      onInstall: vi.fn(),
+      onLater: vi.fn(),
+      onClose: vi.fn(),
+      onRetry: vi.fn(),
+      onOpenReleasePage: vi.fn(),
+    };
+    const updateView = render(
+      <>
+        <button type="button">检查更新</button>
+        <UpdateDialog isOpen={false} {...updateProps} />
+      </>,
+    );
+    const updateTrigger = screen.getByRole('button', { name: '检查更新' });
+    updateTrigger.focus();
+
+    updateView.rerender(
+      <>
+        <button type="button">检查更新</button>
+        <UpdateDialog isOpen {...updateProps} />
+      </>,
+    );
+
+    expect(screen.getByRole('button', { name: '本次暂不更新' })).toHaveFocus();
+    expect(screen.getByRole('checkbox')).not.toHaveFocus();
+    expect(updateTrigger).not.toHaveFocus();
+  });
+
+  it('退场窗口内快速重开时重新把焦点移入弹窗', () => {
+    vi.useFakeTimers();
+    const renderTree = (isOpen: boolean) => (
+      <>
+        <button type="button">触发按钮</button>
+        <Modal isOpen={isOpen} onClose={() => {}} title="重开测试">
+          <input aria-label="弹窗输入" />
+        </Modal>
+      </>
+    );
+
+    const view = render(renderTree(false));
+    const trigger = screen.getByRole('button', { name: '触发按钮' });
+    trigger.focus();
+
+    view.rerender(renderTree(true));
+    expect(screen.getByLabelText('弹窗输入')).toHaveFocus();
+
+    // 关闭后焦点立即还给触发按钮，同时面板处于 150ms 退场窗口内
+    view.rerender(renderTree(false));
+    expect(trigger).toHaveFocus();
+
+    // 在退场定时器到期前重开，焦点应再次进入弹窗
+    view.rerender(renderTree(true));
+    expect(screen.getByLabelText('弹窗输入')).toHaveFocus();
+  });
+
+  it('正向 Tab 与反向 Shift+Tab 在弹窗内循环，且能从面板外把焦点拉回弹窗', () => {
+    render(
+      <>
+        <button type="button">背景按钮</button>
+        <Modal
+          isOpen
+          onClose={() => {}}
+          title="Tab 陷阱"
+          footer={<button type="button">尾按钮</button>}
+        >
+          <input aria-label="中间输入" />
+        </Modal>
+      </>,
+    );
+
+    const outside = screen.getByRole('button', { name: '背景按钮' });
+    const closeBtn = screen.getByRole('button', { name: '关闭弹窗' });
+    const lastBtn = screen.getByRole('button', { name: '尾按钮' });
+    const panel = document.querySelector('[data-modal-panel="true"]') as HTMLElement;
+
+    // 末尾正向 Tab -> 绕回首个可聚焦控件（关闭按钮）
+    lastBtn.focus();
+    const wrapForward = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    window.dispatchEvent(wrapForward);
+    expect(wrapForward.defaultPrevented).toBe(true);
+    expect(closeBtn).toHaveFocus();
+
+    // 首位反向 Shift+Tab -> 绕回末尾按钮
+    const wrapBackward = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(wrapBackward);
+    expect(wrapBackward.defaultPrevented).toBe(true);
+    expect(lastBtn).toHaveFocus();
+
+    // 焦点落在面板自身时，反向 Shift+Tab -> 拉到末尾按钮而非逃出面板
+    panel.focus();
+    const fromPanelBackward = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(fromPanelBackward);
+    expect(fromPanelBackward.defaultPrevented).toBe(true);
+    expect(lastBtn).toHaveFocus();
+
+    // 焦点在面板外时，正向 Tab -> 拉回首个控件
+    outside.focus();
+    expect(outside).toHaveFocus();
+    const recaptureForward = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(recaptureForward);
+    expect(recaptureForward.defaultPrevented).toBe(true);
+    expect(closeBtn).toHaveFocus();
+
+    // 焦点在面板外时，反向 Shift+Tab -> 拉回末尾控件
+    outside.focus();
+    const recaptureBackward = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(recaptureBackward);
+    expect(recaptureBackward.defaultPrevented).toBe(true);
+    expect(lastBtn).toHaveFocus();
+  });
+
+  it('忙碌态无可用控件时（ConfirmDialog / UpdateDialog），Tab 与 Shift+Tab 阻止默认并停留在面板上', () => {
+    const confirmView = render(
+      <>
+        <button type="button">背景触发</button>
+        <ConfirmDialog
+          isOpen={false}
+          onClose={vi.fn()}
+          onConfirm={vi.fn()}
+          title="执行中"
+          message="请稍候"
+          busy
+          busyLabel="处理中…"
+        />
+      </>,
+    );
+
+    const trigger = screen.getByRole('button', { name: '背景触发' });
+    trigger.focus();
+
+    confirmView.rerender(
+      <>
+        <button type="button">背景触发</button>
+        <ConfirmDialog
+          isOpen
+          onClose={vi.fn()}
+          onConfirm={vi.fn()}
+          title="执行中"
+          message="请稍候"
+          busy
+          busyLabel="处理中…"
+        />
+      </>,
+    );
+
+    const confirmPanel = document.querySelector('[data-modal-panel="true"]') as HTMLElement;
+    expect(confirmPanel).toHaveFocus();
+
+    const tabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    window.dispatchEvent(tabEvent);
+    expect(tabEvent.defaultPrevented).toBe(true);
+    expect(confirmPanel).toHaveFocus();
+
+    const shiftTabEvent = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(shiftTabEvent);
+    expect(shiftTabEvent.defaultPrevented).toBe(true);
+    expect(confirmPanel).toHaveFocus();
+
+    confirmView.unmount();
+
+    const updateView = render(
+      <>
+        <button type="button">背景更新</button>
+        <UpdateDialog
+          isOpen
+          version="2.0.21"
+          body="更新说明"
+          phase="downloading"
+          progressText="正在下载 50%"
+          progressPercent={50}
+          error={null}
+          skipChecked={false}
+          onSkipCheckedChange={vi.fn()}
+          onInstall={vi.fn()}
+          onLater={vi.fn()}
+          onClose={vi.fn()}
+          onRetry={vi.fn()}
+          onOpenReleasePage={vi.fn()}
+        />
+      </>,
+    );
+
+    const updatePanel = document.querySelector('[data-modal-panel="true"]') as HTMLElement;
+    expect(updatePanel).toHaveFocus();
+
+    const updateTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    window.dispatchEvent(updateTab);
+    expect(updateTab.defaultPrevented).toBe(true);
+    expect(updatePanel).toHaveFocus();
+    updateView.unmount();
+  });
+
+  it('Esc 或关闭后立即恢复触发元素焦点，并撤销全局快捷键守卫', () => {
+    const onClose = vi.fn();
+    const renderTree = (isOpen: boolean) => (
+      <>
+        <button type="button">打开设置</button>
+        <Modal isOpen={isOpen} onClose={onClose} title="设置">
+          <input aria-label="设置项" />
+        </Modal>
+      </>
+    );
+
+    const view = render(renderTree(false));
+    const trigger = screen.getByRole('button', { name: '打开设置' });
+    trigger.focus();
+
+    view.rerender(renderTree(true));
+    expect(screen.getByLabelText('设置项')).toHaveFocus();
+    expect(document.querySelector('[role="dialog"][aria-modal="true"]')).not.toBeNull();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    view.rerender(renderTree(false));
+    expect(trigger).toHaveFocus();
+    expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull();
   });
 });
