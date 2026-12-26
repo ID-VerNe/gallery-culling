@@ -24,6 +24,7 @@ interface CleanupResultBanner {
   mode: CleanupMode;
   cleanedGroups: number;
   keptGroups: number;
+  excludedEditedCount: number;
   outcome: CleanupOutcome;
 }
 
@@ -52,7 +53,9 @@ export const RejectedCleanupModal: React.FC<RejectedCleanupModalProps> = ({
   onError,
 }) => {
   const blockReasonId = useId();
+  const includeEditedId = useId();
   const [mode, setMode] = useState<CleanupMode>('trash');
+  const [includeEdited, setIncludeEdited] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
   const [result, setResult] = useState<CleanupResultBanner | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
@@ -62,16 +65,24 @@ export const RejectedCleanupModal: React.FC<RejectedCleanupModalProps> = ({
   // 运行期间自身占用 cleanup 锁，不应显示「被其它任务阻塞」提示。
   const blockedReason = isRunning ? null : mutex.blockReason('cleanup');
 
-  // 每次重新打开时重置上次执行结果，保持初始态干净。
+  // 每次重新打开时重置上次执行结果，并恢复「默认排除精修成果」的安全初值。
   useEffect(() => {
     if (isOpen) {
+      setIncludeEdited(false);
       setResult(null);
       setRunError(null);
     }
   }, [isOpen]);
 
   const rejectedGroups = useMemo(() => getRejectedGroups(groups), [groups]);
-  const summary = useMemo(() => summarizeRejectedGroups(rejectedGroups), [rejectedGroups]);
+  const summary = useMemo(
+    () => summarizeRejectedGroups(rejectedGroups, { includeEdited }),
+    [rejectedGroups, includeEdited],
+  );
+  const targetPaths = useMemo(
+    () => collectCleanupPaths(rejectedGroups, { includeEdited }),
+    [rejectedGroups, includeEdited],
+  );
 
   const summaryParts = useMemo(() => {
     const parts = [
@@ -80,20 +91,27 @@ export const RejectedCleanupModal: React.FC<RejectedCleanupModalProps> = ({
       `${summary.rawCount} RAW`,
     ];
     if (summary.editedCount > 0) {
-      parts.push(`${summary.editedCount} 精修`);
+      parts.push(
+        includeEdited
+          ? `含 ${summary.editedCount} 精修`
+          : `已排除 ${summary.editedCount} 精修`,
+      );
     }
     parts.push(`${summary.sidecarCount} XMP/ACR 旁车`);
     parts.push(`约 ${formatCleanupSize(summary.estimatedBytes)}`);
     return parts.join(' · ');
-  }, [summary]);
+  }, [summary, includeEdited]);
 
-  const canConfirm = !isRunning && rejectedGroups.length > 0 && !blockedReason;
+  const canConfirm =
+    !isRunning && rejectedGroups.length > 0 && targetPaths.length > 0 && !blockedReason;
 
   const handleConfirm = async () => {
     if (!canConfirm) return;
 
     const targetGroups = rejectedGroups;
-    const filePaths = collectCleanupPaths(targetGroups);
+    const scopeOptions = { includeEdited };
+    const filePaths = collectCleanupPaths(targetGroups, scopeOptions);
+    const excludedEditedCount = includeEdited ? 0 : summary.editedCount;
     setIsRunning(true);
     setResult(null);
     setRunError(null);
@@ -108,6 +126,7 @@ export const RejectedCleanupModal: React.FC<RejectedCleanupModalProps> = ({
       const { cleanedGroupIds, failedGroupIds } = partitionCleanedGroups(
         targetGroups,
         failedPaths,
+        scopeOptions,
       );
 
       if (cleanedGroupIds.length > 0) {
@@ -118,6 +137,7 @@ export const RejectedCleanupModal: React.FC<RejectedCleanupModalProps> = ({
         mode,
         cleanedGroups: cleanedGroupIds.length,
         keptGroups: failedGroupIds.length,
+        excludedEditedCount,
         outcome,
       });
 
@@ -177,6 +197,37 @@ export const RejectedCleanupModal: React.FC<RejectedCleanupModalProps> = ({
       <div className="bg-background-base border border-border-default rounded-lg px-3 py-2.5">
         <p className="text-xs font-medium text-white tabular-nums">{summaryParts}</p>
       </div>
+
+      {/* 精修成果保护提示：存在 group.edited 时强提示默认排除，需手动勾选才会纳入清理 */}
+      {summary.editedCount > 0 && (
+        <div
+          role="note"
+          className="p-3 bg-amber-950/40 border border-amber-800/50 rounded-lg flex flex-col gap-2 text-amber-200 text-xs"
+        >
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span className="leading-snug">
+              {includeEdited
+                ? `注意：已勾选一并清理 ${summary.editedCount} 个精修成果文件，将随淘汰原片一同移出，请确认不再需要这些精修成品。`
+                : `检测到 ${summary.editedCount} 个精修成果文件，默认已排除，不会被清理。`}
+            </span>
+          </div>
+          <label
+            htmlFor={includeEditedId}
+            className="flex items-center gap-2 pl-6 text-[11px] text-amber-200/90 cursor-pointer select-none"
+          >
+            <input
+              id={includeEditedId}
+              type="checkbox"
+              checked={includeEdited}
+              disabled={isRunning}
+              onChange={(e) => setIncludeEdited(e.target.checked)}
+              className="focus-ring rounded border-amber-800/50 bg-background-base accent-rose-600 disabled:opacity-40"
+            />
+            <span>一并清理精修成果（高风险，默认排除）</span>
+          </label>
+        </div>
+      )}
 
       {/* 处理方式选择 */}
       <div className="flex flex-col gap-2">
@@ -262,6 +313,9 @@ export const RejectedCleanupModal: React.FC<RejectedCleanupModalProps> = ({
             已完成{result.mode === 'trash' ? '回收站清理' : ' _Rejected 隔离'}：移出{' '}
             {result.cleanedGroups} 组照片，成功处理 {result.outcome.succeeded} 个文件
             {result.outcome.skipped > 0 ? `，跳过 ${result.outcome.skipped} 个不存在项` : ''}
+            {result.excludedEditedCount > 0
+              ? `，已保留 ${result.excludedEditedCount} 个精修成果未动`
+              : ''}
             。
           </span>
         </div>

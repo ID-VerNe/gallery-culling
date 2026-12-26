@@ -194,4 +194,106 @@ describe('RejectedCleanupModal', () => {
     expect(screen.getByText(/D:\/RAW\/IMG_0001\.ARW（文件被占用）/)).toBeInTheDocument();
     expect(onError).toHaveBeenCalledTimes(1);
   });
+
+  it('存在精修成果时默认排除并突出提示，仅在显式勾选后才一并清理', async () => {
+    const user = userEvent.setup();
+    mockInvokeCommand('trash_photos_cmd', { succeeded: 4, skipped: 0, failed: [] });
+
+    const groupsWithEdited: PhotoGroupInfo[] = [
+      {
+        ...SAMPLE_GROUPS[0],
+        edited: {
+          name: 'IMG_0001_edit.tif',
+          extension: 'tif',
+          path: 'D:/JPG/IMG_0001_edit.tif',
+          size: 10_000_000,
+          mtime: 1,
+        },
+      },
+    ];
+
+    const { rerender } = render(
+      <TaskMutexProvider>
+        <RejectedCleanupModal
+          isOpen
+          onClose={vi.fn()}
+          groups={groupsWithEdited}
+          onGroupsCleaned={vi.fn()}
+        />
+      </TaskMutexProvider>,
+    );
+
+    // 默认排除精修：汇总显示「已排除 1 精修」，且体积不含 10MB 精修文件（28MB ≈ 26.7 MB）
+    expect(screen.getByText(/已排除 1 精修/)).toBeInTheDocument();
+    expect(screen.getByText(/约 26\.7 MB/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/检测到 1 个精修成果文件，默认已排除，不会被清理/),
+    ).toBeInTheDocument();
+
+    const checkbox = screen.getByRole('checkbox', {
+      name: /一并清理精修成果（高风险，默认排除）/,
+    });
+    expect(checkbox).not.toBeChecked();
+
+    // 默认确认：绝不传 edited 路径
+    await user.click(screen.getByRole('button', { name: '确认清理 (1 组)' }));
+    await waitFor(() => {
+      expect(invokeCount('trash_photos_cmd')).toBe(1);
+    });
+    expect(lastInvokeArgs('trash_photos_cmd')).toEqual({
+      filePaths: [
+        'D:/JPG/IMG_0001.JPG',
+        'D:/RAW/IMG_0001.ARW',
+        'D:/RAW/IMG_0001.xmp',
+        'D:/JPG/IMG_0001.acr',
+      ],
+    });
+    expect(screen.getByRole('status')).toHaveTextContent(/已保留 1 个精修成果未动/);
+
+    // 显式勾选后：文案变为风险警告，体积计入精修文件（38MB ≈ 36.2 MB），确认时才传入 edited 路径
+    await user.click(checkbox);
+    expect(checkbox).toBeChecked();
+    expect(screen.getByText(/含 1 精修/)).toBeInTheDocument();
+    expect(screen.getByText(/约 36\.2 MB/)).toBeInTheDocument();
+    expect(screen.getByText(/注意：已勾选一并清理 1 个精修成果文件/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '确认清理 (1 组)' }));
+    await waitFor(() => {
+      expect(invokeCount('trash_photos_cmd')).toBe(2);
+    });
+    expect(lastInvokeArgs('trash_photos_cmd')).toEqual({
+      filePaths: [
+        'D:/JPG/IMG_0001.JPG',
+        'D:/RAW/IMG_0001.ARW',
+        'D:/JPG/IMG_0001_edit.tif',
+        'D:/RAW/IMG_0001.xmp',
+        'D:/JPG/IMG_0001.acr',
+      ],
+    });
+
+    // 关闭再重新打开后，必须恢复为未勾选（默认排除）
+    rerender(
+      <TaskMutexProvider>
+        <RejectedCleanupModal
+          isOpen={false}
+          onClose={vi.fn()}
+          groups={groupsWithEdited}
+          onGroupsCleaned={vi.fn()}
+        />
+      </TaskMutexProvider>,
+    );
+    rerender(
+      <TaskMutexProvider>
+        <RejectedCleanupModal
+          isOpen
+          onClose={vi.fn()}
+          groups={groupsWithEdited}
+          onGroupsCleaned={vi.fn()}
+        />
+      </TaskMutexProvider>,
+    );
+    expect(
+      screen.getByRole('checkbox', { name: /一并清理精修成果（高风险，默认排除）/ }),
+    ).not.toBeChecked();
+  });
 });

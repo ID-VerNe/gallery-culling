@@ -444,7 +444,14 @@ pub fn quarantine_paths(file_paths: &[String]) -> CleanupOutcome {
 }
 
 #[tauri::command]
-pub async fn trash_photos_cmd(file_paths: Vec<String>) -> Result<CleanupOutcome, String> {
+pub async fn trash_photos_cmd(
+    state: State<'_, AppState>,
+    file_paths: Vec<String>,
+) -> Result<CleanupOutcome, String> {
+    let _guard = state
+        .tasks
+        .try_begin(crate::taskgate::Activity::Cleanup)
+        .map_err(|e| e.to_string())?;
     blocking("移动至回收站失败", move || {
         Ok::<_, String>(trash_paths_with(&file_paths, |path| {
             trash::delete(path).map_err(|e| format!("无法移至回收站：{}", e))
@@ -454,7 +461,14 @@ pub async fn trash_photos_cmd(file_paths: Vec<String>) -> Result<CleanupOutcome,
 }
 
 #[tauri::command]
-pub async fn quarantine_photos_cmd(file_paths: Vec<String>) -> Result<CleanupOutcome, String> {
+pub async fn quarantine_photos_cmd(
+    state: State<'_, AppState>,
+    file_paths: Vec<String>,
+) -> Result<CleanupOutcome, String> {
+    let _guard = state
+        .tasks
+        .try_begin(crate::taskgate::Activity::Cleanup)
+        .map_err(|e| e.to_string())?;
     blocking("移至 _Rejected 子目录失败", move || {
         Ok::<_, String>(quarantine_paths(&file_paths))
     })

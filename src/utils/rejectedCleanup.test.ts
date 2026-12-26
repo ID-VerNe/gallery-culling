@@ -48,7 +48,7 @@ describe('rejectedCleanup 工具函数', () => {
     expect(getRejectedGroups(groups).map((g) => g.id)).toEqual(['b', 'd']);
   });
 
-  it('summarizeRejectedGroups 准确统计组数、JPG、RAW、精修、旁车与体积', () => {
+  it('summarizeRejectedGroups 默认排除精修体积，仅在 includeEdited: true 时计入体积', () => {
     const groups = [
       makeGroup({
         id: 'g1',
@@ -74,11 +74,20 @@ describe('rejectedCleanup 工具函数', () => {
       rawCount: 2,
       editedCount: 1,
       sidecarCount: 3, // g1 的 xmp + acr，加上 g2 的 xmp
+      estimatedBytes: 50_000_000, // 默认不含 A_edit.tif 的 10MB
+    });
+
+    expect(summarizeRejectedGroups(groups, { includeEdited: true })).toEqual({
+      groupCount: 2,
+      jpgCount: 1,
+      rawCount: 2,
+      editedCount: 1,
+      sidecarCount: 3,
       estimatedBytes: 60_000_000,
     });
   });
 
-  it('expandGroupCleanupPaths 展开 JPG / RAW / 精修 / .xmp / 非 RAW .acr 并去重', () => {
+  it('expandGroupCleanupPaths 默认排除精修成果，显式开启 includeEdited 时才纳入', () => {
     const group = makeGroup({
       jpg: { name: 'A.JPG', extension: 'jpg', path: 'D:/shoot/A.JPG', size: 100, mtime: 1 },
       raw: { name: 'A.ARW', extension: 'arw', path: 'D:/shoot/A.ARW', size: 200, mtime: 1 },
@@ -90,10 +99,34 @@ describe('rejectedCleanup 工具函数', () => {
     expect(expandGroupCleanupPaths(group)).toEqual([
       'D:/shoot/A.JPG',
       'D:/shoot/A.ARW',
+      'D:/shoot/A.xmp',
+      'D:/shoot/A.acr',
+    ]);
+
+    expect(expandGroupCleanupPaths(group, { includeEdited: true })).toEqual([
+      'D:/shoot/A.JPG',
+      'D:/shoot/A.ARW',
       'D:/shoot/A_edit.jpg',
       'D:/shoot/A.xmp',
       'D:/shoot/A.acr',
     ]);
+  });
+
+  it('partitionCleanedGroups 在默认排除精修时不移除仅含精修的组', () => {
+    const editedOnly = makeGroup({
+      id: 'e1',
+      edited: { name: 'E_edit.tif', extension: 'tif', path: 'D:/JPG/E_edit.tif', size: 100, mtime: 1 },
+    });
+
+    expect(partitionCleanedGroups([editedOnly], [])).toEqual({
+      cleanedGroupIds: [],
+      failedGroupIds: [],
+    });
+
+    expect(partitionCleanedGroups([editedOnly], [], { includeEdited: true })).toEqual({
+      cleanedGroupIds: ['e1'],
+      failedGroupIds: [],
+    });
   });
 
   it('collectCleanupPaths 跨组去重', () => {

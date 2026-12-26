@@ -5,9 +5,15 @@ export interface RejectedCleanupSummary {
   groupCount: number;
   jpgCount: number;
   rawCount: number;
+  /** 淘汰组中带有精修成果（`group.edited`）的文件数量（无论是否勾选清理均统计，用于界面强提示）。 */
   editedCount: number;
   sidecarCount: number;
   estimatedBytes: number;
+}
+
+export interface CleanupScopeOptions {
+  /** 是否一并清理精修成果（`group.edited`）。默认 `false`，避免误删精修成品。 */
+  includeEdited?: boolean;
 }
 
 /**
@@ -27,10 +33,17 @@ export function getRejectedGroups(groups: readonly PhotoGroupInfo[]): PhotoGroup
   return groups.filter((g) => g.flag === 'reject');
 }
 
-/** 统计淘汰组的 JPG、RAW、精修文件、已知旁车数量与预计可回收体积。 */
+/**
+ * 统计淘汰组的 JPG、RAW、精修文件、已知旁车数量与预计可回收体积。
+ *
+ * 默认排除 `group.edited`（不计入 `estimatedBytes`），仅在 `options.includeEdited === true`
+ * 时将精修成果体积计入预计可回收体积；`editedCount` 始终反映存在的精修成果数量以供弹窗警示。
+ */
 export function summarizeRejectedGroups(
   rejectedGroups: readonly PhotoGroupInfo[],
+  options?: CleanupScopeOptions,
 ): RejectedCleanupSummary {
+  const includeEdited = options?.includeEdited ?? false;
   let jpgCount = 0;
   let rawCount = 0;
   let editedCount = 0;
@@ -48,7 +61,9 @@ export function summarizeRejectedGroups(
     }
     if (g.edited) {
       editedCount += 1;
-      estimatedBytes += g.edited.size;
+      if (includeEdited) {
+        estimatedBytes += g.edited.size;
+      }
     }
     if (g.hasXmp) {
       sidecarCount += 1;
@@ -70,12 +85,17 @@ export function summarizeRejectedGroups(
 }
 
 /**
- * 将单个淘汰照片组展开为待清理文件路径（JPG / RAW / 精修 / 已知 `.xmp` 与非 RAW `.acr`）。
+ * 将单个淘汰照片组展开为待清理文件路径（JPG / RAW / 已知 `.xmp` 与非 RAW `.acr`；
+ * 仅在 `options.includeEdited === true` 时才纳入精修成果 `group.edited`）。
  *
  * 后端 `expand_cleanup_paths` 也会在磁盘上补齐现存 `.xmp`/`.acr` 旁车并去重，
  * 保证即便内存状态尚未刷新也不会留下孤立旁车。
  */
-export function expandGroupCleanupPaths(group: PhotoGroupInfo): string[] {
+export function expandGroupCleanupPaths(
+  group: PhotoGroupInfo,
+  options?: CleanupScopeOptions,
+): string[] {
+  const includeEdited = options?.includeEdited ?? false;
   const paths: string[] = [];
   const seen = new Set<string>();
   const push = (p: string | undefined) => {
@@ -89,7 +109,9 @@ export function expandGroupCleanupPaths(group: PhotoGroupInfo): string[] {
 
   push(group.jpg?.path);
   push(group.raw?.path);
-  push(group.edited?.path);
+  if (includeEdited) {
+    push(group.edited?.path);
+  }
 
   if (group.hasXmp) {
     const primary = group.raw?.path ?? group.jpg?.path;
@@ -102,13 +124,16 @@ export function expandGroupCleanupPaths(group: PhotoGroupInfo): string[] {
   return paths;
 }
 
-/** 汇总所有淘汰组的去重文件路径列表，用于调用后端清理命令。 */
-export function collectCleanupPaths(rejectedGroups: readonly PhotoGroupInfo[]): string[] {
+/** 汇总所有淘汰组的去重文件路径列表，用于调用后端清理命令。默认排除 `group.edited`。 */
+export function collectCleanupPaths(
+  rejectedGroups: readonly PhotoGroupInfo[],
+  options?: CleanupScopeOptions,
+): string[] {
   const paths: string[] = [];
   const seen = new Set<string>();
 
   for (const group of rejectedGroups) {
-    for (const p of expandGroupCleanupPaths(group)) {
+    for (const p of expandGroupCleanupPaths(group, options)) {
       const key = normalizeFilePath(p);
       if (!seen.has(key)) {
         seen.add(key);
@@ -121,10 +146,10 @@ export function collectCleanupPaths(rejectedGroups: readonly PhotoGroupInfo[]): 
 }
 
 /**
- * 列出一个照片组关联的所有可能路径（媒体文件 + 对应 `.xmp` + 非 RAW `.acr`），
+ * 列出一个照片组本次清理范围内的所有可能路径（媒体文件 + 对应 `.xmp` + 非 RAW `.acr`），
  * 用于部分失败时判断该组是否受到影响。
  */
-function allPossibleGroupKeys(group: PhotoGroupInfo): string[] {
+function allPossibleGroupKeys(group: PhotoGroupInfo, includeEdited: boolean): string[] {
   const keys: string[] = [];
   const addMedia = (p: string | undefined, isRaw: boolean) => {
     if (!p) return;
@@ -136,7 +161,9 @@ function allPossibleGroupKeys(group: PhotoGroupInfo): string[] {
   };
   addMedia(group.jpg?.path, false);
   addMedia(group.raw?.path, true);
-  addMedia(group.edited?.path, false);
+  if (includeEdited) {
+    addMedia(group.edited?.path, false);
+  }
   return keys;
 }
 
@@ -144,18 +171,26 @@ function allPossibleGroupKeys(group: PhotoGroupInfo): string[] {
  * 按后端返回的失败路径，把淘汰组拆分为「已完全清理」与「存在失败、需保留在画廊中」。
  *
  * 只要某组内的任意文件（含磁盘上展开出的旁车）清理失败，该组就必须留在画廊状态里，
- * 绝不让用户失去对残留文件的追踪。
+ * 绝不让用户失去对残留文件的追踪；若某组在当前清理范围下没有任何待清理文件（例如仅含
+ * 被排除的精修文件），也不将其移出画廊。
  */
 export function partitionCleanedGroups(
   rejectedGroups: readonly PhotoGroupInfo[],
   failedPaths: readonly string[],
+  options?: CleanupScopeOptions,
 ): { cleanedGroupIds: string[]; failedGroupIds: string[] } {
+  const includeEdited = options?.includeEdited ?? false;
   const failedSet = new Set(failedPaths.map(normalizeFilePath));
   const cleanedGroupIds: string[] = [];
   const failedGroupIds: string[] = [];
 
   for (const group of rejectedGroups) {
-    const hasFailure = allPossibleGroupKeys(group).some((key) => failedSet.has(key));
+    if (expandGroupCleanupPaths(group, options).length === 0) {
+      continue;
+    }
+    const hasFailure = allPossibleGroupKeys(group, includeEdited).some((key) =>
+      failedSet.has(key),
+    );
     if (hasFailure) {
       failedGroupIds.push(group.id);
     } else {
