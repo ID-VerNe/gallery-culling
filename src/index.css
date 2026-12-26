@@ -239,6 +239,9 @@
     --color-border-default: rgb(255 255 255 / 45%);
     /* PD-5：--color-border-strong 令牌零使用已删（issue #18），这里同步去掉覆盖。 */
     --color-scrollbar-thumb: rgb(255 255 255 / 40%);
+    /* 模态面板底色：高对比下从 22 22 22 抬升至 34 34 34，与暗色遮罩拉出清晰边界，
+       同时保持低于 Toast（40 40 40）的浮层层级。 */
+    --color-bg-panel-rgb: 34 34 34;
     /* Toast 底色（issue #18 · PC-3）：基线 28 28 28 在高对比下与 #0A0A0A app
        底色对比不足，这里提到 40 让面板从页面底色里浮起。原先硬编码 #1c1c1c
        绕过了这条 :root 覆盖，改令牌后恢复受控。 */
