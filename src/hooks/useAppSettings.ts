@@ -132,6 +132,7 @@ export function useAppSettings(onFoldersLoaded?: (s: AppSettings) => void) {
     recentFolders: settings?.recentFolders ?? [],
     applySettings,
     persistFolders,
+    persistIncludeSubfolders,
     removeRecentFolder,
     clearRecentFolders,
     lumenRefreshToken,
