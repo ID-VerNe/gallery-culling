@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { api } from '../services/api';
 import { useToast } from '../components/Toast';
 import { useTaskProgress } from './useTaskProgress';
@@ -8,11 +8,13 @@ import type {
   FolderProbe,
   PhotoGroupInfo,
   RecentFolderEntry,
+  SortDirection,
   SortOrder,
   ToneAdjustments,
 } from '../types';
 import { folderDisplayName, folderProbeSummary } from '../utils/folderDetection';
 import { isSameDir } from '../utils/pathNormalize';
+import { SORT_ORDER_LABELS, sortPhotoGroups } from '../utils/sortPhotoGroups';
 
 interface ScanResult {
   groups: PhotoGroupInfo[];
@@ -76,6 +78,7 @@ export function useFolderScan(opts: {
     raw: string,
     sortOrder: SortOrder,
     includeSubfolders?: boolean,
+    sortDirection?: SortDirection,
   ) => void;
   /** 切换「包含子目录」开关时立即持久化设置。 */
   persistIncludeSubfolders?: (includeSubfolders: boolean) => void;
@@ -95,6 +98,7 @@ export function useFolderScan(opts: {
   const [rawFolder, setRawFolder] = useState('');
   const [sortOrder, setSortOrder] = useState<SortOrder>('time_filename');
   const [includeSubfolders, setIncludeSubfolders] = useState(false);
+  const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
   const [isLoading, setIsLoading] = useState(false);
   /**
    * UX-15：最近一次扫描的真实失败原因（`null` = 无失败）。
@@ -136,10 +140,11 @@ export function useFolderScan(opts: {
 
       try {
         const res = await api.scanFolders(targetJpg, targetRaw, sortOrder, includeSubfolders || undefined);
+        const sortedGroups = sortPhotoGroups(res.groups, sortOrder, sortDirection);
 
         // Populate initial tones from XMP
         const initialTones: Record<string, ToneAdjustments> = {};
-        res.groups.forEach((g) => {
+        sortedGroups.forEach((g) => {
           if (g.tone) initialTones[g.id] = g.tone;
         });
 
@@ -147,7 +152,7 @@ export function useFolderScan(opts: {
         const history = await api.loadSession(scannedJpgFolder);
 
         onScanned(
-          res.groups,
+          sortedGroups,
           initialTones,
           history ? history[0] : null,
           selectedIndexAtStart,
@@ -155,14 +160,14 @@ export function useFolderScan(opts: {
         );
 
         // Save as default in settings
-        persistFolders(targetJpg, targetRaw, sortOrder, includeSubfolders);
+        persistFolders(targetJpg, targetRaw, sortOrder, includeSubfolders, sortDirection);
 
         // #66：扫描结果同样是识别真值 —— 手填路径（不经过 browse）也能看到
         // 「这次到底扫到了什么」，避免「RAW 被静默忽略」再次发生。
-        const detection = deriveDetection(res.groups);
+        const detection = deriveDetection(sortedGroups);
         setFolderDetection(detection);
 
-        if (res.groups.length === 0) {
+        if (sortedGroups.length === 0) {
           // 0 组不是「成功」，需要给下一步：开启包含子目录或换目录。
           toast.info(
             includeSubfolders
@@ -170,15 +175,7 @@ export function useFolderScan(opts: {
               : '扫描完成，但这个文件夹里没有可识别的 JPG / RAW 照片。\n如果照片在子文件夹里，请开启顶栏「包含子目录」开关后重新扫描，或选择具体子文件夹。',
           );
         } else {
-          toast.success(
-            `扫描完成，共 ${res.groups.length} 组照片。已按${
-              sortOrder === 'time_filename'
-                ? '拍摄时间'
-                : sortOrder === 'filename'
-                  ? '文件名'
-                  : '星级'
-            }排序。`,
-          );
+          toast.success(`扫描完成，共 ${sortedGroups.length} 组照片。已按${SORT_ORDER_LABELS[sortOrder]}排序。`);
         }
       } catch (err) {
         // 取消不是失败：后端以哨兵文案 `任务已取消` 返回，必须按「已取消」呈现，
@@ -201,6 +198,7 @@ export function useFolderScan(opts: {
     },
     [
       sortOrder,
+      sortDirection,
       includeSubfolders,
       toast,
       scanStart,
@@ -226,38 +224,6 @@ export function useFolderScan(opts: {
       toast.error(`取消扫描失败：${String(err)}\n扫描可能仍在进行，请稍后重试。`);
     });
   }, [scanCancel, toast]);
-
-  // Re-scan when the sort order changes —— **仅限用户主动改排序**。
-  //
-  // 上一版从 onChange 里直接调 `handleScan()`，闭包拿到的是**旧** sortOrder，
-  // 每次改排序都用旧值重扫（F-12）—— 改成 effect 监听 [sortOrder]，由新值驱动。
-  //
-  // 旧版用「跳过首次」guard 想挡住「settings 回填顺带带回的 sortOrder」，
-  // 但 settings 是**异步**加载（useAppSettings 在 useEffect 里 fetch），回填
-  // 必然晚于本 effect 首次运行 —— guard 早已置位，迟到变化照样触发扫描：
-  // 打开应用即静默自动扫描（2026-10-15 e2e run5 实锤：该次自动扫描与手动
-  // 扫描并发，两次会话恢复把用户的点击覆盖掉）。
-  //
-  // 改为「来源标记」：只有经 `handleSortOrderChange`（用户操作）的改动才重扫；
-  // settings 回填走裸 `setSortOrder`，不置标记、不触发。
-  const sortOrderChangedByUser = useRef(false);
-  const handleSortOrderChange = useCallback((order: SortOrder) => {
-    sortOrderChangedByUser.current = true;
-    setSortOrder(order);
-  }, []);
-  useEffect(() => {
-    // 无条件消费标记：即使本次变化不触发扫描，也不给下次留脏状态。
-    const byUser = sortOrderChangedByUser.current;
-    sortOrderChangedByUser.current = false;
-    if (!byUser) return;
-    if (!jpgFolder.trim()) return;
-    void handleScan();
-    // 依赖刻意是 [sortOrder] 而非 [handleScan]：
-    // handleScan 的 identity 会被 persistFolders（settings 读回后重建）与
-    // onScanned 带动而抖动，挂在它上面会让**设置加载完就凭空扫一次目录**。
-    // 这里只在排序真的变了时重扫 —— 与拆分前的行为逐字一致。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sortOrder]);
 
   // 目录选择失败（无权限 / 对话框起不来）必须报出来：静默返回空会让用户
   // 以为按钮坏了。用当前值作为对话框起始位置。
@@ -424,6 +390,7 @@ export function useFolderScan(opts: {
     rawFolder,
     sortOrder,
     includeSubfolders,
+    sortDirection,
     isLoading,
     scanError,
     scanTask,
@@ -442,10 +409,8 @@ export function useFolderScan(opts: {
     setRawFolder,
     /** 裸 setter：settings 回填专用（不触发持久化）。 */
     setIncludeSubfolders,
-    /** 裸 setter：settings 回填专用（不触发重扫）。用户改排序走 handleSortOrderChange。 */
     setSortOrder,
-    /** 用户主动改排序：置来源标记并触发重扫。 */
-    handleSortOrderChange,
+    setSortDirection,
     dismissScanError: useCallback(() => setScanError(null), []),
   };
 }

@@ -59,24 +59,76 @@ describe('扫描重扫触发条件（settings 回填 vs 用户改排序）', () 
     expect(invokeCount('scan_folders_cmd')).toBe(0);
   });
 
-  it('用户主动改排序会重扫（核心行为保留）', async () => {
-    // 库值与初始值一致：回填不产生 sortOrder 变化，排除干扰
+  it('用户主动改排序与切换方向走内存重排，不触发重扫，保留当前选中与撤销栈', async () => {
+    const richGroups = [
+      makeGroup('dsc_1001', {
+        baseName: 'DSC_1001',
+        rating: 1,
+        flag: 'none',
+        label: 'Blue',
+        exif: { dateTime: '2025:01:01 10:00:00', cameraModel: 'Sony A7R V' },
+      }),
+      makeGroup('dsc_1002', {
+        baseName: 'DSC_1002',
+        rating: 5,
+        flag: 'pick',
+        label: 'Red',
+        exif: { dateTime: '2025:01:01 10:01:00', cameraModel: 'Canon R5' },
+      }),
+      makeGroup('dsc_1003', {
+        baseName: 'DSC_1003',
+        rating: 3,
+        flag: 'reject',
+        label: '',
+        exif: { dateTime: '2025:01:01 10:02:00', cameraModel: 'Nikon Z8' },
+      }),
+    ];
     mockStartup('time_filename');
+    mockInvokeCommand('scan_folders_cmd', {
+      ...scanResult,
+      groups: richGroups,
+      totalCount: richGroups.length,
+    });
+    mockInvokeCommand('update_rating_flag_cmd', true);
 
     render(<App />);
     const btn = await screen.findByRole('button', { name: '扫描照片目录' });
     await waitFor(() => expect(btn).toBeEnabled());
 
-    // 先手动扫描一次，建立 jpgFolder
+    // 先手动扫描一次
     fireEvent.click(btn);
     await screen.findByText(/扫描完成/);
     expect(invokeCount('scan_folders_cmd')).toBe(1);
 
-    // 用户改排序 → 必须以新排序重扫
+    // 选中 DSC_1003（第 3 张）并打 4 星，建立一条可撤销记录
+    fireEvent.click(screen.getByRole('option', { name: /DSC_1003/ }));
+    await waitFor(() =>
+      expect(screen.getByLabelText('当前第 3 张，共 3 张')).toBeInTheDocument(),
+    );
+    fireEvent.keyDown(window, { key: '4' });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /撤销/ })).toBeEnabled(),
+    );
+
+    // 改排序为星级（默认降序：DSC_1002(5★), DSC_1003(4★), DSC_1001(1★)）
     fireEvent.change(screen.getByLabelText('照片排序方式'), {
-      target: { value: 'filename' },
+      target: { value: 'rating' },
     });
-    await waitFor(() => expect(invokeCount('scan_folders_cmd')).toBe(2));
+
+    // 零额外 scan_folders_cmd 调用；DSC_1003 移至第 2 位且依然保持选中；撤销栈保留
+    expect(invokeCount('scan_folders_cmd')).toBe(1);
+    await waitFor(() =>
+      expect(screen.getByLabelText('当前第 2 张，共 3 张')).toBeInTheDocument(),
+    );
+    expect(screen.getByRole('button', { name: /撤销/ })).toBeEnabled();
+
+    // 点击方向切换为升序（DSC_1001(1★), DSC_1003(4★), DSC_1002(5★)），再切回文件名降序
+    const dirBtn = screen.getByRole('button', { name: /切换排序方向/ });
+    expect(dirBtn).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(dirBtn);
+    expect(dirBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(invokeCount('scan_folders_cmd')).toBe(1);
+    expect(screen.getByRole('button', { name: /撤销/ })).toBeEnabled();
   });
 });
 

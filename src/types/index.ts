@@ -37,7 +37,14 @@ export type CullFlag = 'none' | 'pick' | 'reject';
  */
 export type ColorLabel = 'Red' | 'Yellow' | 'Green' | 'Blue' | 'Purple';
 export type ViewMode = 'single' | 'split' | 'before_after';
-export type SortOrder = 'time_filename' | 'filename' | 'rating';
+export type SortDirection = 'asc' | 'desc';
+export type SortOrder =
+  | 'time_filename'
+  | 'filename'
+  | 'rating'
+  | 'flag'
+  | 'color_label'
+  | 'camera_model';
 export type FilterMode =
   | 'all'
   | 'pick'
@@ -111,6 +118,7 @@ export interface AppSettings {
   photoshopPath: string;
   thumbnailWidth: number;
   sortOrder: SortOrder;
+  sortDirection?: SortDirection;
   /** 是否启用 LUMEN RAW 引擎集成（issue #68 起随包分发，默认 true） */
   lumenEnabled: boolean;
   /** lumen-cli.exe 路径（空 = 自动查找） */

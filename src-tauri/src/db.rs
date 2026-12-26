@@ -39,6 +39,7 @@ pub(crate) fn settings_pairs(settings: &AppSettings) -> Vec<(&'static str, Strin
         ("photoshop_path", settings.photoshop_path.clone()),
         ("thumbnail_width", settings.thumbnail_width.to_string()),
         ("sort_order", settings.sort_order.clone()),
+        ("sort_direction", settings.sort_direction.clone()),
         ("lumen_enabled", settings.lumen_enabled.to_string()),
         ("lumen_cli_path", settings.lumen_cli_path.clone()),
         ("lumen_expect_ai", settings.lumen_expect_ai.to_string()),
@@ -69,6 +70,11 @@ pub(crate) fn apply_setting(settings: &mut AppSettings, key: &str, value: &str) 
             }
         }
         "sort_order" => settings.sort_order = value.to_string(),
+        "sort_direction" => {
+            if matches!(value, "asc" | "desc") {
+                settings.sort_direction = value.to_string();
+            }
+        }
         "lumen_enabled" => settings.lumen_enabled = value == "true",
         "lumen_cli_path" => settings.lumen_cli_path = value.to_string(),
         "lumen_expect_ai" => settings.lumen_expect_ai = value == "true",
@@ -252,8 +258,21 @@ impl Database {
             })
             .map_err(|e| e.to_string())?;
 
+        let mut has_sort_direction = false;
         for row in rows.flatten() {
+            if row.0 == "sort_direction" {
+                has_sort_direction = true;
+            }
             apply_setting(&mut settings, &row.0, &row.1);
+        }
+
+        // 老库没有 sort_direction 键：星级排序原先固定降序，其余键升序，避免升级后星级翻成升序。
+        if !has_sort_direction {
+            settings.sort_direction = if settings.sort_order == "rating" {
+                "desc".to_string()
+            } else {
+                "asc".to_string()
+            };
         }
 
         Ok(settings)
@@ -1339,7 +1358,8 @@ mod tests {
             Some("false")
         );
         assert_eq!(map.get("recent_folders").map(String::as_str), Some("[]"));
-        assert_eq!(map.len(), 12);
+        assert_eq!(map.get("sort_direction").map(String::as_str), Some("asc"));
+        assert_eq!(map.len(), 13);
     }
 
     #[test]
@@ -1788,5 +1808,59 @@ mod tests {
         assert!(loaded.recent_folders.is_empty());
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn sort_direction_roundtrip_and_invalid_guard() {
+        let mut s = AppSettings::default();
+        s.sort_order = "rating".to_string();
+        s.sort_direction = "desc".to_string();
+        let map: std::collections::HashMap<_, _> = settings_pairs(&s).into_iter().collect();
+        assert_eq!(map.get("sort_direction").map(String::as_str), Some("desc"));
+        assert_eq!(map.len(), 13);
+
+        let mut restored = AppSettings::default();
+        for (k, v) in &map {
+            apply_setting(&mut restored, k, v);
+        }
+        assert_eq!(restored.sort_direction, "desc");
+
+        apply_setting(&mut restored, "sort_direction", "sideways");
+        assert_eq!(restored.sort_direction, "desc", "非法方向值必须忽略");
+    }
+
+    #[test]
+    fn legacy_db_without_sort_direction_falls_back_by_sort_order() {
+        let dir = std::env::temp_dir().join(format!(
+            "gallery-sort-dir-test-{}-{}.db",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        {
+            let db = Database::open(&dir).unwrap();
+            let mut s = AppSettings::default();
+            s.sort_order = "rating".to_string();
+            s.sort_direction = "desc".to_string();
+            db.save_settings(&s).unwrap();
+            db.conn
+                .lock()
+                .unwrap()
+                .execute("DELETE FROM settings WHERE key = 'sort_direction'", [])
+                .unwrap();
+
+            let loaded = db.load_settings().unwrap();
+            assert_eq!(loaded.sort_order, "rating");
+            assert_eq!(loaded.sort_direction, "desc", "老库星级排序缺方向键必须回落降序");
+
+            db.save_settings(&AppSettings { sort_order: "filename".to_string(), ..AppSettings::default() }).unwrap();
+            db.conn
+                .lock()
+                .unwrap()
+                .execute("DELETE FROM settings WHERE key = 'sort_direction'", [])
+                .unwrap();
+            let loaded2 = db.load_settings().unwrap();
+            assert_eq!(loaded2.sort_direction, "asc", "非星级老库缺方向键回落升序");
+        }
+        let _ = std::fs::remove_file(&dir);
     }
 }

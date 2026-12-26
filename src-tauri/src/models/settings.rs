@@ -18,6 +18,11 @@ pub fn default_shortcut_preset() -> String {
     "left_hand".to_string()
 }
 
+/// 排序方向默认值：老库缺键时升序；sort_order 为 rating 的老库回落在 load_settings 处理。
+pub fn default_sort_direction() -> String {
+    "asc".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RecentFolderEntry {
@@ -35,6 +40,9 @@ pub struct AppSettings {
     pub photoshop_path: String,
     pub thumbnail_width: u32,
     pub sort_order: String,
+    /// 排序方向："asc" 或 "desc"。
+    #[serde(default = "default_sort_direction")]
+    pub sort_direction: String,
     /// 是否启用 LUMEN RAW 引擎（sidecar）集成的 RAW 链路。
     ///
     /// issue #68 起 sidecar 随包分发，默认开启（首次安装即可用）；老用户显式
@@ -70,6 +78,7 @@ impl Default for AppSettings {
                 .to_string(),
             thumbnail_width: DEFAULT_THUMBNAIL_WIDTH,
             sort_order: "time_filename".to_string(),
+            sort_direction: default_sort_direction(),
             lumen_enabled: true,
             lumen_cli_path: String::new(),
             lumen_expect_ai: false,

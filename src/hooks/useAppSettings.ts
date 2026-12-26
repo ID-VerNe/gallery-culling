@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../services/api';
 import { useToast } from '../components/Toast';
-import type { AppSettings, RecentFolderEntry, SortOrder } from '../types';
+import type { AppSettings, RecentFolderEntry, SortDirection, SortOrder } from '../types';
 import { removeRecentFolderEntry, upsertRecentFolder } from '../utils/recentFolders';
 
 /**
@@ -59,7 +59,7 @@ export function useAppSettings(onFoldersLoaded?: (s: AppSettings) => void) {
    * 就把它报成失败。
    */
   const persistFolders = useCallback(
-    (jpg: string, raw: string, sortOrder: SortOrder, includeSubfolders?: boolean) => {
+    (jpg: string, raw: string, sortOrder: SortOrder, includeSubfolders?: boolean, sortDirection?: SortDirection) => {
       const current = settingsRef.current;
       if (!current) return;
       const next: AppSettings = {
@@ -68,13 +68,13 @@ export function useAppSettings(onFoldersLoaded?: (s: AppSettings) => void) {
         defaultRawFolder: raw,
         sortOrder,
         ...(includeSubfolders !== undefined ? { includeSubfolders } : {}),
+        ...(sortDirection !== undefined ? { sortDirection } : {}),
         recentFolders: upsertRecentFolder(current.recentFolders, jpg, raw),
       };
       settingsRef.current = next;
       setSettings(next);
       api
-        .saveSettings(next)
-        .catch((err) => console.error('Failed to persist settings:', err));
+        .saveSettings(next)        .catch((err) => console.error('Failed to persist settings:', err));
     },
     [],
   );
@@ -127,12 +127,28 @@ export function useAppSettings(onFoldersLoaded?: (s: AppSettings) => void) {
       .catch((err) => console.error('Failed to clear recent folders:', err));
   }, []);
 
+  /** 切换排序键/升降序时立即持久化，不改目录与最近文件夹。 */
+  const persistSortPreference = useCallback(
+    (sortOrder: SortOrder, sortDirection: SortDirection) => {
+      const current = settingsRef.current;
+      if (!current) return;
+      const next: AppSettings = { ...current, sortOrder, sortDirection };
+      settingsRef.current = next;
+      setSettings(next);
+      api
+        .saveSettings(next)
+        .catch((err) => console.error('Failed to persist sort preference:', err));
+    },
+    [],
+  );
+
   return {
     settings,
     recentFolders: settings?.recentFolders ?? [],
     applySettings,
     persistFolders,
     persistIncludeSubfolders,
+    persistSortPreference,
     removeRecentFolder,
     clearRecentFolders,
     lumenRefreshToken,
