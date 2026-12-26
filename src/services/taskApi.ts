@@ -14,6 +14,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type {
   ExportProgressPayload,
+  MetadataBatchProgressPayload,
   ScanProgressPayload,
   TaskKind,
 } from '../types';
@@ -22,12 +23,14 @@ import type {
 export const TASK_CANCEL_COMMAND: Record<TaskKind, string> = {
   scan: 'cancel_scan_cmd',
   export: 'cancel_export_cmd',
+  metadata: 'cancel_metadata_batch_cmd',
 };
 
 /** 进度事件名（TaskKind → 事件）。 */
 export const TASK_PROGRESS_EVENT: Record<TaskKind, string> = {
   scan: 'scan-progress',
   export: 'export-progress',
+  metadata: 'metadata-batch-progress',
 };
 
 /** 退订函数。与 `@tauri-apps/api/event` 的 `UnlistenFn` 同形，但不直接依赖其类型导出。 */
@@ -63,9 +66,11 @@ export async function cancelTask(kind: TaskKind): Promise<void> {
  */
 export function subscribeTaskProgress(
   kind: TaskKind,
-  handler: (payload: ScanProgressPayload | ExportProgressPayload) => void,
+  handler: (
+    payload: ScanProgressPayload | ExportProgressPayload | MetadataBatchProgressPayload,
+  ) => void,
 ): Promise<UnlistenFn> {
-  return listen<ScanProgressPayload | ExportProgressPayload>(
+  return listen<ScanProgressPayload | ExportProgressPayload | MetadataBatchProgressPayload>(
     TASK_PROGRESS_EVENT[kind],
     (event) => handler(event.payload),
   );

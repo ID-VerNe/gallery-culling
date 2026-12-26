@@ -70,3 +70,22 @@ describe('ExifCapsule —— 浮层胶囊圆角定档（issue #40）', () => {
     expect(capsule?.[1]).toBe('rounded-md');
   });
 });
+
+describe('ExifCapsule —— 嵌套子目录路径显示', () => {
+  it('传入 relativeDir 时渲染子目录路径，未传时不渲染', () => {
+    const { rerender, queryByTestId } = render(<ExifCapsule exif={exif} />);
+    expect(queryByTestId('exif-relative-dir')).toBeNull();
+
+    rerender(<ExifCapsule exif={exif} relativeDir="Day1/CardA" />);
+    const dirEl = queryByTestId('exif-relative-dir');
+    expect(dirEl).not.toBeNull();
+    expect(dirEl?.textContent).toContain('Day1/CardA');
+  });
+
+  it('无 EXIF 但有 relativeDir 时仍渲染子目录胶囊', () => {
+    const { queryByTestId } = render(
+      <ExifCapsule exif={undefined} relativeDir="Day2/Ceremony" />,
+    );
+    expect(queryByTestId('exif-relative-dir')?.textContent).toContain('Day2/Ceremony');
+  });
+});

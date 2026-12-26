@@ -1024,3 +1024,152 @@ describe('useKeyboardShortcuts —— 宫格焦点让路（issue #95 · PB-2）'
     expect(handlers.onPinRight).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('useKeyboardShortcuts —— Lightroom Classic 预设与切换', () => {
+  function setupPreset(initialPreset: 'left_hand' | 'lightroom_classic' = 'lightroom_classic') {
+    const handlers = {
+      onPrev: vi.fn(),
+      onNext: vi.fn(),
+      onRate: vi.fn(),
+      onFlag: vi.fn(),
+      onLabel: vi.fn(),
+      onClear: vi.fn(),
+      onOpenExternal: vi.fn(),
+      onToggleCompare: vi.fn(),
+      onHoldOriginalStart: vi.fn(),
+      onHoldOriginalEnd: vi.fn(),
+      onFocusSearch: vi.fn(),
+      onOpenShortcutHelp: vi.fn(),
+    };
+    const { rerender } = renderHook(
+      ({ preset }: { preset: 'left_hand' | 'lightroom_classic' }) =>
+        useKeyboardShortcuts({ ...handlers, shortcutPreset: preset }),
+      { initialProps: { preset: initialPreset } },
+    );
+    return { handlers, rerender };
+  }
+
+  it('Lightroom 预设下恢复 ArrowLeft/ArrowRight、P、U/0、6-9、\\、/、?', () => {
+    const { handlers } = setupPreset('lightroom_classic');
+
+    fireEvent.keyDown(document.body, { key: 'ArrowLeft' });
+    fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+    expect(handlers.onPrev).toHaveBeenCalledTimes(1);
+    expect(handlers.onNext).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(document.body, { key: 'p' });
+    expect(handlers.onFlag).toHaveBeenCalledWith('pick');
+
+    fireEvent.keyDown(document.body, { key: 'u' });
+    fireEvent.keyDown(document.body, { key: '0' });
+    expect(handlers.onClear).toHaveBeenCalledTimes(2);
+
+    fireEvent.keyDown(document.body, { key: '6' });
+    fireEvent.keyDown(document.body, { key: '7' });
+    fireEvent.keyDown(document.body, { key: '8' });
+    fireEvent.keyDown(document.body, { key: '9' });
+    expect(handlers.onLabel).toHaveBeenNthCalledWith(1, 'Red');
+    expect(handlers.onLabel).toHaveBeenNthCalledWith(2, 'Yellow');
+    expect(handlers.onLabel).toHaveBeenNthCalledWith(3, 'Green');
+    expect(handlers.onLabel).toHaveBeenNthCalledWith(4, 'Blue');
+
+    fireEvent.keyDown(document.body, { key: '/' });
+    expect(handlers.onFocusSearch).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(document.body, { key: '?', shiftKey: true });
+    expect(handlers.onOpenShortcutHelp).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(document.body, { key: '\\' });
+    expect(handlers.onHoldOriginalStart).toHaveBeenCalledTimes(1);
+    fireEvent.keyUp(document.body, { key: '\\' });
+    expect(handlers.onHoldOriginalEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it('Lightroom 预设下按住 \\ 在 window blur 与 visibilitychange 时干净复位', () => {
+    const { handlers } = setupPreset('lightroom_classic');
+
+    fireEvent.keyDown(document.body, { key: '\\' });
+    expect(handlers.onHoldOriginalStart).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new Event('blur'));
+    expect(handlers.onHoldOriginalEnd).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(document.body, { key: '\\' });
+    expect(handlers.onHoldOriginalStart).toHaveBeenCalledTimes(2);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(handlers.onHoldOriginalEnd).toHaveBeenCalledTimes(2);
+  });
+
+  it('Lightroom 预设下仍遵守输入框守卫与模态弹窗守卫', () => {
+    const { handlers } = setupPreset('lightroom_classic');
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+
+    for (const ev of [
+      { key: 'ArrowLeft' },
+      { key: 'p' },
+      { key: 'u' },
+      { key: '0' },
+      { key: '6' },
+      { key: '/' },
+      { key: '?', shiftKey: true },
+      { key: '\\' },
+    ]) {
+      fireEvent.keyDown(input, ev);
+    }
+
+    expect(handlers.onPrev).not.toHaveBeenCalled();
+    expect(handlers.onFlag).not.toHaveBeenCalled();
+    expect(handlers.onClear).not.toHaveBeenCalled();
+    expect(handlers.onLabel).not.toHaveBeenCalled();
+    expect(handlers.onFocusSearch).not.toHaveBeenCalled();
+    expect(handlers.onOpenShortcutHelp).not.toHaveBeenCalled();
+    expect(handlers.onHoldOriginalStart).not.toHaveBeenCalled();
+    input.remove();
+
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    document.body.appendChild(dialog);
+    fireEvent.keyDown(document.body, { key: 'p' });
+    fireEvent.keyDown(document.body, { key: '?' });
+    expect(handlers.onFlag).not.toHaveBeenCalled();
+    expect(handlers.onOpenShortcutHelp).not.toHaveBeenCalled();
+    dialog.remove();
+  });
+
+  it('从 Lightroom 切回 left_hand 后立即恢复 issue #61 行为，不残留任何 Lightroom 绑定', () => {
+    const { handlers, rerender } = setupPreset('lightroom_classic');
+    fireEvent.keyDown(document.body, { key: 'p' });
+    expect(handlers.onFlag).toHaveBeenCalledTimes(1);
+
+    rerender({ preset: 'left_hand' });
+    vi.clearAllMocks();
+
+    for (const ev of [
+      { key: 'ArrowLeft' },
+      { key: 'ArrowRight' },
+      { key: 'p' },
+      { key: 'u' },
+      { key: '0' },
+      { key: '6' },
+      { key: '7' },
+      { key: '8' },
+      { key: '9' },
+      { key: '/' },
+      { key: '?', shiftKey: true },
+      { key: '\\' },
+    ]) {
+      const notPrevented = fireEvent.keyDown(document.body, ev);
+      expect(notPrevented).toBe(true);
+    }
+
+    expect(handlers.onPrev).not.toHaveBeenCalled();
+    expect(handlers.onNext).not.toHaveBeenCalled();
+    expect(handlers.onFlag).not.toHaveBeenCalled();
+    expect(handlers.onClear).not.toHaveBeenCalled();
+    expect(handlers.onLabel).not.toHaveBeenCalled();
+    expect(handlers.onFocusSearch).not.toHaveBeenCalled();
+    expect(handlers.onOpenShortcutHelp).not.toHaveBeenCalled();
+    expect(handlers.onHoldOriginalStart).not.toHaveBeenCalled();
+  });
+});

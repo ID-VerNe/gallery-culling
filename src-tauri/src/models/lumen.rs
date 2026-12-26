@@ -40,15 +40,6 @@ pub struct LumenPreviewResult {
     pub cached: bool,
 }
 
-/// `lumen_get_recipe_cmd` 返回：宿主侧调色面板的初始态。
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LumenRecipe {
-    pub available: bool,
-    pub tone: ToneAdjustments,
-    pub monochrome: bool,
-}
-
 /// `lumen_sync_ratings_cmd` 的结果：写回了什么、跳过了什么、哪里有冲突。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

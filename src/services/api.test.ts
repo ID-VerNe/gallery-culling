@@ -96,23 +96,40 @@ describe('updateRatingFlag 配对 JPG 路径（issue #206）', () => {
   });
 
   it('传了配对 JPG 路径时原样透传 jpgPath', async () => {
-    await api.updateRatingFlag(
-      'D:/r/a.ARW',
-      4,
-      'pick',
-      true,
-      true,
-      undefined,
-      'D:/r/a.jpg',
-    );
+    await api.updateRatingFlag({
+      filePath: 'D:/r/a.ARW',
+      rating: 4,
+      flag: 'pick',
+      syncXmp: true,
+      coalesce: true,
+      label: undefined,
+      jpgPath: 'D:/r/a.jpg',
+    });
     expect(lastInvokeArgs('update_rating_flag_cmd')).toMatchObject({
+      filePath: 'D:/r/a.ARW',
+      rating: 4,
+      flag: 'pick',
+      syncXmp: true,
+      coalesce: true,
       jpgPath: 'D:/r/a.jpg',
     });
   });
 
-  it('未传配对 JPG 路径时 jpgPath 为 undefined（退化为只看主路径，与现状一致）', async () => {
-    await api.updateRatingFlag('D:/r/a.ARW', 4, 'pick');
+  it('未传配对 JPG 路径时显式传 undefined（退化为只看主路径，默认值 syncXmp/coalesce 为 true）', async () => {
+    await api.updateRatingFlag({
+      filePath: 'D:/r/a.ARW',
+      rating: 4,
+      flag: 'pick',
+      jpgPath: undefined,
+    });
     const args = lastInvokeArgs('update_rating_flag_cmd') as Record<string, unknown>;
+    expect(args).toMatchObject({
+      filePath: 'D:/r/a.ARW',
+      rating: 4,
+      flag: 'pick',
+      syncXmp: true,
+      coalesce: true,
+    });
     expect(args.jpgPath).toBeUndefined();
   });
 });
@@ -138,5 +155,52 @@ describe('trashPhotos 与 quarantinePhotos 载荷', () => {
       filePaths: ['D:/a.JPG', 'D:/a.ARW'],
     });
     expect(res).toEqual({ succeeded: 2, skipped: 1, failed: [] });
+  });
+});
+
+describe('probeFolder / scanFolders 递归参数透传', () => {
+  beforeEach(() => {
+    resetInvokeMocks();
+    mockInvokeCommand('probe_folder_cmd', {
+      mode: 'mixed',
+      jpgCount: 2,
+      rawCount: 2,
+      subdirCount: 1,
+    });
+    mockInvokeCommand('scan_folders_cmd', {
+      groups: [],
+      totalCount: 0,
+      jpgFolder: 'D:/shoot',
+      rawFolder: '',
+      isViewerMode: true,
+    });
+  });
+
+  it('probeFolder 在传 recursive 时透传该参数，未传时省略', async () => {
+    await api.probeFolder('D:/shoot');
+    expect(Object.keys(lastInvokeArgs('probe_folder_cmd') as Record<string, unknown>)).not.toContain(
+      'recursive',
+    );
+
+    await api.probeFolder('D:/shoot', true);
+    expect(lastInvokeArgs('probe_folder_cmd')).toMatchObject({
+      folder: 'D:/shoot',
+      recursive: true,
+    });
+  });
+
+  it('scanFolders 在传 recursive 时透传该参数，未传时省略', async () => {
+    await api.scanFolders('D:/shoot', '', 'filename');
+    expect(Object.keys(lastInvokeArgs('scan_folders_cmd') as Record<string, unknown>)).not.toContain(
+      'recursive',
+    );
+
+    await api.scanFolders('D:/shoot', 'D:/shoot', 'filename', true);
+    expect(lastInvokeArgs('scan_folders_cmd')).toMatchObject({
+      jpgFolder: 'D:/shoot',
+      rawFolder: 'D:/shoot',
+      sortOrder: 'filename',
+      recursive: true,
+    });
   });
 });
