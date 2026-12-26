@@ -1,12 +1,12 @@
 import { useEffect, useRef } from 'react';
-import type { ColorLabel } from '../types';
+import type { ColorLabel, ShortcutPreset } from '../types';
 
 /**
  * 左手色标（issue #61）：`Shift+1…5` = 红 / 黄 / 绿 / 蓝 / 紫。
  *
  * 必须按物理键位 `e.code` 判定：美式布局下 `Shift+1` 的 `e.key` 是 `!`、
  * `Shift+5` 是 `%`，按字符匹配永远落空。
- * 右手 `6`–`9` / `Shift+6` 已随 issue #61 删除，色标只剩左手这一路。
+ * 右手 `6`–`9` 仅在 `lightroom_classic` 预设下启用。
  */
 const LABEL_BY_DIGIT_CODE: Record<string, ColorLabel> = {
   Digit1: 'Red',
@@ -14,6 +14,14 @@ const LABEL_BY_DIGIT_CODE: Record<string, ColorLabel> = {
   Digit3: 'Green',
   Digit4: 'Blue',
   Digit5: 'Purple',
+};
+
+/** Lightroom Classic 预设下的数字色标键：6-9 = 红 / 黄 / 绿 / 蓝。 */
+const LIGHTROOM_LABEL_BY_KEY: Record<string, ColorLabel> = {
+  '6': 'Red',
+  '7': 'Yellow',
+  '8': 'Green',
+  '9': 'Blue',
 };
 
 interface KeyboardShortcutsProps {
@@ -90,6 +98,8 @@ interface KeyboardShortcutsProps {
    * issue #61 删除了 `Ctrl+Y`：`Y` 在键盘右半区，不属于左手可达入口。
    */
   onRedo?: () => void;
+  /** 快捷键方案预设；缺省 `'left_hand'`，仅 `'lightroom_classic'` 启用 Lightroom 键位。 */
+  shortcutPreset?: ShortcutPreset;
 }
 
 export function useKeyboardShortcuts({
@@ -118,11 +128,13 @@ export function useKeyboardShortcuts({
   onOpenExport,
   onUndo,
   onRedo,
+  shortcutPreset = 'left_hand',
 }: KeyboardShortcutsProps) {
-  /** `V` 是否处于按住态 —— 供 blur / visibilitychange 复位兜底判断，避免误复位。 */
+  /** 按住看原片（`V`，以及 Lightroom 方案下的 `\`）是否处于按住态 —— 供 blur / visibilitychange 复位兜底。 */
   const holdActiveRef = useRef(false);
 
   useEffect(() => {
+    const isLightroom = shortcutPreset === 'lightroom_classic';
     /**
      * True when a modal dialog owns the screen.
      *
@@ -174,12 +186,14 @@ export function useKeyboardShortcuts({
 
       const el = e.target as Element | null;
 
-      // 3 `V` 按住查看原片：**必须早于通用守卫**，否则 range/宫格聚焦时无法触发。
-      //   文本/表单控件内让位，避免抢 `Ctrl+V` 粘贴或 SELECT 的首字母跳转。
-      //
-      //   issue #61：右手的 `\` 已删除，按住键只剩左手 `V`。
+      // 3 `V`（以及 Lightroom 方案下的 `\`）按住查看原片：**必须早于通用守卫**，
+      //   否则 range/宫格聚焦时无法触发。文本/表单控件内让位，避免抢 `Ctrl+V` 粘贴
+      //   或 SELECT 的首字母跳转。
       const isHoldOriginalKey =
-        (e.key === 'v' || e.key === 'V') && !e.ctrlKey && !e.metaKey && !e.altKey;
+        (e.key === 'v' || e.key === 'V' || (isLightroom && e.key === '\\')) &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey;
       if (isHoldOriginalKey) {
         if (isFormControlOrEditing(el)) return;
         if (!e.repeat && onHoldOriginalStart) {
@@ -300,8 +314,8 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      // 6.8 F1 打开帮助（issue #61，替代右手 `?` = Shift+/）。
-      if (e.key === 'F1') {
+      // 6.8 F1 打开帮助；Lightroom 方案下额外支持 `?`（Shift+/）。
+      if (e.key === 'F1' || (isLightroom && e.key === '?')) {
         if (onOpenShortcutHelp) {
           e.preventDefault();
           onOpenShortcutHelp();
@@ -309,8 +323,17 @@ export function useKeyboardShortcuts({
         return;
       }
 
+      // 6.9 Lightroom 方案下 `/` 聚焦宫格搜索（位于通用守卫之后，不劫持输入框）。
+      if (isLightroom && e.key === '/' && !e.shiftKey) {
+        if (onFocusSearch) {
+          e.preventDefault();
+          onFocusSearch();
+        }
+        return;
+      }
+
       switch (e.key) {
-        // Navigation（issue #61：右手 `←` / `→` 已删除，只保留 A / D）
+        // Navigation（默认仅 A / D；Lightroom 方案恢复 ArrowLeft / ArrowRight）
         case 'a':
         case 'A':
           e.preventDefault();
@@ -320,6 +343,18 @@ export function useKeyboardShortcuts({
         case 'D':
           e.preventDefault();
           onNext();
+          break;
+        case 'ArrowLeft':
+          if (isLightroom) {
+            e.preventDefault();
+            onPrev();
+          }
+          break;
+        case 'ArrowRight':
+          if (isLightroom) {
+            e.preventDefault();
+            onNext();
+          }
           break;
 
         // Rating: 1 to 5
@@ -343,7 +378,7 @@ export function useKeyboardShortcuts({
           e.preventDefault();
           onRate(5);
           break;
-        // issue #61：清除只保留左手 `R`（右手 `0` / `U` 已删除）。
+        // 清除评级与旗标：默认 R；Lightroom 方案额外支持 U / 0。
         case 'r':
         case 'R':
           e.preventDefault();
@@ -354,12 +389,31 @@ export function useKeyboardShortcuts({
             onFlag('none');
           }
           break;
+        case 'u':
+        case 'U':
+        case '0':
+          if (isLightroom) {
+            e.preventDefault();
+            if (onClear) onClear();
+            else {
+              onRate(0);
+              onFlag('none');
+            }
+          }
+          break;
 
-        // Pick / Reject（issue #61：保留只留左手 `F`，右手 `P` 已删除）
+        // Pick / Reject（默认 F / X；Lightroom 方案额外支持 P）
         case 'f':
         case 'F':
           e.preventDefault();
           onFlag('pick');
+          break;
+        case 'p':
+        case 'P':
+          if (isLightroom) {
+            e.preventDefault();
+            onFlag('pick');
+          }
           break;
         case 'x':
         case 'X':
@@ -367,7 +421,16 @@ export function useKeyboardShortcuts({
           onFlag('reject');
           break;
 
-        // 色标只走上面的 Shift+1…5（issue #61 删除了右手 6–9 / Shift+6）。
+        // Lightroom 方案下的色标键 6-9（红 / 黄 / 绿 / 蓝）；左手方案默认不响应。
+        case '6':
+        case '7':
+        case '8':
+        case '9':
+          if (isLightroom && !e.shiftKey && onLabel) {
+            e.preventDefault();
+            onLabel(LIGHTROOM_LABEL_BY_KEY[e.key]);
+          }
+          break;
 
         // 1:1 细节开关 (Z)。与 Ctrl+Z 撤销只差一个修饰键 —— 那两条已在
         // 更早的分支 return，这里到不了带修饰键的 z。
@@ -475,7 +538,7 @@ export function useKeyboardShortcuts({
       // issue #61：右手的 `\` 已删除；只有 holdActiveRef 为真时才复位，这样
       // `Ctrl+V` / 在文本框里键入 v 的松键不会误触；若按住期间弹窗抢走焦点，
       // 仍能正常结束（不依赖 keyup 目标）。
-      if (e.key === 'v' || e.key === 'V') {
+      if (e.key === 'v' || e.key === 'V' || (isLightroom && e.key === '\\')) {
         if (!holdActiveRef.current) return;
         e.preventDefault();
         holdActiveRef.current = false;
@@ -530,5 +593,6 @@ export function useKeyboardShortcuts({
     onOpenExport,
     onUndo,
     onRedo,
+    shortcutPreset,
   ]);
 }

@@ -179,6 +179,15 @@ describe('issue #80 —— 帮助里显式并列 Z / E 的修饰键边界', () =
     // SH-07：重做三键 chord 的鼠标兜底写进帮助。
     expect(screen.getByText(/状态栏「重做」/)).toBeTruthy();
   });
+
+  it('Lightroom Classic 预设下帮助弹窗显示对应键位与方案徽章', () => {
+    render(<ShortcutHelpModal isOpen onClose={() => {}} shortcutPreset="lightroom_classic" />);
+
+    expect(screen.getByText('Lightroom Classic 兼容')).toBeTruthy();
+    for (const keys of ['← / A', '→ / D', 'P', 'U / 0 / R', '6 ~ 9', '\\（按住）', '/ 或 Ctrl/⌘ + F', '?']) {
+      expect(screen.getByText(keys)).toBeTruthy();
+    }
+  });
 });
 
 /**

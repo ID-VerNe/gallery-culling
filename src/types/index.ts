@@ -95,6 +95,8 @@ export interface PhotoGroupInfo {
   thumbnailPath?: string;
 }
 
+export type ShortcutPreset = 'left_hand' | 'lightroom_classic';
+
 export interface AppSettings {
   defaultJpgFolder: string;
   defaultRawFolder: string;
@@ -112,6 +114,11 @@ export interface AppSettings {
    * 只有显式 `false` 才是用户主动关闭。判定口径统一走 `isToneAutoSaveEnabled`。
    */
   toneAutoSave?: boolean;
+  /**
+   * 快捷键方案预设。缺省 = `'left_hand'`（左手单手方案，保持 issue #61 默认行为）；
+   * 选 `'lightroom_classic'` 时恢复标准 Lightroom Classic 选片键位。
+   */
+  shortcutPreset?: ShortcutPreset;
 }
 
 /**
