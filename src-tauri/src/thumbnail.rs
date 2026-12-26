@@ -14,6 +14,7 @@ use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// Read orientation from EXIF (default 1)
 pub fn read_orientation(file_path: &Path) -> u32 {
@@ -249,6 +250,57 @@ fn with_thumbnail_permit<R>(gen: impl FnOnce() -> R) -> R {
     result
 }
 
+static THUMB_SEMAPHORE: OnceLock<Arc<Semaphore>> = OnceLock::new();
+
+pub(crate) fn thumbnail_semaphore() -> Arc<Semaphore> {
+    THUMB_SEMAPHORE
+        .get_or_init(|| Arc::new(Semaphore::new(THUMB_MAX_CONCURRENT)))
+        .clone()
+}
+
+/// 异步获取一个缩略图解码许可（上限 8），避免超限请求提前进入 `spawn_blocking`
+/// 把 Tokio 共享阻塞线程池的 OS 线程挂死在同步 Condvar 上。
+pub async fn acquire_thumbnail_permit() -> Result<OwnedSemaphorePermit, String> {
+    thumbnail_semaphore()
+        .acquire_owned()
+        .await
+        .map_err(|e| format!("获取缩略图并发许可失败: {}", e))
+}
+
+/// 进程内索引快速命中检查（不获取信号量，不进 `spawn_blocking`）。
+///
+/// 命中且缓存文件可用时直接返回缓存路径；若文件已被外部清理则顺手移除
+/// 失效索引项并返回 `None`，交给慢路径重建。
+pub fn lookup_cached_thumbnail(file_path: &Path, target_width: u32) -> Option<String> {
+    if !file_path.exists() {
+        return None;
+    }
+    let (abs_path, mtime) = file_fingerprint(file_path);
+    let index_key = ThumbIndexKey {
+        path: abs_path,
+        mtime,
+        width: target_width,
+    };
+    let cached = lookup_index(&index_key)?;
+    if cache_file_usable(&cached) {
+        Some(cached.to_string_lossy().to_string())
+    } else {
+        drop_index(&index_key);
+        None
+    }
+}
+
+/// 已持有异步信号量许可时的缩略图生成入口：保留路径级单飞、索引/磁盘命中与
+/// 错误处理，不再在 `THUMB_POOL` 同步 Condvar 上二次排队；`_permit` 随函数
+/// 返回或 panic 自动释放。
+pub fn get_or_create_thumbnail_admitted(
+    file_path: &Path,
+    target_width: u32,
+    _permit: OwnedSemaphorePermit,
+) -> Result<String, String> {
+    get_or_create_thumbnail_with_mode(file_path, target_width, read_orientation, false)
+}
+
 /// Generate or retrieve thumbnail path with automatic orientation correction
 pub fn get_or_create_thumbnail(file_path: &Path, target_width: u32) -> Result<String, String> {
     get_or_create_thumbnail_with(file_path, target_width, read_orientation)
@@ -264,6 +316,15 @@ fn get_or_create_thumbnail_with(
     file_path: &Path,
     target_width: u32,
     read_orientation_fn: impl Fn(&Path) -> u32,
+) -> Result<String, String> {
+    get_or_create_thumbnail_with_mode(file_path, target_width, read_orientation_fn, true)
+}
+
+fn get_or_create_thumbnail_with_mode(
+    file_path: &Path,
+    target_width: u32,
+    read_orientation_fn: impl Fn(&Path) -> u32,
+    use_sync_permit: bool,
 ) -> Result<String, String> {
     if !file_path.exists() {
         return Err(format!("文件不存在: {}", file_path.display()));
@@ -282,6 +343,7 @@ fn get_or_create_thumbnail_with(
             &abs_path,
             mtime,
             &read_orientation_fn,
+            use_sync_permit,
         )
     })
 }
@@ -292,6 +354,7 @@ fn get_or_create_thumbnail_single(
     abs_path: &Path,
     mtime: u128,
     read_orientation_fn: &impl Fn(&Path) -> u32,
+    use_sync_permit: bool,
 ) -> Result<String, String> {
     let index_key = ThumbIndexKey {
         path: abs_path.to_path_buf(),
@@ -318,10 +381,15 @@ fn get_or_create_thumbnail_single(
         return Ok(cache_path.to_string_lossy().to_string());
     }
 
-    // ④ 生成：真解码才占 permit（命中路径不占）。
-    with_thumbnail_permit(|| {
+    // ④ 生成：异步入口已在 `spawn_blocking` 前拿到 `OwnedSemaphorePermit`，
+    // 同步入口仍走 `with_thumbnail_permit`（命中路径均不占 permit）。
+    if use_sync_permit {
+        with_thumbnail_permit(|| {
+            generate_thumbnail(file_path, target_width, orientation, &cache_path, index_key)
+        })
+    } else {
         generate_thumbnail(file_path, target_width, orientation, &cache_path, index_key)
-    })
+    }
 }
 
 /// 真生成：优先相机内嵌缩略图，退回整图 SIMD 缩放（原 ④ 逐字）。
@@ -357,6 +425,9 @@ fn generate_thumbnail(
     remember_index(index_key, cache_path);
     Ok(cache_path.to_string_lossy().to_string())
 }
+
+#[cfg(test)]
+pub(crate) static THUMB_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
 mod tests {
@@ -838,6 +909,134 @@ mod tests {
             "thumb-v3 必须与 v2 秒级旧算法不同（有意失效，不得静默复用旧缓存）"
         );
         cleanup_temp(&src);
+    }
+
+    #[test]
+    fn async_semaphore_caps_32_tasks_at_8_and_does_not_starve_blocking_pool() {
+        let _lock = THUMB_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        use std::sync::atomic::Ordering as O;
+        use std::time::{Duration, Instant};
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(10)
+            .build()
+            .expect("build constrained tokio runtime");
+
+        rt.block_on(async {
+            let current = Arc::new(AtomicUsize::new(0));
+            let peak = Arc::new(AtomicUsize::new(0));
+            let mut handles = Vec::with_capacity(32);
+
+            for _ in 0..32 {
+                let cur = current.clone();
+                let pk = peak.clone();
+                handles.push(tokio::spawn(async move {
+                    let permit = acquire_thumbnail_permit().await.expect("acquire permit");
+                    tokio::task::spawn_blocking(move || {
+                        let _permit = permit;
+                        let n = cur.fetch_add(1, O::SeqCst) + 1;
+                        let mut m = pk.load(O::SeqCst);
+                        while n > m {
+                            match pk.compare_exchange(m, n, O::SeqCst, O::SeqCst) {
+                                Ok(_) => break,
+                                Err(actual) => m = actual,
+                            }
+                        }
+                        std::thread::sleep(Duration::from_millis(60));
+                        cur.fetch_sub(1, O::SeqCst);
+                    })
+                    .await
+                    .expect("blocking decode task");
+                }));
+            }
+
+            // 让 32 个异步任务开始抢 permit（8 个进 blocking，其余 24 个在异步信号量上等待）
+            tokio::task::yield_now().await;
+            std::thread::sleep(Duration::from_millis(15));
+
+            // 无关 blocking 任务应直接拿到剩余 2 个阻塞线程，无需等 60ms 解码结束
+            let probe_start = Instant::now();
+            let probe_res = tokio::task::spawn_blocking(|| 42u32)
+                .await
+                .expect("unrelated blocking probe");
+            let probe_elapsed = probe_start.elapsed();
+            assert_eq!(probe_res, 42);
+            assert!(
+                probe_elapsed < Duration::from_millis(50),
+                "异步信号量应保护阻塞线程池不被饿死，实际探针耗时 {:?}",
+                probe_elapsed
+            );
+
+            for h in handles {
+                h.await.expect("thumb task");
+            }
+
+            let observed_peak = peak.load(O::SeqCst);
+            assert!(observed_peak <= 8, "并发峰值 {observed_peak} 必须 ≤ 8");
+            assert!(observed_peak > 1, "应允许真实并发");
+            assert_eq!(current.load(O::SeqCst), 0);
+            assert_eq!(thumbnail_semaphore().available_permits(), 8);
+        });
+    }
+
+    #[test]
+    fn async_semaphore_releases_permit_on_blocking_panic() {
+        let _lock = THUMB_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("build tokio runtime");
+
+        rt.block_on(async {
+            let before = thumbnail_semaphore().available_permits();
+            let permit = acquire_thumbnail_permit().await.expect("acquire permit");
+            assert_eq!(thumbnail_semaphore().available_permits(), before - 1);
+
+            let res = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                panic!("simulated decode panic");
+            })
+            .await;
+            assert!(res.is_err(), "panic 应转为 JoinError");
+            assert_eq!(
+                thumbnail_semaphore().available_permits(),
+                before,
+                "OwnedSemaphorePermit 必须在闭包 panic 时自动释放"
+            );
+        });
+    }
+
+    #[test]
+    fn lookup_cached_thumbnail_bypasses_saturated_semaphore() {
+        let _lock = THUMB_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("build tokio runtime");
+
+        rt.block_on(async {
+            let src = unique_temp_file("fastpath");
+            let (abs, mtime) = file_fingerprint(&src);
+            let key = ThumbIndexKey {
+                path: abs,
+                mtime,
+                width: 200,
+            };
+            remember_index(key.clone(), &src);
+
+            // 占满全部 8 个异步 permit
+            let mut held = Vec::new();
+            for _ in 0..THUMB_MAX_CONCURRENT {
+                held.push(acquire_thumbnail_permit().await.expect("hold permit"));
+            }
+            assert_eq!(thumbnail_semaphore().available_permits(), 0);
+
+            // 索引命中快速路径不得等待信号量
+            let hit = lookup_cached_thumbnail(&src, 200);
+            assert_eq!(hit, Some(src.to_string_lossy().to_string()));
+
+            drop(held);
+            drop_index(&key);
+            cleanup_temp(&src);
+        });
     }
 }
 

@@ -754,7 +754,7 @@ fn unique_stamp() -> String {
 }
 
 fn now_iso8601() -> String {
-    // 只为留痕，不需要严格 ISO：chrono 已在依赖里，但这里避免额外引入格式化代码。
+    // 只为留痕，不需要严格 ISO，直接用 SystemTime 避免额外引入日期时间依赖。
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())

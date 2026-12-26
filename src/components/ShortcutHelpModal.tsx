@@ -1,12 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import { Keyboard } from 'lucide-react';
 import { Modal } from './Modal';
+import type { ShortcutPreset } from '../types';
 // 键位表单一归属：帮助弹窗与底栏速查都引用 `src/utils/shortcutCatalog.ts`（issue #51）。
-import { MOUSE_SHORTCUTS, SHORTCUT_GROUPS } from '../utils/shortcutCatalog';
+import {
+  DEFAULT_SHORTCUT_PRESET,
+  MOUSE_SHORTCUTS,
+  SHORTCUT_PRESET_LABELS,
+  getShortcutGroups,
+} from '../utils/shortcutCatalog';
 
 interface ShortcutHelpModalProps {
   isOpen: boolean;
   onClose: () => void;
+  shortcutPreset?: ShortcutPreset;
 }
 
 /**
@@ -25,22 +32,25 @@ export function matchesShortcut(query: string, item: { keys: string; label: stri
 export const ShortcutHelpModal: React.FC<ShortcutHelpModalProps> = ({
   isOpen,
   onClose,
+  shortcutPreset = DEFAULT_SHORTCUT_PRESET,
 }) => {
   // UX-18：~20 项快捷键原先只能靠扫描。记不住键位的人打开这个弹窗是为了
   // 找「打星是哪个键」，却必须逐行读 —— 加一个按 label/keys 子串过滤的输入框。
   const [query, setQuery] = useState('');
+  const groups = useMemo(() => getShortcutGroups(shortcutPreset), [shortcutPreset]);
   const filtered = useMemo(
     () =>
-      SHORTCUT_GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => matchesShortcut(query, i)) })).filter(
-        (g) => g.items.length > 0,
-      ),
-    [query],
+      groups
+        .map((g) => ({ ...g, items: g.items.filter((i) => matchesShortcut(query, i)) }))
+        .filter((g) => g.items.length > 0),
+    [groups, query],
   );
   const mouseFiltered = useMemo(
     () => MOUSE_SHORTCUTS.filter((i) => matchesShortcut(query, i)),
     [query],
   );
   const total = filtered.reduce((n, g) => n + g.items.length, 0) + mouseFiltered.length;
+  const allTotal = groups.reduce((n, g) => n + g.items.length, 0) + MOUSE_SHORTCUTS.length;
 
   return (
     <Modal
@@ -67,11 +77,17 @@ export const ShortcutHelpModal: React.FC<ShortcutHelpModalProps> = ({
           aria-label="搜索快捷键"
           className="focus-ring w-full px-3 py-2 rounded-md bg-background-base border border-border-default text-white text-xs outline-none placeholder:text-white/40"
         />
-        <p className="mt-1.5 text-[10px] text-white/50" role="status" aria-live="polite">
-          {query.trim()
-            ? `匹配 ${total} 项`
-            : `共 ${SHORTCUT_GROUPS.reduce((n, g) => n + g.items.length, 0) + MOUSE_SHORTCUTS.length} 项`}
-        </p>
+        <div className="mt-1.5 flex items-center justify-between gap-2">
+          <p className="text-[10px] leading-[1.5] text-white/50" role="status" aria-live="polite">
+            {query.trim() ? `匹配 ${total} 项` : `共 ${allTotal} 项`}
+          </p>
+          <span
+            data-shortcut-preset={shortcutPreset}
+            className="px-1.5 py-0.5 rounded bg-white/10 border border-white/15 text-[10px] text-white/80"
+          >
+            {SHORTCUT_PRESET_LABELS[shortcutPreset]}
+          </span>
+        </div>
       </div>
 
       {total === 0 ? (
@@ -88,7 +104,7 @@ export const ShortcutHelpModal: React.FC<ShortcutHelpModalProps> = ({
             <dl className="flex flex-col gap-1.5">
               {group.items.map((item) => (
                 <div
-                  key={item.keys}
+                  key={item.id}
                   className="flex items-baseline justify-between gap-3"
                 >
                   <dt className="shrink-0">

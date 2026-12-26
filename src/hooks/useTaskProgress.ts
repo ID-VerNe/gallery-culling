@@ -30,6 +30,7 @@ import {
 } from '../services/taskApi';
 import type {
   ExportProgressPayload,
+  MetadataBatchProgressPayload,
   ScanProgressPayload,
   TaskKind,
   TaskProgress,
@@ -41,16 +42,18 @@ import type {
  */
 const CANCEL_WATCHDOG_MS = 10_000;
 
-/** 把两种事件的负载归一成统一的 `TaskProgress`。 */
-function normalize(
-  kind: TaskKind,
-  payload: ScanProgressPayload | ExportProgressPayload,
-): TaskProgress {
+type AnyProgressPayload =
+  | ScanProgressPayload
+  | ExportProgressPayload
+  | MetadataBatchProgressPayload;
+
+/** 把各类事件的负载归一成统一的 `TaskProgress`。 */
+function normalize(kind: TaskKind, payload: AnyProgressPayload): TaskProgress {
   if (kind === 'scan') {
     const p = payload as ScanProgressPayload;
     return { processed: p.processed, total: p.total, phase: p.phase };
   }
-  const p = payload as ExportProgressPayload;
+  const p = payload as ExportProgressPayload | MetadataBatchProgressPayload;
   return { processed: p.processed, total: p.total, current: p.current };
 }
 
@@ -93,7 +96,7 @@ export const useTaskProgress = (kind: TaskKind): UseTaskProgressResult => {
   // 看门狗计时器句柄；「订阅是否就绪」与就绪前到达事件的缓冲（E11）。
   const watchdogRef = useRef<number | null>(null);
   const subscribedRef = useRef(false);
-  const earlyBufferRef = useRef<Array<ScanProgressPayload | ExportProgressPayload>>([]);
+  const earlyBufferRef = useRef<Array<AnyProgressPayload>>([]);
 
   const clearWatchdog = useCallback(() => {
     if (watchdogRef.current !== null) {
