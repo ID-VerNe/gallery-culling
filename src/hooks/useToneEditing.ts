@@ -184,6 +184,9 @@ export function useToneEditing(opts: {
     discardToneEditsFor([currentGroup.id]);
   }, [currentGroup, discardToneEditsFor]);
 
+  const toneDirtyRef = useRef(toneDirty);
+  toneDirtyRef.current = toneDirty;
+
   /**
    * C3：离开保护。切图 / 关面板前若存在未保存改动，先弹确认，避免静默丢失。
    * 用户选"放弃改动"才真正执行离开动作（并丢弃内存中的编辑）。
@@ -198,7 +201,7 @@ export function useToneEditing(opts: {
         run();
         return;
       }
-      if (toneDirty) {
+      if (toneDirtyRef.current) {
         setPendingLeaveTone({
           run: () => {
             discardToneEdits();
@@ -209,7 +212,7 @@ export function useToneEditing(opts: {
         run();
       }
     },
-    [autoSaveEnabled, flushAutoSave, toneDirty, discardToneEdits],
+    [autoSaveEnabled, flushAutoSave, discardToneEdits],
   );
 
   /** C3：关闭调色面板（带未保存保护）。 */

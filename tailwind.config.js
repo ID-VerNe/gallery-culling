@@ -26,7 +26,9 @@ export default {
           surface: 'var(--color-bg-surface)',
           'surface-hover': 'var(--color-bg-surface-hover)',
           header: 'var(--color-bg-header)',
-          panel: 'var(--color-bg-panel)',
+          // 模态弹窗不透明暗底：通道三元组 + <alpha-value>，与 base/toast 同构，
+          // 既彻底隔绝亮图渗色，也支持 /NN 透明度修饰（check-theme-alpha 门禁）。
+          panel: 'rgb(var(--color-bg-panel-rgb) / <alpha-value>)',
           input: 'var(--color-bg-input)',
           // issue #18 · PC-3：Toast 唯一需要 /NN 的面板底色。与 base 同构——
           // 通道三元组令牌 + <alpha-value>，否则 bg-background-toast/95 会被

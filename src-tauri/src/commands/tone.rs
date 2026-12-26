@@ -92,7 +92,7 @@ pub async fn apply_tone_cmd(
 
     // 2) lumen：apply + save 必须同进程（编辑态是 session 态）
     let applied = blocking("调色写入任务异常", move || {
-        let changes = lumen::tone_to_recipe(&tone, true);
+        let changes = lumen::tone_to_recipe(&tone);
         let applied = runtime.apply_recipe(&exe, &file_path, &changes);
         let applied = match applied {
             Ok(v) => v,

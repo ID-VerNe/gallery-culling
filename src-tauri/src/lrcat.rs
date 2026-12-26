@@ -12,11 +12,15 @@
 //! - **不猜路径**。拼出来的绝对路径与当前集合对不上就是没对上，列出来交给用户，
 //!   不按文件名模糊匹配（跨目录同名会套错评级，比不导更糟）。
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{params_from_iter, Connection, OpenFlags};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::pathutil::normalize_dir_str;
+
+/// SQLite 绑定参数保守分片大小，避免大目录集触碰 `SQLITE_MAX_VARIABLE_NUMBER`。
+const FOLDER_ID_CHUNK_SIZE: usize = 500;
 
 /// LR 目录里的一张照片，路径已拼成绝对路径（平台分隔符）。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -46,7 +50,8 @@ pub struct LrcatRead {
 /// 读一个 LR 目录。
 ///
 /// `folders` 是「只关心这些目录」的白名单（归一化后比较）；传空 = 全部返回。
-/// 过滤在 Rust 侧做：路径是拼出来的，SQL 里没有现成的列可比。
+/// 传非空目录时，先在 Rust 侧通过 `HashSet` 解析命中的 `AgLibraryFolder.id_local`，
+/// 再把 `lf.folder IN (...)` 下推到 SQLite，避免扫描与构造整库历史照片路径。
 pub fn read_catalog(path: &Path, folders: &[String]) -> Result<LrcatRead, String> {
     if !path.is_file() {
         return Err(format!("Lightroom 目录不存在：{}", path.display()));
@@ -107,6 +112,14 @@ fn copy_with_sidecars(path: &Path) -> Result<(PathBuf, PathBuf), String> {
 fn read_once(path: &Path, folders: &[String]) -> Result<LrcatRead, String> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| format!("打开 Lightroom 目录失败：{e}"))?;
+    if folders.is_empty() {
+        read_all_photos(&conn)
+    } else {
+        read_filtered_photos(&conn, folders)
+    }
+}
+
+fn read_all_photos(conn: &Connection) -> Result<LrcatRead, String> {
     // 四表联查：`Adobe_images` 是照片（评级/旗标/色标），`AgLibraryFile` 是文件名，
     // 后面两张拼目录。`masterImage` 非空即虚拟副本，在 Rust 侧跳过并计数。
     let mut stmt = conn
@@ -122,7 +135,6 @@ fn read_once(path: &Path, folders: &[String]) -> Result<LrcatRead, String> {
             format!("这不是 Lightroom 目录（缺 Adobe_images / AgLibraryFile 等表）：{e}")
         })?;
 
-    let wanted: Vec<String> = folders.iter().map(|f| normalize_dir_str(f)).collect();
     let mut photos = Vec::new();
     let mut skipped_virtual = 0usize;
     let mut total = 0usize;
@@ -152,12 +164,8 @@ fn read_once(path: &Path, folders: &[String]) -> Result<LrcatRead, String> {
             skipped_virtual += 1;
             continue;
         }
-        let p = join_photo_path(&root, &sub, &base, &ext);
-        if !wanted.is_empty() && !wanted.contains(&normalize_dir_str(&parent_of(&p))) {
-            continue;
-        }
         photos.push(LrcatPhoto {
-            path: p,
+            path: join_photo_path(&root, &sub, &base, &ext),
             rating: rating_of(rating),
             flag: flag_of(pick, rating),
             label: label_of(label.as_deref().unwrap_or("")),
@@ -172,19 +180,140 @@ fn read_once(path: &Path, folders: &[String]) -> Result<LrcatRead, String> {
     })
 }
 
+fn read_filtered_photos(conn: &Connection, folders: &[String]) -> Result<LrcatRead, String> {
+    // 先在 SQLite 内统计全库总数与虚拟副本数，同时校验四张核心表结构完整。
+    let (total, skipped_virtual) = conn
+        .prepare(
+            "SELECT COUNT(*), COUNT(i.masterImage)
+             FROM Adobe_images i
+             JOIN AgLibraryFile lf ON lf.id_local = i.rootFile
+             JOIN AgLibraryFolder f ON f.id_local = lf.folder
+             JOIN AgLibraryRootFolder r ON r.id_local = f.rootFolder",
+        )
+        .map_err(|e| format!("这不是 Lightroom 目录（缺 Adobe_images / AgLibraryFile 等表）：{e}"))?
+        .query_row([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?.max(0) as usize,
+                row.get::<_, i64>(1)?.max(0) as usize,
+            ))
+        })
+        .map_err(|e| format!("查询 Lightroom 目录统计失败：{e}"))?;
+
+    let wanted: HashSet<String> = folders.iter().map(|f| normalize_dir_str(f)).collect();
+
+    let mut folder_stmt = conn
+        .prepare(
+            "SELECT f.id_local, r.absolutePath, f.pathFromRoot
+             FROM AgLibraryFolder f
+             JOIN AgLibraryRootFolder r ON r.id_local = f.rootFolder",
+        )
+        .map_err(|e| format!("查询 Lightroom 目录文件夹失败：{e}"))?;
+    let folder_rows = folder_stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|e| format!("查询 Lightroom 目录文件夹失败：{e}"))?;
+
+    let mut matching_folder_ids = Vec::new();
+    for row in folder_rows {
+        let (id_local, root, sub) =
+            row.map_err(|e| format!("读取 Lightroom 目录文件夹行失败：{e}"))?;
+        if wanted.contains(&normalize_dir_str(&join_folder_path(&root, &sub))) {
+            matching_folder_ids.push(id_local);
+        }
+    }
+
+    if matching_folder_ids.is_empty() {
+        return Ok(LrcatRead {
+            photos: Vec::new(),
+            skipped_virtual,
+            total,
+            copied: false,
+        });
+    }
+
+    let mut photos = Vec::new();
+    for chunk in matching_folder_ids.chunks(FOLDER_ID_CHUNK_SIZE) {
+        let sql = filtered_photos_sql(chunk.len());
+        let mut stmt = conn
+            .prepare(&sql)
+            .map_err(|e| format!("查询 Lightroom 目录失败：{e}"))?;
+        let rows = stmt
+            .query_map(params_from_iter(chunk.iter()), |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    // `rating`/`pick` 在真实库里**没有类型声明**，实际存 REAL 或 NULL。
+                    // 用 Option<i64> 读会因 InvalidColumnType 整库读不出来。
+                    row.get::<_, Option<f64>>(4)?,
+                    row.get::<_, Option<f64>>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                ))
+            })
+            .map_err(|e| format!("查询 Lightroom 目录失败：{e}"))?;
+
+        for row in rows {
+            let (root, sub, base, ext, rating, pick, label) =
+                row.map_err(|e| format!("读取 Lightroom 目录行失败：{e}"))?;
+            photos.push(LrcatPhoto {
+                path: join_photo_path(&root, &sub, &base, &ext),
+                rating: rating_of(rating),
+                flag: flag_of(pick, rating),
+                label: label_of(label.as_deref().unwrap_or("")),
+            });
+        }
+    }
+
+    Ok(LrcatRead {
+        photos,
+        skipped_virtual,
+        total,
+        copied: false,
+    })
+}
+
+fn filtered_photos_sql(placeholder_count: usize) -> String {
+    let placeholders = vec!["?"; placeholder_count].join(", ");
+    format!(
+        "SELECT r.absolutePath, f.pathFromRoot, lf.baseName, lf.extension,
+                i.rating, i.pick, i.colorLabels
+         FROM Adobe_images i
+         JOIN AgLibraryFile lf ON lf.id_local = i.rootFile
+         JOIN AgLibraryFolder f ON f.id_local = lf.folder
+         JOIN AgLibraryRootFolder r ON r.id_local = f.rootFolder
+         WHERE i.masterImage IS NULL AND lf.folder IN ({placeholders})"
+    )
+}
+
+fn push_folder_path(buf: &mut String, root: &str, sub: &str) {
+    buf.push_str(root);
+    if !sub.is_empty() {
+        if !buf.ends_with('/') && !buf.ends_with('\\') {
+            buf.push('/');
+        }
+        buf.push_str(sub);
+    }
+}
+
+fn join_folder_path(root: &str, sub: &str) -> String {
+    let mut s = String::with_capacity(root.len() + sub.len() + 1);
+    push_folder_path(&mut s, root, sub);
+    s
+}
+
 /// `absolutePath` + `pathFromRoot` + `baseName.extension`。
 ///
 /// 两段目录都可能缺尾分隔符（`pathFromRoot` 为空是常态，根目录本身就是
 /// `C:/a/`），缺了就补一个 —— 否则会拼出 `2026DSC1.ARW`。
 fn join_photo_path(root: &str, sub: &str, base: &str, ext: &str) -> String {
     let mut s = String::with_capacity(root.len() + sub.len() + base.len() + ext.len() + 2);
-    s.push_str(root);
-    if !sub.is_empty() {
-        if !s.ends_with('/') && !s.ends_with('\\') {
-            s.push('/');
-        }
-        s.push_str(sub);
-    }
+    push_folder_path(&mut s, root, sub);
     if !s.ends_with('/') && !s.ends_with('\\') {
         s.push('/');
     }
@@ -197,14 +326,6 @@ fn join_photo_path(root: &str, sub: &str, base: &str, ext: &str) -> String {
         s = s.replace('/', "\\");
     }
     s
-}
-
-fn parent_of(path: &str) -> String {
-    let n = path.replace('\\', "/");
-    match n.rfind('/') {
-        Some(i) if i > 0 => n[..i].to_string(),
-        _ => n,
-    }
 }
 
 fn rating_of(v: Option<f64>) -> u8 {
@@ -566,6 +687,371 @@ mod tests {
         assert_eq!(got.photos.len(), 1);
         assert_eq!(got.photos[0].rating, 4);
         assert!(got.copied, "走了复制兜底就要说出来");
+    }
+
+    #[test]
+    fn multi_folder_filter_preserves_catalog_totals_with_unrelated_virtual_copies() {
+        let dir = scratch("multi_folder_virt");
+        let cat = make_catalog(
+            &dir,
+            &[
+                Row::new("C:/shoot/", "DSC1", "ARW")
+                    .sub("day1/")
+                    .rating(4.0)
+                    .pick(1.0)
+                    .label("Green"),
+                Row::new("C:/shoot/", "DSC1", "ARW")
+                    .sub("day1/")
+                    .rating(5.0)
+                    .virt(1),
+                Row::new("C:/shoot/", "DSC2", "ARW")
+                    .sub("day2/")
+                    .rating(2.0),
+                Row::new("C:/archive/", "OLD1", "ARW").rating(3.0),
+                Row::new("C:/archive/", "OLD1", "ARW").rating(5.0).virt(4),
+                Row::new("C:/archive/", "OLD2", "ARW").rating(1.0).virt(4),
+            ],
+        );
+        let got = read_catalog(
+            &cat,
+            &[r"c:\SHOOT\day1\".to_string(), "C:/shoot/day2".to_string()],
+        )
+        .unwrap();
+        assert_eq!(got.photos.len(), 2);
+        assert_eq!(got.total, 6, "total 必须反映全库条目数");
+        assert_eq!(
+            got.skipped_virtual, 3,
+            "skipped_virtual 必须统计全库虚拟副本"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zero_matching_folders_returns_empty_photos_with_catalog_totals() {
+        let dir = scratch("zero_match");
+        let cat = make_catalog(
+            &dir,
+            &[
+                Row::new("C:/a/", "DSC1", "ARW").rating(5.0),
+                Row::new("C:/a/", "DSC1", "ARW").rating(3.0).virt(1),
+                Row::new("C:/b/", "DSC2", "ARW").rating(2.0),
+            ],
+        );
+        let got = read_catalog(&cat, &["D:/unrelated/folder".to_string()]).unwrap();
+        assert!(got.photos.is_empty());
+        assert_eq!(got.total, 3);
+        assert_eq!(got.skipped_virtual, 1);
+        assert!(!got.copied);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chunked_folder_filter_over_500_ids_returns_all_matches() {
+        let dir = scratch("chunked_500");
+        let p = dir.join("chunked.lrcat");
+        let conn = Connection::open(&p).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE Adobe_images (
+                 id_local INTEGER PRIMARY KEY,
+                 rating REAL,
+                 pick REAL,
+                 colorLabels TEXT NOT NULL DEFAULT '',
+                 masterImage INTEGER,
+                 rootFile INTEGER NOT NULL
+             );
+             CREATE TABLE AgLibraryFile (
+                 id_local INTEGER PRIMARY KEY,
+                 baseName TEXT NOT NULL DEFAULT '',
+                 extension TEXT NOT NULL DEFAULT '',
+                 folder INTEGER NOT NULL
+             );
+             CREATE TABLE AgLibraryFolder (
+                 id_local INTEGER PRIMARY KEY,
+                 pathFromRoot TEXT NOT NULL DEFAULT '',
+                 rootFolder INTEGER NOT NULL
+             );
+             CREATE TABLE AgLibraryRootFolder (
+                 id_local INTEGER PRIMARY KEY,
+                 absolutePath TEXT NOT NULL DEFAULT ''
+             );
+             CREATE INDEX index_AgLibraryFile_folder ON AgLibraryFile(folder);
+             CREATE INDEX index_Adobe_images_rootFile ON Adobe_images(rootFile);",
+        )
+        .unwrap();
+
+        let total_folders = 620i64;
+        let matching_folders = 550i64;
+        let mut wanted = Vec::with_capacity(matching_folders as usize);
+        conn.execute_batch("BEGIN").unwrap();
+        conn.execute(
+            "INSERT INTO AgLibraryRootFolder (id_local, absolutePath) VALUES (1, 'C:/many/')",
+            [],
+        )
+        .unwrap();
+        {
+            let mut ins_folder = conn
+                .prepare(
+                    "INSERT INTO AgLibraryFolder (id_local, pathFromRoot, rootFolder)
+                     VALUES (?1, ?2, 1)",
+                )
+                .unwrap();
+            let mut ins_file = conn
+                .prepare(
+                    "INSERT INTO AgLibraryFile (id_local, baseName, extension, folder)
+                     VALUES (?1, ?2, 'ARW', ?3)",
+                )
+                .unwrap();
+            let mut ins_img = conn
+                .prepare(
+                    "INSERT INTO Adobe_images (id_local, rating, pick, colorLabels, masterImage, rootFile)
+                     VALUES (?1, 4.0, 1.0, 'Blue', NULL, ?1)",
+                )
+                .unwrap();
+            for i in 1..=total_folders {
+                let sub = format!("f_{i:04}/");
+                ins_folder.execute(rusqlite::params![i, sub]).unwrap();
+                let base = format!("IMG_{i:04}");
+                ins_file.execute(rusqlite::params![i, base, i]).unwrap();
+                ins_img.execute(rusqlite::params![i]).unwrap();
+                if i <= matching_folders {
+                    wanted.push(format!("C:\\MANY\\f_{i:04}\\"));
+                }
+            }
+        }
+        conn.execute_batch("COMMIT").unwrap();
+        drop(conn);
+
+        let got = read_catalog(&p, &wanted).unwrap();
+        assert_eq!(got.photos.len(), matching_folders as usize);
+        assert_eq!(got.total, total_folders as usize);
+        assert_eq!(got.skipped_virtual, 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn folder_filter_handles_unc_and_edge_path_forms() {
+        let dir = scratch("unc_edges");
+        let cat = make_catalog(
+            &dir,
+            &[
+                Row::new("//server/share/", "DSC1", "ARW")
+                    .sub("2026/wedding/")
+                    .rating(5.0),
+                Row::new("//server/share/", "DSC2", "ARW").rating(4.0),
+                Row::new("D:/NoTrailing", "DSC3", "ARW")
+                    .sub("SubNoSlash")
+                    .rating(3.0),
+                Row::new("E:/Other/", "DSC4", "ARW").rating(1.0),
+            ],
+        );
+        let got = read_catalog(
+            &cat,
+            &[
+                r"\\SERVER\share\2026\wedding\".to_string(),
+                "//server/share".to_string(),
+                r"d:\notrailing\subnoslash".to_string(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(got.photos.len(), 3);
+        assert_eq!(got.total, 4);
+        assert_eq!(got.skipped_virtual, 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_tables_with_folder_filter_report_a_readable_error() {
+        let dir = scratch("not_lr_filtered");
+        let p = dir.join("other.lrcat");
+        Connection::open(&p)
+            .unwrap()
+            .execute_batch("CREATE TABLE foo (id INTEGER)")
+            .unwrap();
+        let err = read_catalog(&p, &["C:/a".to_string()]).unwrap_err();
+        assert!(
+            err.contains("Adobe_images") || err.contains("Lightroom"),
+            "错误要说清不是 LR 目录：{err}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn large_synthetic_catalog_filters_target_folder_accurately() {
+        let dir = scratch("large_50k");
+        let p = dir.join("large_50k.lrcat");
+        let conn = Connection::open(&p).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE Adobe_images (
+                 id_local INTEGER PRIMARY KEY,
+                 rating REAL,
+                 pick REAL,
+                 colorLabels TEXT NOT NULL DEFAULT '',
+                 masterImage INTEGER,
+                 rootFile INTEGER NOT NULL
+             );
+             CREATE TABLE AgLibraryFile (
+                 id_local INTEGER PRIMARY KEY,
+                 baseName TEXT NOT NULL DEFAULT '',
+                 extension TEXT NOT NULL DEFAULT '',
+                 folder INTEGER NOT NULL
+             );
+             CREATE TABLE AgLibraryFolder (
+                 id_local INTEGER PRIMARY KEY,
+                 pathFromRoot TEXT NOT NULL DEFAULT '',
+                 rootFolder INTEGER NOT NULL
+             );
+             CREATE TABLE AgLibraryRootFolder (
+                 id_local INTEGER PRIMARY KEY,
+                 absolutePath TEXT NOT NULL DEFAULT ''
+             );
+             CREATE INDEX index_AgLibraryFile_folder ON AgLibraryFile(folder);
+             CREATE INDEX index_Adobe_images_rootFile ON Adobe_images(rootFile);",
+        )
+        .unwrap();
+
+        conn.execute_batch("BEGIN").unwrap();
+        conn.execute(
+            "INSERT INTO AgLibraryRootFolder (id_local, absolutePath) VALUES (1, 'C:/archive/')",
+            [],
+        )
+        .unwrap();
+        {
+            let mut ins_folder = conn
+                .prepare(
+                    "INSERT INTO AgLibraryFolder (id_local, pathFromRoot, rootFolder)
+                     VALUES (?1, ?2, 1)",
+                )
+                .unwrap();
+            let mut ins_file = conn
+                .prepare(
+                    "INSERT INTO AgLibraryFile (id_local, baseName, extension, folder)
+                     VALUES (?1, ?2, 'ARW', ?3)",
+                )
+                .unwrap();
+            let mut ins_img = conn
+                .prepare(
+                    "INSERT INTO Adobe_images (id_local, rating, pick, colorLabels, masterImage, rootFile)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?1)",
+                )
+                .unwrap();
+
+            let mut next_id = 1i64;
+            // 500 个历史目录 × 100 张 = 50,000 条历史记录（每目录最后 1 张为虚拟副本，共 500 个虚拟副本）
+            for folder_id in 1..=500i64 {
+                let sub = format!("hist_{folder_id:04}/");
+                ins_folder
+                    .execute(rusqlite::params![folder_id, sub])
+                    .unwrap();
+                let first_in_folder = next_id;
+                for j in 0..100i64 {
+                    let base = format!("HIST_{folder_id:04}_{j:03}");
+                    ins_file
+                        .execute(rusqlite::params![next_id, base, folder_id])
+                        .unwrap();
+                    let master = if j == 99 { Some(first_in_folder) } else { None };
+                    ins_img
+                        .execute(rusqlite::params![next_id, 3.0, 0.0, "", master])
+                        .unwrap();
+                    next_id += 1;
+                }
+            }
+
+            // 1 个目标目录 + 100 张非虚拟照片
+            let target_folder_id = 501i64;
+            ins_folder
+                .execute(rusqlite::params![target_folder_id, "target_shoot/"])
+                .unwrap();
+            for j in 0..100i64 {
+                let base = format!("TARGET_{j:03}");
+                ins_file
+                    .execute(rusqlite::params![next_id, base, target_folder_id])
+                    .unwrap();
+                ins_img
+                    .execute(rusqlite::params![
+                        next_id,
+                        5.0,
+                        1.0,
+                        "Green",
+                        Option::<i64>::None
+                    ])
+                    .unwrap();
+                next_id += 1;
+            }
+        }
+        conn.execute_batch("COMMIT").unwrap();
+        drop(conn);
+
+        let target_folders = vec![r"c:\ARCHIVE\target_shoot\".to_string()];
+        let t0 = std::time::Instant::now();
+        let got = read_catalog(&p, &target_folders).unwrap();
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        println!(
+            "[lrcat_50k_bench] photos={} total={} skipped_virtual={} elapsed={:.2} ms",
+            got.photos.len(),
+            got.total,
+            got.skipped_virtual,
+            elapsed_ms
+        );
+
+        assert_eq!(got.photos.len(), 100);
+        assert_eq!(got.total, 50_100);
+        assert_eq!(got.skipped_virtual, 500);
+        assert!(!got.copied);
+        assert!(got
+            .photos
+            .iter()
+            .all(|photo| photo.rating == 5 && photo.flag == "pick" && photo.label == "Green"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn filtered_query_plan_uses_folder_index_when_present() {
+        let dir = scratch("explain_plan");
+        let p = dir.join("plan.lrcat");
+        let conn = Connection::open(&p).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE Adobe_images (
+                 id_local INTEGER PRIMARY KEY,
+                 rating REAL,
+                 pick REAL,
+                 colorLabels TEXT NOT NULL DEFAULT '',
+                 masterImage INTEGER,
+                 rootFile INTEGER NOT NULL
+             );
+             CREATE TABLE AgLibraryFile (
+                 id_local INTEGER PRIMARY KEY,
+                 baseName TEXT NOT NULL DEFAULT '',
+                 extension TEXT NOT NULL DEFAULT '',
+                 folder INTEGER NOT NULL
+             );
+             CREATE TABLE AgLibraryFolder (
+                 id_local INTEGER PRIMARY KEY,
+                 pathFromRoot TEXT NOT NULL DEFAULT '',
+                 rootFolder INTEGER NOT NULL
+             );
+             CREATE TABLE AgLibraryRootFolder (
+                 id_local INTEGER PRIMARY KEY,
+                 absolutePath TEXT NOT NULL DEFAULT ''
+             );
+             CREATE INDEX index_AgLibraryFile_folder ON AgLibraryFile(folder);
+             CREATE INDEX index_Adobe_images_rootFile ON Adobe_images(rootFile);",
+        )
+        .unwrap();
+
+        let explain_sql = format!("EXPLAIN QUERY PLAN {}", filtered_photos_sql(1));
+        let mut stmt = conn.prepare(&explain_sql).unwrap();
+        let details: Vec<String> = stmt
+            .query_map([1i64], |row| row.get::<_, String>(3))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        let joined = details.join(" | ");
+        println!("[lrcat_explain_plan] {joined}");
+        assert!(
+            joined.contains("index_AgLibraryFile_folder"),
+            "期望查询计划使用 AgLibraryFile(folder) 索引，实际：{joined}"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// 真实 LR 目录冒烟（`GALLERY_REAL_LRCAT`）。

@@ -13,22 +13,18 @@ use sha2::{Digest, Sha256};
 /// 是绝对 Kelvin），而不是 lumen：宿主滑杆量程 -100..=100（"冷暖偏移"），
 /// lumen `adjustments.temperature` 同为 ±100 相对偏移（实测传 500 → 存 100），
 /// 两侧现在都落到 `crs:Temperature2012`（Lightroom 的相对刻度）。
-pub fn tone_to_recipe(tone: &crate::models::ToneAdjustments, include_temperature: bool) -> Value {
+pub fn tone_to_recipe(tone: &crate::models::ToneAdjustments) -> Value {
     let mut adj = serde_json::Map::new();
     adj.insert("exposure".into(), json_f32(tone.exposure));
     adj.insert("highlights".into(), json_f32(tone.highlights));
     adj.insert("shadows".into(), json_f32(tone.shadows));
     adj.insert("tint".into(), json_f32(tone.tint));
     adj.insert("contrast".into(), json_f32(tone.contrast));
-    // 单位已统一（两侧都是 ±100 相对偏移），默认直通；
-    // include_temperature=false 保留只为兼容旧调用点。
+    // 单位已统一（两侧都是 ±100 相对偏移），直接直通
     adj.insert(
         "temperature".into(),
         json_f32(tone.temperature.clamp(-100.0, 100.0)),
     );
-    if !include_temperature {
-        adj.remove("temperature");
-    }
     serde_json::json!({ "adjustments": adj })
 }
 
