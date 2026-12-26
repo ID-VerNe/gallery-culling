@@ -6,6 +6,7 @@ import type {
   AlbumOpenResult,
   AlbumSaveResult,
   AppSettings,
+  CullFlag,
   ExportItem,
   ExportOutcome,
   FolderProbe,
@@ -31,6 +32,22 @@ import type {
   XmpRefreshReport,
   XmpResolveReport,
 } from '../types';
+
+/**
+ * `api.updateRatingFlag` 的结构化入参。
+ *
+ * `jpgPath` 刻意声明为**必填键**（无配对时显式传 `undefined`），防止调用方
+ * 顺手漏传导致分目录摆放下的 `.acr` 精修游标被覆写为 `false`（issue #206）。
+ */
+export interface UpdateRatingFlagParams {
+  filePath: string;
+  rating: number;
+  flag: CullFlag;
+  label?: string;
+  syncXmp?: boolean;
+  coalesce?: boolean;
+  jpgPath: string | undefined;
+}
 
 export const api = {
   /**
@@ -79,15 +96,15 @@ export const api = {
    * 省略它等于告诉后端「这张照片没有色标」，会把 Lightroom 里的色标清掉 ——
    * 只有明确要清色标时才传空串。
    */
-  updateRatingFlag: async (
-    filePath: string,
-    rating: number,
-    flag: string,
-    syncXmp: boolean = true,
-    coalesce: boolean = true,
-    label?: string,
-    jpgPath?: string,
-  ): Promise<boolean> => {
+  updateRatingFlag: async ({
+    filePath,
+    rating,
+    flag,
+    label,
+    syncXmp = true,
+    coalesce = true,
+    jpgPath,
+  }: UpdateRatingFlagParams): Promise<boolean> => {
     return await invoke<boolean>('update_rating_flag_cmd', {
       filePath,
       rating,

@@ -16,8 +16,8 @@ use tauri::State;
 use crate::cullstore;
 use crate::db::{Database, XmpCursor};
 use crate::lumen;
-use crate::syncqueue::{Intent, IntentSink};
-use crate::xmp as xmp;
+use crate::syncqueue::{Coalescer, Intent, IntentSink, Outcome};
+use crate::xmp;
 use crate::xmp::{update_xmp_metadata, write_xmp};
 
 use super::{blocking, lumen_exe, AppState};
@@ -85,6 +85,72 @@ impl IntentSink for DiskSink {
     }
 }
 
+/// 校验星级与淘汰旗标是否互斥：XMP 把淘汰编码为 `Rating=-1`（读回即 0 星），
+/// 正星级与 `reject` 不可同时落盘；在入队前直接拦截，避免写入矛盾意图或静默丢星。
+fn validate_rating_flag_pair(rating: u8, flag: &str) -> Result<(), String> {
+    if flag == "reject" && rating > 0 {
+        return Err(format!(
+            "非法状态：星级（{} 星）与淘汰标记（reject）互斥，请先解除淘汰或将星级归零",
+            rating
+        ));
+    }
+    Ok(())
+}
+
+/// `update_rating_flag_cmd` 的核心校验、入队与落盘路径（不含 Tauri `State` 壳，便于单测直接覆盖命令边界）。
+#[allow(clippy::too_many_arguments)]
+fn submit_rating_flag(
+    db: &Database,
+    queue: &Coalescer,
+    file_path: &str,
+    rating: u8,
+    flag: String,
+    label: Option<String>,
+    sync_xmp: bool,
+    coalesce: bool,
+    jpg_path: Option<String>,
+) -> Result<Outcome, String> {
+    let path = Path::new(file_path);
+
+    // 路径与旗标先验：非法输入不该进队列，更不该在 pending 表里留垃圾。
+    if path
+        .parent()
+        .map(|p| p.as_os_str().is_empty())
+        .unwrap_or(true)
+    {
+        return Err(format!("无法确定照片所在目录: {}", file_path));
+    }
+    cullstore::validate_flag(&flag)?;
+    validate_rating_flag_pair(rating, &flag)?;
+    // 色标先归一（小写/别名 → Lightroom 的规范色名），非法值直接拒。
+    // `None` 按"无色标"处理：命令契约是**整组状态**，不是增量补丁。
+    let label = xmp::validate_label(label.as_deref().unwrap_or(""))?.to_string();
+
+    // 先记意图（同步、极快），再交给合并队列。进程在这里被杀也不丢。
+    db.enqueue_pending(
+        file_path,
+        rating,
+        &flag,
+        &label,
+        crate::db::now_secs(),
+        jpg_path.as_deref(),
+    )?;
+
+    let outcome = queue.submit(
+        Intent {
+            photo_path: path.to_path_buf(),
+            rating,
+            flag,
+            label,
+            sync_xmp,
+            jpg_path: jpg_path.map(PathBuf::from),
+        },
+        coalesce,
+    )?;
+
+    Ok(outcome)
+}
+
 #[tauri::command]
 pub async fn update_rating_flag_cmd(
     state: State<'_, AppState>,
@@ -102,41 +168,16 @@ pub async fn update_rating_flag_cmd(
     let queue = Arc::clone(&state.sync);
 
     blocking("更新评级任务异常", move || {
-        let path = Path::new(&file_path);
-
-        // 路径与旗标先验：非法输入不该进队列，更不该在 pending 表里留垃圾。
-        if path
-            .parent()
-            .map(|p| p.as_os_str().is_empty())
-            .unwrap_or(true)
-        {
-            return Err(format!("无法确定照片所在目录: {}", file_path));
-        }
-        cullstore::validate_flag(&flag)?;
-        // 色标先归一（小写/别名 → Lightroom 的规范色名），非法值直接拒。
-        // `None` 按"无色标"处理：命令契约是**整组状态**，不是增量补丁。
-        let label = xmp::validate_label(label.as_deref().unwrap_or(""))?.to_string();
-
-        // 先记意图（同步、极快），再交给合并队列。进程在这里被杀也不丢。
-        db.enqueue_pending(
+        let outcome = submit_rating_flag(
+            &db,
+            &queue,
             &file_path,
             rating,
-            &flag,
-            &label,
-            crate::db::now_secs(),
-            jpg_path.as_deref(),
-        )?;
-
-        let outcome = queue.submit(
-            Intent {
-                photo_path: path.to_path_buf(),
-                rating,
-                flag,
-                label,
-                sync_xmp,
-                jpg_path: jpg_path.map(PathBuf::from),
-            },
+            flag,
+            label,
+            sync_xmp,
             coalesce.unwrap_or(true),
+            jpg_path,
         )?;
 
         // 落盘失败直接上报：界面已乐观更新，调用方负责提示「可能丢失」。
@@ -489,5 +530,102 @@ mod tests {
             !push_gate(&enabled, 0, "none"),
             "0 星无旗标按 should_push_rating 仍不得推送"
         );
+    }
+
+    /// 命令边界必须拦截矛盾的 `(rating > 0, flag == "reject")` 载荷：
+    /// 不得落入 pending 表，也不得写出 XMP 静默丢星。
+    #[test]
+    fn submit_rejects_positive_rating_with_reject_flag() {
+        let dir = temp_dir("reject_contradictory");
+        let photo = dir.join("DSC_0099.ARW");
+        let xmp_path = crate::xmp::get_xmp_path(&photo);
+        let db = Database::open(&dir.join("test.db")).expect("临时库");
+        let queue = queue_for(&db);
+
+        let err = submit_rating_flag(
+            &db,
+            &queue,
+            &photo.to_string_lossy(),
+            4,
+            "reject".to_string(),
+            Some(String::new()),
+            true,
+            false,
+            None,
+        )
+        .expect_err("正星级与 reject 互斥，命令边界必须拒绝");
+        assert!(err.contains("互斥"), "错误信息应说明互斥原因: {}", err);
+        assert_eq!(
+            db.count_pending().expect("计数"),
+            0,
+            "被拦截的矛盾意图不得写入 pending 表"
+        );
+        assert!(!xmp_path.exists(), "被拦截的矛盾意图不得写出 XMP 侧边栏");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 合法组合放行：`(0, "reject")` 与 `(4, "pick")` 均可落盘，且分目录 `jpg_path`
+    /// 能让 `xmp_cursor.retouched` 正确识别 JPG 旁的 `.acr`。
+    #[test]
+    fn submit_allows_valid_pairs_and_preserves_split_folder_retouched() {
+        let dir = temp_dir("submit_valid_pair");
+        let raw_dir = dir.join("RAW");
+        let jpg_dir = dir.join("JPG");
+        fs::create_dir_all(&raw_dir).expect("建 RAW 目录");
+        fs::create_dir_all(&jpg_dir).expect("建 JPG 目录");
+        let raw = raw_dir.join("IMG_0100.ARW");
+        let jpg = jpg_dir.join("IMG_0100.jpg");
+        fs::write(jpg.with_extension("acr"), b"acr").expect("写 JPG 旁 .acr");
+
+        let db = Database::open(&dir.join("test.db")).expect("临时库");
+        let queue = queue_for(&db);
+
+        let reject_outcome = submit_rating_flag(
+            &db,
+            &queue,
+            &raw.to_string_lossy(),
+            0,
+            "reject".to_string(),
+            Some(String::new()),
+            true,
+            false,
+            Some(jpg.to_string_lossy().to_string()),
+        )
+        .expect("0 星 + reject 合法");
+        reject_outcome.result.expect("reject 写盘成功");
+
+        let rate_outcome = submit_rating_flag(
+            &db,
+            &queue,
+            &raw.to_string_lossy(),
+            4,
+            "none".to_string(),
+            Some("Red".to_string()),
+            true,
+            false,
+            Some(jpg.to_string_lossy().to_string()),
+        )
+        .expect("4 星 + none 合法");
+        rate_outcome.result.expect("打星写盘成功");
+
+        let sidecar = crate::xmp::get_xmp_path(&raw);
+        let meta = crate::xmp::read_xmp_full(&sidecar).expect("读回侧边栏");
+        assert_eq!(meta.rating, 4);
+        assert!(!meta.rejected);
+        assert_eq!(meta.label, "Red");
+
+        let cursor = db
+            .lookup_xmp_cursor(&sidecar.to_string_lossy())
+            .expect("查游标")
+            .expect("写盘后必须有游标");
+        assert_eq!(cursor.rating, 4);
+        assert_eq!(cursor.flag, "none");
+        assert!(
+            cursor.retouched,
+            "分目录配对 JPG 旁的 .acr 必须保持已修状态"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
