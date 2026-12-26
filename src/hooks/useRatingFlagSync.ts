@@ -11,6 +11,7 @@ import {
   type CullCommand,
   type MetaState,
 } from '../utils/cullCommand';
+import { normalizeCullState, transitionCullState } from '../utils/cullTransition';
 import type { BatchAction } from './useBatchOps';
 import type { ColorLabel, CullFlag, PhotoGroupInfo } from '../types';
 
@@ -149,36 +150,22 @@ export function useRatingFlagSync(opts: {
       const targetPath = groupPath(targetGroup);
       if (!targetPath) return;
 
-      // issue #65：重复按同一个数字键 = 清零（与 `setLabel` 的同值取消同构，
-      // 也和帮助弹窗「再按一次同星取消」一致）。
-      //
-      // 只在这里做单张 toggle：`applyRating` 的多选分支仍走批量「设为 N 星」，
-      // 批量不能按各自动值切换，否则 20 张里已有 3 星的结果无法预期。
-      // `rating > 0` 排除传入 0 的路径（鼠标点当前星级、`R` 的清除），避免把
-      // 「已是 0」再当成一次切换。
-      const nextRating =
-        rating > 0 && rating === targetGroup.rating ? 0 : rating;
+      // issue #65：重复按同一个数字键 = 清零（toggle=true）；
+      // 评分与淘汰互斥由 transitionCullState 统一保证（打正星解淘汰，pick 原样保留）。
+      const next = transitionCullState(
+        { rating: targetGroup.rating, flag: targetGroup.flag, label: targetGroup.label },
+        { kind: 'rate', value: rating },
+        { toggle: true },
+      );
 
-      // 评分必须与淘汰态互斥：给「已淘汰」的照片打星 = 解除淘汰。
-      //
-      // 否则原样透传 flag=reject，后端按 reject 写 Rating=-1 ——
-      // 界面显示「4 星」、磁盘仍是 -1，用户打多少星都摆脱不掉淘汰标记。
-      // pick 语义与评分正交（打了星仍是 pick），故只有 reject 被清掉。
-      const nextFlag: CullFlag =
-        targetGroup.flag === 'reject' && nextRating > 0 ? 'none' : targetGroup.flag;
+      pushSingle(summarizeRating(next.rating), targetGroup, targetPath, next);
 
-      pushSingle(summarizeRating(nextRating), targetGroup, targetPath, {
-        rating: nextRating,
-        flag: nextFlag,
-        label: targetGroup.label,
-      });
-
-      onGroupPatched(targetGroup.id, { rating: nextRating, flag: nextFlag });
+      onGroupPatched(targetGroup.id, { rating: next.rating, flag: next.flag });
 
       if (
         autoAdvance &&
         selectedCount <= 1 &&
-        nextRating > 0 &&
+        next.rating > 0 &&
         (canAutoAdvance ? canAutoAdvance(targetGroup) : true)
       ) {
         onAutoAdvance?.();
@@ -187,15 +174,15 @@ export function useRatingFlagSync(opts: {
       // Sync to XMP in background
       try {
         // 色标整组透传：只改星级不能顺手把用户设的色标清掉。
-        await api.updateRatingFlag(
-          targetPath,
-          nextRating,
-          nextFlag,
-          true,
-          true,
-          targetGroup.label,
-          targetGroup.jpg?.path,
-        );
+        await api.updateRatingFlag({
+          filePath: targetPath,
+          rating: next.rating,
+          flag: next.flag,
+          label: next.label,
+          syncXmp: true,
+          coalesce: true,
+          jpgPath: targetGroup.jpg?.path,
+        });
         markSynced(targetGroup.id);
       } catch (err) {
         reportRatingFlagError(err, targetGroup.id);
@@ -223,13 +210,22 @@ export function useRatingFlagSync(opts: {
       const targetPath = groupPath(targetGroup);
       if (!targetPath) return;
 
-      pushSingle(summarizeFlag(flag), targetGroup, targetPath, {
-        rating: targetGroup.rating,
-        flag,
-        label: targetGroup.label,
-      });
+      // 淘汰与星级互斥：标记为 reject 时由 transitionCullState 清零星级，
+      // 与磁盘 Rating=-1 / disk_rating=0 保持一致。
+      const next = transitionCullState(
+        { rating: targetGroup.rating, flag: targetGroup.flag, label: targetGroup.label },
+        { kind: 'flag', value: flag },
+        { toggle: true },
+      );
 
-      onGroupPatched(targetGroup.id, { flag });
+      pushSingle(summarizeFlag(next.flag), targetGroup, targetPath, next);
+
+      onGroupPatched(
+        targetGroup.id,
+        next.rating !== targetGroup.rating
+          ? { rating: next.rating, flag: next.flag }
+          : { flag: next.flag },
+      );
 
       if (
         autoAdvance &&
@@ -241,15 +237,15 @@ export function useRatingFlagSync(opts: {
       }
 
       try {
-        await api.updateRatingFlag(
-          targetPath,
-          targetGroup.rating,
-          flag,
-          true,
-          true,
-          targetGroup.label,
-          targetGroup.jpg?.path,
-        );
+        await api.updateRatingFlag({
+          filePath: targetPath,
+          rating: next.rating,
+          flag: next.flag,
+          label: next.label,
+          syncXmp: true,
+          coalesce: true,
+          jpgPath: targetGroup.jpg?.path,
+        });
         markSynced(targetGroup.id);
       } catch (err) {
         reportRatingFlagError(err, targetGroup.id);
@@ -280,26 +276,26 @@ export function useRatingFlagSync(opts: {
       const targetPath = groupPath(targetGroup);
       if (!targetPath) return;
 
-      const label = targetGroup.label === next ? '' : next;
+      const nextState = transitionCullState(
+        { rating: targetGroup.rating, flag: targetGroup.flag, label: targetGroup.label },
+        { kind: 'label', value: next },
+        { toggle: true },
+      );
 
-      pushSingle(summarizeLabel(label), targetGroup, targetPath, {
-        rating: targetGroup.rating,
-        flag: targetGroup.flag,
-        label,
-      });
+      pushSingle(summarizeLabel(nextState.label), targetGroup, targetPath, nextState);
 
-      onGroupPatched(targetGroup.id, { label });
+      onGroupPatched(targetGroup.id, { label: nextState.label });
 
       try {
-        await api.updateRatingFlag(
-          targetPath,
-          targetGroup.rating,
-          targetGroup.flag,
-          true,
-          true,
-          label,
-          targetGroup.jpg?.path,
-        );
+        await api.updateRatingFlag({
+          filePath: targetPath,
+          rating: nextState.rating,
+          flag: nextState.flag,
+          label: nextState.label,
+          syncXmp: true,
+          coalesce: true,
+          jpgPath: targetGroup.jpg?.path,
+        });
         markSynced(targetGroup.id);
       } catch (err) {
         reportRatingFlagError(err, targetGroup.id);
@@ -345,17 +341,22 @@ export function useRatingFlagSync(opts: {
     async (group: PhotoGroupInfo) => {
       const targetPath = groupPath(group);
       if (!targetPath) return;
+      const state = normalizeCullState({
+        rating: group.rating,
+        flag: group.flag,
+        label: group.label,
+      });
       try {
         // 显式重试：用户点了一次就该立刻写，不必等防抖窗口。
-        await api.updateRatingFlag(
-          targetPath,
-          group.rating,
-          group.flag,
-          true,
-          false,
-          group.label,
-          group.jpg?.path,
-        );
+        await api.updateRatingFlag({
+          filePath: targetPath,
+          rating: state.rating,
+          flag: state.flag,
+          label: state.label,
+          syncXmp: true,
+          coalesce: false,
+          jpgPath: group.jpg?.path,
+        });
         markSynced(group.id);
         toast.success('已重新同步到 XMP 侧边栏。');
       } catch (err) {
@@ -382,24 +383,24 @@ export function useRatingFlagSync(opts: {
     const targetPath = groupPath(targetGroup);
     if (!targetPath) return;
 
-    pushSingle(summarizeClear(), targetGroup, targetPath, {
-      rating: 0,
-      flag: 'none',
-      // 色标不动：`0`/`U` 清的是星级与旗标，色标是另一个维度。
-      label: targetGroup.label,
-    });
+    const next = transitionCullState(
+      { rating: targetGroup.rating, flag: targetGroup.flag, label: targetGroup.label },
+      { kind: 'clear' },
+    );
 
-    onGroupPatched(targetGroup.id, { rating: 0, flag: 'none' });
+    pushSingle(summarizeClear(), targetGroup, targetPath, next);
+
+    onGroupPatched(targetGroup.id, { rating: next.rating, flag: next.flag });
     try {
-      await api.updateRatingFlag(
-        targetPath,
-        0,
-        'none',
-        true,
-        true,
-        targetGroup.label,
-        targetGroup.jpg?.path,
-      );
+      await api.updateRatingFlag({
+        filePath: targetPath,
+        rating: next.rating,
+        flag: next.flag,
+        label: next.label,
+        syncXmp: true,
+        coalesce: true,
+        jpgPath: targetGroup.jpg?.path,
+      });
       markSynced(targetGroup.id);
     } catch (err) {
       reportRatingFlagError(err, targetGroup.id);
@@ -434,15 +435,15 @@ export function useRatingFlagSync(opts: {
         const state = item[key];
         onGroupPatched(item.id, state);
         try {
-          await api.updateRatingFlag(
-            item.path,
-            state.rating,
-            state.flag,
-            true,
-            false,
-            state.label,
-            item.jpgPath,
-          );
+          await api.updateRatingFlag({
+            filePath: item.path,
+            rating: state.rating,
+            flag: state.flag,
+            label: state.label,
+            syncXmp: true,
+            coalesce: false,
+            jpgPath: item.jpgPath,
+          });
           markSynced(item.id);
         } catch (err) {
           console.error('XMP update error:', err);

@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { FolderOpen, Zap } from 'lucide-react';
+import { CheckCircle2, FolderOpen, Zap } from 'lucide-react';
 import { probeLumen, pickLumenCliPath } from '../services/lumenApi';
 import { DEFAULT_THUMBNAIL_WIDTH } from '../types';
-import type { AppSettings, LumenCapabilities, LumenStatus } from '../types';
+import type { AppSettings, LumenCapabilities, LumenStatus, ShortcutPreset } from '../types';
 
 /**
  * 设置弹窗的三个领域区块（FE-10：SettingsModal 拆 section）。
@@ -15,6 +15,155 @@ import type { AppSettings, LumenCapabilities, LumenStatus } from '../types';
  * 这些状态原先被提到父组件、再以 props 灌下来 —— 拆回去之后父组件少了
  * 4 个 useState，且改 LUMEN 区块不会牵动 Photoshop / 缩略图两段。
  */
+
+const KeyCapBadge: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <kbd className="bg-white/10 border border-white/15 px-1.5 py-0.5 rounded font-mono text-[10px] text-white/90 whitespace-nowrap">
+    {children}
+  </kbd>
+);
+
+export const ShortcutPresetSection: React.FC<{
+  preset: ShortcutPreset;
+  onChange: (preset: ShortcutPreset) => void;
+}> = ({ preset, onChange }) => {
+  const isLeftHand = preset === 'left_hand';
+  const isLightroom = preset === 'lightroom_classic';
+
+  return (
+    <div className="flex flex-col gap-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-white/90 font-medium">快捷键方案</span>
+        <span className="text-[11px] leading-snug text-white/50">工作区交互映射</span>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" role="group" aria-label="快捷键方案">
+        {/* Left-hand (default) */}
+        <button
+          type="button"
+          onClick={() => onChange('left_hand')}
+          aria-pressed={isLeftHand}
+          data-preset="left_hand"
+          className={`focus-ring text-left rounded-lg p-3.5 flex flex-col gap-3 transition-colors ${
+            isLeftHand
+              ? 'bg-background-surface border-2 border-white'
+              : 'bg-background-base border border-border-default hover:border-white/30'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className={`font-medium ${isLeftHand ? 'text-white' : 'text-white/85'}`}>
+              左手单手方案（默认）
+            </span>
+            <CheckCircle2
+              className={`w-4 h-4 shrink-0 ${isLeftHand ? 'text-white' : 'text-transparent'}`}
+              aria-hidden="true"
+            />
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] leading-snug text-white/65">翻页</span>
+              <div className="flex items-center gap-1">
+                <KeyCapBadge>A</KeyCapBadge>
+                <span className="text-[10px] text-white/40">/</span>
+                <KeyCapBadge>D</KeyCapBadge>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] leading-snug text-white/65">保留与淘汰</span>
+              <div className="flex items-center gap-1">
+                <KeyCapBadge>F</KeyCapBadge>
+                <span className="text-[10px] text-white/40">/</span>
+                <KeyCapBadge>X</KeyCapBadge>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] leading-snug text-white/65">色标</span>
+              <div className="flex items-center gap-1">
+                <KeyCapBadge>Shift</KeyCapBadge>
+                <span className="text-[10px] text-white/40">+</span>
+                <KeyCapBadge>1~5</KeyCapBadge>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] leading-snug text-white/65">看原片</span>
+              <KeyCapBadge>V</KeyCapBadge>
+            </div>
+          </div>
+        </button>
+
+        {/* Lightroom Classic */}
+        <button
+          type="button"
+          onClick={() => onChange('lightroom_classic')}
+          aria-pressed={isLightroom}
+          data-preset="lightroom_classic"
+          className={`focus-ring text-left rounded-lg p-3.5 flex flex-col gap-3 transition-colors ${
+            isLightroom
+              ? 'bg-background-surface border-2 border-white'
+              : 'bg-background-base border border-border-default hover:border-white/30'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className={`font-medium ${isLightroom ? 'text-white' : 'text-white/85'}`}>
+              Lightroom Classic 兼容
+            </span>
+            <CheckCircle2
+              className={`w-4 h-4 shrink-0 ${isLightroom ? 'text-white' : 'text-transparent'}`}
+              aria-hidden="true"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-x-4 gap-y-2">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] leading-snug text-white/65">翻页</span>
+              <div className="flex items-center gap-0.5">
+                <KeyCapBadge>←</KeyCapBadge>
+                <span className="text-[10px] text-white/40">/</span>
+                <KeyCapBadge>→</KeyCapBadge>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] leading-snug text-white/65">保留与淘汰</span>
+              <div className="flex items-center gap-0.5">
+                <KeyCapBadge>P</KeyCapBadge>
+                <span className="text-[10px] text-white/40">/</span>
+                <KeyCapBadge>X</KeyCapBadge>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] leading-snug text-white/65">清除</span>
+              <div className="flex items-center gap-0.5">
+                <KeyCapBadge>U</KeyCapBadge>
+                <span className="text-[10px] text-white/40">/</span>
+                <KeyCapBadge>0</KeyCapBadge>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] leading-snug text-white/65">色标</span>
+              <KeyCapBadge>6 ~ 9</KeyCapBadge>
+            </div>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] leading-snug text-white/65">看原片</span>
+              <KeyCapBadge>\</KeyCapBadge>
+            </div>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] leading-snug text-white/65">搜索</span>
+              <KeyCapBadge>/</KeyCapBadge>
+            </div>
+            <div className="flex items-center justify-between gap-1 col-span-2">
+              <span className="text-[11px] leading-snug text-white/65">帮助</span>
+              <KeyCapBadge>?</KeyCapBadge>
+            </div>
+          </div>
+        </button>
+      </div>
+
+      <p className="text-[10px] leading-[1.5] text-white/60">
+        保存后立即生效，底栏速查与快捷键帮助弹窗同步更新。
+      </p>
+    </div>
+  );
+};
 
 export const EditorPathSection: React.FC<{
   photoshopPath: string;

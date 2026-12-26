@@ -111,6 +111,76 @@ fn extract_element_f32(content: &str, tag_name: &str) -> Option<f32> {
     after[..end].trim().parse::<f32>().ok()
 }
 
+/// 转义 XML 特殊字符，并剔除 XML 1.0 非法的 ASCII 控制字符（保留 `\t`、`\n`、`\r`）。
+fn escape_xml(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c if c.is_ascii_control() && !matches!(c, '\t' | '\n' | '\r') => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// 单遍反转义 XML 字符实体，避免 `&amp;lt;` 之类在往返读写时被双重反转义或双重转义。
+fn unescape_xml(value: &str) -> String {
+    if !value.contains('&') {
+        return value.to_string();
+    }
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        rest = &rest[amp..];
+        if let Some(after) = rest.strip_prefix("&amp;") {
+            out.push('&');
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("&lt;") {
+            out.push('<');
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("&gt;") {
+            out.push('>');
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("&quot;") {
+            out.push('"');
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("&apos;") {
+            out.push('\'');
+            rest = after;
+        } else if let Some(after_hash) = rest.strip_prefix("&#") {
+            if let Some(semi) = after_hash.find(';') {
+                let num = &after_hash[..semi];
+                let parsed =
+                    if let Some(hex) = num.strip_prefix('x').or_else(|| num.strip_prefix('X')) {
+                        u32::from_str_radix(hex, 16).ok()
+                    } else {
+                        num.parse::<u32>().ok()
+                    };
+                if let Some(ch) = parsed.and_then(char::from_u32) {
+                    if !ch.is_ascii_control() || matches!(ch, '\t' | '\n' | '\r') {
+                        out.push(ch);
+                        rest = &after_hash[semi + 1..];
+                        continue;
+                    }
+                }
+            }
+            out.push('&');
+            rest = &rest[1..];
+        } else {
+            out.push('&');
+            rest = &rest[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Extract tag value from XML string (handles both <tag>value</tag> and tag="value")
 fn extract_tag_value(content: &str, tag_name: &str) -> Option<String> {
     let open_tag = format!("<{}>", tag_name);
@@ -120,7 +190,7 @@ fn extract_tag_value(content: &str, tag_name: &str) -> Option<String> {
         if let Some(end_idx) = after_tag.find(&close_tag) {
             let val = after_tag[..end_idx].trim();
             if !val.is_empty() {
-                return Some(val.to_string());
+                return Some(unescape_xml(val));
             }
         }
     }
@@ -130,7 +200,7 @@ fn extract_tag_value(content: &str, tag_name: &str) -> Option<String> {
         if let Some(end_idx) = after_attr.find('\"') {
             let val = after_attr[..end_idx].trim();
             if !val.is_empty() {
-                return Some(val.to_string());
+                return Some(unescape_xml(val));
             }
         }
     }
@@ -462,6 +532,7 @@ fn insert_attribute(open_tag: &str, attr: &str) -> String {
 
 /// 替换开标签里已有属性值；不存在才插入。只匹配属性形式，不碰子元素。
 fn set_attribute(open_tag: &str, name: &str, value: &str) -> String {
+    let escaped = escape_xml(value);
     let prefix = format!("{}=\"", name);
     if let Some(start) = open_tag.find(&prefix) {
         let value_start = start + prefix.len();
@@ -470,12 +541,12 @@ fn set_attribute(open_tag: &str, name: &str, value: &str) -> String {
             return format!(
                 "{}{}{}",
                 &open_tag[..value_start],
-                value,
+                escaped,
                 &open_tag[value_end..]
             );
         }
     }
-    insert_attribute(open_tag, &format!("{}=\"{}\"", name, value))
+    insert_attribute(open_tag, &format!("{}=\"{}\"", name, escaped))
 }
 
 /// 把 4 个相对参数 + App 私有色温/色调合并进已有 ACR settings 块。
@@ -571,18 +642,20 @@ fn merge_acr_metadata(existing: &str, meta: &XmpMetadata, write_label: bool) -> 
     let mut body = String::new();
     body.push_str(&format!("      <xmp:Rating>{}</xmp:Rating>\n", rating));
 
-    let write_label_tag = write_label && !meta.label.is_empty();
-    if write_label_tag {
-        remove_tags.push("xmp:Label");
-        body.push_str(&format!("      <xmp:Label>{}</xmp:Label>\n", meta.label));
+    if write_label && !meta.label.is_empty() {
+        let escaped = escape_xml(&meta.label);
+        if !escaped.is_empty() {
+            remove_tags.push("xmp:Label");
+            body.push_str(&format!("      <xmp:Label>{}</xmp:Label>\n", escaped));
+        }
     }
 
     let lens = meta
         .lens_model
         .as_deref()
-        .map(str::trim)
+        .map(|l| escape_xml(l.trim()))
         .filter(|l| !l.is_empty());
-    if let Some(lens) = lens {
+    if let Some(ref lens) = lens {
         remove_tags.push("aux:Lens");
         remove_tags.push("aux:LensModel");
         body.push_str(&format!("      <aux:Lens>{}</aux:Lens>\n", lens));
@@ -592,9 +665,9 @@ fn merge_acr_metadata(existing: &str, meta: &XmpMetadata, write_label: bool) -> 
     let focal = meta
         .focal_length
         .as_deref()
-        .map(str::trim)
+        .map(|f| escape_xml(f.trim()))
         .filter(|f| !f.is_empty());
-    if let Some(focal) = focal {
+    if let Some(ref focal) = focal {
         remove_tags.push("exif:FocalLength");
         body.push_str(&format!(
             "      <exif:FocalLength>{}</exif:FocalLength>\n",
@@ -605,9 +678,9 @@ fn merge_acr_metadata(existing: &str, meta: &XmpMetadata, write_label: bool) -> 
     let aperture = meta
         .aperture
         .as_deref()
-        .map(str::trim)
+        .map(|a| escape_xml(a.trim()))
         .filter(|a| !a.is_empty());
-    if let Some(aperture) = aperture {
+    if let Some(ref aperture) = aperture {
         remove_tags.push("exif:FNumber");
         body.push_str(&format!(
             "      <exif:FNumber>{}</exif:FNumber>\n",
@@ -679,17 +752,22 @@ fn build_our_description(meta: &XmpMetadata, write_label: bool, acr_settings: bo
     };
 
     let label_tag = if write_label && !meta.label.is_empty() {
-        format!("      <xmp:Label>{}</xmp:Label>\n", meta.label)
+        let escaped = escape_xml(&meta.label);
+        if !escaped.is_empty() {
+            format!("      <xmp:Label>{}</xmp:Label>\n", escaped)
+        } else {
+            String::new()
+        }
     } else {
         String::new()
     };
 
     let lens_tag = if let Some(lens) = &meta.lens_model {
-        if !lens.trim().is_empty() {
+        let escaped = escape_xml(lens.trim());
+        if !escaped.is_empty() {
             format!(
                 "      <aux:Lens>{}</aux:Lens>\n      <aux:LensModel>{}</aux:LensModel>\n",
-                lens.trim(),
-                lens.trim()
+                escaped, escaped
             )
         } else {
             String::new()
@@ -699,11 +777,9 @@ fn build_our_description(meta: &XmpMetadata, write_label: bool, acr_settings: bo
     };
 
     let focal_tag = if let Some(focal) = &meta.focal_length {
-        if !focal.trim().is_empty() {
-            format!(
-                "      <exif:FocalLength>{}</exif:FocalLength>\n",
-                focal.trim()
-            )
+        let escaped = escape_xml(focal.trim());
+        if !escaped.is_empty() {
+            format!("      <exif:FocalLength>{}</exif:FocalLength>\n", escaped)
         } else {
             String::new()
         }
@@ -712,8 +788,9 @@ fn build_our_description(meta: &XmpMetadata, write_label: bool, acr_settings: bo
     };
 
     let aperture_tag = if let Some(aperture) = &meta.aperture {
-        if !aperture.trim().is_empty() {
-            format!("      <exif:FNumber>{}</exif:FNumber>\n", aperture.trim())
+        let escaped = escape_xml(aperture.trim());
+        if !escaped.is_empty() {
+            format!("      <exif:FNumber>{}</exif:FNumber>\n", escaped)
         } else {
             String::new()
         }
@@ -897,11 +974,12 @@ fn label_outside(doc: &str, our: Option<(usize, usize)>) -> Option<LabelOccurren
 
 /// 把某一处色标改成 `value`；`value` 为空则整段删除。
 fn patch_label(doc: &str, occ: &LabelOccurrence, value: &str) -> String {
-    let mut out = String::with_capacity(doc.len() + value.len());
+    let escaped = escape_xml(value);
+    let mut out = String::with_capacity(doc.len() + escaped.len());
     out.push_str(&doc[..occ.start]);
-    if !value.is_empty() {
+    if !escaped.is_empty() {
         out.push_str(&doc[occ.start..occ.value_start]);
-        out.push_str(value);
+        out.push_str(&escaped);
         out.push_str(&doc[occ.value_end..occ.end]);
     }
     out.push_str(&doc[occ.end..]);
@@ -2801,5 +2879,203 @@ mod tests {
         let acr = acr_settings_doc("", "");
         assert!(has_acr_settings_block(&acr));
         assert!(find_acr_settings_block_open(&acr).is_some());
+    }
+
+    // ---------------------------------------------------------------------
+    // XML 实体转义与反转义（防 XML 注入 / CWE-91）
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn escape_and_unescape_xml_handles_entities_and_control_chars() {
+        let raw = "A & B <tag> \"double\" 'single'";
+        let escaped = escape_xml(raw);
+        assert_eq!(
+            escaped,
+            "A &amp; B &lt;tag&gt; &quot;double&quot; &apos;single&apos;"
+        );
+        assert_eq!(unescape_xml(&escaped), raw);
+
+        // 单遍反转义不得把 &amp;lt; 双重解码成 <
+        let literal_entity = "&lt;kept&gt;";
+        let once_escaped = escape_xml(literal_entity);
+        assert_eq!(once_escaped, "&amp;lt;kept&amp;gt;");
+        assert_eq!(unescape_xml(&once_escaped), literal_entity);
+
+        // XML 1.0 非法 ASCII 控制字符应被剔除，保留 \t / \n / \r
+        let with_ctrl = "ok\x00\x01\x08\x0B\x0C\x1F\x7F\t\n\r!";
+        assert_eq!(escape_xml(with_ctrl), "ok\t\n\r!");
+    }
+
+    #[test]
+    fn update_xmp_metadata_escapes_xml_injection_on_fresh_sidecar() {
+        let (photo, xmp) = temp_img("xmli_fresh");
+        let payload = "50mm</aux:Lens><xmp:Canary>INJECTED</xmp:Canary><aux:Lens>";
+        let xmp_path = update_xmp_metadata(&photo, Some(payload), Some("50&mm"), Some("f/2<8>"))
+            .expect("写入带特殊字符的元数据应成功");
+        let content = fs::read_to_string(&xmp_path).unwrap();
+
+        assert!(
+            !content.contains("<aux:Lens>50mm</aux:Lens><xmp:Canary>INJECTED</xmp:Canary>"),
+            "未转义 XML 注入: {}",
+            content
+        );
+        assert!(
+            !content.contains("<xmp:Canary>INJECTED</xmp:Canary>"),
+            "不得注入兄弟 XML 元素: {}",
+            content
+        );
+        assert!(
+            content.contains(
+                "<aux:Lens>50mm&lt;/aux:Lens&gt;&lt;xmp:Canary&gt;INJECTED&lt;/xmp:Canary&gt;&lt;aux:Lens&gt;</aux:Lens>"
+            ),
+            "应写出转义实体: {}",
+            content
+        );
+        assert!(content.contains("<exif:FocalLength>50&amp;mm</exif:FocalLength>"));
+        assert!(content.contains("<exif:FNumber>f/2&lt;8&gt;</exif:FNumber>"));
+
+        let back = read_xmp_full(&xmp_path).expect("应可读回");
+        assert_eq!(back.lens_model.as_deref(), Some(payload));
+        assert_eq!(back.focal_length.as_deref(), Some("50&mm"));
+        assert_eq!(back.aperture.as_deref(), Some("f/2<8>"));
+
+        let _ = fs::remove_file(&xmp);
+    }
+
+    #[test]
+    fn update_xmp_metadata_escapes_xml_injection_on_acr_sidecar() {
+        let (photo, xmp) = temp_img("xmli_acr");
+        fs::write(&xmp, acr_settings_doc("", "")).unwrap();
+
+        let payload = "50mm</aux:Lens><xmp:Canary>INJECTED</xmp:Canary><aux:Lens>";
+        let xmp_path = update_xmp_metadata(&photo, Some(payload), Some("35&50mm"), Some("f/1.4\""))
+            .expect("ACR 旁车写入带特殊字符的元数据应成功");
+        let content = fs::read_to_string(&xmp_path).unwrap();
+
+        assert!(
+            !content.contains("<aux:Lens>50mm</aux:Lens><xmp:Canary>INJECTED</xmp:Canary>"),
+            "ACR 块未转义 XML 注入: {}",
+            content
+        );
+        assert!(
+            !content.contains("<xmp:Canary>INJECTED</xmp:Canary>"),
+            "ACR 块不得注入兄弟 XML 元素: {}",
+            content
+        );
+        assert!(
+            content.contains(
+                "<aux:Lens>50mm&lt;/aux:Lens&gt;&lt;xmp:Canary&gt;INJECTED&lt;/xmp:Canary&gt;&lt;aux:Lens&gt;</aux:Lens>"
+            ),
+            "ACR 块应写出转义实体: {}",
+            content
+        );
+        assert!(content.contains("<exif:FocalLength>35&amp;50mm</exif:FocalLength>"));
+        assert!(content.contains("<exif:FNumber>f/1.4&quot;</exif:FNumber>"));
+
+        let back = read_xmp_full(&xmp_path).expect("应可读回");
+        assert_eq!(back.lens_model.as_deref(), Some(payload));
+        assert_eq!(back.focal_length.as_deref(), Some("35&50mm"));
+        assert_eq!(back.aperture.as_deref(), Some("f/1.4\""));
+
+        let _ = fs::remove_file(&xmp);
+    }
+
+    #[test]
+    fn update_xmp_tone_escapes_untrusted_sidecar_lens_in_our_block() {
+        let (photo, xmp) = temp_img("xmli_tone_untrusted");
+        let untrusted = r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:lr="http://ns.adobe.com/lightroom/1.0/"
+    xmlns:aux="http://ns.adobe.com/exif/1.0/aux/">
+   <aux:LensModel><xmp:Canary>INJECTED</xmp:Canary></aux:LensModel>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>
+"#;
+        fs::write(&xmp, untrusted).unwrap();
+
+        update_xmp_tone(&photo, Some(0.5), None, None, None, None, None).expect("更新调色应成功");
+        let content = fs::read_to_string(&xmp).unwrap();
+        let (start, end) = find_our_block_range(&content).expect("应追加本方 GalleryCulling 块");
+        let our_block = &content[start..end];
+
+        assert!(
+            !our_block.contains("<xmp:Canary>INJECTED</xmp:Canary>"),
+            "本方块不得出现未转义注入标签: {}",
+            our_block
+        );
+        assert!(
+            our_block.contains(
+                "<aux:LensModel>&lt;xmp:Canary&gt;INJECTED&lt;/xmp:Canary&gt;</aux:LensModel>"
+            ),
+            "本方块应写出转义实体: {}",
+            our_block
+        );
+
+        let _ = fs::remove_file(&xmp);
+    }
+
+    #[test]
+    fn roundtrip_special_chars_does_not_double_escape() {
+        let (photo, xmp) = temp_img("xmli_roundtrip");
+        let lens = "Voigtlander & Sohn <50mm> \"APO\" 'L'";
+
+        update_xmp_metadata(&photo, Some(lens), None, None).expect("首次写入应成功");
+        let first = fs::read_to_string(&xmp).unwrap();
+        assert!(first.contains(
+            "<aux:LensModel>Voigtlander &amp; Sohn &lt;50mm&gt; &quot;APO&quot; &apos;L&apos;</aux:LensModel>"
+        ));
+        assert_eq!(
+            read_xmp_full(&xmp)
+                .expect("首次读回应成功")
+                .lens_model
+                .as_deref(),
+            Some(lens)
+        );
+
+        // 再次通过 update_xmp_tone 触发读回 + 重写，不得出现 &amp;amp; 等双重转义
+        update_xmp_tone(&photo, Some(0.25), None, None, None, None, None).expect("二次写入应成功");
+        let second = fs::read_to_string(&xmp).unwrap();
+        assert!(
+            !second.contains("&amp;amp;"),
+            "二次写入发生了双重转义: {}",
+            second
+        );
+        assert!(second.contains(
+            "<aux:LensModel>Voigtlander &amp; Sohn &lt;50mm&gt; &quot;APO&quot; &apos;L&apos;</aux:LensModel>"
+        ));
+        assert_eq!(
+            read_xmp_full(&xmp)
+                .expect("二次读回应成功")
+                .lens_model
+                .as_deref(),
+            Some(lens)
+        );
+
+        let _ = fs::remove_file(&xmp);
+    }
+
+    #[test]
+    fn patch_label_and_set_attribute_escape_values() {
+        let doc =
+            r#"<rdf:Description xmp:Label="Blue"><xmp:Label>Blue</xmp:Label></rdf:Description>"#;
+        let occs = find_label_occurrences(doc);
+        assert_eq!(occs.len(), 2);
+
+        let patched_attr = patch_label(doc, &occs[0], "A\"&<B>");
+        assert!(patched_attr.contains("xmp:Label=\"A&quot;&amp;&lt;B&gt;\""));
+
+        let patched_elem = patch_label(doc, &occs[1], "A&<B>");
+        assert!(patched_elem.contains("<xmp:Label>A&amp;&lt;B&gt;</xmp:Label>"));
+
+        let open = r#"<rdf:Description crs:Exposure2012="+0.50">"#;
+        let updated = set_attribute(open, "crs:Exposure2012", "1\"<>&'");
+        assert!(updated.contains("crs:Exposure2012=\"1&quot;&lt;&gt;&amp;&apos;\""));
+
+        let inserted = set_attribute(open, "gc:Custom", "x\"&<y>\x00");
+        assert!(inserted.contains("gc:Custom=\"x&quot;&amp;&lt;y&gt;\""));
     }
 }

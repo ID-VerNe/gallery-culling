@@ -136,15 +136,12 @@ fn tone_to_recipe_includes_temperature_after_unit_alignment() {
         contrast: 10.0,
     };
     // 单位已统一（两侧都是 ±100 相对）：六个字段全部直通
-    let obj = tone_to_recipe(&tone, true)["adjustments"].clone();
+    let obj = tone_to_recipe(&tone)["adjustments"].clone();
     let map = obj.as_object().unwrap();
     assert_eq!(map.len(), 6, "六个滑杆都该透传，实际: {:?}", map);
     assert_eq!(map["exposure"], serde_json::json!(0.65));
     assert_eq!(map["highlights"], serde_json::json!(-20.0));
     assert_eq!(map["temperature"], serde_json::json!(30.0));
-    // 旧开关保留只为兼容旧调用点
-    let legacy = tone_to_recipe(&tone, false)["adjustments"].clone();
-    assert!(!legacy.as_object().unwrap().contains_key("temperature"));
 }
 
 #[test]
@@ -156,7 +153,7 @@ fn tone_to_recipe_clamps_temperature_to_slider_range() {
         ..Default::default()
     };
     assert_eq!(
-        tone_to_recipe(&high, true)["adjustments"]["temperature"],
+        tone_to_recipe(&high)["adjustments"]["temperature"],
         serde_json::json!(100.0)
     );
     let low = crate::models::ToneAdjustments {
@@ -164,7 +161,7 @@ fn tone_to_recipe_clamps_temperature_to_slider_range() {
         ..Default::default()
     };
     assert_eq!(
-        tone_to_recipe(&low, true)["adjustments"]["temperature"],
+        tone_to_recipe(&low)["adjustments"]["temperature"],
         serde_json::json!(-100.0)
     );
 }

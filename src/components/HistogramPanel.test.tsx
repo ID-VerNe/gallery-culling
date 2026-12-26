@@ -1,0 +1,76 @@
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { HistogramPanel } from './HistogramPanel';
+import type { HistogramData } from '../utils/imageAnalysis';
+
+function makeHistogram(highlightClipPct: number, shadowClipPct: number): HistogramData {
+  const r = new Uint32Array(256);
+  const g = new Uint32Array(256);
+  const b = new Uint32Array(256);
+  const luma = new Uint32Array(256);
+  r[120] = 50;
+  g[128] = 60;
+  b[135] = 45;
+  luma[128] = 55;
+  return {
+    r,
+    g,
+    b,
+    luma,
+    totalPixels: 1000,
+    highlightClipPct,
+    shadowClipPct,
+    maxCount: 60,
+  };
+}
+
+describe('HistogramPanel', () => {
+  it('renders RGB/luminance canvas, clipping percentages, J badge, and fires independent toggle callbacks', () => {
+    const onToggleShadow = vi.fn();
+    const onToggleHighlight = vi.fn();
+
+    render(
+      <HistogramPanel
+        histogram={makeHistogram(2.4, 1.8)}
+        status="ready"
+        showShadowClipping={true}
+        showHighlightClipping={false}
+        onToggleShadowClipping={onToggleShadow}
+        onToggleHighlightClipping={onToggleHighlight}
+      />,
+    );
+
+    expect(screen.getByRole('img', { name: 'RGB 与亮度直方图' })).toBeInTheDocument();
+
+    const shadowBtn = screen.getByRole('button', { name: '切换暗部溢出警告叠加层' });
+    const highlightBtn = screen.getByRole('button', { name: /切换高光溢出警告叠加层/ });
+
+    expect(shadowBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(shadowBtn).toHaveTextContent('暗部溢出 1.8%');
+
+    expect(highlightBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(highlightBtn).toHaveTextContent('高光溢出 2.4%');
+    expect(highlightBtn).toHaveTextContent('J');
+
+    fireEvent.click(shadowBtn);
+    expect(onToggleShadow).toHaveBeenCalledTimes(1);
+    expect(onToggleHighlight).not.toHaveBeenCalled();
+
+    fireEvent.click(highlightBtn);
+    expect(onToggleHighlight).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows subtle unavailable state without zeroed percentages when sampling fails', () => {
+    render(
+      <HistogramPanel
+        histogram={null}
+        status="unavailable"
+        showShadowClipping={false}
+        showHighlightClipping={false}
+      />,
+    );
+
+    expect(screen.getByTestId('histogram-unavailable')).toHaveTextContent('直方图暂不可用');
+    expect(screen.queryByText(/0\.0%/)).toBeNull();
+  });
+});

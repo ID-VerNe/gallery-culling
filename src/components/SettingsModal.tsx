@@ -1,8 +1,18 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Settings, Save } from 'lucide-react';
-import { AboutSection, AutoAdvanceSection, EditorPathSection, LumenSettingsSection, ThumbnailSection, ToneAutoSaveSection, type UpdateCheckState } from './SettingsSections';
+import {
+  AboutSection,
+  AutoAdvanceSection,
+  EditorPathSection,
+  LumenSettingsSection,
+  ShortcutPresetSection,
+  ThumbnailSection,
+  ToneAutoSaveSection,
+  type UpdateCheckState,
+} from './SettingsSections';
 import { AppSettings, LumenCapabilities, LumenStatus } from '../types';
 import { api } from '../services/api';
+import { resolveShortcutPreset } from '../utils/shortcutCatalog';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Modal } from './Modal';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -66,9 +76,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     api
       .getSettings()
       .then((s) => {
-        setSettings(s);
-        // 基线快照：AppSettings 九个字段全是原始类型，浅拷贝即可用于逐键比较。
-        loadedRef.current = { ...s };
+        const normalized: AppSettings = {
+          ...s,
+          shortcutPreset: resolveShortcutPreset(s),
+        };
+        setSettings(normalized);
+        // 基线快照：AppSettings 字段全是原始类型，浅拷贝即可用于逐键比较。
+        loadedRef.current = { ...normalized };
       })
       .catch((e) => {
         // D3：失败必须可重试 —— 不能永远停在「正在读取设置…」。
@@ -148,7 +162,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       isOpen={isOpen}
       onClose={requestClose}
       title="设置"
-      maxWidth="max-w-md"
+      maxWidth="max-w-2xl"
       icon={<Settings className="w-4 h-4" aria-hidden="true" />}
       footer={
         <>
@@ -190,6 +204,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </p>
       ) : (
         <>
+          <ShortcutPresetSection
+            preset={resolveShortcutPreset(settings)}
+            onChange={(shortcutPreset) =>
+              setSettings({ ...settings, shortcutPreset })
+            }
+          />
+
+          <div className="border-t border-border-subtle" />
+
           <EditorPathSection
             photoshopPath={settings.photoshopPath}
             onChange={(v) => setSettings({ ...settings, photoshopPath: v })}

@@ -39,8 +39,6 @@ pub use lumencmds::{
     __cmd__lumen_preview_cmd, __tauri_command_name_lumen_preview_cmd,
     __cmd__lumen_detail_cmd, __tauri_command_name_lumen_detail_cmd,
     __cmd__lumen_sync_ratings_cmd, __tauri_command_name_lumen_sync_ratings_cmd,
-    __cmd__lumen_get_recipe_cmd, __tauri_command_name_lumen_get_recipe_cmd,
-    __cmd__lumen_apply_recipe_cmd, __tauri_command_name_lumen_apply_recipe_cmd,
     __cmd__lumen_capabilities_cmd, __tauri_command_name_lumen_capabilities_cmd,
     __cmd__lumen_apply_preset_cmd, __tauri_command_name_lumen_apply_preset_cmd,
     __cmd__lumen_apply_mask_cmd, __tauri_command_name_lumen_apply_mask_cmd,
@@ -52,8 +50,6 @@ pub use lumencmds::{
     lumen_preview_cmd,
     lumen_detail_cmd,
     lumen_sync_ratings_cmd,
-    lumen_get_recipe_cmd,
-    lumen_apply_recipe_cmd,
     lumen_capabilities_cmd,
     lumen_apply_preset_cmd,
     lumen_apply_mask_cmd,
@@ -106,10 +102,10 @@ pub use cullcheck::{
 };
 
 pub use xmprw::{
-    __cmd__batch_update_metadata_cmd, __cmd__update_rating_flag_cmd,
-    __tauri_command_name_batch_update_metadata_cmd,
-    __tauri_command_name_update_rating_flag_cmd,
-    batch_update_metadata_cmd, update_rating_flag_cmd,
+    __cmd__batch_update_metadata_cmd, __cmd__cancel_metadata_batch_cmd,
+    __cmd__update_rating_flag_cmd, __tauri_command_name_batch_update_metadata_cmd,
+    __tauri_command_name_cancel_metadata_batch_cmd, __tauri_command_name_update_rating_flag_cmd,
+    batch_update_metadata_cmd, cancel_metadata_batch_cmd, update_rating_flag_cmd,
 };
 
 pub use xmprefresh::{

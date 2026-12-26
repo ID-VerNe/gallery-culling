@@ -26,8 +26,17 @@ import {
   renderAgentsSection,
   ROOT,
 } from './check-gates-manifest.mjs';
-import { countFmtDiffs, judgeFmt } from './check-fmt-baseline.mjs';
-import { loadManifest, missingTools, runOne, shardNames, shardRows, toolFiles } from './run-gates.mjs';
+import { countFmtDiffs, evaluateFmtResult, judgeFmt, main as fmtMain } from './check-fmt-baseline.mjs';
+import {
+  loadManifest,
+  missingTools,
+  runOne,
+  runRows,
+  shardNames,
+  shardRows,
+  summaryText,
+  toolFiles,
+} from './run-gates.mjs';
 import {
   APPROVED_AT,
   changedFiles,
@@ -164,6 +173,142 @@ describe('fmt 基线', () => {
     expect(verdict.ok).toBe(true);
     expect(verdict.message).toContain('下调');
   });
+
+  it('缺少 rustfmt（exit 1 且零 Diff in）→ fail-closed，不误判低于基线', () => {
+    const stderr = "error: 'cargo-fmt' is not installed for the toolchain 'stable'";
+    const verdict = evaluateFmtResult({ status: 1, signal: null, stdout: '', stderr }, 121);
+    expect(verdict.ok).toBe(false);
+    expect(verdict.message).toContain('exit 1');
+    expect(verdict.message).toContain(stderr);
+    expect(verdict.message).not.toContain('下调');
+  });
+
+  it('manifest / cargo 报错（exit 101）→ fail-closed', () => {
+    const stderr = 'error: failed to parse manifest at `src-tauri/Cargo.toml`';
+    const verdict = evaluateFmtResult({ status: 101, signal: null, stdout: '', stderr }, 121);
+    expect(verdict.ok).toBe(false);
+    expect(verdict.message).toContain('exit 101');
+    expect(verdict.message).toContain(stderr);
+  });
+
+  it('exit 101 即使前面吐出过部分 Diff in 行，仍必须 fail-closed', () => {
+    const stdout = 'Diff in src/lib.rs at line 1:\n-let a=1;\n+let a = 1;\n';
+    const stderr = 'error: failed to parse syntax';
+    const verdict = evaluateFmtResult({ status: 101, signal: null, stdout, stderr }, 121);
+    expect(verdict.ok).toBe(false);
+    expect(verdict.message).toContain('exit 101');
+    expect(verdict.message).toContain(stderr);
+  });
+
+  it('Windows shell: true 下缺少 cargo（error 为 undefined、exit 1、零 Diff in）→ fail-closed', () => {
+    const stderr = "'cargo' is not recognized as an internal or external command";
+    const verdict = evaluateFmtResult({ status: 1, signal: null, stdout: '', stderr }, 121);
+    expect(verdict.ok).toBe(false);
+    expect(verdict.message).toContain('exit 1');
+    expect(verdict.message).toContain(stderr);
+  });
+
+  it('stderr 为空时回退打印 trimmed stdout', () => {
+    const verdict = evaluateFmtResult(
+      { status: 1, signal: null, stdout: '  rustfmt unavailable on stdout  \n', stderr: '   ' },
+      121,
+    );
+    expect(verdict.ok).toBe(false);
+    expect(verdict.message).toContain('rustfmt unavailable on stdout');
+  });
+
+  it('子进程被信号终止（status 为 null、signal 非空）→ fail-closed', () => {
+    const verdict = evaluateFmtResult(
+      { status: null, signal: 'SIGTERM', stdout: '', stderr: 'terminated' },
+      121,
+    );
+    expect(verdict.ok).toBe(false);
+    expect(verdict.message).toContain('SIGTERM');
+    expect(verdict.message).toContain('terminated');
+  });
+
+  it('spawn 本身抛错（result.error）→ fail-closed', () => {
+    const verdict = evaluateFmtResult(
+      { error: new Error('spawn cargo ENOENT'), status: null, signal: null, stdout: '', stderr: '' },
+      121,
+    );
+    expect(verdict.ok).toBe(false);
+    expect(verdict.message).toContain('spawn cargo ENOENT');
+  });
+
+  it('合法格式运行：exit 0 零差异判绿，exit 1 带 Diff in 头按基线判定', () => {
+    const cleanRun = evaluateFmtResult({ status: 0, signal: null, stdout: '', stderr: '' }, 121);
+    expect(cleanRun.ok).toBe(true);
+    expect(cleanRun.message).toContain('下调');
+
+    const diffOutput = 'Diff in src/a.rs at line 1:\nDiff in src/b.rs at line 2:\n';
+    const withinBaseline = evaluateFmtResult(
+      { status: 1, signal: null, stdout: diffOutput, stderr: '' },
+      2,
+    );
+    expect(withinBaseline.ok).toBe(true);
+
+    const overBaseline = evaluateFmtResult(
+      { status: 1, signal: null, stdout: diffOutput, stderr: '' },
+      1,
+    );
+    expect(overBaseline.ok).toBe(false);
+  });
+
+  it('fmtMain 端到端接线：失败走 console.error 并返回 1，合法通过走 console.log 并返回 0', () => {
+    const capture = (spawnResult, fmtBaseline = 121) => {
+      const logs = [];
+      const errors = [];
+      const origLog = console.log;
+      const origError = console.error;
+      console.log = (line) => logs.push(String(line));
+      console.error = (line) => errors.push(String(line));
+      try {
+        const rc = fmtMain({
+          spawn: () => spawnResult,
+          manifest: { fmtBaseline },
+        });
+        return { rc, logs: logs.join('\n'), errors: errors.join('\n') };
+      } finally {
+        console.log = origLog;
+        console.error = origError;
+      }
+    };
+
+    const missingRustfmt = capture({
+      status: 1,
+      signal: null,
+      stdout: '',
+      stderr: "error: 'cargo-fmt' is not installed",
+    });
+    expect(missingRustfmt.rc).toBe(1);
+    expect(missingRustfmt.logs).toBe('');
+    expect(missingRustfmt.errors).toContain('exit 1');
+    expect(missingRustfmt.errors).toContain("'cargo-fmt' is not installed");
+
+    const manifestError = capture({
+      status: 101,
+      signal: null,
+      stdout: '',
+      stderr: 'error: failed to parse manifest',
+    });
+    expect(manifestError.rc).toBe(1);
+    expect(manifestError.errors).toContain('exit 101');
+    expect(manifestError.errors).toContain('failed to parse manifest');
+
+    const validDiff = capture(
+      {
+        status: 1,
+        signal: null,
+        stdout: 'Diff in src/lib.rs at line 1:\n',
+        stderr: '',
+      },
+      1,
+    );
+    expect(validDiff.rc).toBe(0);
+    expect(validDiff.errors).toBe('');
+    expect(validDiff.logs).toContain('PASS');
+  });
 });
 
 describe('run-gates 清单读取', () => {
@@ -264,6 +409,147 @@ describe('run-gates 启动前检查工具文件', () => {
     );
     expect(status).toBe(7);
     expect(spawned).toEqual([['node', ['node_modules/typescript/bin/tsc', '--noEmit']]]);
+  });
+});
+
+describe('runRows 与 summaryText —— --fail-fast 提前中止与计数准确', () => {
+  const captureLogs = (fn) => {
+    const logs = [];
+    const origLog = console.log;
+    console.log = (...args) => logs.push(args.join(' '));
+    try {
+      return { value: fn(), logs };
+    } finally {
+      console.log = origLog;
+    }
+  };
+
+  const makeRows = (names) => names.map((name) => ({ name, cmd: ['node', '-e', 'process.exit(0)'] }));
+
+  it('开启 --fail-fast 时，首条失败后立刻中止，后续门禁不执行且结果不重复', () => {
+    const rows = makeRows(['gate-a', 'gate-b', 'gate-c']);
+    const executed = [];
+    const { value, logs } = captureLogs(() =>
+      runRows(rows, true, (row) => {
+        executed.push(row.name);
+        return row.name === 'gate-a' ? 1 : 0;
+      }),
+    );
+
+    expect(executed).toEqual(['gate-a']);
+    expect(value.results.map((r) => [r.row.name, r.status])).toEqual([
+      ['gate-a', '失败'],
+      ['gate-b', '未执行'],
+      ['gate-c', '未执行'],
+    ]);
+    expect(value.results[1].seconds).toBe(0);
+    expect(value.results[2].seconds).toBe(0);
+    expect(logs.some((line) => line.includes('后续 2 条未执行（--fail-fast）'))).toBe(true);
+
+    const summary = summaryText(value.results, 'static', value.elapsed);
+    expect(summary).toContain('### 门禁分片 `static`（3 条）');
+    expect(summary).toContain('通过 0 · 失败 1 · 未执行 2');
+    expect(summary).toContain('失败：`gate-a`');
+    expect(summary.match(/^\| \d+ \|/gm)).toHaveLength(3);
+  });
+
+  it('开启 --fail-fast 时，中间门禁失败只跳过其后的门禁', () => {
+    const rows = makeRows(['gate-1', 'gate-2', 'gate-3', 'gate-4']);
+    const executed = [];
+    const { value, logs } = captureLogs(() =>
+      runRows(rows, true, (row) => {
+        executed.push(row.name);
+        return row.name === 'gate-2' ? 1 : 0;
+      }),
+    );
+
+    expect(executed).toEqual(['gate-1', 'gate-2']);
+    expect(value.results.map((r) => [r.row.name, r.status])).toEqual([
+      ['gate-1', '通过'],
+      ['gate-2', '失败'],
+      ['gate-3', '未执行'],
+      ['gate-4', '未执行'],
+    ]);
+    expect(logs.some((line) => line.includes('后续 2 条未执行（--fail-fast）'))).toBe(true);
+
+    const summary = summaryText(value.results, 'static', value.elapsed);
+    expect(summary).toContain('### 门禁分片 `static`（4 条）');
+    expect(summary).toContain('通过 1 · 失败 1 · 未执行 2');
+    expect(summary).toContain('失败：`gate-2`');
+    expect(summary.match(/^\| \d+ \|/gm)).toHaveLength(4);
+  });
+
+  it('开启 --fail-fast 时，最后一条失败不追加未执行项也不打印跳过提示', () => {
+    const rows = makeRows(['gate-1', 'gate-2']);
+    const executed = [];
+    const { value, logs } = captureLogs(() =>
+      runRows(rows, true, (row) => {
+        executed.push(row.name);
+        return row.name === 'gate-2' ? 1 : 0;
+      }),
+    );
+
+    expect(executed).toEqual(['gate-1', 'gate-2']);
+    expect(value.results.map((r) => [r.row.name, r.status])).toEqual([
+      ['gate-1', '通过'],
+      ['gate-2', '失败'],
+    ]);
+    expect(logs.some((line) => line.includes('未执行（--fail-fast）'))).toBe(false);
+
+    const summary = summaryText(value.results, 'static', value.elapsed);
+    expect(summary).toContain('### 门禁分片 `static`（2 条）');
+    expect(summary).toContain('通过 1 · 失败 1 · 未执行 0');
+    expect(summary.match(/^\| \d+ \|/gm)).toHaveLength(2);
+  });
+
+  it('开启 --fail-fast 且全部通过时，执行全部门禁且无未执行项', () => {
+    const rows = makeRows(['gate-1', 'gate-2', 'gate-3']);
+    const executed = [];
+    const { value, logs } = captureLogs(() =>
+      runRows(rows, true, (row) => {
+        executed.push(row.name);
+        return 0;
+      }),
+    );
+
+    expect(executed).toEqual(['gate-1', 'gate-2', 'gate-3']);
+    expect(value.results.map((r) => [r.row.name, r.status])).toEqual([
+      ['gate-1', '通过'],
+      ['gate-2', '通过'],
+      ['gate-3', '通过'],
+    ]);
+    expect(logs.some((line) => line.includes('未执行（--fail-fast）'))).toBe(false);
+
+    const summary = summaryText(value.results, 'static', value.elapsed);
+    expect(summary).toContain('### 门禁分片 `static`（3 条）');
+    expect(summary).toContain('通过 3 · 失败 0 · 未执行 0');
+    expect(summary).not.toContain('失败：');
+    expect(summary.match(/^\| \d+ \|/gm)).toHaveLength(3);
+  });
+
+  it('默认（failFast = false）遇到失败仍跑完全部门禁并汇总全部失败项', () => {
+    const rows = makeRows(['gate-1', 'gate-2', 'gate-3']);
+    const executed = [];
+    const { value, logs } = captureLogs(() =>
+      runRows(rows, false, (row) => {
+        executed.push(row.name);
+        return row.name === 'gate-2' ? 0 : 1;
+      }),
+    );
+
+    expect(executed).toEqual(['gate-1', 'gate-2', 'gate-3']);
+    expect(value.results.map((r) => [r.row.name, r.status])).toEqual([
+      ['gate-1', '失败'],
+      ['gate-2', '通过'],
+      ['gate-3', '失败'],
+    ]);
+    expect(logs.some((line) => line.includes('未执行（--fail-fast）'))).toBe(false);
+
+    const summary = summaryText(value.results, 'all', value.elapsed);
+    expect(summary).toContain('### 门禁分片 `all`（3 条）');
+    expect(summary).toContain('通过 1 · 失败 2 · 未执行 0');
+    expect(summary).toContain('失败：`gate-1`、`gate-3`');
+    expect(summary.match(/^\| \d+ \|/gm)).toHaveLength(3);
   });
 });
 

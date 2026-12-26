@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MetadataEditorModal } from './MetadataEditorModal';
+import { TaskMutexProvider } from '../hooks/useTaskMutex';
 import { mockInvokeCommand } from '../test/setup';
 import { makeGroup, makeFile } from '../test/factories';
 
@@ -12,18 +13,24 @@ const group = makeGroup('IMG_0001', {
 });
 
 function setup() {
-  mockInvokeCommand('batch_update_metadata_cmd', 1);
+  mockInvokeCommand('batch_update_metadata_cmd', {
+    succeeded: ['D:/shoot/RAW/IMG_0001.RW2'],
+    failed: [],
+    cancelled: false,
+  });
   mockInvokeCommand('get_lens_presets_cmd', []);
   render(
-    <MetadataEditorModal
-      isOpen
-      onClose={vi.fn()}
-      currentGroup={group}
-      filteredGroups={[group]}
-      allGroups={[group]}
-      onMetadataUpdated={vi.fn()}
-      onError={vi.fn()}
-    />,
+    <TaskMutexProvider>
+      <MetadataEditorModal
+        isOpen
+        onClose={vi.fn()}
+        currentGroup={group}
+        filteredGroups={[group]}
+        allGroups={[group]}
+        onMetadataUpdated={vi.fn()}
+        onError={vi.fn()}
+      />
+    </TaskMutexProvider>,
   );
 }
 
