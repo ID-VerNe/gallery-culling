@@ -1125,6 +1125,7 @@ mod tests {
             retouched: false,
             exif: None,
             thumbnail_path: None,
+            relative_dir: None,
         }
     }
 

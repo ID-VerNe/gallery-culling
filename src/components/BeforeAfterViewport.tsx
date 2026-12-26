@@ -228,7 +228,7 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
           {beforeImage.loading && <RawRenderingBanner />}
 
           {/* V-07：与 Preview 视口对齐的 EXIF 胶囊（原先只有 Preview 有）。 */}
-          <ExifCapsule exif={group.exif} />
+          <ExifCapsule exif={group.exif} relativeDir={group.relativeDir} />
 
           {/* Before Badge */}
           <div className="absolute top-3 left-3 bg-background-base/85 backdrop-blur-xl px-3 py-1.5 rounded-md text-xs text-white/80 flex items-center gap-2 border border-white/15 select-text">

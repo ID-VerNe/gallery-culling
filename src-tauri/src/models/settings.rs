@@ -44,6 +44,9 @@ pub struct AppSettings {
     /// 老库缺键或旧前端未传该字段时默认回落 `"left_hand"`。
     #[serde(default = "default_shortcut_preset")]
     pub shortcut_preset: String,
+    /// 是否递归扫描嵌套子目录（默认关闭，保持平铺扫描向后兼容）。
+    #[serde(default)]
+    pub include_subfolders: bool,
 }
 
 impl Default for AppSettings {
@@ -60,6 +63,7 @@ impl Default for AppSettings {
             lumen_expect_ai: false,
             tone_auto_save: true,
             shortcut_preset: default_shortcut_preset(),
+            include_subfolders: false,
         }
     }
 }

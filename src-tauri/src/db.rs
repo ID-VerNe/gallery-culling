@@ -44,6 +44,10 @@ pub(crate) fn settings_pairs(settings: &AppSettings) -> Vec<(&'static str, Strin
         ("lumen_expect_ai", settings.lumen_expect_ai.to_string()),
         ("tone_auto_save", settings.tone_auto_save.to_string()),
         ("shortcut_preset", settings.shortcut_preset.clone()),
+        (
+            "include_subfolders",
+            settings.include_subfolders.to_string(),
+        ),
     ]
 }
 
@@ -74,6 +78,11 @@ pub(crate) fn apply_setting(settings: &mut AppSettings, key: &str, value: &str) 
         "shortcut_preset" => {
             if matches!(value, "left_hand" | "lightroom_classic") {
                 settings.shortcut_preset = value.to_string();
+            }
+        }
+        "include_subfolders" => {
+            if let Ok(v) = value.parse::<bool>() {
+                settings.include_subfolders = v;
             }
         }
         _ => {}
@@ -1316,7 +1325,11 @@ mod tests {
         // 既有 5 键不回归
         assert!(map.contains_key("photoshop_path"));
         assert!(map.contains_key("thumbnail_width"));
-        assert_eq!(map.len(), 10);
+        assert_eq!(
+            map.get("include_subfolders").map(String::as_str),
+            Some("false")
+        );
+        assert_eq!(map.len(), 11);
     }
 
     #[test]
@@ -1417,6 +1430,26 @@ mod tests {
         apply_setting(&mut guarded, "shortcut_preset", "invalid_preset");
         assert_eq!(guarded.shortcut_preset, "lightroom_classic");
 
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn include_subfolders_defaults_off_and_persists_on() {
+        let mut s = AppSettings::default();
+        assert!(!s.include_subfolders, "默认必须关闭，保持平铺扫描向后兼容");
+
+        apply_setting(&mut s, "include_subfolders", "true");
+        assert!(s.include_subfolders);
+        apply_setting(&mut s, "include_subfolders", "not-a-bool");
+        assert!(s.include_subfolders, "垃圾值不能覆盖已保存的布尔状态");
+        apply_setting(&mut s, "include_subfolders", "false");
+        assert!(!s.include_subfolders);
+
+        let (db, path) = temp_db("include_subfolders_reload");
+        assert!(!db.load_settings().unwrap().include_subfolders);
+        s.include_subfolders = true;
+        db.save_settings(&s).unwrap();
+        assert!(db.load_settings().unwrap().include_subfolders);
         let _ = std::fs::remove_file(&path);
     }
 

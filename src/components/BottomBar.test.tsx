@@ -417,4 +417,19 @@ describe('issue #32 —— 状态栏里的鼠标入口与键位可达性', () =>
       'Control+Shift+Z',
     );
   });
+
+  it('嵌套子目录照片在底栏显示相对目录徽标并在文件名 tooltip 中包含子目录路径', () => {
+    const nestedGroup = makeGroup('Day1/CardA/DSC04812', {
+      baseName: 'DSC04812',
+      relativeDir: 'Day1/CardA',
+    });
+    renderBar({
+      panes: [makePane({ group: nestedGroup })],
+      currentGroup: nestedGroup,
+    });
+
+    const filenameEl = screen.getByText('DSC04812');
+    expect(filenameEl).toHaveAttribute('title', 'Day1/CardA/DSC04812');
+    expect(screen.getByTestId('status-relative-dir')).toHaveTextContent('Day1/CardA');
+  });
 });

@@ -71,21 +71,29 @@ function AppShell() {
   // 暂存 startupHistoryRef，扫描完成时作兜底（扫描时读回为空才用），
   // 与 userMovedDuringScan 的“用户优先”不冲突。经由回调异步触发，
   // 此时后面声明的 startupHistoryRef 已初始化（与 setJpgFolder 同模式）。
-  const { settings, applySettings, persistFolders, lumenRefreshToken } =
-    useAppSettings((s) => {
-      if (s.defaultJpgFolder) {
-        setJpgFolder(s.defaultJpgFolder);
-        const folder = s.defaultJpgFolder;
-        void api
-          .loadSession(folder)
-          .then((h) => {
-            if (h) startupHistoryRef.current = { folder, index: h[0] };
-          })
-          .catch(() => {});
-      }
-      if (s.defaultRawFolder) setRawFolder(s.defaultRawFolder);
-      if (s.sortOrder) setSortOrder(s.sortOrder as SortOrder);
-    });
+  const {
+    settings,
+    applySettings,
+    persistFolders,
+    persistIncludeSubfolders,
+    lumenRefreshToken,
+  } = useAppSettings((s) => {
+    if (s.defaultJpgFolder) {
+      setJpgFolder(s.defaultJpgFolder);
+      const folder = s.defaultJpgFolder;
+      void api
+        .loadSession(folder)
+        .then((h) => {
+          if (h) startupHistoryRef.current = { folder, index: h[0] };
+        })
+        .catch(() => {});
+    }
+    if (s.defaultRawFolder) setRawFolder(s.defaultRawFolder);
+    if (s.sortOrder) setSortOrder(s.sortOrder as SortOrder);
+    if (typeof s.includeSubfolders === 'boolean') {
+      setIncludeSubfolders(s.includeSubfolders);
+    }
+  });
   const {
     dialog: updateDialog,
     currentVersion,
@@ -278,12 +286,14 @@ function AppShell() {
     // 重新扫描后旧命令指向的照片可能已不在列表里，撤销会写到一个不该碰的文件上。
     beforeScan: clearCullUndo,
     persistFolders,
+    persistIncludeSubfolders,
     getSelectedIndex,
   });
   const {
     jpgFolder,
     rawFolder,
     sortOrder,
+    includeSubfolders,
     isLoading,
     scanError,
     scanTask,
@@ -294,9 +304,11 @@ function AppShell() {
     handleBrowseAuto,
     handleJpgFolderChange,
     handleRawFolderChange,
+    handleToggleIncludeSubfolders,
     folderDetection,
     setJpgFolder,
     setRawFolder,
+    setIncludeSubfolders,
     setSortOrder,
     handleSortOrderChange,
     dismissScanError,
@@ -703,6 +715,8 @@ function AppShell() {
         onBrowseRaw={handleBrowseRaw}
         onBrowseAuto={handleBrowseAuto}
         folderDetection={folderDetection}
+        includeSubfolders={includeSubfolders}
+        onToggleIncludeSubfolders={handleToggleIncludeSubfolders}
         onScan={handleScan}
         isLoading={isLoading || scanTask.isRunning}
         scanProgress={

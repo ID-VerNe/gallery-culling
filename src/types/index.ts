@@ -93,6 +93,8 @@ export interface PhotoGroupInfo {
   retouched: boolean;
   exif?: ExifData;
   thumbnailPath?: string;
+  /** 递归扫描时的相对子目录路径（如 `"Day1/CardA"`）；根目录平铺扫描时缺省。 */
+  relativeDir?: string;
 }
 
 export type ShortcutPreset = 'left_hand' | 'lightroom_classic';
@@ -119,6 +121,8 @@ export interface AppSettings {
    * 选 `'lightroom_classic'` 时恢复标准 Lightroom Classic 选片键位。
    */
   shortcutPreset?: ShortcutPreset;
+  /** 是否递归扫描嵌套子目录（默认关闭，保持平铺扫描向后兼容）。 */
+  includeSubfolders?: boolean;
 }
 
 /**

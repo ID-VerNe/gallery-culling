@@ -265,12 +265,26 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = ({
 
       {/* Bottom Minimal File Stem & Badges */}
       <div className="px-1.5 py-1 bg-background-base border-t border-border-default flex items-center justify-between text-[10px] font-mono shrink-0 gap-1">
-        <span
-          className="text-white/80 truncate min-w-0"
-          title={group.baseName}
-        >
-          {group.baseName}
-        </span>
+        <div className="flex flex-col min-w-0">
+          <span
+            className="text-white/80 truncate"
+            title={
+              group.relativeDir
+                ? `${group.relativeDir}/${group.baseName}`
+                : group.baseName
+            }
+          >
+            {group.baseName}
+          </span>
+          {group.relativeDir && (
+            <span
+              className="text-[9px] leading-tight text-white/50 truncate"
+              title={group.relativeDir}
+            >
+              {group.relativeDir}
+            </span>
+          )}
+        </div>
         <div className="flex items-center gap-0.5 shrink-0">
           {group.raw && (
             <span
