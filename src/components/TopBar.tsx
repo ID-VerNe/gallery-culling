@@ -23,6 +23,10 @@ export const TopBar: React.FC<TopBarProps> = ({
   onBrowseJpg,
   onBrowseRaw,
   onBrowseAuto,
+  recentFolders,
+  onSelectRecentFolder,
+  onRemoveRecentFolder,
+  onClearRecentFolders,
   folderDetection,
   includeSubfolders,
   onToggleIncludeSubfolders,
@@ -57,7 +61,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => (
   <header
     aria-label="Gallery Culling 应用工具栏"
-    className="bg-background-base/80 backdrop-blur-md border-b border-border-default flex flex-col gap-1 px-3 py-1.5 shrink-0 text-xs"
+    className="relative z-30 bg-background-base/80 backdrop-blur-md border-b border-border-default flex flex-col gap-1 px-3 py-1.5 shrink-0 text-xs"
   >
     {/* -----------------------------------------------------------
         Row 1 — where the photos come from.
@@ -74,6 +78,10 @@ export const TopBar: React.FC<TopBarProps> = ({
       onBrowseJpg={onBrowseJpg}
       onBrowseRaw={onBrowseRaw}
       onBrowseAuto={onBrowseAuto}
+      recentFolders={recentFolders}
+      onSelectRecentFolder={onSelectRecentFolder}
+      onRemoveRecentFolder={onRemoveRecentFolder}
+      onClearRecentFolders={onClearRecentFolders}
       folderDetection={folderDetection}
       includeSubfolders={includeSubfolders}
       onToggleIncludeSubfolders={onToggleIncludeSubfolders}

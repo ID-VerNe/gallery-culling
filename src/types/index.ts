@@ -98,6 +98,12 @@ export interface PhotoGroupInfo {
 }
 
 export type ShortcutPreset = 'left_hand' | 'lightroom_classic';
+export interface RecentFolderEntry {
+  jpgFolder: string;
+  rawFolder: string;
+  label: string;
+  lastOpenedAt: number;
+}
 
 export interface AppSettings {
   defaultJpgFolder: string;
@@ -123,6 +129,8 @@ export interface AppSettings {
   shortcutPreset?: ShortcutPreset;
   /** 是否递归扫描嵌套子目录（默认关闭，保持平铺扫描向后兼容）。 */
   includeSubfolders?: boolean;
+  /** 最近打开的文件夹历史（最多 10 条，按最近打开时间倒序）。 */
+  recentFolders?: RecentFolderEntry[];
 }
 
 /**

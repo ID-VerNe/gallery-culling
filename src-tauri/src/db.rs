@@ -1,4 +1,4 @@
-use crate::models::{builtin_lens_presets, AppSettings, LensPreset};
+use crate::models::{builtin_lens_presets, AppSettings, LensPreset, RecentFolderEntry};
 use rusqlite::{params, Connection};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -12,7 +12,7 @@ pub struct Database {
 /// 刻意**不**并进 `AppSettings`：设置弹窗的保存是「打开时读全量 → 用户改 →
 /// 整体写回」，而预设是在元数据弹窗里改的。两条写路径共用一份结构体，就会出现
 /// 「设置页开着 → 去改预设 → 回来点保存 → 预设被旧值覆盖」的静默丢数据。
-/// 独立键 + 独立命令之后，`save_settings` 只写它自己那 9 个键，永远碰不到这里。
+/// 独立键 + 独立命令之后，`save_settings` 只写它自己那 10 个键，永远碰不到这里。
 pub const LENS_PRESETS_KEY: &str = "lens_presets";
 
 /// 保存前的清洗（纯函数，save 与单测共用）：去首尾空白、丢掉没有名字的项。
@@ -47,6 +47,9 @@ pub(crate) fn settings_pairs(settings: &AppSettings) -> Vec<(&'static str, Strin
         (
             "include_subfolders",
             settings.include_subfolders.to_string(),
+        (
+            "recent_folders",
+            serde_json::to_string(&settings.recent_folders).unwrap_or_else(|_| "[]".to_string()),
         ),
     ]
 }
@@ -83,6 +86,9 @@ pub(crate) fn apply_setting(settings: &mut AppSettings, key: &str, value: &str) 
         "include_subfolders" => {
             if let Ok(v) = value.parse::<bool>() {
                 settings.include_subfolders = v;
+        "recent_folders" => {
+            if let Ok(entries) = serde_json::from_str::<Vec<RecentFolderEntry>>(value) {
+                settings.recent_folders = entries;
             }
         }
         _ => {}
@@ -1329,7 +1335,8 @@ mod tests {
             map.get("include_subfolders").map(String::as_str),
             Some("false")
         );
-        assert_eq!(map.len(), 11);
+        assert_eq!(map.get("recent_folders").map(String::as_str), Some("[]"));
+        assert_eq!(map.len(), 12);
     }
 
     #[test]
@@ -1675,7 +1682,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// 设置弹窗保存（整体写回 9 个键）不能把预设冲掉。
+    /// 设置弹窗保存（整体写回 10 个键）不能把预设冲掉。
     ///
     /// 这条锁住 ADR-013 的选型：预设用**独立键**，两条写路径互不干扰。
     #[test]
@@ -1727,5 +1734,56 @@ mod tests {
     #[test]
     fn now_secs_is_positive() {
         assert!(now_secs() > 0, "now_secs 应为当前 Unix 秒，必须 > 0");
+    }
+
+    #[test]
+    fn recent_folders_roundtrip_and_legacy_default() {
+        let (db, path) = temp_db("recent_folders_roundtrip");
+
+        // 老库没有 recent_folders 键时，默认返回空数组。
+        let legacy = db.load_settings().unwrap();
+        assert!(legacy.recent_folders.is_empty());
+
+        let entries = vec![
+            RecentFolderEntry {
+                jpg_folder: r"D:\Photos\2026-12-20_京都街拍".to_string(),
+                raw_folder: r"D:\Photos\2026-12-20_京都街拍".to_string(),
+                label: "2026-12-20_京都街拍".to_string(),
+                last_opened_at: 1_700_000_200,
+            },
+            RecentFolderEntry {
+                jpg_folder: r"E:\Shoots\2026-12-14_人像棚拍\JPG".to_string(),
+                raw_folder: r"E:\Shoots\2026-12-14_人像棚拍\RAW".to_string(),
+                label: "JPG".to_string(),
+                last_opened_at: 1_700_000_100,
+            },
+        ];
+
+        let mut settings = AppSettings::default();
+        settings.recent_folders = entries.clone();
+        db.save_settings(&settings).unwrap();
+
+        let loaded = db.load_settings().unwrap();
+        assert_eq!(loaded.recent_folders, entries);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn recent_folders_corrupt_json_falls_back_to_empty() {
+        let (db, path) = temp_db("recent_folders_corrupt");
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)",
+                params!["recent_folders", "{not valid json"],
+            )
+            .unwrap();
+        }
+
+        let loaded = db.load_settings().unwrap();
+        assert!(loaded.recent_folders.is_empty());
+
+        let _ = std::fs::remove_file(&path);
     }
 }

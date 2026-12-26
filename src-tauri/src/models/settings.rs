@@ -18,6 +18,15 @@ pub fn default_shortcut_preset() -> String {
     "left_hand".to_string()
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentFolderEntry {
+    pub jpg_folder: String,
+    pub raw_folder: String,
+    pub label: String,
+    pub last_opened_at: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -47,6 +56,9 @@ pub struct AppSettings {
     /// 是否递归扫描嵌套子目录（默认关闭，保持平铺扫描向后兼容）。
     #[serde(default)]
     pub include_subfolders: bool,
+    /// 最近打开的文件夹历史（最多 10 条，按最近打开时间倒序）。
+    #[serde(default)]
+    pub recent_folders: Vec<RecentFolderEntry>,
 }
 
 impl Default for AppSettings {
@@ -64,6 +76,7 @@ impl Default for AppSettings {
             tone_auto_save: true,
             shortcut_preset: default_shortcut_preset(),
             include_subfolders: false,
+            recent_folders: Vec::new(),
         }
     }
 }

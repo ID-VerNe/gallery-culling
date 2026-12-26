@@ -1,7 +1,7 @@
 import React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Sparkles, Wand2 } from 'lucide-react';
-import { PhotoGroupInfo, ToneAdjustments, LumenStatus } from '../types';
+import { PhotoGroupInfo, RecentFolderEntry, ToneAdjustments, LumenStatus } from '../types';
 import { getToneFilterString } from '../utils/autoTone';
 import {
   clearClippingOverlay,
@@ -70,6 +70,11 @@ export interface ViewportEmptyState {
   description: string;
   actionLabel?: string;
   onAction?: () => void;
+  /** 是否以虚线拖放卡片呈现，提示可将文件夹拖放到窗口任意位置。 */
+  dropHint?: boolean;
+  /** 初始空态下方展示的最近文件夹（最多 5 条一键打开）。 */
+  recentFolders?: RecentFolderEntry[];
+  onSelectRecentFolder?: (entry: RecentFolderEntry) => void;
 }
 
 export const PreviewViewport: React.FC<PreviewViewportProps> = ({
