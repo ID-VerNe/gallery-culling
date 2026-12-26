@@ -301,30 +301,6 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
   confirm: vi.fn(async () => false),
 }));
 
-vi.mock('@tauri-apps/plugin-fs', () => ({
-  readFile: vi.fn(async () => new Uint8Array()),
-  writeFile: vi.fn(async () => undefined),
-  exists: vi.fn(async () => false),
-  mkdir: vi.fn(async () => undefined),
-  readDir: vi.fn(async () => []),
-  remove: vi.fn(async () => undefined),
-}));
-
-vi.mock('@tauri-apps/plugin-shell', () => ({
-  Command: class {
-    execute() {
-      return Promise.resolve({ code: 0, stdout: '', stderr: '' });
-    }
-  },
-  open: vi.fn(async () => null),
-}));
-
-vi.mock('@tauri-apps/plugin-os', () => ({
-  platform: vi.fn(async () => 'windows'),
-  arch: vi.fn(async () => 'x86_64'),
-  type: vi.fn(async () => 'Windows'),
-}));
-
 vi.mock('@tauri-apps/plugin-opener', () => ({
   openUrl: vi.fn(async () => undefined),
   openPath: vi.fn(async () => undefined),
