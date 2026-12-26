@@ -381,10 +381,7 @@ fn scan_directory(
     allowed_exts: &[&str],
     recursive: bool,
     cancel: &AtomicBool,
-) -> (
-    HashMap<String, ScannedFile>,
-    HashMap<String, PhotoFileInfo>,
-) {
+) -> (HashMap<String, ScannedFile>, HashMap<String, PhotoFileInfo>) {
     let mut map = HashMap::new();
     let mut edited_ranked: HashMap<String, (u8, PhotoFileInfo)> = HashMap::new();
     for_each_photo_file(
@@ -402,7 +399,14 @@ fn scan_directory(
             };
             let stem_lower = stem.to_lowercase();
             if is_edited_ext {
-                record_edited_candidate(&mut edited_ranked, rel_dir, entry, path, &stem_lower, ext_lower);
+                record_edited_candidate(
+                    &mut edited_ranked,
+                    rel_dir,
+                    entry,
+                    path,
+                    &stem_lower,
+                    ext_lower,
+                );
             }
             if is_allowed {
                 let key = make_group_key(rel_dir, stem);
@@ -474,7 +478,14 @@ fn scan_directory_dual(
             };
             let stem_lower = stem.to_lowercase();
             if is_edited_ext {
-                record_edited_candidate(&mut edited_ranked, rel_dir, entry, path, &stem_lower, ext_lower);
+                record_edited_candidate(
+                    &mut edited_ranked,
+                    rel_dir,
+                    entry,
+                    path,
+                    &stem_lower,
+                    ext_lower,
+                );
             }
             let key = make_group_key(rel_dir, stem);
             if is_jpg {
@@ -969,7 +980,8 @@ pub fn scan_folders_with_options(
         if cancel.load(Ordering::Relaxed) {
             return Err(TASK_CANCELLED.to_string());
         }
-        let (raw_files, raw_edited) = scan_directory(raw_path_buf.unwrap(), RAW_EXTENSIONS, recursive, cancel);
+        let (raw_files, raw_edited) =
+            scan_directory(raw_path_buf.unwrap(), RAW_EXTENSIONS, recursive, cancel);
         (jpg_files, raw_files, jpg_edited, Some(raw_edited))
     };
     let raw_edited_ref = raw_edited_opt.as_ref().unwrap_or(&jpg_edited);
@@ -2410,14 +2422,28 @@ mod tests {
             |_, _, _| {},
         )
         .unwrap();
-        assert_eq!(res.total_count, 2, "应只产出 A、B 两组 RAW，预览/成果不单独成组");
-        let ga = res.groups.iter().find(|g| g.relative_dir.as_deref() == Some("A")).expect("应有 A 组");
-        let gb = res.groups.iter().find(|g| g.relative_dir.as_deref() == Some("B")).expect("应有 B 组");
+        assert_eq!(
+            res.total_count, 2,
+            "应只产出 A、B 两组 RAW，预览/成果不单独成组"
+        );
+        let ga = res
+            .groups
+            .iter()
+            .find(|g| g.relative_dir.as_deref() == Some("A"))
+            .expect("应有 A 组");
+        let gb = res
+            .groups
+            .iter()
+            .find(|g| g.relative_dir.as_deref() == Some("B"))
+            .expect("应有 B 组");
         assert_eq!(
             ga.edited.as_ref().map(|e| e.name.as_str()),
             Some("IMG_7_LuminarAI-edit.tif")
         );
-        assert!(gb.edited.is_none(), "B 子目录没有精修成果，不能误配 A 的同名精修");
+        assert!(
+            gb.edited.is_none(),
+            "B 子目录没有精修成果，不能误配 A 的同名精修"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
