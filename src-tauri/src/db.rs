@@ -44,9 +44,7 @@ pub(crate) fn settings_pairs(settings: &AppSettings) -> Vec<(&'static str, Strin
         ("lumen_expect_ai", settings.lumen_expect_ai.to_string()),
         ("tone_auto_save", settings.tone_auto_save.to_string()),
         ("shortcut_preset", settings.shortcut_preset.clone()),
-        (
-            "include_subfolders",
-            settings.include_subfolders.to_string(),
+        ("include_subfolders", settings.include_subfolders.to_string()),
         (
             "recent_folders",
             serde_json::to_string(&settings.recent_folders).unwrap_or_else(|_| "[]".to_string()),
@@ -86,6 +84,8 @@ pub(crate) fn apply_setting(settings: &mut AppSettings, key: &str, value: &str) 
         "include_subfolders" => {
             if let Ok(v) = value.parse::<bool>() {
                 settings.include_subfolders = v;
+            }
+        }
         "recent_folders" => {
             if let Ok(entries) = serde_json::from_str::<Vec<RecentFolderEntry>>(value) {
                 settings.recent_folders = entries;
