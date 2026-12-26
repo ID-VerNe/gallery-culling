@@ -2,70 +2,85 @@
 
 连**真实 Tauri 窗口 + 真实 Rust 后端**跑端到端回归，不是 mock。
 
-与 `src/test/`（vitest）的分工：
+与 `src/` 前端单测（vitest）及 CI 门禁的分工：
 
-| | vitest（`e2e:unit`） | 本目录（真窗口） |
-|---|---|---|
-| 对象 | 组件 / hook 逻辑 | 真窗口 + 真后端 + 真磁盘 |
-| IPC | mock 掉 | 真发 |
-| 速度 | 秒级 | 分钟级 |
-| 能抓到 | 状态机、渲染分支 | XMP 落盘、扫描配对、成片导出、会话持久化 |
+| | vitest（`e2e:unit` / CI `unit` 分片） | Rust 测试（`e2e:rust` / CI `rust` 分片） | 本目录（真窗口） |
+|---|---|---|---|
+| 对象 | 组件 / hook / 纯逻辑 | Rust lib 单测 + 集成契约测试（真 tmpdir） | 真窗口 + 真后端 + 真磁盘 |
+| IPC | mock 掉 | 不经过前端 | 真发 |
+| 速度 | 秒级 | 秒级–分钟级 | 分钟级 |
+| 运行环境 | 本地 & CI（`.github/workflows/ci.yml`） | 本地 & CI（`.github/workflows/ci.yml`） | 仅本地 Windows 桌面（`scripts/gates.json` 的 `manual` 档，不进 CI） |
+| 能抓到 | 状态机、渲染分支 | 文件系统、SQLite、XMP/水印/导出契约 | XMP 落盘、扫描配对、成片导出、会话持久化、真窗几何 |
+
+> CI（`.github/workflows/ci.yml`，`windows-latest`）按 `scripts/gates.json` 分三片跑 `static` / `unit` / `rust`（本地等价命令：`npm run gates`）；真窗口 E2E 仅在本地跑，其中 `npm run e2e:ui` 同时作为 `scripts/release.mjs` 的发版前闸门。
 
 ## 跑法
 
 ```bash
-npm run e2e:unit      # 前端单测（vitest）
-npm run e2e:rust      # Rust 单测（cargo test --lib）
-npm run e2e:render    # 真窗口：调色成片导出
-npm run e2e:preset    # 真窗口：LUMEN 预设 + 自动调色
-npm run e2e:detail    # 真窗口：RAW-only 1:1 细节（需要真实 ARW，见下）
-npm run e2e:ui        # 真窗口：状态栏常驻 / 按钮命中 / 左手别名（issue #53 → #62）
-npm run e2e:external  # 真窗口：外部打开回落链三条 toast 可见（issue #106 非提权半壁）
-npm run e2e:session   # 真窗口：退出 → 重启 → 同目录断点恢复（issue #108，两段进程）
-npm run e2e:thumb     # 真窗口：冷启动 / 切面板 / 重开的缩略图缓存（issue #107，两段进程）
+npm run e2e:unit      # 前端单测（vitest run）
+npm run e2e:rust      # Rust 测试（cd src-tauri && cargo test，含 lib 单测与集成测试，不跑 ignored）
+npm run e2e:inapp     # 应用内驱动入口（默认 --scenario=render-export，可追加 -- --scenario=...）
+npm run e2e:render    # 真窗口：调色成片导出（render-export）
+npm run e2e:preset    # 真窗口：LUMEN 预设 + 自动调色（lumen-preset）
+npm run e2e:detail    # 真窗口：RAW-only 1:1 细节（detail-1to1，需要真实 RAW，见下）
+npm run e2e:ui        # 真窗口：状态栏常驻 / 按钮命中 / 左手别名 / 窄窗与格头几何（ui-contract，issue #53 → #62）
+npm run e2e:external  # 真窗口：外部打开回落链三条 toast 可见（external-fallback，issue #106 非提权半壁）
+npm run e2e:engine    # 真窗口：引擎下载失败回退与缓存清理（engine-download，issue #75，自起本地坏下载源）
+npm run e2e:session   # 真窗口：退出 → 重启 → 同目录断点恢复（session-restore，issue #108，两段进程）
+npm run e2e:thumb     # 真窗口：冷启动 / 切面板 / 重开的缩略图缓存（thumb-cache，issue #107，两段进程）
 npm run e2e           # 全档串起来（unit + rust + render + ui），全绿才算过
 ```
 
-真窗口用例的参数：
+真窗口用例的参数（直接调编排器）：
 
 ```bash
-node e2e/run-inapp.mjs --scenario=render-export
+node e2e/run-inapp.mjs --scenario=render-export            # 默认场景
 node e2e/run-inapp.mjs --scenario=lumen-preset
 node e2e/run-inapp.mjs --scenario=ui-contract
 node e2e/run-inapp.mjs --scenario=external-fallback
-node e2e/run-inapp.mjs --scenario=render-export --timeout=600000
+node e2e/run-inapp.mjs --scenario=engine-download
+node e2e/run-inapp.mjs --scenario=session-restore
+node e2e/run-inapp.mjs --scenario=thumb-cache
+node e2e/run-inapp.mjs --scenario=load-photos              # 仅发读数的诊断场景（不发断言行）
+node e2e/run-inapp.mjs --scenario=render-export --timeout=600000  # 默认超时 1200000ms（20 分钟）
 
-# detail-1to1 必须用**真实 ARW**：夹具里的 RAW 是 JPEG 改后缀，photo.export
+# detail-1to1 必须用**真实 RAW**：夹具里的 RAW 是 JPEG 改后缀，photo.export
 # 解不出图，1:1 永远走不到 —— 用夹具跑出来的「通过」毫无意义。
-# 不带参数时自动探测 ~/Pictures/Camera Roll；也可显式覆盖：
+# 不带参数时自动探测 ~/Pictures/Camera Roll → ~/Pictures；也可显式覆盖：
 npm run e2e:detail
 GALLERY_REAL_RAW_DIR='D:/photos/raw' npm run e2e:detail
 node e2e/run-inapp.mjs --scenario=detail-1to1 --raw-dir='D:/photos/raw'
 ```
 
-自动探测（`e2e/lib/real-raw.mjs`）按文件头 magic（ARW `II*\0` / `MM\0*`、
-CR3 `ftypcrx`、RAF `FUJIFILM`）+ 1 MiB 体积门槛排除 JPEG 改后缀的假 RAW；
-从 `os.homedir()/Pictures/Camera Roll` 起逐棵深度优先找 ≥2 张，选中的两张
-**硬链接**到 `e2e/.tmp/realraw`（跨卷时回落复制），所以 `VITE_E2E_RAW`
-永远只含这两张，扫描时是 RAW-only 组。`node e2e/lib/real-raw.mjs --probe`
-只打印会自动挑中的来源与文件名，不建目录，便于人工核对。
+自动探测（`e2e/lib/real-raw.mjs`）按扩展名（`.arw`/`.nef`/`.cr2`/`.cr3`/`.dng`/`.raf`/`.orf`/`.rw2`）+ 文件头 magic（TIFF `II*\0` / `MM\0*`、CR3 `ftypcrx `、RAF `FUJIFILM`、ORF `IIRO`/`MMOR`、RW2 `IIU\0`）+ 1 MiB 体积门槛排除 JPEG 改后缀的假 RAW；
+按 `GALLERY_REAL_RAW_DIR` → `~/Pictures/Camera Roll` → `~/Pictures` 顺序逐棵深度优先（最大深度 4）找 ≥2 张，选中的两张**硬链接**到 `e2e/.tmp/realraw`（跨卷时回落复制），所以 `VITE_E2E_RAW` 永远只含这两张，扫描时是 RAW-only 组。`node e2e/lib/real-raw.mjs --probe`（可附 `--raw-dir=<dir>`）只打印会自动挑中的来源与文件名，不建目录，便于人工核对。
 
 显式目录仍兼容旧布局：先看 `<dir>/rawonly/`，没有再看目录本身，仍不足
 再递归；`run-inapp.mjs` 取前两张的 baseName，清空细节缓存后交给场景，
 断言首次 ≤10s、`scale` 真的是 `naturalWidth / offsetWidth`、命中 ≤2s、
 取消后仍停在预览且再按 Z 能重新认领。
 
-退出码：`0` 全绿 / `1` 有用例失败 / `2` 启动或超时或缺少真实素材。
+### 常用环境变量
+
+| 变量 | 用途 |
+|---|---|
+| `GALLERY_REAL_RAW_DIR` | `detail-1to1` 的真实 RAW 根目录覆盖（优先级低于 `--raw-dir`） |
+| `GALLERY_DATA_DIR` | 编排器自动注入为 `e2e/.tmp/data`，隔离数据库与缓存，不碰真实开发库（issue #81） |
+| `GALLERY_ENGINE_URL` / `GALLERY_ENGINE_CACHE_DIR` | 仅 `engine-download` 场景由编排器自动注入，指向本地临时坏下载源与 `e2e/.tmp/engine-cache` |
+| `VITE_E2E_*` | 编排器自动注入（`SCENARIO`/`JPG`/`RAW`/`MIXED`/`WIDE`/`OUT`/`NAMES`/`PHASE`/`EXPECT_INDEX`/`EXPECT_BASE`/`EXPECT_THUMB`），由 Vite 中间件 `GET /__e2e_scenario` 下发给应用内 runner |
+| `E2E_CDP_PORT` | 端口清理检查用的调试端口（默认 `9222`，应用内驱动本身不连 CDP） |
+
+退出码：`0` 全绿 / `1` 有断言失败 / `2` 启动失败、超时、编排异常或缺少真实素材。
 
 ## 它自己管生命周期
 
-`e2e:render` 一条命令做完：
+任意一条 `npm run e2e:<场景>` 一条命令做完：
 
-1. **重建素材** —— 每次清空 `e2e/.tmp/fixtures/` 重新生成（测试会就地写 rating/tone/export，不清就会互相污染）；
-2. **启动应用** —— 起 `tauri dev`，就绪信号是 `e2e/.tmp/e2e-app.log` 里出现场景日志（不是 CDP，见下节）；
-3. **等场景跑完** —— 应用内执行场景，日志同源落盘；
-4. **断言** —— 读日志断言 UI 表现，读文件系统断言落盘与清单；
-5. **优雅关闭应用** —— 触发会话 flush 后回收整棵 dev 进程树。
+1. **重建素材与隔离数据** —— 每次清空 `e2e/.tmp/fixtures/` 重新生成（测试会就地写 rating/tone/export，不清就会互相污染），并把 `GALLERY_DATA_DIR` 隔离到全新的 `e2e/.tmp/data/`（`engine-download` 还会额外起一个本地坏下载源 HTTP 服务）；
+2. **启动应用** —— 先回收残留进程与 1420 端口，再起 `npm run tauri dev`，就绪信号是 `e2e/.tmp/e2e-app.log` 里出现场景日志（不走 CDP，见下节）；
+3. **等场景跑完** —— 应用内执行场景，日志经同源 `POST /__e2e_log` 落盘；
+4. **断言** —— 读日志断言 UI 表现与期望断言集合，读文件系统断言落盘、清单、细节/引擎缓存及真实开发库（`src-tauri/gallery_culling.db`）指纹未被改写；
+5. **优雅关闭应用** —— 通过 `close-app.ps1` 触发 `CloseMainWindow` → `onCloseRequested` flush 后回收整棵 dev 进程树。
 
 首次或改过 Rust 要重新编译，启动约 30–90s；之后整轮约 2–4 分钟。
 
@@ -94,8 +109,9 @@ issue #108 / #107 的契约是「跨重启」的，所以编排器把一条场�
   分支组，至少命中一组）、`minCount`（解析数下限，兜底「只剩一条也绿」）。
 - 条件降级不许静默：`src/devtools/e2eRunner.ts` 里条件不满足的分支必须补一条显式
   跳过行；跳过行不带 `= true|false`，由编排器单独识别。
-- 判定是纯函数（输入日志文本 + 期望表 → 结构化结果），node 侧单测在
-  `src/devtools/e2e-assertions.test.mjs`，不依赖真窗口。新增或调整场景断言行时，
+- 判定是纯函数（输入日志文本 + 期望表 → 结构化结果），单测在
+  `src/devtools/e2e-assertions.test.mjs`（缩略图 T3 读数解析单测在
+  `src/devtools/e2e-reading.test.mjs`），均由 vitest 运行，不依赖真窗口。新增或调整场景断言行时，
   同步更新期望表；表内 token 与 `e2eRunner.ts` 的 `>>> 断言<token>` 逐字对应。
 
 ### 冻结基线（2026-11-14 本机真机逐场景实发集合）
@@ -112,6 +128,7 @@ issue #108 / #107 的契约是「跨重启」的，所以编排器把一条场�
 | `engine-download` | 6 | E1 E2 E3 E4 E5 E6 |
 | `lumen-preset` | 4 | A1 A2 A3 B1 |
 | `render-export` | 10 | R1 R2 R3 R4 R5 R12 R11 + R8 R9 R10 |
+| `load-photos` | 0 | 诊断场景，仅发读数、不发断言行（`minCount: 0`） |
 
 差异与备注说明：
 
@@ -132,12 +149,12 @@ Tauri 的 WebView2 不把 DOM 暴露给 Windows UI Automation，所以界面断�
 （`/json/list`）就永久卡死，`connectOverCDP` 必然超时。实测 Edge 同版本内核正常，
 是 WebView2 自身的问题（详见 `.plan/lumen-preset-autotone-console-diagnosis-2026-10-15.md`）。
 
-因此真窗口用例改为**应用内驱动**：
+因此旧的 Playwright + CDP 套件（`e2e/run.mjs`、`e2e/lib/harness.mjs`、`e2e/suites/01-08` 及 `playwright-core` 依赖）已在 PR #246 彻底移除，真窗口用例统一走**应用内驱动**（唯一入口 `e2e/run-inapp.mjs`）：
 
-1. `src/devtools/e2eRunner.ts` 在应用内操作真实 DOM（点击 / 键盘 / 受控组件原生
+1. Vite 开发中间件提供 `GET /__e2e_scenario`（下发 `VITE_E2E_*` 场景配置）与 `POST /__e2e_log`（同源日志落盘到 `e2e/.tmp/e2e-app.log`）；
+2. `src/devtools/e2eRunner.ts` 在应用内操作真实 DOM（点击 / 键盘 / 受控组件原生
    setter），走完整 前端 → Tauri IPC → Rust → lumen-cli sidecar 链路；
-2. 每步日志同源 `POST /__e2e_log`，由 Vite 中间件落盘到 `e2e/.tmp/e2e-app.log`；
-3. `e2e/run-inapp.mjs` 读日志断言 UI 部分，并**直接读文件系统**断言落盘与清单
+3. `e2e/run-inapp.mjs` 读日志断言 UI 部分，并**直接读文件系统**断言落盘、清单、缓存与数据库隔离
    （浏览器里读不到目录，账实对账必须在外侧做）。
 
 ## `ui-contract` 覆盖什么（issue #53 · issue #62 改写）
@@ -207,7 +224,7 @@ issue #106 的提权两场景（已开 PS 收不到 RAW / 新起 PS 未提权）
 | 能力 | 归属 | 为什么不进真窗口 |
 |---|---|---|
 | 边框水印 | `src-tauri/src/watermark.rs` 单测 + `scripts/check-watermark.mjs`（预设名/尺寸四份一致）+ 导出 UX 用例 | 像素级字体渲染与 24MP 耗时用例放 Rust 更快、更稳；真窗口不重复像素级水印断言 |
-| 镜头快捷预设 | `src/utils/lensPresets.ts` 纯逻辑用例 + `src/hooks/useLensPresets.test.tsx` + `scripts/check-lens-parity.mjs`（前后端出厂表一致） | 逻辑与 IO 已分离，jsdom 能覆盖增删改与恢复默认；真窗口重复一遍只会增加启动成本 |
+| 镜头快捷预设 | `src/utils/lensPresets.test.ts` + `src/components/LensPresetPanel.test.tsx` + `src/components/MetadataEditorModal.presets.test.tsx` + `scripts/check-lens-parity.mjs`（前后端出厂表一致） | 逻辑与 IO 已分离，jsdom 能覆盖增删改与恢复默认；真窗口重复一遍只会增加启动成本 |
 | 选片集（Album） | `src/utils/albumGroups.test.ts` + Rust album 单测（含 `.acr` / 配对 JPG 口径） | 数据层与命令层已锁死；真窗口只在扫描/刷新路径上顺带验，不为它单开场景 |
 
 新增真窗口场景的门槛：**只有真浏览器/真磁盘/真 IPC 才能证伪**。纯状态机、
@@ -217,14 +234,16 @@ issue #106 的提权两场景（已开 PS 收不到 RAW / 新起 PS 未提权）
 
 ```
 e2e/
-  run-inapp.mjs           应用内驱动编排器（真窗口用例走这条）
+  run-inapp.mjs           应用内驱动编排器（唯一真窗口 E2E 入口）
   lib/
-    app.mjs               应用生命周期：启停 / 端口回收 / 日志等待
+    app.mjs               应用生命周期：启停 / 端口回收 / 日志等待 / 数据隔离
+    assertions.mjs        期望断言集合校验纯函数（issue #188）
+    thumbReading.mjs      缩略图 T3 读数解析纯函数（issue #190）
     real-raw.mjs          真实 RAW 自动探测 + detail 夹具准备（issue #212）
     close-app.ps1         CloseMainWindow（触发 onCloseRequested）
   fixtures/
     generate.mjs          确定性素材 + EXPECTED 期望态表
-  .tmp/                   运行时产物（素材 / 日志 / realraw），已 gitignore
+  .tmp/                   运行时产物（fixtures / data / realraw / engine-cache / 日志 / 临时窗宽配置），已 gitignore
 ```
 
 ## 期望值只有一份
@@ -265,23 +284,16 @@ e2e/
 - **不要靠 `taskkill /T` 收 vite。** npm 在 Windows 上要经好几层壳，
   `/T` 有时追不到 vite，重启时新 vite 抢不到 1420 就退出（报
   `beforeDevCommand terminated`）。`killPortOwner()` 按端口找属主兜底。
-- **`cdpReady` 会读到旧实例。** 旧 WebView2 还占着 9222 时直接 spawn，
-  新进程会连到旧实例，「重启」读到的是重启前的状态（假绿/假红）。
-  启动前必须等端口真正释放。
-- **底栏读取要一次 `evaluate` 取完。** 扫描/排序重渲染会让元素句柄失效，
-  拿句柄再逐个 `innerText` 会超时。
-- **缩略图是异步的。** 首轮还要现生成，必须 `waitForFunction` 等解码完成，
-  固定 `sleep` 会 flaky。
+- **重启前必须等端口真正释放。** `spawnDevTree()` 在拉起新 dev 进程前会调 `killApp()` + `waitPortFree()` 等 Vite 1420（及遗留调试端口 9222）释放；端口未清干净就重启会撞 1420 占用或读到上一轮残留实例。
+- **缩略图与界面状态变化是异步的。** 首轮缩略图还要现生成，应用内场景（`src/devtools/e2eRunner.ts`）必须用 `waitFor()` 轮询真实 DOM / 状态完成，不要用固定 `sleep`（会 flaky）。
 - **成片导出的 e2e 不能断言「渲出来几张」。** 夹具里走 RAW 的那几张必然失败
   （RAW 是 JPEG 改后缀），纯 JPG 能否成功取决于引擎。要断言的是**账实一致**：
   清单 `rendered` 项都有同名成片、`failed` 项一个都没落地、结果条读数与清单相符。
 
 ## vitest 偶发超时
 
-`e2e:unit` 用默认 pool（与 `npm test` 一致）。本机默认并发下偶发
-`Test timed out in 5000ms`，且每次挂的用例不同 —— 是 `vitest.config.ts`
-里记录的上游竞态，不是用例本身的问题。逃生阀（命令行，非终态）：
+`e2e:unit` 运行 `vitest run`（默认 pool，与 `npm test` 一致）。`vitest.config.ts` 已将 `testTimeout` 放宽到 `15000`（15s，覆盖满负荷整跑时的 App 级集成用例）；若本机默认 pool 仍遇到上游竞态超时，可使用与 `npm run gates`（`scripts/gates.json` 的 `unit` 分片）一致的隔离跑法：
 
 ```bash
-npx vitest run --pool=vmForks      # 换隔离策略，绕开默认 pool 的竞态
+node node_modules/vitest/vitest.mjs run --pool=vmForks   # 与 npm run gates 的 unit 分片一致
 ```
