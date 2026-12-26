@@ -143,13 +143,6 @@ export interface LumenDetailResult {
   elapsedMs: number;
 }
 
-/** LUMEN RAW 侧调色 recipe（宿主调色面板的初始态） */
-export interface LumenRecipe {
-  available: boolean;
-  tone: ToneAdjustments;
-  monochrome: boolean;
-}
-
 /** AI 蒙版内的局部调色（lumen masks[].adjustments 子集） */
 export interface MaskAdjustments {
   exposure: number;

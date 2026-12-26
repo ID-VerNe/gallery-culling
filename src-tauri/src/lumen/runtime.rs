@@ -294,15 +294,6 @@ impl LumenRuntime {
             .unwrap_or(false)
     }
 
-    /// 读回 recipe（`edit.get full=true`）。
-    pub fn get_recipe(&self, exe: &Path, photo: &str) -> Result<Value, LumenError> {
-        run_lumen(
-            exe,
-            "edit.get",
-            &serde_json::json!({ "path": photo, "full": true }),
-        )
-    }
-
     /// 推送评级到 LUMEN RAW（Step 8）：A 通道工具优先，B 通道兜底。
     ///
     /// 调 `rate_photos` / `flag_photos`（MCP 工具名），失败降级 `run_lumen`。
