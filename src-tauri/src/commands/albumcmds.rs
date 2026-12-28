@@ -129,20 +129,27 @@ pub(crate) fn open_album_impl(path: &str) -> Result<AlbumOpenResult, String> {
 /// `iso:` / `camera:` 等条件不会命中 —— 前端 `ThumbnailGrid` 的
 /// `queryExifUnavailable` 会明确提示。要补的话见 ADR-010「后续」。
 fn apply_disk_state(entries: &mut [album::ResolvedDoc]) {
+    use rayon::prelude::*;
     use std::collections::HashMap;
-    let mut stores: HashMap<PathBuf, crate::cullstore::Store> = HashMap::new();
 
-    for e in entries.iter_mut().filter(|e| e.exists) {
-        let p = PathBuf::from(&e.path);
-        let dir = p.parent().unwrap_or(Path::new(".")).to_path_buf();
-        let store = stores.entry(dir.clone()).or_insert_with(|| crate::cullstore::load(&dir));
-        let base = p
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default()
-            .to_string();
-        let entry = store.get(&base);
-        let xmp_path = crate::xmp::get_xmp_path(&p);
+    let mut stores: HashMap<PathBuf, crate::cullstore::Store> = HashMap::new();
+    for e in entries.iter().filter(|e| e.exists) {
+        let p = Path::new(&e.path);
+        let dir = p.parent().unwrap_or(Path::new("."));
+        if !stores.contains_key(dir) {
+            stores.insert(dir.to_path_buf(), crate::cullstore::load(dir));
+        }
+    }
+
+    let hydrate = |e: &mut album::ResolvedDoc| {
+        let p = Path::new(&e.path);
+        let dir = p.parent().unwrap_or(Path::new("."));
+        let entry = stores.get(dir).and_then(|s| {
+            p.file_stem()
+                .and_then(|st| st.to_str())
+                .and_then(|b| s.get(b))
+        });
+        let xmp_path = crate::xmp::get_xmp_path(p);
         // 侧边栏**存在**与**读得出**是两件事：`read_xmp_full` 对空文件/坏 XML
         // 也返回 None，但文件确实在，导出时的文件计数与宫格角标都按「在不在」算。
         //
@@ -151,20 +158,30 @@ fn apply_disk_state(entries: &mut [album::ResolvedDoc]) {
         // `.acr` 不点亮 `has_xmp`，也不计入 `has_acr`（防冒充）。
         let jpg = e.jpg_path.as_deref().map(Path::new);
         let primary_xmp = xmp_path.is_file();
-        let primary_acr = !e.is_raw && crate::xmp::acr_sidecar_exists(&p);
+        let primary_acr = !e.is_raw && p.with_extension("acr").is_file();
         let jpg_xmp = jpg
             .map(|j| crate::xmp::get_xmp_path(j).is_file())
             .unwrap_or(false);
-        let jpg_acr = jpg.map(crate::xmp::acr_sidecar_exists).unwrap_or(false);
+        let jpg_acr = jpg
+            .map(|j| j.with_extension("acr").is_file())
+            .unwrap_or(false);
         e.has_xmp = primary_xmp || primary_acr || jpg_xmp || jpg_acr;
         e.has_acr = jpg_acr || primary_acr;
-        // issue #200：`.acr` 旁证与 sidecar 内容无关，先单独取，两条分支都要用。
-        // issue #203：判据统一走 `xmp::acr_exists_with_pair`（主路径 + 配对 JPG
-        // 两侧）—— 与扫描 / 刷新 / 写盘 / 裁决共用同一份规则，别再在本地拼。
-        let has_acr_file =
-            crate::xmp::acr_exists_with_pair(&p, e.jpg_path.as_deref().map(Path::new));
+        // issue #200 / #203：`.acr` 旁证覆盖主路径 + 配对 JPG 两侧，每条路径至多 stat 一次；
+        // RAW 侧 `.acr` 仅在 jpg_acr 为假时探测，且只作用到 retouched（不点亮 has_xmp / has_acr）。
+        let has_acr_file = if e.is_raw {
+            jpg_acr || p.with_extension("acr").is_file()
+        } else {
+            primary_acr || jpg_acr
+        };
 
-        match crate::xmp::read_xmp_full(&xmp_path) {
+        let xmp_meta = if primary_xmp {
+            crate::xmp::read_xmp_full(&xmp_path)
+        } else {
+            None
+        };
+
+        match xmp_meta {
             Some(m) => {
                 e.rating = m.rating;
                 e.flag = crate::cullstore::resolve_flag(
@@ -186,6 +203,18 @@ fn apply_disk_state(entries: &mut [album::ResolvedDoc]) {
                 // 侧边栏读不出来不等于没修过：`.acr` 还在就能证明进过 ACR。
                 e.retouched = has_acr_file;
             }
+        }
+    };
+
+    match album::exif_pool() {
+        Some(pool) => pool.install(|| {
+            entries
+                .par_iter_mut()
+                .filter(|e| e.exists)
+                .for_each(hydrate);
+        }),
+        None => {
+            entries.iter_mut().filter(|e| e.exists).for_each(hydrate);
         }
     }
 }
@@ -616,6 +645,122 @@ mod tests {
     fn empty_path_is_rejected() {
         assert!(save_album_impl("", &[]).is_err());
         assert!(open_album_impl("   ").is_err());
+    }
+
+    #[test]
+    fn apply_disk_state_parallel_preserves_order_and_parity_across_dirs_and_sidecars() {
+        let dir = scratch("par_hydrate");
+        let dir_a_raw = dir.join("shoot_a").join("raw");
+        let dir_a_jpg = dir.join("shoot_a").join("jpg");
+        let dir_b_raw = dir.join("shoot_b").join("raw");
+        let dir_b_jpg = dir.join("shoot_b").join("jpg");
+        let dir_c = dir.join("shoot_c");
+        for d in [&dir_a_raw, &dir_a_jpg, &dir_b_raw, &dir_b_jpg, &dir_c] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let album_path = dir.join("multi.galleryalbum");
+
+        // 0: paired RAW+JPG with XMP rating=4, paired JPG .acr, and cullstore pick
+        let a_raw = dir_a_raw.join("A001.ARW");
+        let a_jpg = dir_a_jpg.join("A001.JPG");
+        std::fs::write(&a_raw, b"raw").unwrap();
+        std::fs::write(&a_jpg, b"jpg").unwrap();
+        crate::xmp::write_xmp(&a_raw, 4, "none", None).unwrap();
+        std::fs::write(a_jpg.with_extension("acr"), b"ACR\0").unwrap();
+        crate::cullstore::upsert(&dir_a_raw, "A001", "pick").unwrap();
+
+        // 1: RAW-only with RAW-side .acr (retouched=true, has_xmp=false, has_acr=false) + cullstore reject
+        let b_raw = dir_b_raw.join("B002.ARW");
+        std::fs::write(&b_raw, b"raw").unwrap();
+        std::fs::write(b_raw.with_extension("acr"), b"ACR\0").unwrap();
+        crate::cullstore::upsert(&dir_b_raw, "B002", "reject").unwrap();
+
+        // 2: missing entry — must preserve album snapshot (rating=5, flag="pick", label="Red")
+        let missing_raw = dir_b_raw.join("M003.ARW");
+        std::fs::write(&missing_raw, b"temp").unwrap();
+
+        // 3: JPG-only with primary .acr + cullstore pick
+        let c_jpg = dir_c.join("C004.JPG");
+        std::fs::write(&c_jpg, b"jpg").unwrap();
+        std::fs::write(c_jpg.with_extension("acr"), b"ACR\0").unwrap();
+        crate::cullstore::upsert(&dir_c, "C004", "pick").unwrap();
+
+        // 4..15: additional entries across directories to exercise parallel rayon workers
+        let mut inputs = vec![
+            pair(&a_raw, &a_jpg, 1),
+            item(&b_raw, 2, "none", ""),
+            item(&missing_raw, 5, "pick", "Red"),
+            item(&c_jpg, 0, "none", ""),
+        ];
+        for i in 0..12 {
+            let p_raw = dir_b_raw.join(format!("X_{:02}.ARW", i));
+            let p_jpg = dir_b_jpg.join(format!("X_{:02}.JPG", i));
+            std::fs::write(&p_raw, b"raw").unwrap();
+            std::fs::write(&p_jpg, b"jpg").unwrap();
+            if i % 2 == 0 {
+                crate::xmp::write_xmp(&p_raw, (i % 5) as u8, "none", None).unwrap();
+            }
+            inputs.push(pair(&p_raw, &p_jpg, 0));
+        }
+
+        save_album_impl(&album_path.to_string_lossy(), &inputs).unwrap();
+        // Delete missing_raw after save so it becomes a missing entry with preserved snapshot
+        std::fs::remove_file(&missing_raw).unwrap();
+
+        let opened = open_album_impl(&album_path.to_string_lossy()).unwrap();
+        assert_eq!(opened.entries.len(), inputs.len());
+        assert_eq!(opened.missing, 1);
+
+        // Verify order preserved
+        assert!(opened.entries[0].path.ends_with("A001.ARW"));
+        assert!(opened.entries[1].path.ends_with("B002.ARW"));
+        assert!(opened.entries[2].path.ends_with("M003.ARW"));
+        assert!(opened.entries[3].path.ends_with("C004.JPG"));
+        for i in 0..12 {
+            assert!(opened.entries[4 + i]
+                .path
+                .ends_with(&format!("X_{:02}.ARW", i)));
+        }
+
+        // 0: paired RAW+JPG with XMP + paired JPG .acr + cullstore pick
+        let e0 = &opened.entries[0];
+        assert!(e0.exists);
+        assert_eq!(e0.rating, 4);
+        assert_eq!(e0.flag, "pick");
+        assert!(e0.has_xmp);
+        assert!(e0.has_acr);
+        assert!(e0.retouched);
+
+        // 1: RAW-side .acr sets retouched only, NOT has_xmp / has_acr
+        let e1 = &opened.entries[1];
+        assert!(e1.exists);
+        assert_eq!(e1.rating, 0);
+        assert_eq!(e1.flag, "reject");
+        assert!(!e1.has_xmp);
+        assert!(!e1.has_acr);
+        assert!(e1.retouched);
+
+        // 2: missing entry preserves snapshot
+        let e2 = &opened.entries[2];
+        assert!(!e2.exists);
+        assert_eq!(e2.rating, 5);
+        assert_eq!(e2.flag, "pick");
+        assert_eq!(e2.label, "Red");
+
+        // 3: JPG-only with primary .acr
+        let e3 = &opened.entries[3];
+        assert!(e3.exists);
+        assert_eq!(e3.flag, "pick");
+        assert!(e3.has_xmp);
+        assert!(e3.has_acr);
+        assert!(e3.retouched);
+
+        // 4..15: XMP ratings hydrated accurately in order
+        for i in 0..12 {
+            let expected_rating = if i % 2 == 0 { (i % 5) as u8 } else { 0 };
+            assert_eq!(opened.entries[4 + i].rating, expected_rating);
+            assert_eq!(opened.entries[4 + i].has_xmp, i % 2 == 0);
+        }
     }
 
     /// 真实素材冒烟：**打开一整本选片集要多久**。

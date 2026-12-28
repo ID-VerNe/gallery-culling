@@ -209,9 +209,6 @@ fn extract_tag_value(content: &str, tag_name: &str) -> Option<String> {
 
 /// Read full metadata (rating, label, lens, focal length, aperture) from an existing XMP sidecar
 pub fn read_xmp_full(xmp_path: &Path) -> Option<XmpMetadata> {
-    if !xmp_path.exists() {
-        return None;
-    }
     let content = fs::read_to_string(xmp_path).ok()?;
     let has_acr = has_acr_settings_block(&content);
 

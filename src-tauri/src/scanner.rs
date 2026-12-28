@@ -1,8 +1,10 @@
+use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 mod metadata;
 #[cfg(test)]
@@ -44,19 +46,19 @@ impl DirStoreCache {
         }
     }
 
+    fn preload<'a>(&mut self, dirs: impl IntoIterator<Item = &'a Path>) {
+        for dir in dirs {
+            self.ensure_loaded(dir);
+        }
+    }
+
     /// 旗标查表顺序：RAW 所在目录优先，JPG 所在目录兜底。
-    fn lookup<'a>(
-        &'a mut self,
+    fn lookup(
+        &self,
         raw_dir: Option<&Path>,
         jpg_dir: Option<&Path>,
         base_name: &str,
-    ) -> Option<&'a Entry> {
-        if let Some(d) = raw_dir {
-            self.ensure_loaded(d);
-        }
-        if let Some(d) = jpg_dir {
-            self.ensure_loaded(d);
-        }
+    ) -> Option<&Entry> {
         raw_dir
             .and_then(|d| self.stores.get(d))
             .and_then(|s| s.get(base_name))
@@ -66,6 +68,22 @@ impl DirStoreCache {
                     .and_then(|s| s.get(base_name))
             })
     }
+}
+
+/// 扫描阶段逐组读元数据用的局部线程池（8 线程，进程内只建一次）。
+///
+/// 遵循 `album::exif_pool` 的内存与隔离取舍：8 线程把并发 25 MB RAW 读取缓冲
+/// 限制在约 200 MB 内，不占用全局 rayon 线程池；建池失败时自动回退串行。
+fn scan_pool() -> Option<&'static rayon::ThreadPool> {
+    static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(8)
+            .thread_name(|i| format!("scanner-meta-{i}"))
+            .build()
+            .ok()
+    })
+    .as_ref()
 }
 
 /// 扫描阶段的文件记录：保留相对子目录（原始大小写，`/` 分隔；根目录为空串）。
@@ -716,7 +734,7 @@ fn assemble_group(
     jpg_opt: Option<PhotoFileInfo>,
     raw_opt: Option<PhotoFileInfo>,
     is_viewer: bool,
-    store_cache: &mut DirStoreCache,
+    store_cache: &DirStoreCache,
     jpg_edited: &HashMap<String, PhotoFileInfo>,
     raw_edited: &HashMap<String, PhotoFileInfo>,
 ) -> Option<PhotoGroupInfo> {
@@ -939,7 +957,7 @@ pub fn scan_folders(
     raw_folder: Option<&str>,
     sort_order: &str,
     cancel: &AtomicBool,
-    report: impl FnMut(&str, usize, usize),
+    report: impl FnMut(&str, usize, usize) + Send,
 ) -> Result<FolderScanResult, String> {
     scan_folders_with_options(jpg_folder, raw_folder, sort_order, false, cancel, report)
 }
@@ -951,7 +969,27 @@ pub fn scan_folders_with_options(
     sort_order: &str,
     recursive: bool,
     cancel: &AtomicBool,
-    mut report: impl FnMut(&str, usize, usize),
+    report: impl FnMut(&str, usize, usize) + Send,
+) -> Result<FolderScanResult, String> {
+    scan_folders_inner(
+        jpg_folder,
+        raw_folder,
+        sort_order,
+        recursive,
+        cancel,
+        report,
+        true,
+    )
+}
+
+fn scan_folders_inner(
+    jpg_folder: &str,
+    raw_folder: Option<&str>,
+    sort_order: &str,
+    recursive: bool,
+    cancel: &AtomicBool,
+    mut report: impl FnMut(&str, usize, usize) + Send,
+    use_parallel: bool,
 ) -> Result<FolderScanResult, String> {
     let jpg_path = Path::new(jpg_folder.trim());
     if !jpg_path.is_dir() {
@@ -1009,68 +1047,92 @@ pub fn scan_folders_with_options(
     // 单目录里扫到 RAW 时自动进入配对分支，这是「选一个目录就够了」的核心。
     let is_viewer_mode = raw_path_buf.is_none() && raw_files.is_empty();
 
-    // 旗标存储：按访问到的目录懒加载，每个目录至多读盘一次。
+    // 旗标存储：并行组装前先按唯一父目录预加载，之后工作线程无锁只读查询。
     let mut store_cache = DirStoreCache::default();
+    store_cache.preload(
+        jpg_files
+            .values()
+            .chain(raw_files.values())
+            .filter_map(|f| Path::new(&f.info.path).parent()),
+    );
 
-    let mut groups: Vec<PhotoGroupInfo> = Vec::new();
-
-    if is_viewer_mode || raw_files.is_empty() {
+    let pool = if use_parallel { scan_pool() } else { None };
+    let mut groups: Vec<PhotoGroupInfo> = if is_viewer_mode || raw_files.is_empty() {
         // Viewer mode: only JPG files
         let viewer_total = jpg_files.len();
         report("read", 0, viewer_total);
-        for (stem_lower, scanned_jpg) in jpg_files {
-            // 取消检查点：逐组主循环每次迭代开头（此处是 EXIF/XMP 重 IO 所在）
+        let completed = AtomicUsize::new(0);
+        let report_mutex = Mutex::new(&mut report);
+        let assemble_one = |(stem_lower, scanned_jpg): (String, ScannedFile)| -> Result<Option<PhotoGroupInfo>, String> {
+            // 取消检查点：逐组组装开头（此处是 EXIF/XMP 重 IO 所在）
             if cancel.load(Ordering::Relaxed) {
                 return Err(TASK_CANCELLED.to_string());
             }
-            if let Some(group) = assemble_group(
+            let group = assemble_group(
                 &stem_lower,
                 &scanned_jpg.rel_dir,
                 Some(scanned_jpg.info),
                 None,
                 true,
-                &mut store_cache,
+                &store_cache,
                 &jpg_edited,
                 raw_edited_ref,
-            ) {
-                groups.push(group);
-                report("read", groups.len(), viewer_total);
+            );
+            if group.is_some() {
+                let mut cb = report_mutex.lock().unwrap_or_else(|e| e.into_inner());
+                let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
+                cb("read", done, viewer_total);
             }
-        }
+            Ok(group)
+        };
+        let assembled: Result<Vec<Option<PhotoGroupInfo>>, String> = match pool {
+            Some(p) => p.install(|| jpg_files.into_par_iter().map(assemble_one).collect()),
+            None => jpg_files.into_iter().map(assemble_one).collect(),
+        };
+        assembled?.into_iter().flatten().collect()
     } else {
         // Pairing mode: match JPG and RAW by relative-path stem
         let all_stems = union_stems(&jpg_files, &raw_files);
         let pair_total = all_stems.len();
         report("read", 0, pair_total);
-
-        for stem_lower in all_stems {
-            // 取消检查点：逐组主循环每次迭代开头（EXIF/XMP 重 IO 所在）
+        let completed = AtomicUsize::new(0);
+        let report_mutex = Mutex::new(&mut report);
+        let assemble_one = |stem_lower: &String| -> Result<Option<PhotoGroupInfo>, String> {
+            // 取消检查点：逐组组装开头（EXIF/XMP 重 IO 所在）
             if cancel.load(Ordering::Relaxed) {
                 return Err(TASK_CANCELLED.to_string());
             }
-            let jpg_entry = jpg_files.get(&stem_lower);
-            let raw_entry = raw_files.get(&stem_lower);
+            let jpg_entry = jpg_files.get(stem_lower);
+            let raw_entry = raw_files.get(stem_lower);
             let rel_dir = jpg_entry
                 .map(|e| e.rel_dir.as_str())
                 .or_else(|| raw_entry.map(|e| e.rel_dir.as_str()))
                 .unwrap_or("");
             let jpg_opt = jpg_entry.map(|e| e.info.clone());
             let raw_opt = raw_entry.map(|e| e.info.clone());
-            if let Some(group) = assemble_group(
-                &stem_lower,
+            let group = assemble_group(
+                stem_lower,
                 rel_dir,
                 jpg_opt,
                 raw_opt,
                 false,
-                &mut store_cache,
+                &store_cache,
                 &jpg_edited,
                 raw_edited_ref,
-            ) {
-                groups.push(group);
-                report("read", groups.len(), pair_total);
+            );
+            if group.is_some() {
+                let mut cb = report_mutex.lock().unwrap_or_else(|e| e.into_inner());
+                let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
+                cb("read", done, pair_total);
             }
-        }
-    }
+            Ok(group)
+        };
+        let assembled: Result<Vec<Option<PhotoGroupInfo>>, String> = match pool {
+            Some(p) => p.install(|| all_stems.par_iter().map(assemble_one).collect()),
+            None => all_stems.iter().map(assemble_one).collect(),
+        };
+        assembled?.into_iter().flatten().collect()
+    };
 
     // Sort groups
     report("sort", groups.len(), groups.len());
@@ -1435,7 +1497,7 @@ mod tests {
             mtime: 0,
         });
 
-        let mut store_cache = DirStoreCache::default();
+        let store_cache = DirStoreCache::default();
         let empty_edited = HashMap::new();
         let g = assemble_group(
             "z0001",
@@ -1443,7 +1505,7 @@ mod tests {
             None,
             raw,
             true,
-            &mut store_cache,
+            &store_cache,
             &empty_edited,
             &empty_edited,
         );
@@ -1456,7 +1518,7 @@ mod tests {
             None,
             None,
             false,
-            &mut store_cache,
+            &store_cache,
             &empty_edited,
             &empty_edited,
         );
@@ -2379,14 +2441,14 @@ mod tests {
         let mut raw_edited = HashMap::new();
         raw_edited.insert("img_43".to_string(), raw_edited_info.clone());
 
-        let mut store_cache = DirStoreCache::default();
+        let store_cache = DirStoreCache::default();
         let g_jpg = assemble_group(
             "img_42",
             "",
             Some(jpg),
             None,
             true,
-            &mut store_cache,
+            &store_cache,
             &jpg_edited,
             &raw_edited,
         )
@@ -2404,7 +2466,7 @@ mod tests {
             None,
             Some(raw),
             false,
-            &mut store_cache,
+            &store_cache,
             &jpg_edited,
             &raw_edited,
         )
@@ -2797,6 +2859,186 @@ mod tests {
 
         assert_eq!(res.total_count, 1);
         assert_eq!(res.groups[0].id, "CardA/IMG_0001");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parallel_scan_matches_sequential_parity_across_modes_and_sorts() {
+        let root = unique_dir("par_seq_parity");
+        let jpg_root = root.join("JPG");
+        let raw_root = root.join("RAW");
+        let jpg_sub = jpg_root.join("CardA");
+        let raw_sub = raw_root.join("CardA");
+        fs::create_dir_all(&jpg_sub).unwrap();
+        fs::create_dir_all(&raw_sub).unwrap();
+
+        for i in 0..16 {
+            let name = format!("IMG_{:04}", i);
+            let j_dir = if i % 2 == 0 { &jpg_root } else { &jpg_sub };
+            let r_dir = if i % 2 == 0 { &raw_root } else { &raw_sub };
+            let j_path = j_dir.join(format!("{name}.JPG"));
+            let r_path = r_dir.join(format!("{name}.ARW"));
+            fs::write(&j_path, b"jpg").unwrap();
+            if i % 3 != 0 {
+                fs::write(&r_path, b"raw").unwrap();
+                crate::xmp::write_xmp(&r_path, (i % 5) as u8, "none", None).unwrap();
+            } else {
+                crate::xmp::write_xmp(&j_path, (i % 5) as u8, "none", None).unwrap();
+            }
+            if i % 4 == 0 {
+                fs::write(j_path.with_extension("acr"), b"ACR\0").unwrap();
+            }
+        }
+        crate::cullstore::upsert(&raw_root, "IMG_0002", "pick").unwrap();
+        crate::cullstore::upsert(&jpg_sub, "IMG_0003", "reject").unwrap();
+
+        let cancel = AtomicBool::new(false);
+        for sort_order in ["filename", "rating", "time_filename"] {
+            for recursive in [false, true] {
+                // Viewer mode (JPG only)
+                let par_v = scan_folders_inner(
+                    jpg_root.to_str().unwrap(),
+                    None,
+                    sort_order,
+                    recursive,
+                    &cancel,
+                    |_, _, _| {},
+                    true,
+                )
+                .expect("parallel viewer scan");
+                let seq_v = scan_folders_inner(
+                    jpg_root.to_str().unwrap(),
+                    None,
+                    sort_order,
+                    recursive,
+                    &cancel,
+                    |_, _, _| {},
+                    false,
+                )
+                .expect("sequential viewer scan");
+                assert_eq!(
+                    serde_json::to_value(&par_v).unwrap(),
+                    serde_json::to_value(&seq_v).unwrap(),
+                    "viewer 模式并行与串行输出必须逐字段一致 (sort={sort_order}, recursive={recursive})"
+                );
+
+                // Pairing mode (JPG + RAW)
+                let par_p = scan_folders_inner(
+                    jpg_root.to_str().unwrap(),
+                    Some(raw_root.to_str().unwrap()),
+                    sort_order,
+                    recursive,
+                    &cancel,
+                    |_, _, _| {},
+                    true,
+                )
+                .expect("parallel pairing scan");
+                let seq_p = scan_folders_inner(
+                    jpg_root.to_str().unwrap(),
+                    Some(raw_root.to_str().unwrap()),
+                    sort_order,
+                    recursive,
+                    &cancel,
+                    |_, _, _| {},
+                    false,
+                )
+                .expect("sequential pairing scan");
+                assert_eq!(
+                    serde_json::to_value(&par_p).unwrap(),
+                    serde_json::to_value(&seq_p).unwrap(),
+                    "pairing 模式并行与串行输出必须逐字段一致 (sort={sort_order}, recursive={recursive})"
+                );
+            }
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parallel_scan_reports_monotonic_progress_concurrently() {
+        let root = unique_dir("par_progress");
+        let jpg_dir = root.join("JPG");
+        let raw_dir = root.join("RAW");
+        fs::create_dir_all(&jpg_dir).unwrap();
+        fs::create_dir_all(&raw_dir).unwrap();
+
+        let count = 40usize;
+        for i in 0..count {
+            fs::write(jpg_dir.join(format!("P_{:03}.JPG", i)), b"jpg").unwrap();
+            fs::write(raw_dir.join(format!("P_{:03}.ARW", i)), b"raw").unwrap();
+        }
+
+        let cancel = AtomicBool::new(false);
+        for raw_opt in [None, Some(raw_dir.to_str().unwrap())] {
+            let mut events: Vec<(String, usize, usize)> = Vec::new();
+            let res = scan_folders_with_options(
+                jpg_dir.to_str().unwrap(),
+                raw_opt,
+                "filename",
+                false,
+                &cancel,
+                |phase, processed, total| {
+                    events.push((phase.to_string(), processed, total));
+                },
+            )
+            .expect("scan should succeed");
+
+            assert_eq!(res.total_count, count);
+            let read_counts: Vec<usize> = events
+                .iter()
+                .filter(|(p, _, _)| p == "read")
+                .map(|(_, processed, total)| {
+                    assert_eq!(*total, count);
+                    *processed
+                })
+                .collect();
+            let expected: Vec<usize> = (0..=count).collect();
+            assert_eq!(
+                read_counts, expected,
+                "并行进度回调必须严格单调递增 0..={count}"
+            );
+            assert_eq!(
+                events.last(),
+                Some(&("sort".to_string(), count, count)),
+                "收尾阶段必须是 sort"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parallel_scan_cancels_mid_read_phase() {
+        let root = unique_dir("par_mid_cancel");
+        let jpg_dir = root.join("JPG");
+        let raw_dir = root.join("RAW");
+        fs::create_dir_all(&jpg_dir).unwrap();
+        fs::create_dir_all(&raw_dir).unwrap();
+
+        let count = 64usize;
+        for i in 0..count {
+            fs::write(jpg_dir.join(format!("C_{:03}.JPG", i)), b"jpg").unwrap();
+            fs::write(raw_dir.join(format!("C_{:03}.ARW", i)), b"raw").unwrap();
+        }
+
+        for raw_opt in [None, Some(raw_dir.to_str().unwrap())] {
+            let cancel = AtomicBool::new(false);
+            let err = scan_folders_with_options(
+                jpg_dir.to_str().unwrap(),
+                raw_opt,
+                "filename",
+                false,
+                &cancel,
+                |phase, processed, _| {
+                    if phase == "read" && processed >= 1 {
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                },
+            )
+            .expect_err("读取阶段中途取消必须返回 Err(TASK_CANCELLED)");
+            assert_eq!(err, TASK_CANCELLED);
+        }
 
         let _ = fs::remove_dir_all(&root);
     }
