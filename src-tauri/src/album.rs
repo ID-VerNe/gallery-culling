@@ -344,7 +344,7 @@ pub fn resolve_documents(album_path: &Path, docs: &[AlbumDoc]) -> Vec<ResolvedDo
 /// 用**局部池**而不是全局池：不占别的模块（以后可能用 rayon）的线程，也不依赖
 /// `build_global` 只能成功一次这个约束。建池失败（线程创建不了）时回退串行 ——
 /// 打开选片集不该因为「开不出线程」而失败。
-fn exif_pool() -> Option<&'static rayon::ThreadPool> {
+pub(crate) fn exif_pool() -> Option<&'static rayon::ThreadPool> {
     static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
     POOL.get_or_init(|| {
         rayon::ThreadPoolBuilder::new()

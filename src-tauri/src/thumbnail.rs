@@ -16,18 +16,29 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-/// Read orientation from EXIF (default 1)
-pub fn read_orientation(file_path: &Path) -> u32 {
-    // 打开+解析与 EXIF 主读法共用底层入口（issue #144）；「默认 1」语义留此处。
-    let Some(exif) = crate::scanner::open_exif_reader(file_path) else {
-        return 1;
-    };
+fn orientation_from_exif(exif: &exif::Exif) -> u32 {
     if let Some(field) = exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY) {
         if let Some(val) = field.value.get_uint(0) {
             return val;
         }
     }
     1
+}
+
+/// 单次打开并解析 EXIF 容器，同时产出方向角（默认 1）与可供 IFD1 内嵌缩略图复用的 Exif 实例。
+fn read_exif_for_thumbnail(file_path: &Path) -> (u32, Option<exif::Exif>) {
+    let exif = crate::scanner::open_exif_reader(file_path);
+    let orientation = exif.as_ref().map(orientation_from_exif).unwrap_or(1);
+    (orientation, exif)
+}
+
+/// Read orientation from EXIF (default 1)
+pub fn read_orientation(file_path: &Path) -> u32 {
+    // 打开+解析与 EXIF 主读法共用底层入口（issue #144）；「默认 1」语义留此处。
+    let Some(exif) = crate::scanner::open_exif_reader(file_path) else {
+        return 1;
+    };
+    orientation_from_exif(&exif)
 }
 
 /// Apply physical orientation transformation to DynamicImage
@@ -298,12 +309,12 @@ pub fn get_or_create_thumbnail_admitted(
     target_width: u32,
     _permit: OwnedSemaphorePermit,
 ) -> Result<String, String> {
-    get_or_create_thumbnail_with_mode(file_path, target_width, read_orientation, false)
+    get_or_create_thumbnail_with_mode(file_path, target_width, read_exif_for_thumbnail, false)
 }
 
 /// Generate or retrieve thumbnail path with automatic orientation correction
 pub fn get_or_create_thumbnail(file_path: &Path, target_width: u32) -> Result<String, String> {
-    get_or_create_thumbnail_with(file_path, target_width, read_orientation)
+    get_or_create_thumbnail_with_mode(file_path, target_width, read_exif_for_thumbnail, true)
 }
 
 /// 与 [`get_or_create_thumbnail`] 相同，但 orientation 读取可注入 —— 仅为可测试性：
@@ -312,18 +323,24 @@ pub fn get_or_create_thumbnail(file_path: &Path, target_width: u32) -> Result<St
 /// 顺序（N-09 的关键）：**先查进程内索引，命中直接返回**；只有未命中才读
 /// orientation、算 sha256、走磁盘校验与生成。原实现无论命中与否都先 `read_orientation`
 /// （打开文件 + 解析 EXIF），缓存命中时也白付这份成本。
+#[cfg(test)]
 fn get_or_create_thumbnail_with(
     file_path: &Path,
     target_width: u32,
     read_orientation_fn: impl Fn(&Path) -> u32,
 ) -> Result<String, String> {
-    get_or_create_thumbnail_with_mode(file_path, target_width, read_orientation_fn, true)
+    get_or_create_thumbnail_with_mode(
+        file_path,
+        target_width,
+        |p| (read_orientation_fn(p), None),
+        true,
+    )
 }
 
 fn get_or_create_thumbnail_with_mode(
     file_path: &Path,
     target_width: u32,
-    read_orientation_fn: impl Fn(&Path) -> u32,
+    read_exif_fn: impl Fn(&Path) -> (u32, Option<exif::Exif>),
     use_sync_permit: bool,
 ) -> Result<String, String> {
     if !file_path.exists() {
@@ -342,7 +359,7 @@ fn get_or_create_thumbnail_with_mode(
             target_width,
             &abs_path,
             mtime,
-            &read_orientation_fn,
+            &read_exif_fn,
             use_sync_permit,
         )
     })
@@ -353,7 +370,7 @@ fn get_or_create_thumbnail_single(
     target_width: u32,
     abs_path: &Path,
     mtime: u128,
-    read_orientation_fn: &impl Fn(&Path) -> u32,
+    read_exif_fn: &impl Fn(&Path) -> (u32, Option<exif::Exif>),
     use_sync_permit: bool,
 ) -> Result<String, String> {
     let index_key = ThumbIndexKey {
@@ -371,8 +388,8 @@ fn get_or_create_thumbnail_single(
         drop_index(&index_key);
     }
 
-    // ② 未命中：才读 orientation（它是缓存键的一部分，旋转后会重存，不能省略）。
-    let orientation = read_orientation_fn(file_path);
+    // ② 未命中：单次解析 EXIF，同时拿到 orientation（缓存键组成）与供 IFD1 缩略图复用的 Exif。
+    let (orientation, exif) = read_exif_fn(file_path);
     let cache_path = cache_path_for(abs_path, mtime, file_path, target_width, orientation);
 
     // ③ 磁盘命中（跨进程/重启后的首访）：严格校验后回写索引。
@@ -385,23 +402,38 @@ fn get_or_create_thumbnail_single(
     // 同步入口仍走 `with_thumbnail_permit`（命中路径均不占 permit）。
     if use_sync_permit {
         with_thumbnail_permit(|| {
-            generate_thumbnail(file_path, target_width, orientation, &cache_path, index_key)
+            generate_thumbnail(
+                file_path,
+                target_width,
+                orientation,
+                exif.as_ref(),
+                &cache_path,
+                index_key,
+            )
         })
     } else {
-        generate_thumbnail(file_path, target_width, orientation, &cache_path, index_key)
+        generate_thumbnail(
+            file_path,
+            target_width,
+            orientation,
+            exif.as_ref(),
+            &cache_path,
+            index_key,
+        )
     }
 }
 
-/// 真生成：优先相机内嵌缩略图，退回整图 SIMD 缩放（原 ④ 逐字）。
+/// 真生成：优先复用已解析 EXIF 中的相机内嵌缩略图，退回整图 SIMD 缩放。
 fn generate_thumbnail(
     file_path: &Path,
     target_width: u32,
     orientation: u32,
+    exif: Option<&exif::Exif>,
     cache_path: &Path,
     index_key: ThumbIndexKey,
 ) -> Result<String, String> {
-    if let Some(thumb_bytes) = try_extract_exif_thumbnail(file_path) {
-        if let Ok(thumb_img) = image::load_from_memory(&thumb_bytes) {
+    if let Some(thumb_bytes) = exif.and_then(embedded_thumbnail_bytes) {
+        if let Ok(thumb_img) = image::load_from_memory(thumb_bytes) {
             let oriented = apply_orientation(thumb_img, orientation);
             let resized = resize_simd(&oriented, target_width)?;
             resized
@@ -1132,6 +1164,69 @@ mod embedded_thumbnail_tests {
         );
 
         cleanup(&path);
+    }
+
+    /// 冷缓存未命中时只打开/解析一次 EXIF 容器，并直接复用该 Exif 实例提取 IFD1 内嵌缩略图。
+    /// 变异：若 `generate_thumbnail` 再次调用 `try_extract_exif_thumbnail(file_path)`，
+    /// 源文件已在首次 EXIF 解析后被覆写为损坏字节，二次打开必然失败 → 测试转红。
+    #[test]
+    fn cold_cache_miss_parses_exif_at_most_once_and_uses_ifd1_thumbnail() {
+        use std::cell::Cell;
+        use std::io::Cursor;
+
+        let _lock = THUMB_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let seq = SEQ.fetch_add(1, Ordering::SeqCst);
+        let root =
+            std::env::temp_dir().join(format!("gfx_single_exif_{}_{}", std::process::id(), seq));
+        let data_dir = root.join("data");
+        let src_dir = root.join("src");
+        std::fs::create_dir_all(&src_dir).expect("create src dir");
+
+        // 编码一张真实小 JPEG 作为 IFD1 内嵌缩略图，外层合成 JPEG 无主图扫描数据（整图解码必失败）。
+        let mut thumb_jpeg = Vec::new();
+        let inner =
+            DynamicImage::ImageRgb8(RgbImage::from_pixel(160, 120, image::Rgb([40, 120, 200])));
+        inner
+            .write_to(&mut Cursor::new(&mut thumb_jpeg), ImageFormat::Jpeg)
+            .expect("encode inner jpeg");
+        let outer = synthetic_jpeg_with_ifd1_thumb(&thumb_jpeg, None);
+        let src = src_dir.join("single_exif.jpg");
+        std::fs::write(&src, &outer).expect("write synthetic jpeg");
+
+        let prev = std::env::var_os(crate::db::DATA_DIR_ENV);
+        std::env::set_var(crate::db::DATA_DIR_ENV, &data_dir);
+        struct EnvGuard(Option<std::ffi::OsString>);
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                match &self.0 {
+                    Some(v) => std::env::set_var(crate::db::DATA_DIR_ENV, v),
+                    None => std::env::remove_var(crate::db::DATA_DIR_ENV),
+                }
+            }
+        }
+        let _guard = EnvGuard(prev);
+
+        let exif_opens = Cell::new(0u32);
+        let cache_path_str = get_or_create_thumbnail_with_mode(
+            &src,
+            80,
+            |p| {
+                exif_opens.set(exif_opens.get() + 1);
+                let parsed = read_exif_for_thumbnail(p);
+                // 首次 EXIF 解析完成后立刻破坏源文件：若后续再二次打开 EXIF 或退回整图解码，必败。
+                std::fs::write(p, b"corrupted-after-single-exif-parse")
+                    .expect("overwrite after single exif parse");
+                parsed
+            },
+            true,
+        )
+        .expect("应复用首次 EXIF 解析出的 IFD1 内嵌缩略图生成缓存");
+
+        assert_eq!(exif_opens.get(), 1, "冷缓存未命中时 EXIF 只能解析一次");
+        let generated = image::open(&cache_path_str).expect("生成的缩略图缓存应可读");
+        assert_eq!(generated.width(), 80);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// 真机冒烟：`GALLERY_REAL_RAW_DIR=<含 ARW+JPG 的目录>` 后
