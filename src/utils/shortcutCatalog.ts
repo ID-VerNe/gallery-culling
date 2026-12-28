@@ -121,6 +121,11 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       },
       { id: 'hold-original', keys: 'V（按住）', label: '临时查看原片', barLabel: '看原片' },
       { id: 'clipping-overlay', keys: 'J', label: '切换高光 / 暗部溢出警告叠加层' },
+      {
+        id: 'pair-source',
+        keys: 'Shift + R',
+        label: '切换配对照片图像源（JPG / RAW，裸 R 是清除星级与标记）',
+      },
       { id: 'help', keys: 'F1', label: '打开 / 关闭快捷键帮助' },
       { id: 'escape', keys: 'Esc', label: '关闭弹窗 / 调色面板，或清空宫格搜索' },
     ],

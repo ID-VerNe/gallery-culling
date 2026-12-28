@@ -48,6 +48,10 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleSortDirection,
   viewMode,
   onViewModeChange,
+  pairSourceMode,
+  onPairSourceModeChange,
+  pairSourceDisabled,
+  pairSourceDisabledReason,
   onOpenExportModal,
   onToggleTonalAdjuster,
   tonalPanelVisible,
@@ -110,6 +114,10 @@ export const TopBar: React.FC<TopBarProps> = ({
       onToggleSortDirection={onToggleSortDirection}
       viewMode={viewMode}
       onViewModeChange={onViewModeChange}
+      pairSourceMode={pairSourceMode}
+      onPairSourceModeChange={onPairSourceModeChange}
+      pairSourceDisabled={pairSourceDisabled}
+      pairSourceDisabledReason={pairSourceDisabledReason}
       onOpenExportModal={onOpenExportModal}
       onToggleTonalAdjuster={onToggleTonalAdjuster}
       tonalPanelVisible={tonalPanelVisible}

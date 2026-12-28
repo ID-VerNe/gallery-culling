@@ -630,4 +630,39 @@ describe('useLumenDetail —— 取消', () => {
     });
     await waitFor(() => expect(result.current.url).not.toBeNull());
   });
+
+  it('RAW+JPG 配对在 preferRaw=true 时支持请求 1:1 RAW 细节；切回 JPG 时取消等待并忽略迟到帧', async () => {
+    const release = manualRender();
+    const paired = photo('a', {
+      status: 'COMPLETE',
+      jpg: { name: 'a.jpg', extension: 'jpg', path: 'D:/shoot/a.jpg', size: 1, mtime: 0 },
+    });
+
+    const { result, rerender } = renderHook(
+      ({ preferRaw }: { preferRaw: boolean }) =>
+        useLumenDetail(paired, available, undefined, preferRaw),
+      { initialProps: { preferRaw: true } },
+    );
+
+    await act(async () => {
+      result.current.request();
+    });
+    expect(invokeCount('lumen_detail_cmd')).toBe(1);
+    expect(result.current.loading).toBe(true);
+
+    // 在 1:1 RAW 细节渲染中切回 JPG 源
+    rerender({ preferRaw: false });
+    expect(result.current.loading).toBe(false);
+    expect(result.current.url).toBeNull();
+
+    // 迟到的 RAW 细节结果必须被忽略，绝不覆盖 JPG 视图
+    await act(async () => {
+      release();
+    });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(result.current.url).toBeNull();
+    expect(result.current.loading).toBe(false);
+    expect(result.current.failed).toBe(false);
+  });
 });

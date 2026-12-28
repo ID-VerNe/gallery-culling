@@ -68,6 +68,8 @@ interface KeyboardShortcutsProps {
   onToggleTonalPanel?: () => void;
   /** 切换高光/暗部溢出警告叠加层，绑定 `J`。 */
   onToggleClipping?: () => void;
+  /** 切换配对照片图像源（JPG / RAW），绑定 `Shift + R`。 */
+  onTogglePairSource?: () => void;
   /**
    * 1:1 细节开关（FR-05），绑定 `Z`。
    *
@@ -125,6 +127,7 @@ export function useKeyboardShortcuts({
   onToggleBeforeAfter,
   onToggleTonalPanel,
   onToggleClipping,
+  onTogglePairSource,
   onToggleOneToOne,
   onToggleZoomLock,
   onHoldOriginalStart,
@@ -316,6 +319,18 @@ export function useKeyboardShortcuts({
         } else if (onPinLeft) {
           e.preventDefault();
           onPinLeft();
+        }
+        return;
+      }
+
+      // 6.7.5 切换配对照片图像源（JPG / RAW）：Shift+R。
+      //       必须在 switch (e.key) 之前按 e.code === 'KeyR' + e.shiftKey 处理，
+      //       确保裸 R 仍正常走清除星级/旗标，J 仍正常走溢出叠加层。
+      if (e.code === 'KeyR' && e.shiftKey) {
+        if (e.repeat) return;
+        if (onTogglePairSource) {
+          e.preventDefault();
+          onTogglePairSource();
         }
         return;
       }
@@ -609,6 +624,7 @@ export function useKeyboardShortcuts({
     onToggleBeforeAfter,
     onToggleTonalPanel,
     onToggleClipping,
+    onTogglePairSource,
     onToggleOneToOne,
     onToggleZoomLock,
     onHoldOriginalStart,

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ToneAdjustments } from '../types';
+import type { PairSourceMode, ToneAdjustments } from '../types';
 import { getToneFilterString } from '../utils/autoTone';
 import {
   analyzeImageHistogram,
@@ -18,6 +18,8 @@ export interface UseHistogramAnalysisOptions {
   imageLoadToken?: number;
   tone?: ToneAdjustments;
   isHoldOriginal?: boolean;
+  /** 显式传入 LUMEN 激活态（缺省时回退读 imgElement.dataset.lumenActive）。 */
+  lumenActive?: boolean;
   /** 面板可见时才采样，关闭时避免不必要的离屏 canvas 开销 */
   enabled?: boolean;
   debounceMs?: number;
@@ -31,6 +33,10 @@ export interface ActiveHistogramSource {
   tone?: ToneAdjustments;
   /** 对比视图中当前被采样的窗格标签（如「左图 · IMG_0001」「原片」）。 */
   paneLabel?: string;
+  /** 当前直方图采样对应的实际图像源（JPG / RAW）。 */
+  sourceBadge?: PairSourceMode | null;
+  /** 当前采样图像是否为 LUMEN 渲染（为 true 时禁用 CSS toneFilter，避免双重调色）。 */
+  lumenActive?: boolean;
 }
 
 export interface UseHistogramAnalysisResult {
@@ -52,6 +58,7 @@ export function useHistogramAnalysis({
   imageLoadToken = 0,
   tone,
   isHoldOriginal = false,
+  lumenActive,
   enabled = true,
   debounceMs = HISTOGRAM_DEBOUNCE_MS,
   sampleSize = DEFAULT_HISTOGRAM_SAMPLE_SIZE,
@@ -61,11 +68,11 @@ export function useHistogramAnalysis({
     status: 'idle',
   });
 
-  // 记录上一次触发「立即重算」的关键依赖，以区分「切图/看原片」与「仅拖动滑杆」
+  // 记录上一次触发「立即重算」的关键依赖，以区分「切图/切换源/看原片」与「仅拖动滑杆」
   const immediateKeyRef = useRef<string>('');
-  const lumenActive = imgElement?.dataset?.lumenActive === 'true';
+  const effectiveLumenActive = lumenActive ?? imgElement?.dataset?.lumenActive === 'true';
   const toneFilter =
-    lumenActive || isHoldOriginal ? 'none' : getToneFilterString(tone);
+    effectiveLumenActive || isHoldOriginal ? 'none' : getToneFilterString(tone);
 
   useEffect(() => {
     if (!enabled) return;
@@ -102,7 +109,7 @@ export function useHistogramAnalysis({
       };
     }
 
-    const immediateKey = `${photoId ?? ''}|${imgElement.src}|${imageLoadToken}|${isHoldOriginal ? 'orig' : 'edit'}|${enabled ? 'on' : 'off'}`;
+    const immediateKey = `${photoId ?? ''}|${imgElement.src}|${imageLoadToken}|${effectiveLumenActive ? 'lumen' : 'legacy'}|${isHoldOriginal ? 'orig' : 'edit'}|${enabled ? 'on' : 'off'}`;
     const isImmediate = immediateKey !== immediateKeyRef.current;
     immediateKeyRef.current = immediateKey;
 
@@ -113,7 +120,7 @@ export function useHistogramAnalysis({
 
     const timer = window.setTimeout(computeNow, debounceMs);
     return () => window.clearTimeout(timer);
-  }, [imgElement, photoId, imageLoadToken, toneFilter, isHoldOriginal, enabled, debounceMs, sampleSize]);
+  }, [imgElement, photoId, imageLoadToken, effectiveLumenActive, toneFilter, isHoldOriginal, enabled, debounceMs, sampleSize]);
 
   return state;
 }

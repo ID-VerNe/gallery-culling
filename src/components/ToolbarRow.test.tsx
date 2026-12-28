@@ -114,3 +114,88 @@ describe('ToolbarRow —— 排序键与升降序切换按钮', () => {
     expect(dirBtn.className).toContain('rounded-r-md');
   });
 });
+
+describe('ToolbarRow —— 配对照片 JPG | RAW 图像源切换', () => {
+  it('启用状态下点击 RAW / JPG 回调正确并更新 aria-pressed', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <ToolbarRow
+        filterMode="all"
+        onFilterChange={vi.fn()}
+        sortOrder="time_filename"
+        onSortChange={vi.fn()}
+        viewMode="single"
+        onViewModeChange={vi.fn()}
+        pairSourceMode="jpg"
+        onPairSourceModeChange={onChange}
+        pairSourceDisabled={false}
+        onOpenExportModal={vi.fn()}
+        tonalPanelVisible={false}
+      />,
+    );
+
+    const jpgBtn = screen.getByRole('button', { name: '切换图像源为 JPG' });
+    const rawBtn = screen.getByRole('button', { name: '切换图像源为 RAW' });
+    expect(jpgBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(rawBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(rawBtn).toHaveAttribute('aria-keyshortcuts', 'Shift+R');
+
+    fireEvent.click(rawBtn);
+    expect(onChange).toHaveBeenCalledWith('raw');
+
+    rerender(
+      <ToolbarRow
+        filterMode="all"
+        onFilterChange={vi.fn()}
+        sortOrder="time_filename"
+        onSortChange={vi.fn()}
+        viewMode="single"
+        onViewModeChange={vi.fn()}
+        pairSourceMode="raw"
+        onPairSourceModeChange={onChange}
+        pairSourceDisabled={false}
+        onOpenExportModal={vi.fn()}
+        tonalPanelVisible={false}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: '切换图像源为 RAW' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    fireEvent.click(screen.getByRole('button', { name: '切换图像源为 JPG' }));
+    expect(onChange).toHaveBeenCalledWith('jpg');
+  });
+
+  it('非配对照片或 LUMEN 不可用时禁用切换并显示解释性 title', () => {
+    const onChange = vi.fn();
+    const reason = 'LUMEN RAW 引擎未启用或不可用，无法切换到 RAW 预览';
+    render(
+      <ToolbarRow
+        filterMode="all"
+        onFilterChange={vi.fn()}
+        sortOrder="time_filename"
+        onSortChange={vi.fn()}
+        viewMode="single"
+        onViewModeChange={vi.fn()}
+        pairSourceMode="jpg"
+        onPairSourceModeChange={onChange}
+        pairSourceDisabled={true}
+        pairSourceDisabledReason={reason}
+        onOpenExportModal={vi.fn()}
+        tonalPanelVisible={false}
+      />,
+    );
+
+    const group = screen.getByTestId('pair-source-toggle');
+    const jpgBtn = screen.getByRole('button', { name: '切换图像源为 JPG' });
+    const rawBtn = screen.getByRole('button', { name: '切换图像源为 RAW' });
+    expect(group).toHaveAttribute('title', reason);
+    expect(jpgBtn).toBeDisabled();
+    expect(rawBtn).toBeDisabled();
+    expect(rawBtn).toHaveAttribute('title', reason);
+
+    fireEvent.click(rawBtn);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});

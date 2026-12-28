@@ -116,4 +116,38 @@ describe('useHistogramAnalysis', () => {
     expect(result.current.status).toBe('unavailable');
     expect(result.current.histogram).toBeNull();
   });
+
+  it('recomputes immediately with toneFilter="none" when lumenActive flips to true', () => {
+    const spy = vi
+      .spyOn(imageAnalysis, 'analyzeImageHistogram')
+      .mockImplementation((_img, opts) =>
+        opts?.toneFilter === 'none' ? makeHistogram(0.2, 0.1) : makeHistogram(5.0, 2.0),
+      );
+
+    const img = makeLoadedImg('https://example.com/a.jpg');
+    const { result, rerender } = renderHook(
+      ({ lumenActive }: { lumenActive: boolean }) =>
+        useHistogramAnalysis({
+          imgElement: img,
+          photoId: 'p1',
+          tone: { ...DEFAULT_TONE, exposure: 1.2 },
+          lumenActive,
+          enabled: true,
+          debounceMs: 60,
+        }),
+      { initialProps: { lumenActive: false } },
+    );
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(result.current.histogram?.highlightClipPct).toBe(5.0);
+
+    // Switch to LUMEN RAW -> must recompute immediately (no 60ms wait) with toneFilter='none'
+    rerender({ lumenActive: true });
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(spy).toHaveBeenLastCalledWith(
+      img,
+      expect.objectContaining({ toneFilter: 'none' }),
+    );
+    expect(result.current.histogram?.highlightClipPct).toBe(0.2);
+  });
 });

@@ -13,7 +13,7 @@ import {
   ArrowUpNarrowWide,
   ArrowDownWideNarrow,
 } from 'lucide-react';
-import type { FilterMode, SortDirection, SortOrder, ViewMode } from '../types';
+import type { FilterMode, PairSourceMode, SortDirection, SortOrder, ViewMode } from '../types';
 import { FILTER_OPTIONS } from '../utils/filterMatch';
 
 interface ViewModeOption {
@@ -64,6 +64,13 @@ export interface ToolbarRowProps {
   onToggleSortDirection?: () => void;
   viewMode: ViewMode;
   onViewModeChange: (val: ViewMode) => void;
+  /** 配对照片（RAW+JPG）的图像源模式（默认 jpg）。 */
+  pairSourceMode?: PairSourceMode;
+  onPairSourceModeChange?: (mode: PairSourceMode) => void;
+  /** 非配对照片（JPG_ONLY / RAW_ONLY）或 LUMEN 不可用时禁用切换。 */
+  pairSourceDisabled?: boolean;
+  /** 禁用时的解释性 tooltip。 */
+  pairSourceDisabledReason?: string;
   onOpenExportModal: () => void;
   onToggleTonalAdjuster?: () => void;
   /**
@@ -125,6 +132,10 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
   onToggleSortDirection,
   viewMode,
   onViewModeChange,
+  pairSourceMode = 'jpg',
+  onPairSourceModeChange,
+  pairSourceDisabled = false,
+  pairSourceDisabledReason,
   onOpenExportModal,
   onToggleTonalAdjuster,
   tonalPanelVisible,
@@ -261,6 +272,62 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
             </button>
           ))}
         </div>
+
+        {/* Pair source segmented control (JPG | RAW, Shift+R) */}
+        {(() => {
+          const disabled = pairSourceDisabled || !onPairSourceModeChange;
+          const disabledTip =
+            pairSourceDisabledReason || '仅 RAW+JPG 配对照片且 LUMEN RAW 可用时可切换图像源';
+          return (
+            <div
+              data-testid="pair-source-toggle"
+              className={`flex items-center bg-background-surface-hover rounded-md p-0.5 border border-border-default ${
+                disabled ? 'opacity-45' : ''
+              }`}
+              role="group"
+              aria-label="配对照片图像源"
+              title={disabled ? disabledTip : '切换配对照片图像源：JPG / RAW (快捷键 Shift+R)'}
+            >
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => onPairSourceModeChange?.('jpg')}
+                className={`focus-ring px-2 py-0.5 rounded text-[11px] font-mono whitespace-nowrap transition-colors ${
+                  disabled
+                    ? 'text-white/50 cursor-not-allowed'
+                    : pairSourceMode === 'jpg'
+                      ? 'bg-white text-black font-semibold shadow-sm'
+                      : 'text-white/60 hover:text-white hover:bg-white/10'
+                }`}
+                title={disabled ? disabledTip : '使用配对 JPG 预览（默认，快捷键 Shift+R）'}
+                aria-label="切换图像源为 JPG"
+                aria-pressed={!disabled && pairSourceMode === 'jpg'}
+                aria-keyshortcuts="Shift+R"
+              >
+                JPG
+              </button>
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => onPairSourceModeChange?.('raw')}
+                className={`focus-ring flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono whitespace-nowrap transition-colors ${
+                  disabled
+                    ? 'text-white/50 cursor-not-allowed'
+                    : pairSourceMode === 'raw'
+                      ? 'bg-amber-500 text-black font-semibold shadow-sm'
+                      : 'text-white/60 hover:text-white hover:bg-white/10'
+                }`}
+                title={disabled ? disabledTip : '使用 LUMEN RAW 真实解码预览（快捷键 Shift+R）'}
+                aria-label="切换图像源为 RAW"
+                aria-pressed={!disabled && pairSourceMode === 'raw'}
+                aria-keyshortcuts="Shift+R"
+              >
+                <span>RAW</span>
+                <span className="text-[9px] opacity-75">Shift+R</span>
+              </button>
+            </div>
+          );
+        })()}
 
         {/* Tonal Adjuster Toggle */}
         {onToggleTonalAdjuster && (

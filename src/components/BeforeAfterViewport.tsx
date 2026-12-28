@@ -6,7 +6,7 @@ import {
   Sparkles,
   Sliders,
 } from 'lucide-react';
-import { PhotoGroupInfo, ToneAdjustments, LumenStatus } from '../types';
+import { PhotoGroupInfo, ToneAdjustments, LumenStatus, PairSourceMode } from '../types';
 import { api } from '../services/api';
 import { DEFAULT_TONE, getToneFilterString, toneEquals } from '../utils/autoTone';
 import { useViewportImage } from '../hooks/useViewportImage';
@@ -39,6 +39,8 @@ interface BeforeAfterViewportProps {
   showShadowClipping?: boolean;
   /** 上报当前聚焦窗格的直方图采样源（默认调色后窗格，点击左侧切换至原片）。 */
   onHistogramSourceChange?: (source: ActiveHistogramSource | null) => void;
+  /** 配对照片（RAW+JPG）的图像源模式（默认 jpg）。 */
+  pairSourceMode?: PairSourceMode;
 }
 
 const LUMEN_PANE_WIDTH = 1600;
@@ -58,6 +60,7 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
   showHighlightClipping = false,
   showShadowClipping = false,
   onHistogramSourceChange,
+  pairSourceMode = 'jpg',
   emptyState = {
     title: '未加载照片',
     description: '请选择存放 JPG 的文件夹用于浏览与选片；RAW 文件夹可选。',
@@ -90,8 +93,9 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
 
   // 图片源解析：左栏请求未调色原片（original: true），右栏请求调色后版本（original: false）。
   const effectiveLumenStatus = lumenStatus ?? LUMEN_UNAVAILABLE;
-  const beforeImage = useViewportImage(group, effectiveLumenStatus, LUMEN_PANE_WIDTH, true);
-  const afterImage = useViewportImage(group, effectiveLumenStatus, LUMEN_PANE_WIDTH, false);
+  const preferRaw = pairSourceMode === 'raw';
+  const beforeImage = useViewportImage(group, effectiveLumenStatus, LUMEN_PANE_WIDTH, true, preferRaw);
+  const afterImage = useViewportImage(group, effectiveLumenStatus, LUMEN_PANE_WIDTH, false, preferRaw);
 
   // 右侧 After 窗格独立破图恢复（覆盖 Luminar 精修图缺失或读取失败，不影响左侧 Before）。
   const [afterBroken, setAfterBroken] = useState(false);
@@ -122,7 +126,7 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
 
   // LUMEN 命中时不再叠加 CSS 滤镜（否则 develop 两次）；edited 成品与按住原片同样不套。
   const toneFilter =
-    !hasLuminarEdit && !isHoldOriginal && !afterImage.lumenActive
+    !hasLuminarEdit && !isHoldOriginal && !afterLumenActive
       ? getToneFilterString(tone)
       : 'none';
   // 直接从 tone 判定是否已调色，与 CSS 滤镜输出解耦（避免 LUMEN RAW 或按住 V 时误判为未调色）。
@@ -142,6 +146,8 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
         imageLoadToken: beforeLoadToken,
         tone: undefined,
         paneLabel: '原片 (Before)',
+        sourceBadge: beforeImage.src ? (beforeImage.lumenActive ? 'raw' : 'jpg') : null,
+        lumenActive: beforeImage.lumenActive,
       });
     } else {
       onHistogramSourceChange({
@@ -150,6 +156,8 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
         imageLoadToken: afterLoadToken,
         tone: hasLuminarEdit ? undefined : tone,
         paneLabel: hasLuminarEdit ? '精修 (After)' : '调色后 (After)',
+        sourceBadge: !afterBroken && afterSrc ? (afterLumenActive ? 'raw' : 'jpg') : null,
+        lumenActive: hasLuminarEdit || afterLumenActive,
       });
     }
   }, [
@@ -163,6 +171,10 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
     afterLoadToken,
     hasLuminarEdit,
     tone,
+    beforeImage.lumenActive,
+    beforeImage.src,
+    afterLumenActive,
+    afterSrc,
   ]);
 
   useEffect(
@@ -356,6 +368,19 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
             {/* Before Badge */}
             <div className="bg-background-base/85 backdrop-blur-xl px-3 py-1.5 rounded-md text-xs text-white/80 flex items-center gap-2 border border-white/15 select-text pointer-events-auto min-w-0 shrink">
               <span className="font-semibold text-white shrink-0">原片 (Before)</span>
+              {beforeImage.src && (
+                <span
+                  data-testid="before-source-badge"
+                  data-source={beforeImage.lumenActive ? 'raw' : 'jpg'}
+                  className={`shrink-0 px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold leading-none border ${
+                    beforeImage.lumenActive
+                      ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                      : 'bg-white/10 border-white/15 text-white/75'
+                  }`}
+                >
+                  {beforeImage.lumenActive ? 'RAW' : 'JPG'}
+                </span>
+              )}
               <span className="text-white/40 shrink-0">|</span>
               <span className="font-mono text-[11px] text-white/70 truncate">
                 {group.baseName}
@@ -469,6 +494,19 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
 
           {/* After Badge */}
           <div className="absolute top-3 right-3 bg-background-base/85 backdrop-blur-xl px-3 py-1.5 rounded-md text-xs text-white/80 flex items-center gap-2 border border-white/15 select-text">
+            {!hasLuminarEdit && !afterBroken && afterSrc && (
+              <span
+                data-testid="after-source-badge"
+                data-source={afterLumenActive ? 'raw' : 'jpg'}
+                className={`shrink-0 px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold leading-none border ${
+                  afterLumenActive
+                    ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                    : 'bg-white/10 border-white/15 text-white/75'
+                }`}
+              >
+                {afterLumenActive ? 'RAW' : 'JPG'}
+              </span>
+            )}
             {hasLuminarEdit ? (
               <span className="font-semibold flex items-center gap-1 text-white">
                 <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
