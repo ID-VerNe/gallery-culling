@@ -15,9 +15,17 @@
  * ```
  * `k === 1`（触顶/触底被 clamp）时公式退化为恒等，`pos` 不变，无需特判。
  */
-export interface ZoomAtPointOptions {
+export interface ZoomPoint {
+  clientX: number;
+  clientY: number;
+}
+
+export interface ZoomBounds {
   min: number;
   max: number;
+}
+
+export interface ZoomAtPointOptions extends ZoomBounds {
   /** 每一格滚轮的缩放倍数（>1）。 */
   step: number;
 }
@@ -27,17 +35,26 @@ export interface ZoomAtPointResult {
   pos: { x: number; y: number };
 }
 
-export function zoomAtPoint(
-  pointer: { clientX: number; clientY: number; deltaY: number },
+/**
+ * 以指定指针坐标为锚点，将缩放从 `scale` 直接调整到 `targetScale`。
+ *
+ * 与滚轮缩放共用同一条命中公式：`pos′ = k·pos + (1 − k)·(m − O)`（`k = scale′ / scale`），
+ * 保证缩放前后指针下的图像点仍落在同一屏幕位置。
+ */
+export function zoomToScaleAtPoint(
+  pointer: ZoomPoint,
   rect: { left: number; top: number; width: number; height: number },
   scale: number,
   pos: { x: number; y: number },
-  { min, max, step }: ZoomAtPointOptions,
+  targetScale: number,
+  bounds?: ZoomBounds,
 ): ZoomAtPointResult {
-  const next = Math.min(
-    Math.max(scale * (pointer.deltaY < 0 ? step : 1 / step), min),
-    max,
-  );
+  const next = bounds
+    ? Math.min(Math.max(targetScale, bounds.min), bounds.max)
+    : targetScale;
+  if (!Number.isFinite(scale) || scale <= 0) {
+    return { scale: next, pos: { ...pos } };
+  }
   const k = next / scale;
   const dx = pointer.clientX - (rect.left + rect.width / 2);
   const dy = pointer.clientY - (rect.top + rect.height / 2);
@@ -45,4 +62,15 @@ export function zoomAtPoint(
     scale: next,
     pos: { x: k * pos.x + (1 - k) * dx, y: k * pos.y + (1 - k) * dy },
   };
+}
+
+export function zoomAtPoint(
+  pointer: { clientX: number; clientY: number; deltaY: number },
+  rect: { left: number; top: number; width: number; height: number },
+  scale: number,
+  pos: { x: number; y: number },
+  { min, max, step }: ZoomAtPointOptions,
+): ZoomAtPointResult {
+  const target = scale * (pointer.deltaY < 0 ? step : 1 / step);
+  return zoomToScaleAtPoint(pointer, rect, scale, pos, target, { min, max });
 }

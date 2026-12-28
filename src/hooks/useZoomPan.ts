@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { zoomAtPoint } from '../utils/zoom';
+import { zoomAtPoint, zoomToScaleAtPoint, type ZoomPoint } from '../utils/zoom';
 import {
   ZOOM_MIN,
   ZOOM_MAX,
@@ -24,6 +24,13 @@ export interface ZoomPan {
   scale: number;
   pos: Vec2;
   isDragging: boolean;
+  /** 是否开启锁定缩放（默认关闭：换图复位；开启后换图保留 scale/pos 并按新图边界重夹紧）。 */
+  zoomLocked: boolean;
+  toggleZoomLock: () => void;
+  /** 图片加载完成或尺寸变化时按当前容器与图像边界重夹紧平移量。 */
+  reclamp: () => void;
+  /** 返回最近一次位于视口内的指针坐标（用于键盘 Z / 异步 1:1 细节锚定）。 */
+  getLastPointer: () => ZoomPoint | null;
   /** `<img>` 的 transform；三视口同格式（ViewportPanConsistency 按它解析）。 */
   transform: string;
   /**
@@ -45,8 +52,9 @@ export interface ZoomPan {
    * 元素未挂载 / 还没布局（宽度为 0）时算不出来：给了 `fallback` 就落在
    * `fallback` 上并返回它（双击在算不出 1:1 的宿主上仍是一个放大），
    * 没给则返回 null、画面不动（Z 的语义是「到 1:1」，不是「到某个倍数」）。
+   * `anchor` 传入时以该坐标为锚点；省略时使用视口内最近指针位置，否则回落画面中心。
    */
-  oneToOne: (fallback?: number) => number | null;
+  oneToOne: (fallback?: number, anchor?: ZoomPoint | null) => number | null;
   /**
    * 注册「离开 1:1」的回调（PB-10）。除 `oneToOne()` 以外的每一个**真的改变了
    * 画面**的缩放 / 平移 / 复位入口都会触发它 —— 1:1 只在 `oneToOne()` 的落点
@@ -54,13 +62,14 @@ export interface ZoomPan {
    * 按住不放的单击不触发：它没有改变任何东西，只是「可能开始拖」。
    */
   setOneToOneLeaveListener: (fn: () => void) => void;
-  /** 绑到视口容器的全套手势（滚轮 / 拖拽 / 双击）。 */
+  /** 绑到视口容器的全套手势（滚轮 / 拖拽 / 双击 / 指针离开）。 */
   bind: {
     onWheel: (e: React.WheelEvent) => void;
     onPointerDown: (e: React.PointerEvent) => void;
     onPointerMove: (e: React.PointerEvent) => void;
     onPointerUp: (e: React.PointerEvent) => void;
-    onDoubleClick: () => void;
+    onPointerLeave: () => void;
+    onDoubleClick: (e?: React.MouseEvent) => void;
     /**
      * 双击该落到哪个比例：适应窗口 → `DOUBLE_CLICK_SCALE`，否则 → 1。
      * 读的是当前 `scale`，不是 setState 回调里的旧值。
@@ -72,12 +81,12 @@ export interface ZoomPan {
 /**
  * 单图视口的缩放/平移机器（PreviewViewport）。
  *
- * 收拢的三份不变量：
+ * 收拢的四份不变量：
  *  - **绝对系拖拽**：抓取偏移存 ref，move 由当前客户端坐标反解 —— 不受
  *    React 批处理影响（增量系会丢帧，详见 viewportZoom.ts 的 dragGrab 注释）；
- *  - **命中光标缩放**（M-08）：滚轮改 scale 的同时按光标反算 pos；
+ *  - **命中光标缩放**（M-08）：滚轮 / 双击 / 1:1 改 scale 的同时按光标反算 pos；
  *  - **夹紧**（C8）：照片不露出视口；
- *  - **换图复位**（F-03）：不复位会让用户 zoom 进新图的空白里。
+ *  - **换图复位 / 锁定缩放**（F-03）：默认换图复位，开启锁定缩放后保留 scale/pos 并重夹紧。
  *
  * `resetKey` 变化即视为换图（传 `group?.id`）。
  */
@@ -90,12 +99,20 @@ export function useZoomPan(
   const [scale, setScale] = useState(1);
   const [pos, setPos] = useState<Vec2>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
+  const [zoomLocked, setZoomLocked] = useState(false);
   // 动效通道（PB-1）：手势通道不补间，跳变通道补间。见 viewportMotion.ts。
   const [transition, setTransition] = useState(SETTLE);
   // 绝对系抓取偏移：拖动期间恒定，故存 ref 而非 state —— 少一次 state
   // 更新，也从结构上排除「读到旧 dragStart」的可能。
   const grabRef = useRef<Vec2>({ x: 0, y: 0 });
   const leaveListenerRef = useRef<(() => void) | null>(null);
+  const scaleRef = useRef(scale);
+  scaleRef.current = scale;
+  const posRef = useRef(pos);
+  posRef.current = pos;
+  const zoomLockedRef = useRef(zoomLocked);
+  zoomLockedRef.current = zoomLocked;
+  const lastPointerRef = useRef<ZoomPoint | null>(null);
   // 惯性骨架（issue #123）：单栏注入 clampToPane / setPos / paneMaxPan，抬手
   // 编排在工厂里，两 hook 不再各存一份 samplesRef / inertiaRef。
   const { cancelInertia, clearSamples, clearForNewImage, sampleDrag, finishPointerUp } =
@@ -114,11 +131,40 @@ export function useZoomPan(
     leaveListenerRef.current = fn;
   }, []);
 
-  // 换图复位。函数身份全部稳定（见下面 `reset` 的注释），所以这里真的只
-  // 在 `resetKey` 变化时跑；首次挂载状态本来就是 1 / {0,0}，无需补一次。
+  const toggleZoomLock = useCallback(() => {
+    setZoomLocked((prev) => {
+      const next = !prev;
+      zoomLockedRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const reclamp = useCallback(() => {
+    setPos((prev) => {
+      const clamped = clampToPane(containerRef.current, imgRef.current, prev, scaleRef.current);
+      if (clamped.x === prev.x && clamped.y === prev.y) return prev;
+      posRef.current = clamped;
+      return clamped;
+    });
+  }, []);
+
+  const getLastPointer = useCallback((): ZoomPoint | null => lastPointerRef.current, []);
+
+  // 换图复位（默认）或锁定缩放下保留 scale/pos 并按新图边界重夹紧。
+  // zoomLocked 读 ref 而非进依赖，确保切开关本身不会意外复位当前画面。
   useEffect(() => {
-    leaveOneToOne();
     clearForNewImage();
+    if (zoomLockedRef.current) {
+      setPos((prev) => {
+        const clamped = clampToPane(containerRef.current, imgRef.current, prev, scaleRef.current);
+        posRef.current = clamped;
+        return clamped;
+      });
+      return;
+    }
+    leaveOneToOne();
+    scaleRef.current = 1;
+    posRef.current = { x: 0, y: 0 };
     setScale(1);
     setPos({ x: 0, y: 0 });
   }, [resetKey, leaveOneToOne, clearForNewImage]);
@@ -128,7 +174,11 @@ export function useZoomPan(
       leaveOneToOne();
       cancelInertia();
       setTransition(SETTLE);
-      setScale((prev) => clampScale(prev * factor));
+      setScale((prev) => {
+        const next = clampScale(prev * factor);
+        scaleRef.current = next;
+        return next;
+      });
     },
     [leaveOneToOne, cancelInertia],
   );
@@ -146,26 +196,51 @@ export function useZoomPan(
     leaveListenerRef.current?.();
     clearForNewImage();
     setTransition(SETTLE);
+    scaleRef.current = 1;
+    posRef.current = { x: 0, y: 0 };
     setScale(1);
     setPos({ x: 0, y: 0 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const oneToOne = useCallback((fallback?: number): number | null => {
-    const img = imgRef.current;
-    const s = img ? oneToOneScale(img.naturalWidth, img.offsetWidth) : null;
-    const landing = s ?? fallback;
-    if (landing === undefined) return null;
-    clearForNewImage();
-    setTransition(SETTLE);
-    setScale(landing);
-    setPos({ x: 0, y: 0 });
-    return landing;
-  }, [clearForNewImage]);
+  const oneToOne = useCallback(
+    (fallback?: number, anchor?: ZoomPoint | null): number | null => {
+      const img = imgRef.current;
+      const s = img ? oneToOneScale(img.naturalWidth, img.offsetWidth) : null;
+      const landing = s ?? fallback;
+      if (landing === undefined) return null;
+      clearForNewImage();
+      setTransition(SETTLE);
+      const effectiveAnchor = anchor === undefined ? lastPointerRef.current : anchor;
+      const container = containerRef.current;
+      let nextPos: Vec2 = { x: 0, y: 0 };
+      if (effectiveAnchor && container) {
+        const rect = container.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const zoomed = zoomToScaleAtPoint(
+            effectiveAnchor,
+            rect,
+            scaleRef.current,
+            posRef.current,
+            landing,
+            { min: ZOOM_MIN, max: ZOOM_MAX },
+          );
+          nextPos = clampToPane(container, img, zoomed.pos, zoomed.scale);
+        }
+      }
+      scaleRef.current = landing;
+      posRef.current = nextPos;
+      setScale(landing);
+      setPos(nextPos);
+      return landing;
+    },
+    [clearForNewImage],
+  );
 
   const handleWheel = useCallback(
     (e: React.WheelEvent) => {
       e.preventDefault();
+      lastPointerRef.current = { clientX: e.clientX, clientY: e.clientY };
       leaveOneToOne();
       cancelInertia();
       setTransition(GESTURE);
@@ -175,6 +250,8 @@ export function useZoomPan(
         max: ZOOM_MAX,
         step: ZOOM_STEP,
       });
+      scaleRef.current = next.scale;
+      posRef.current = next.pos;
       setScale(next.scale);
       setPos(next.pos);
     },
@@ -183,6 +260,7 @@ export function useZoomPan(
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent) => {
+      lastPointerRef.current = { clientX: e.clientX, clientY: e.clientY };
       if (e.button !== 0) return;
       // 覆盖层按钮 / EXIF 胶囊等交互元素不进入拖拽，避免抢走点击。
       if (e.target !== e.currentTarget) return;
@@ -200,6 +278,7 @@ export function useZoomPan(
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent) => {
+      lastPointerRef.current = { clientX: e.clientX, clientY: e.clientY };
       if (!isDragging) return;
       const target = dragTarget(e.clientX, e.clientY, grabRef.current);
       // PB-8：越界段乘阻尼，手指贴着边推仍然有反馈；抬手后再由 clampToPane 收回。
@@ -209,6 +288,7 @@ export function useZoomPan(
       // 夹紧之后位置真变了才算离开 1:1：1:1 时平移本就封死在原点，按着不放
       // 不该让「再按 Z」变成「重新进 1:1」而不是「回适应」。
       if (next.x !== pos.x || next.y !== pos.y) leaveOneToOne();
+      posRef.current = next;
       setPos(next);
     },
     [isDragging, scale, pos, leaveOneToOne, sampleDrag],
@@ -227,16 +307,37 @@ export function useZoomPan(
     [isDragging, pos, finishPointerUp],
   );
 
+  const handlePointerLeave = useCallback(() => {
+    lastPointerRef.current = null;
+  }, []);
+
   /** 双击：一处判「是不是适应」，一处应用落点 —— 三视口共用。 */
   const doubleClickScale = useCallback(() => (isFitScale(scale) ? DOUBLE_CLICK_SCALE : 1), [scale]);
 
-  const handleDoubleClick = useCallback(() => {
-    leaveOneToOne();
-    cancelInertia();
-    setTransition(SETTLE);
-    setScale(doubleClickScale());
-    setPos({ x: 0, y: 0 });
-  }, [leaveOneToOne, doubleClickScale, cancelInertia]);
+  const handleDoubleClick = useCallback(
+    (e?: React.MouseEvent) => {
+      leaveOneToOne();
+      cancelInertia();
+      setTransition(SETTLE);
+      const target = doubleClickScale();
+      let nextPos: Vec2 = { x: 0, y: 0 };
+      if (!isFitScale(target) && e && containerRef.current) {
+        const rect = containerRef.current.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const zoomed = zoomToScaleAtPoint(e, rect, scaleRef.current, posRef.current, target, {
+            min: ZOOM_MIN,
+            max: ZOOM_MAX,
+          });
+          nextPos = clampToPane(containerRef.current, imgRef.current, zoomed.pos, zoomed.scale);
+        }
+      }
+      scaleRef.current = target;
+      posRef.current = nextPos;
+      setScale(target);
+      setPos(nextPos);
+    },
+    [leaveOneToOne, doubleClickScale, cancelInertia],
+  );
 
   const imageRef = useCallback(
     (el: HTMLImageElement | null) => {
@@ -250,6 +351,10 @@ export function useZoomPan(
     scale,
     pos,
     isDragging,
+    zoomLocked,
+    toggleZoomLock,
+    reclamp,
+    getLastPointer,
     transition,
     transform: `translate(${pos.x}px, ${pos.y}px) scale(${scale})`,
     containerRef,
@@ -263,6 +368,7 @@ export function useZoomPan(
       onPointerDown: handlePointerDown,
       onPointerMove: handlePointerMove,
       onPointerUp: handlePointerUp,
+      onPointerLeave: handlePointerLeave,
       onDoubleClick: handleDoubleClick,
       // 双击的落点由宿主决定：Preview 的落点里可能要先等细节图（Z 同构），
       // 单栏视口自己算不出来，所以只把「该落在哪」暴露出去。

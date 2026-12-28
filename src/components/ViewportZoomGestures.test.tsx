@@ -74,17 +74,16 @@ describe('PreviewViewport —— 双击缩放与复位', () => {
     expect(readTransform(img).scale).toBe(1);
   });
 
-  it('双击放大时把平移复位到中心（拖偏了再双击应回正）', () => {
+  it('双击放大时以指针坐标为锚点缩放并遵守视口夹紧边界', () => {
     const { host, img } = renderPreview();
 
-    // 先拖偏：(100,100) 按下 → (150,140)，净位移 (+50, +40)
-    fireEvent.pointerDown(host, { button: 0, clientX: 100, clientY: 100, pointerId: 1 });
-    fireEvent.pointerMove(host, { clientX: 150, clientY: 140, pointerId: 1 });
-    fireEvent.pointerUp(host, { clientX: 150, clientY: 140, pointerId: 1 });
-    expect(readTransform(img)).toMatchObject({ x: 50, y: 40 });
+    // 在偏离中心 O=(600,400) 的 (800, 300) 双击：d=(200, -100)，k=2.5 ⇒ pos′=(-300, 150)
+    fireEvent.doubleClick(host, { clientX: 800, clientY: 300 });
+    expect(readTransform(img)).toMatchObject({ scale: 2.5, x: -300, y: 150 });
 
-    fireEvent.doubleClick(host);
-    expect(readTransform(img)).toMatchObject({ scale: 2.5, x: 0, y: 0 });
+    // 再次双击回到适应窗口并归零平移
+    fireEvent.doubleClick(host, { clientX: 800, clientY: 300 });
+    expect(readTransform(img)).toMatchObject({ scale: 1, x: 0, y: 0 });
   });
 
   it('滚轮触底后夹在 MIN_SCALE，缩放面报告已达下限（状态栏据此禁用「缩小」）', () => {
@@ -127,19 +126,24 @@ describe('SplitCompareViewport —— 双击缩放与复位', () => {
     return { host, imgs, container };
   }
 
-  it('联动（默认）下双击左栏：两栏同步切到 250% 并回正', () => {
+  it('联动（默认）下双击左栏中心：两栏同步切到 250% 且中心不偏移，偏心双击锚定光标', () => {
     const { host, imgs } = renderSplit();
     expect(readTransform(imgs[0]).scale).toBe(1);
     expect(readTransform(imgs[1]).scale).toBe(1);
 
-    fireEvent.doubleClick(host);
+    fireEvent.doubleClick(host, { clientX: 600, clientY: 400 });
 
     expect(readTransform(imgs[0])).toMatchObject({ scale: 2.5, x: 0, y: 0 });
     expect(readTransform(imgs[1])).toMatchObject({ scale: 2.5, x: 0, y: 0 });
 
-    fireEvent.doubleClick(host);
+    fireEvent.doubleClick(host, { clientX: 600, clientY: 400 });
     expect(readTransform(imgs[0]).scale).toBe(1);
     expect(readTransform(imgs[1]).scale).toBe(1);
+
+    // 偏心双击 (800, 300)：d=(200, -100)，k=2.5 ⇒ pos′=(-300, 150)
+    fireEvent.doubleClick(host, { clientX: 800, clientY: 300 });
+    expect(readTransform(imgs[0])).toMatchObject({ scale: 2.5, x: -300, y: 150 });
+    expect(readTransform(imgs[1])).toMatchObject({ scale: 2.5, x: -300, y: 150 });
   });
 
   it('独立缩放下双击只作用于被点的那一栏', () => {
@@ -162,15 +166,15 @@ describe('BeforeAfterViewport —— 双击缩放、滚轮与复位', () => {
     return { imgs, beforeHost: imgs[0].parentElement as HTMLElement, afterHost: imgs[1].parentElement as HTMLElement, container };
   }
 
-  it('联动锁焦（默认）下双击：两栏同步切到 250% 并回正', () => {
+  it('联动锁焦（默认）下双击中心：两栏同步切到 250% 并回正', () => {
     const { afterHost, imgs } = renderBA();
     expect(readTransform(imgs[0]).scale).toBe(1);
 
-    fireEvent.doubleClick(afterHost);
+    fireEvent.doubleClick(afterHost, { clientX: 600, clientY: 400 });
     expect(readTransform(imgs[0])).toMatchObject({ scale: 2.5, x: 0, y: 0 });
     expect(readTransform(imgs[1])).toMatchObject({ scale: 2.5, x: 0, y: 0 });
 
-    fireEvent.doubleClick(afterHost);
+    fireEvent.doubleClick(afterHost, { clientX: 600, clientY: 400 });
     expect(readTransform(imgs[0]).scale).toBe(1);
   });
 
@@ -299,7 +303,7 @@ describe('issue #22 · 拖拽收尾（速度继承 + 回弹）', () => {
 
   it('越界拖拽走阻尼、松手逐帧回弹到边界（PB-8）', () => {
     const { img, host } = renderPreview();
-    fireEvent.doubleClick(host); // scale 2.5 → 最大平移 ±1500
+    fireEvent.doubleClick(host, { clientX: 600, clientY: 400 }); // scale 2.5 → 最大平移 ±1500
 
     fireEvent.pointerDown(host, { button: 0, clientX: 100, clientY: 400, pointerId: 1 });
     vi.advanceTimersByTime(16);

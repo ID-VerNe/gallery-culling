@@ -378,3 +378,99 @@ describe('SplitCompareViewport —— 快捷键预设提示跟随上下文', () 
     expect(nextLr).toHaveAttribute('title', '下一张 (→ / D)');
   });
 });
+
+describe('SplitCompareViewport —— 分栏复位与锁定缩放', () => {
+  function readTransform(el: HTMLElement): { scale: number; x: number; y: number } {
+    const m = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)\s*scale\(([\d.]+)\)/.exec(
+      el.style.transform || '',
+    );
+    if (!m) return { scale: 1, x: 0, y: 0 };
+    return { x: parseFloat(m[1]), y: parseFloat(m[2]), scale: parseFloat(m[3]) };
+  }
+
+  it('未开启锁定缩放时，推进右侧候选图只复位右栏，绝不复位已钉住的左基准栏', () => {
+    const { container, rerender } = renderSplit({
+      leftGroup: withJpg('ref-left'),
+      rightGroup: withJpg('cand-1'),
+      isLeftPinned: true,
+    });
+    const imgs = container.querySelectorAll('img');
+    const leftPane = imgs[0].parentElement as HTMLElement;
+
+    // 偏心双击左栏 → 两栏同步放大到 2.5x，pos=(-300, 150)
+    fireEvent.doubleClick(leftPane, { clientX: 800, clientY: 300 });
+    expect(readTransform(imgs[0])).toMatchObject({ scale: 2.5, x: -300, y: 150 });
+    expect(readTransform(imgs[1])).toMatchObject({ scale: 2.5, x: -300, y: 150 });
+
+    // 推进右栏到 cand-2（左栏 ref-left 未变）
+    rerender(
+      <SplitCompareViewport
+        leftGroup={withJpg('ref-left')}
+        rightGroup={withJpg('cand-2')}
+        isLeftPinned={true}
+        isRightPinned={false}
+        onTogglePinLeft={vi.fn()}
+        onTogglePinRight={vi.fn()}
+        onSwap={vi.fn()}
+      />,
+    );
+
+    const updatedImgs = container.querySelectorAll('img');
+    // 已钉住的左栏保留缩放与平移；仅变化的右栏复位到适应
+    expect(readTransform(updatedImgs[0])).toMatchObject({ scale: 2.5, x: -300, y: 150 });
+    expect(readTransform(updatedImgs[1])).toMatchObject({ scale: 1, x: 0, y: 0 });
+  });
+
+  it('开启锁定缩放后推进候选图保留双栏缩放与平移，并暴露 aria-pressed 与快捷键提示', () => {
+    const zoomLockRef = { current: () => {} } as React.MutableRefObject<() => void>;
+    const { container, rerender } = renderSplit({
+      leftGroup: withJpg('ref-left'),
+      rightGroup: withJpg('cand-1'),
+      isLeftPinned: true,
+      zoomLockRef,
+    });
+
+    const lockBtn = screen.getByRole('button', { name: '切换锁定缩放' });
+    expect(lockBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(lockBtn.getAttribute('title')).toContain('Shift + Z');
+
+    fireEvent.click(lockBtn);
+    expect(lockBtn).toHaveAttribute('aria-pressed', 'true');
+
+    const imgs = container.querySelectorAll('img');
+    const leftPane = imgs[0].parentElement as HTMLElement;
+    fireEvent.doubleClick(leftPane, { clientX: 800, clientY: 300 });
+    expect(readTransform(imgs[0])).toMatchObject({ scale: 2.5, x: -300, y: 150 });
+    expect(readTransform(imgs[1])).toMatchObject({ scale: 2.5, x: -300, y: 150 });
+
+    // 推进右栏到 cand-2：两栏均保留锁定缩放与平移
+    rerender(
+      <SplitCompareViewport
+        leftGroup={withJpg('ref-left')}
+        rightGroup={withJpg('cand-2')}
+        isLeftPinned={true}
+        isRightPinned={false}
+        onTogglePinLeft={vi.fn()}
+        onTogglePinRight={vi.fn()}
+        onSwap={vi.fn()}
+        zoomLockRef={zoomLockRef}
+      />,
+    );
+    const updatedImgs = container.querySelectorAll('img');
+    expect(readTransform(updatedImgs[0])).toMatchObject({ scale: 2.5, x: -300, y: 150 });
+    expect(readTransform(updatedImgs[1])).toMatchObject({ scale: 2.5, x: -300, y: 150 });
+
+    // 右栏加载更窄竖图时，onLoad 重夹紧双栏公共边界（maxX = (500*2.5 - 1200)/2 = 25）
+    const rightPane = updatedImgs[1].parentElement as HTMLElement;
+    Object.defineProperty(leftPane, 'clientWidth', { value: 1200, configurable: true });
+    Object.defineProperty(leftPane, 'clientHeight', { value: 800, configurable: true });
+    Object.defineProperty(rightPane, 'clientWidth', { value: 1200, configurable: true });
+    Object.defineProperty(rightPane, 'clientHeight', { value: 800, configurable: true });
+    Object.defineProperty(updatedImgs[1], 'offsetWidth', { value: 500, configurable: true });
+    Object.defineProperty(updatedImgs[1], 'offsetHeight', { value: 800, configurable: true });
+    fireEvent.load(updatedImgs[1]);
+
+    expect(readTransform(updatedImgs[0])).toMatchObject({ scale: 2.5, x: -25, y: 150 });
+    expect(readTransform(updatedImgs[1])).toMatchObject({ scale: 2.5, x: -25, y: 150 });
+  });
+});

@@ -468,4 +468,49 @@ describe('issue #32 —— 状态栏里的鼠标入口与键位可达性', () =>
     });
     expect(screen.getByTestId('bottombar-clipping-badge')).toHaveTextContent('暗部');
   });
+
+  it('单图底栏缩放组暴露锁定缩放开关（aria-pressed、tooltip 与点击回调），保持 36px 单行不横滚', () => {
+    const onToggleZoomLock = vi.fn();
+    renderBar({
+      panes: [makePane()],
+      currentGroup: group,
+      zoom: {
+        label: '250%',
+        atMin: false,
+        atMax: false,
+        onZoomOut: vi.fn(),
+        onZoomIn: vi.fn(),
+        onReset: vi.fn(),
+        zoomLocked: false,
+        onToggleZoomLock,
+      },
+    });
+
+    const lockBtn = screen.getByRole('button', { name: '锁定缩放' });
+    expect(lockBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(lockBtn.getAttribute('title')).toContain('Shift + Z');
+    fireEvent.click(lockBtn);
+    expect(onToggleZoomLock).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    renderBar({
+      panes: [makePane()],
+      currentGroup: group,
+      zoom: {
+        label: '250%',
+        atMin: false,
+        atMax: false,
+        onZoomOut: vi.fn(),
+        onZoomIn: vi.fn(),
+        onReset: vi.fn(),
+        zoomLocked: true,
+        onToggleZoomLock,
+      },
+    });
+    const activeLockBtn = screen.getByRole('button', { name: '锁定缩放' });
+    expect(activeLockBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(activeLockBtn.className).toContain('bg-amber-500');
+    expect(bar().className).toContain('h-9');
+    expect(bar().className).not.toContain('overflow-x-auto');
+  });
 });

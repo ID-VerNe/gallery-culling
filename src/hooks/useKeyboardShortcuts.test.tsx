@@ -325,7 +325,7 @@ describe('useKeyboardShortcuts —— 空格反馈只在真正生效时播报（
  * 但如果有人把 `case 'z'` 提到组合键判断之前，这里会立刻红。
  */
 describe('useKeyboardShortcuts —— Z 键 1:1', () => {
-  function setupOneToOne() {
+  function setupOneToOne(shortcutPreset?: 'left_hand' | 'lightroom_classic') {
     const handlers = {
       onPrev: vi.fn(),
       onNext: vi.fn(),
@@ -334,8 +334,10 @@ describe('useKeyboardShortcuts —— Z 键 1:1', () => {
       onOpenExternal: vi.fn(),
       onToggleCompare: vi.fn(),
       onToggleOneToOne: vi.fn(),
+      onToggleZoomLock: vi.fn(),
       onUndo: vi.fn(),
       onRedo: vi.fn(),
+      ...(shortcutPreset ? { shortcutPreset } : {}),
     };
     renderHook(() => useKeyboardShortcuts(handlers));
     return handlers;
@@ -345,6 +347,7 @@ describe('useKeyboardShortcuts —— Z 键 1:1', () => {
     const h = setupOneToOne();
     const notPrevented = fireEvent.keyDown(document.body, { key: 'z' });
     expect(h.onToggleOneToOne).toHaveBeenCalledTimes(1);
+    expect(h.onToggleZoomLock).not.toHaveBeenCalled();
     expect(notPrevented).toBe(false); // fireEvent 返回 false = preventDefault 已调用
   });
 
@@ -352,6 +355,28 @@ describe('useKeyboardShortcuts —— Z 键 1:1', () => {
     const h = setupOneToOne();
     fireEvent.keyDown(document.body, { key: 'Z' });
     expect(h.onToggleOneToOne).toHaveBeenCalledTimes(1);
+    expect(h.onToggleZoomLock).not.toHaveBeenCalled();
+  });
+
+  it('Shift+Z 切换锁定缩放，不误触 1:1 或重做，并忽略长按 repeat', () => {
+    const h = setupOneToOne();
+    const notPrevented = fireEvent.keyDown(document.body, { key: 'Z', shiftKey: true });
+    expect(h.onToggleZoomLock).toHaveBeenCalledTimes(1);
+    expect(h.onToggleOneToOne).not.toHaveBeenCalled();
+    expect(h.onRedo).not.toHaveBeenCalled();
+    expect(notPrevented).toBe(false);
+
+    // 长按 repeat 不得反复翻转锁定状态。
+    fireEvent.keyDown(document.body, { key: 'Z', shiftKey: true, repeat: true });
+    expect(h.onToggleZoomLock).toHaveBeenCalledTimes(1);
+  });
+
+  it('Lightroom 预设下 Shift+Z 同样切换锁定缩放', () => {
+    const h = setupOneToOne('lightroom_classic');
+    const notPrevented = fireEvent.keyDown(document.body, { key: 'Z', shiftKey: true });
+    expect(h.onToggleZoomLock).toHaveBeenCalledTimes(1);
+    expect(h.onToggleOneToOne).not.toHaveBeenCalled();
+    expect(notPrevented).toBe(false);
   });
 
   it('Ctrl+Z 仍是撤销，不触发 1:1', () => {
@@ -359,23 +384,27 @@ describe('useKeyboardShortcuts —— Z 键 1:1', () => {
     fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
     expect(h.onUndo).toHaveBeenCalledTimes(1);
     expect(h.onToggleOneToOne).not.toHaveBeenCalled();
+    expect(h.onToggleZoomLock).not.toHaveBeenCalled();
   });
 
-  it('Ctrl+Shift+Z 仍是重做，不触发 1:1', () => {
+  it('Ctrl+Shift+Z 仍是重做，不触发 1:1 或锁定缩放', () => {
     const h = setupOneToOne();
     fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true, shiftKey: true });
     expect(h.onRedo).toHaveBeenCalledTimes(1);
     expect(h.onToggleOneToOne).not.toHaveBeenCalled();
+    expect(h.onToggleZoomLock).not.toHaveBeenCalled();
   });
 
-  it('文本输入框里按 z 不触发（留给原生输入）', () => {
+  it('文本输入框里按 z / Shift+Z 不触发（留给原生输入）', () => {
     const h = setupOneToOne();
     const input = mount(document.createElement('input'));
     fireEvent.keyDown(input, { key: 'z' });
+    fireEvent.keyDown(input, { key: 'Z', shiftKey: true });
     expect(h.onToggleOneToOne).not.toHaveBeenCalled();
+    expect(h.onToggleZoomLock).not.toHaveBeenCalled();
   });
 
-  it('模态打开时按 z 不触发', () => {
+  it('模态打开时按 z / Shift+Z 不触发', () => {
     const h = setupOneToOne();
     const dialog = document.createElement('div');
     dialog.setAttribute('role', 'dialog');
@@ -384,7 +413,9 @@ describe('useKeyboardShortcuts —— Z 键 1:1', () => {
     mounted.push(dialog);
 
     fireEvent.keyDown(document.body, { key: 'z' });
+    fireEvent.keyDown(document.body, { key: 'Z', shiftKey: true });
     expect(h.onToggleOneToOne).not.toHaveBeenCalled();
+    expect(h.onToggleZoomLock).not.toHaveBeenCalled();
   });
 });
 

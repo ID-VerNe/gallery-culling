@@ -5,7 +5,7 @@
  * 用两套坐标互相验证 —— 任何一处符号/系数写错都会立即暴露。
  */
 import { describe, expect, it } from 'vitest';
-import { zoomAtPoint } from './zoom';
+import { zoomAtPoint, zoomToScaleAtPoint } from './zoom';
 
 const RECT = { left: 0, top: 0, width: 1200, height: 800 };
 const O = { x: RECT.left + RECT.width / 2, y: RECT.top + RECT.height / 2 };
@@ -114,5 +114,60 @@ describe('zoomAtPoint —— 光标锚定不变量', () => {
     const dy = m.clientY - O.y;
     expect(next.pos.x).toBeCloseTo(1.25 * pos.x - 0.25 * dx, 6);
     expect(next.pos.y).toBeCloseTo(1.25 * pos.y - 0.25 * dy, 6);
+  });
+});
+
+describe('zoomToScaleAtPoint —— 目标倍率光标锚定', () => {
+  it('从适应直接跳到目标倍率时，光标下的图像点保持在原屏幕坐标', () => {
+    const m = { x: 900, y: 250 };
+    const before = imageOf(m, 1, { x: 0, y: 0 });
+    const next = zoomToScaleAtPoint(
+      { clientX: m.x, clientY: m.y },
+      RECT,
+      1,
+      { x: 0, y: 0 },
+      5,
+      { min: 0.2, max: 32 },
+    );
+
+    expect(next.scale).toBe(5);
+    const after = imageOf(m, next.scale, next.pos);
+    expect(after.x).toBeCloseTo(before.x, 6);
+    expect(after.y).toBeCloseTo(before.y, 6);
+    const onScreen = screenOfRel(before, next.scale, next.pos);
+    expect(onScreen.x).toBeCloseTo(m.x, 6);
+    expect(onScreen.y).toBeCloseTo(m.y, 6);
+  });
+
+  it('已缩放且带平移偏移时，跳到目标倍率仍锚定光标并遵守 bounds', () => {
+    const m = { x: 300, y: 600 };
+    const pos = { x: -40, y: 80 };
+    const before = imageOf(m, 2, pos);
+    const next = zoomToScaleAtPoint(
+      { clientX: m.x, clientY: m.y },
+      RECT,
+      2,
+      pos,
+      40,
+      { min: 0.2, max: 32 },
+    );
+
+    expect(next.scale).toBe(32);
+    const after = imageOf(m, next.scale, next.pos);
+    expect(after.x).toBeCloseTo(before.x, 6);
+    expect(after.y).toBeCloseTo(before.y, 6);
+  });
+
+  it('光标在画面中心时，目标倍率缩放不产生平移偏移', () => {
+    const next = zoomToScaleAtPoint(
+      { clientX: O.x, clientY: O.y },
+      RECT,
+      1,
+      { x: 0, y: 0 },
+      2.5,
+      { min: 0.2, max: 32 },
+    );
+    expect(next.scale).toBe(2.5);
+    expect(next.pos).toEqual({ x: 0, y: 0 });
   });
 });

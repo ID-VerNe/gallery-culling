@@ -114,6 +114,11 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
         keys: 'Z',
         label: '1:1 细节（裸 Z，不是撤销；RAW-only 首次需 6–8 秒，再按回适应）',
       },
+      {
+        id: 'zoom-lock',
+        keys: 'Shift + Z',
+        label: '锁定 / 解锁缩放（切换照片时保持当前缩放与平移）',
+      },
       { id: 'hold-original', keys: 'V（按住）', label: '临时查看原片', barLabel: '看原片' },
       { id: 'clipping-overlay', keys: 'J', label: '切换高光 / 暗部溢出警告叠加层' },
       { id: 'help', keys: 'F1', label: '打开 / 关闭快捷键帮助' },

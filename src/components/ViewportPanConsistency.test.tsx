@@ -368,7 +368,7 @@ describe('issue #123 · 手感数值锁（逐帧）', () => {
     );
     const img = screen.getByAltText(GROUP.baseName) as HTMLImageElement;
     const host = img.parentElement as HTMLElement;
-    fireEvent.doubleClick(host); // scale 2.5 → 上限 ±1500
+    fireEvent.doubleClick(host, { clientX: 600, clientY: 400 }); // scale 2.5 → 上限 ±1500
     fireEvent.pointerDown(host, { button: 0, clientX: 100, clientY: 400, pointerId: 1 });
     vi.advanceTimersByTime(16);
     fireEvent.pointerMove(host, { clientX: 3000, clientY: 400, pointerId: 1 });
