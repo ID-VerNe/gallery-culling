@@ -229,14 +229,19 @@ export function depProblems(scripts, manifest) {
   return problems;
 }
 
-function diskCheckScripts() {
-  return readdirSync(join(ROOT, 'scripts')).filter((name) => SCRIPT_NAME.test(name));
+function diskCheckScripts(scriptsDir = join(ROOT, 'scripts')) {
+  return readdirSync(scriptsDir).filter((name) => SCRIPT_NAME.test(name));
 }
 
-function main(argv) {
+export function main(argv = process.argv, options = {}) {
   const args = argv.slice(2);
-  const manifest = loadManifest();
-  const agents = readFileSync(AGENTS_PATH, 'utf8');
+  const root = options.root ?? ROOT;
+  const agentsPath = options.agentsPath ?? join(root, 'AGENTS.md');
+  const ciPath = options.ciPath ?? join(root, '.github', 'workflows', 'ci.yml');
+  const scriptsDir = options.scriptsDir ?? join(root, 'scripts');
+  const manifestPath = options.manifestPath ?? join(scriptsDir, 'gates.json');
+  const manifest = options.manifest ?? loadManifest(manifestPath);
+  const agents = readFileSync(agentsPath, 'utf8');
 
   if (args.includes('--write')) {
     // 写回时跟随文件自身的换行（core.autocrlf=true 的检出是 CRLF），
@@ -248,25 +253,23 @@ function main(argv) {
       console.error('FAIL: AGENTS.md 缺少生成段标记，无法重写');
       return 1;
     }
-    writeFileSync(AGENTS_PATH, agents.replace(current, section), 'utf8');
+    writeFileSync(agentsPath, agents.replace(current, section), 'utf8');
     console.log('已重写 AGENTS.md 的门禁生成段');
     return 0;
   }
 
+  const diskScripts = diskCheckScripts(scriptsDir);
   const problems = diffManifest({
-    diskCheckScripts: diskCheckScripts(),
+    diskCheckScripts: diskScripts,
     manifest,
     agentsSection: extractAgentsSection(agents),
-    ciShards: parseShardMatrix(readFileSync(CI_PATH, 'utf8')),
+    ciShards: parseShardMatrix(readFileSync(ciPath, 'utf8')),
   });
-  for (const name of readdirSync(join(ROOT, 'scripts')).filter((n) => SCRIPT_NAME.test(n))) {
-    problems.push(
-      ...depProblems(
-        [{ name, source: readFileSync(join(ROOT, 'scripts', name), 'utf8') }],
-        manifest,
-      ),
-    );
-  }
+  const allDiskScripts = diskScripts.map((name) => ({
+    name,
+    source: readFileSync(join(scriptsDir, name), 'utf8'),
+  }));
+  problems.push(...depProblems(allDiskScripts, manifest));
 
   if (problems.length > 0) {
     console.error(`FAIL: 门禁清单漂移 ${problems.length} 处`);

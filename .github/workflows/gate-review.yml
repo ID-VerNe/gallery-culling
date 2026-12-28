@@ -1,0 +1,36 @@
+name: 门禁改动复核
+
+# 独立的轻量 PR 正文复核工作流：编辑 PR 正文（edited）时立即重跑
+# scripts/check-gate-change-review.mjs，无需推空提交，也不触发或取消 ci.yml 的分片。
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gate-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate-review:
+    name: gate-review
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      - name: 校验门禁改动披露
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GATE_CHANGE_REVIEW_EVENT: ${{ github.event_name }}
+        run: node scripts/check-gate-change-review.mjs

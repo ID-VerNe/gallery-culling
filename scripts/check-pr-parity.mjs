@@ -4,7 +4,7 @@
  * 背景：PR 正文写着「本地全绿」、CI 却红在**另一处**，最常见的原因是本地 worktree 继承了
  * 主工作区的状态。本仓只有两处「本地有、CI 没有」，而且都被 gitignore：
  *  - `node_modules/`：CI 用 `npm ci` 按 lockfile 重装；
- *  - `src-tauri/binaries/`：184MB sidecar，CI 只造 1 个占位文件。
+ *  - `src-tauri/binaries/`：184MB sidecar，CI 不创建该目录也不生成占位文件。
  * 所以这里不剥环境变量（本仓没有私有库开关可剥），而是把复跑挪到**被推送那个 sha 的
  * 干净检出**里：
  *
@@ -13,8 +13,9 @@
  *     未提交的源码，不影响等价性；链接前按 `gates.json` 的 `node node_modules/…` 入口
  *     逐个探文件，探不到就是调用方没装齐。链接不成直接判环境问题退出 2，
  *     **不**降级成「没有依赖照样跑」，否则红的是环境不是代码；
- *  3. `src-tauri/binaries/` **不注入**：这正是 CI 与本地最容易分叉的地方（本地有全量
- *     sidecar，CI 只有占位文件），若被运行的用例真的依赖它，就应该在这里红出来；
+ *  3. `src-tauri/binaries/` **不注入**：这正是 CI 与本地最容易分叉的地方（本地可能有全量
+ *     sidecar，CI 不创建 `src-tauri/binaries/` 或任何占位文件），若被运行的用例真的依赖它，
+ *     就应该在这里红出来；
  *  4. 用**该 sha 自己那份** `scripts/run-gates.mjs` + `gates.json` 执行（清单是被跑对象
  *     的一部分，别用当前工作区的清单去跑别的 sha）；
  *  5. 退出码：0 全绿 / 1 有门禁红 / 2 环境问题（ref 解析不了、worktree 建不起、未知分片）。
