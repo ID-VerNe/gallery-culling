@@ -1,6 +1,7 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { api } from '../services/api';
 import { useToast } from '../components/Toast';
+import { useTaskMutex } from './useTaskMutex';
 import { useCullUndo } from './useCullUndo';
 import { groupPath } from '../utils/groupPath';
 import {
@@ -45,6 +46,9 @@ export function useRatingFlagSync(opts: {
 }) {
   const { currentGroup, onGroupPatched, selectedCount } = opts;
   const toast = useToast();
+  const mutex = useTaskMutex();
+  /** 同步重入保护：拦截连按 Ctrl+Z / Ctrl+Y 或冲突确认期间的并发撤销/重做。 */
+  const undoInFlightRef = useRef(false);
 
   /**
    * B6：写盘失败、尚未同步到 XMP 的照片 id。用于格子上的持久"未同步"角标
@@ -473,45 +477,81 @@ export function useRatingFlagSync(opts: {
    * 还能再撤；只有确认要写，才把它挪进重做栈。
    */
   const undo = useCallback(async () => {
+    if (undoInFlightRef.current || pendingConflict !== null) return;
+    if (!mutex.canStart('batch-write')) {
+      toast.info(mutex.blockReason('batch-write') ?? '现在不能撤销。');
+      return;
+    }
     const command = peekUndoCommand();
     if (!command) {
       toast.info('没有可撤销的操作。');
       return;
     }
-    const conflicts = await findConflicts(command, 'undo');
-    if (conflicts.length > 0) {
-      setPendingConflict({ command, direction: 'undo', details: conflicts });
-      return;
+    undoInFlightRef.current = true;
+    const release = mutex.begin('batch-write');
+    try {
+      const conflicts = await findConflicts(command, 'undo');
+      if (conflicts.length > 0) {
+        setPendingConflict({ command, direction: 'undo', details: conflicts });
+        return;
+      }
+      takeUndoCommand();
+      await runCommand(command, 'undo');
+    } finally {
+      release();
+      undoInFlightRef.current = false;
     }
-    takeUndoCommand();
-    await runCommand(command, 'undo');
-  }, [peekUndoCommand, takeUndoCommand, findConflicts, runCommand, toast]);
+  }, [pendingConflict, mutex, peekUndoCommand, takeUndoCommand, findConflicts, runCommand, toast]);
 
   /** FR-04 重做：把命令的 `after` 再写一遍。 */
   const redo = useCallback(async () => {
+    if (undoInFlightRef.current || pendingConflict !== null) return;
+    if (!mutex.canStart('batch-write')) {
+      toast.info(mutex.blockReason('batch-write') ?? '现在不能重做。');
+      return;
+    }
     const command = peekRedoCommand();
     if (!command) {
       toast.info('没有可重做的操作。');
       return;
     }
-    const conflicts = await findConflicts(command, 'redo');
-    if (conflicts.length > 0) {
-      setPendingConflict({ command, direction: 'redo', details: conflicts });
-      return;
+    undoInFlightRef.current = true;
+    const release = mutex.begin('batch-write');
+    try {
+      const conflicts = await findConflicts(command, 'redo');
+      if (conflicts.length > 0) {
+        setPendingConflict({ command, direction: 'redo', details: conflicts });
+        return;
+      }
+      takeRedoCommand();
+      await runCommand(command, 'redo');
+    } finally {
+      release();
+      undoInFlightRef.current = false;
     }
-    takeRedoCommand();
-    await runCommand(command, 'redo');
-  }, [peekRedoCommand, takeRedoCommand, findConflicts, runCommand, toast]);
+  }, [pendingConflict, mutex, peekRedoCommand, takeRedoCommand, findConflicts, runCommand, toast]);
 
   /** 用户在冲突确认框里选择「仍然覆盖」。 */
   const confirmConflict = useCallback(async () => {
+    if (undoInFlightRef.current) return;
     const pending = pendingConflict;
     if (!pending) return;
-    setPendingConflict(null);
-    if (pending.direction === 'undo') takeUndoCommand();
-    else takeRedoCommand();
-    await runCommand(pending.command, pending.direction);
-  }, [pendingConflict, takeUndoCommand, takeRedoCommand, runCommand]);
+    if (!mutex.canStart('batch-write')) {
+      toast.info(mutex.blockReason('batch-write') ?? '现在不能执行该操作。');
+      return;
+    }
+    undoInFlightRef.current = true;
+    const release = mutex.begin('batch-write');
+    try {
+      setPendingConflict(null);
+      if (pending.direction === 'undo') takeUndoCommand();
+      else takeRedoCommand();
+      await runCommand(pending.command, pending.direction);
+    } finally {
+      release();
+      undoInFlightRef.current = false;
+    }
+  }, [pendingConflict, mutex, takeUndoCommand, takeRedoCommand, runCommand, toast]);
 
   /** 用户取消：命令留在原栈，磁盘一个字节都不动。 */
   const dismissConflict = useCallback(() => setPendingConflict(null), []);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../services/api';
 import { LumenStatus } from '../types';
 import { PhotoGroupInfo } from '../types';
@@ -12,6 +12,8 @@ export interface UseLumenPreviewResult {
   loading: boolean;
   /** 该组是否尝试过并失败（用于静默降级，不弹 toast） */
   failed: boolean;
+  /** 清除本分组失败次数并重新触发 LUMEN 预览解码。 */
+  retry: () => void;
 }
 
 /**
@@ -31,6 +33,7 @@ export const useLumenPreview = (
   const [url, setUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [retryToken, setRetryToken] = useState(0);
   const attemptsRef = useRef(new Map<string, number>());
 
   const groupId = group?.id;
@@ -79,7 +82,13 @@ export const useLumenPreview = (
     return () => {
       cancelled = true;
     };
-  }, [groupId, hasJpg, available, rawPath, width]);
+  }, [groupId, hasJpg, available, rawPath, width, retryToken]);
+
+  const retry = useCallback(() => {
+    if (groupId) attemptsRef.current.delete(groupId);
+    setFailed(false);
+    setRetryToken((n) => n + 1);
+  }, [groupId]);
 
   // UX-31：attemptsRef 只增不删 —— MAX_ATTEMPTS 只是阻止同一张反复重试，
   // 但 Map 每浏览一张新照片就多一个条目。万张规模的浏览会话会让它无界增长，
@@ -93,5 +102,5 @@ export const useLumenPreview = (
     };
   }, [groupId]);
 
-  return { url, loading, failed };
+  return { url, loading, failed, retry };
 };

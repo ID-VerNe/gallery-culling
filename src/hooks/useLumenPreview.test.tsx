@@ -212,4 +212,34 @@ describe('useLumenPreview', () => {
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
+
+  it('retry() 清零尝试计数、复位 failed 并重新触发 lumen_preview_cmd', async () => {
+    mockInvokeError('lumen_preview_cmd', new Error('sidecar crashed'));
+
+    const { result, rerender } = renderHook(
+      ({ group, width }: { group: PhotoGroupInfo; width: number }) =>
+        useLumenPreview(group, available, width),
+      { initialProps: { group: photo('a'), width: 1600 } },
+    );
+
+    await waitFor(() => expect(result.current.failed).toBe(true));
+    rerender({ group: photo('a'), width: 1601 });
+    await waitFor(() => expect(invokeCount('lumen_preview_cmd')).toBe(2));
+
+    // 已达 MAX_ATTEMPTS 上限后，切换为成功响应并手动 retry()
+    mockInvokeCommand('lumen_preview_cmd', {
+      previewPath: 'C:/cache/a-recovered.jpg',
+      width: 1601,
+      original: false,
+      cached: false,
+    });
+
+    act(() => {
+      result.current.retry();
+    });
+
+    await waitFor(() => expect(result.current.url).toBe('asset://localhost/C:/cache/a-recovered.jpg'));
+    expect(result.current.failed).toBe(false);
+    expect(invokeCount('lumen_preview_cmd')).toBe(3);
+  });
 });

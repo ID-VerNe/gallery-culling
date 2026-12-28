@@ -467,8 +467,10 @@ export interface XmpRefreshReport {
   baselined: number;
   adopted: XmpRefreshItem[];
   conflicts: XmpRefreshConflict[];
-  /** 读失败的路径 */
+  /** 读失败的路径（仅指侧边栏文件读取失败） */
   failed: string[];
+  /** 本地 SQLite 数据库读写错误（与侧边栏文件读取失败区分） */
+  dbError?: string | null;
 }
 
 /** 冲突裁决动作。字符串值即后端 `ConflictAction` 的 serde 表示。 */

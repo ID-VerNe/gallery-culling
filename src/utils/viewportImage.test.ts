@@ -77,4 +77,29 @@ describe('resolveViewportImage', () => {
     const r = resolveViewportImage(rawPlusJpg('a'), { url: 'asset://localhost/a.preview' }, false);
     expect(r.src).toBe('asset://localhost/D:/shoot/a.jpg');
   });
+
+  it('JPG 或 RAW+JPG 加载失败（broken=true）→ src 为 null', () => {
+    const rJpg = resolveViewportImage(jpgOnly('a'), NO_LUMEN, true);
+    expect(rJpg.src).toBeNull();
+    expect(rJpg.rawOnly).toBe(false);
+    expect(rJpg.lumenActive).toBe(false);
+
+    const rPaired = resolveViewportImage(rawPlusJpg('a'), NO_LUMEN, true);
+    expect(rPaired.src).toBeNull();
+    expect(rPaired.rawOnly).toBe(false);
+    expect(rPaired.lumenActive).toBe(false);
+  });
+
+  it('retryToken > 0 时追加缓存穿透查询参数，支持原有 ? 查询串', () => {
+    const r1 = resolveViewportImage(jpgOnly('a'), NO_LUMEN, false, 1);
+    expect(r1.src).toBe('asset://localhost/D:/shoot/a.jpg?retry=1');
+
+    const r2 = resolveViewportImage(
+      rawOnly('a'),
+      { url: 'asset://localhost/a.NEF.preview?v=2' },
+      false,
+      3,
+    );
+    expect(r2.src).toBe('asset://localhost/a.NEF.preview?v=2&retry=3');
+  });
 });

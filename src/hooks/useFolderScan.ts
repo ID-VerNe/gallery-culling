@@ -13,8 +13,24 @@ import type {
   ToneAdjustments,
 } from '../types';
 import { folderDisplayName, folderProbeSummary } from '../utils/folderDetection';
-import { isSameDir } from '../utils/pathNormalize';
+import { fileNameOf, isSameDir } from '../utils/pathNormalize';
 import { SORT_ORDER_LABELS, sortPhotoGroups } from '../utils/sortPhotoGroups';
+
+export type ScanOutcome = 'ok' | 'cancelled' | 'error';
+
+export type OpenRecentResult =
+  | { status: 'ok' }
+  | { status: 'missing'; missingPath: string }
+  | { status: 'cancelled' }
+  | { status: 'error' };
+
+const LIKELY_FILE_EXT_RE = /\.[a-zA-Z0-9]{2,5}$/;
+
+function looksLikeSingleFilePath(path: string): boolean {
+  const trimmed = path.trim();
+  if (!trimmed || /[\\/]$/.test(trimmed)) return false;
+  return LIKELY_FILE_EXT_RE.test(fileNameOf(trimmed));
+}
 
 interface ScanResult {
   groups: PhotoGroupInfo[];
@@ -124,8 +140,8 @@ export function useFolderScan(opts: {
   const { start: scanStart, finish: scanFinish, cancel: scanCancel } = scanTask;
 
   const runScan = useCallback(
-    async (targetJpg: string, targetRaw: string) => {
-      if (!targetJpg.trim()) return;
+    async (targetJpg: string, targetRaw: string): Promise<ScanOutcome> => {
+      if (!targetJpg.trim()) return 'error';
       // 扫描是异步的（几百 ms 到几秒）：在**任何 await 之前**快照选中索引与目录，
       // 完成时交给 onScanned 判定「用户在扫描窗口内是否动过选中」与「哪目录已扫描」。
       // 没有这一步，扫描完成会用会话 lastIndex 无条件覆盖用户的点击
@@ -177,12 +193,14 @@ export function useFolderScan(opts: {
         } else {
           toast.success(`扫描完成，共 ${sortedGroups.length} 组照片。已按${SORT_ORDER_LABELS[sortOrder]}排序。`);
         }
+        return 'ok';
       } catch (err) {
         // 取消不是失败：后端以哨兵文案 `任务已取消` 返回，必须按「已取消」呈现，
         // 否则用户主动取消会被读成"扫描坏了"。按哨兵而非「点过取消按钮」判断，
         // 这样与取消同时发生的真实错误仍会如实报成失败。
         if (isTaskCancelled(err)) {
           toast.info('已取消扫描：照片列表未更新。');
+          return 'cancelled';
         } else {
           console.error('Scan failed:', err);
           // UX-15：常驻顶栏，不只靠一次 toast。
@@ -190,6 +208,7 @@ export function useFolderScan(opts: {
           toast.error(
             `扫描失败：${String(err)}\n请确认文件夹路径存在且有读取权限，然后重试。`,
           );
+          return 'error';
         }
       } finally {
         scanFinish();
@@ -320,7 +339,6 @@ export function useFolderScan(opts: {
       try {
         const probe = await api.probeFolder(trimmed, includeSubfolders || undefined);
         if (probe.mode === 'empty') {
-          setFolderDetection(probe);
           const name = folderDisplayName(trimmed);
           if (probe.subdirCount > 0 && !includeSubfolders) {
             toast.error(
@@ -336,12 +354,18 @@ export function useFolderScan(opts: {
         setJpgFolder(trimmed);
         setRawFolder(nextRaw);
         setFolderDetection(probe);
-        await runScan(trimmed, nextRaw);
-        return true;
+        const outcome = await runScan(trimmed, nextRaw);
+        return outcome === 'ok';
       } catch (err) {
-        toast.error(
-          `无法打开拖入的路径：${String(err)}\n请确认拖入的是包含照片的文件夹且有读取权限。`,
-        );
+        if (looksLikeSingleFilePath(trimmed)) {
+          toast.error(
+            `无法打开拖入的路径：仅支持拖入文件夹，不支持单个文件（${fileNameOf(trimmed)}）。\n请改为拖入包含照片的文件夹。`,
+          );
+        } else {
+          toast.error(
+            `无法打开拖入的路径：${String(err)}\n请确认拖入的是包含照片的文件夹且有读取权限。`,
+          );
+        }
         return false;
       }
     },
@@ -349,27 +373,43 @@ export function useFolderScan(opts: {
   );
 
   /**
-   * 一键打开最近文件夹记录：先探测 JPG 目录是否存在，存在则还原目录对并立即扫描；
-   * 若目录已被删除或无法访问，弹错误提示并返回 false，由调用方提示移除失效记录。
+   * 一键打开最近文件夹记录：先探测 JPG 目录（以及独立的 RAW 目录）是否存在，
+   * 存在则还原目录对并立即扫描；目录缺失返回 `missing`，扫描取消/失败分别如实返回，
+   * 避免调用方把临时扫描错误或用户取消误判为失效记录。
    */
   const openRecentFolder = useCallback(
-    async (entry: RecentFolderEntry): Promise<boolean> => {
+    async (entry: RecentFolderEntry): Promise<OpenRecentResult> => {
       const targetJpg = entry.jpgFolder.trim();
       const targetRaw = entry.rawFolder.trim();
-      if (!targetJpg) return false;
+      if (!targetJpg) return { status: 'missing', missingPath: targetJpg };
+
+      let probe: FolderProbe;
       try {
-        const probe = await api.probeFolder(targetJpg, includeSubfolders || undefined);
-        setJpgFolder(targetJpg);
-        setRawFolder(targetRaw);
-        setFolderDetection(!targetRaw || isSameDir(targetJpg, targetRaw) ? probe : null);
-        await runScan(targetJpg, targetRaw);
-        return true;
+        probe = await api.probeFolder(targetJpg, includeSubfolders || undefined);
       } catch (err) {
         toast.error(
           `无法打开最近文件夹「${entry.label}」：${String(err)}\n该文件夹可能已被移动或删除。`,
         );
-        return false;
+        return { status: 'missing', missingPath: targetJpg };
       }
+
+      const hasSeparateRaw = Boolean(targetRaw) && !isSameDir(targetJpg, targetRaw);
+      if (hasSeparateRaw) {
+        try {
+          await api.probeFolder(targetRaw, includeSubfolders || undefined);
+        } catch (err) {
+          toast.error(
+            `无法打开最近文件夹「${entry.label}」的 RAW 目录（${targetRaw}）：${String(err)}\n该 RAW 文件夹可能已被移动或删除。`,
+          );
+          return { status: 'missing', missingPath: targetRaw };
+        }
+      }
+
+      setJpgFolder(targetJpg);
+      setRawFolder(targetRaw);
+      setFolderDetection(!hasSeparateRaw ? probe : null);
+      const outcome = await runScan(targetJpg, targetRaw);
+      return { status: outcome };
     },
     [runScan, toast, includeSubfolders],
   );

@@ -37,6 +37,8 @@ export interface ThumbnailLoader {
    * 不传 `signal` 时保持两参兼容。
    */
   thumbnail: (path: string, width: number, signal?: AbortSignal) => Promise<string>;
+  /** 驱逐已缓存的缩略图 URL（如 `<img onError>` 命中陈旧缓存时），允许后续重新拉取。 */
+  invalidate: (path: string, width: number) => void;
 }
 
 function createAbortError(): Error {
@@ -125,6 +127,10 @@ function createThumbnailLoader(): ThumbnailLoader {
   }
 
   return {
+    invalidate: (path, width) => {
+      const key = `${width}|${path}`;
+      thumbCache.delete(key);
+    },
     thumbnail: (path, width, signal) => {
       if (signal?.aborted) {
         return Promise.reject(createAbortError());

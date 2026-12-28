@@ -686,3 +686,64 @@ describe('PreviewViewport —— 已精修角标（issue #200）', () => {
     expect(repaired.parentElement?.className).toContain('flex-col');
   });
 });
+
+describe('PreviewViewport —— 破图与 RAW 解码失败恢复', () => {
+  it('JPG 加载触发 onError 后展示故障占位，点击重试附加缓存穿透参数重新加载', () => {
+    const g = makeGroup('broken_jpg', { jpg: jpgFile('broken_jpg', 'D:/shoot') });
+    const { container } = render(
+      <PreviewViewport group={g} onPrev={vi.fn()} onNext={vi.fn()} />,
+    );
+
+    const img = container.querySelector('img') as HTMLImageElement;
+    expect(img).not.toBeNull();
+    expect(img.getAttribute('src')).toBe('asset://localhost/D:/shoot/broken_jpg.jpg');
+
+    fireEvent.error(img);
+
+    expect(screen.getByText('照片加载失败')).toBeInTheDocument();
+    const retryBtn = screen.getByRole('button', { name: '重试加载' });
+    fireEvent.click(retryBtn);
+
+    const retriedImg = container.querySelector('img') as HTMLImageElement;
+    expect(retriedImg).not.toBeNull();
+    expect(retriedImg.getAttribute('src')).toBe('asset://localhost/D:/shoot/broken_jpg.jpg?retry=1');
+  });
+
+  it('RAW-only 引擎可用但解码失败时提供重试按钮并重新发起预览请求', async () => {
+    mockInvokeError('lumen_preview_cmd', new Error('decode failed'));
+    const g = makeGroup('raw_retry', {
+      status: 'RAW_ONLY',
+      raw: rawFile('raw_retry', 'CR3', 'D:/shoot'),
+      jpg: undefined,
+    });
+    const availableStatus = {
+      available: true,
+      enabled: true,
+      pinnedVersion: '0.5.2',
+      foundVersion: '0.5.2',
+      detail: 'ok',
+    };
+
+    render(
+      <PreviewViewport
+        group={g}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        lumenStatus={availableStatus}
+      />,
+    );
+
+    const retryBtn = await screen.findByRole('button', { name: '重试加载' });
+    expect(invokeCount('lumen_preview_cmd')).toBe(1);
+
+    mockInvokeCommand('lumen_preview_cmd', {
+      previewPath: 'C:/cache/raw_retry.jpg',
+      width: 1600,
+      original: false,
+      cached: false,
+    });
+    fireEvent.click(retryBtn);
+
+    await waitFor(() => expect(invokeCount('lumen_preview_cmd')).toBe(2));
+  });
+});

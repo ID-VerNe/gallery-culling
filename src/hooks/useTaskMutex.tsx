@@ -15,6 +15,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -40,39 +41,44 @@ export interface TaskMutexApi {
 
 const TaskMutexContext = createContext<TaskMutexApi | null>(null);
 
+function activeFromCounts(counts: Partial<Record<TaskActivity, number>>): TaskActivity[] {
+  return (Object.keys(counts) as TaskActivity[]).filter((a) => (counts[a] ?? 0) > 0);
+}
+
 export function TaskMutexProvider({ children }: { children: ReactNode }) {
   const [counts, setCounts] = useState<Partial<Record<TaskActivity, number>>>({});
+  // 同步镜像活跃计数：begin/release 后立即生效，避免同一 tick 或 React 尚未刷新时
+  // canStart / blockReason 读到过期的 active 快照。
+  const countsRef = useRef<Partial<Record<TaskActivity, number>>>({});
 
   const begin = useCallback((activity: TaskActivity) => {
     let released = false;
-    setCounts((prev) => ({ ...prev, [activity]: (prev[activity] ?? 0) + 1 }));
+    const nextCounts: Partial<Record<TaskActivity, number>> = {
+      ...countsRef.current,
+      [activity]: (countsRef.current[activity] ?? 0) + 1,
+    };
+    countsRef.current = nextCounts;
+    setCounts(nextCounts);
     return () => {
       // 幂等：第二次调用直接返回，否则会把另一个 token 的占用一起清掉。
       if (released) return;
       released = true;
-      setCounts((prev) => {
-        const next = { ...prev };
-        const n = (next[activity] ?? 0) - 1;
-        if (n <= 0) delete next[activity];
-        else next[activity] = n;
-        return next;
-      });
+      const updated: Partial<Record<TaskActivity, number>> = { ...countsRef.current };
+      const n = (updated[activity] ?? 0) - 1;
+      if (n <= 0) delete updated[activity];
+      else updated[activity] = n;
+      countsRef.current = updated;
+      setCounts(updated);
     };
   }, []);
 
-  const active = useMemo(
-    () =>
-      (Object.keys(counts) as TaskActivity[]).filter(
-        (a) => (counts[a] ?? 0) > 0,
-      ),
-    [counts],
-  );
+  const active = useMemo(() => activeFromCounts(counts), [counts]);
 
   const api = useMemo<TaskMutexApi>(
     () => ({
       begin,
-      canStart: (a) => canStartWith(a, active),
-      blockReason: (a) => blockReasonWith(a, active),
+      canStart: (a) => canStartWith(a, activeFromCounts(countsRef.current)),
+      blockReason: (a) => blockReasonWith(a, activeFromCounts(countsRef.current)),
       active,
     }),
     [begin, active],

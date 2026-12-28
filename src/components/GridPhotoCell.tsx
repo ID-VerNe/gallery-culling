@@ -51,15 +51,21 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = React.memo(({
   // 三态：`null` 加载中 · `undefined` 读取失败 · 字符串 有图。
   // 之前用 null 同时表示"加载中"和"失败"，两条路都失败时格子会永远显示加载中。
   const [thumbSrc, setThumbSrc] = useState<string | null | undefined>(null);
+  const [retryToken, setRetryToken] = useState(0);
   // PB-3：按下即时反馈。原实现只有 onMouseDown preventDefault + onClick 选中，
   // 按住期间零响应（用户感知「点了没反应」）。onPointerDown 立即加 pressed 态，
   // pointerUp/Leave 复位 —— 选中态仍在 onClick 落定，避免与点击解耦。
   const [pressed, setPressed] = useState(false);
 
+  const targetPath = group.jpg?.path || group.raw?.path;
+
   useEffect(() => {
     let active = true;
-    const targetPath = group.jpg?.path || group.raw?.path;
-    if (!targetPath) return;
+    if (!targetPath) {
+      setThumbSrc(undefined);
+      return;
+    }
+    setThumbSrc(null);
 
     const controller = new AbortController();
 
@@ -81,7 +87,7 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = React.memo(({
       active = false;
       controller.abort();
     };
-  }, [group.jpg?.path, group.raw?.path, loader]);
+  }, [targetPath, loader, retryToken]);
 
   const flagBorder =
     group.flag === 'pick'
@@ -153,15 +159,35 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = React.memo(({
             style={{ imageOrientation: 'from-image' }}
             className="w-full h-full object-contain pointer-events-none"
             loading="lazy"
+            onError={() => {
+              if (targetPath) loader.invalidate(targetPath, GRID_THUMB_WIDTH);
+              setThumbSrc(undefined);
+            }}
           />
         ) : thumbSrc === undefined ? (
-          <div
-            className="text-[10px] text-white/60 font-mono"
-            title="缩略图不可用：引擎与内嵌预览都读取失败"
-            role="img"
-            aria-label="缩略图不可用"
-          >
-            无预览
+          <div className="flex flex-col items-center gap-1">
+            <div
+              className="text-[10px] text-white/60 font-mono"
+              title="缩略图读取失败，点击重试"
+              role="img"
+              aria-label="缩略图不可用"
+            >
+              无预览
+            </div>
+            {targetPath && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  loader.invalidate(targetPath, GRID_THUMB_WIDTH);
+                  setRetryToken((n) => n + 1);
+                }}
+                className="focus-ring px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] text-white/80 hover:text-white transition-colors"
+                aria-label="重试加载缩略图"
+              >
+                重试
+              </button>
+            )}
           </div>
         ) : (
           <div role="status" aria-label="缩略图加载中" className="text-[10px] text-white/60 font-mono">加载中</div>

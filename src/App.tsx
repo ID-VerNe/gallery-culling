@@ -281,6 +281,7 @@ function AppShell() {
    */
   const toneSeedRef = useRef<(tones: Record<string, ToneAdjustments>) => void>(() => {});
   const setPinnedIdRef = useRef<(id: string | null) => void>(() => {});
+  const lrcatDismissRef = useRef<() => void>(() => {});
   const callToneSeed = useCallback(
     (tones: Record<string, ToneAdjustments>) => toneSeedRef.current(tones),
     [],
@@ -289,6 +290,10 @@ function AppShell() {
     (id: string | null) => setPinnedIdRef.current(id),
     [],
   );
+  const handleBeforeScan = useCallback(() => {
+    clearCullUndo();
+    lrcatDismissRef.current();
+  }, [clearCullUndo]);
   const handleScanned = useScanSessionPolicy({
     setGroups,
     setScannedFolder,
@@ -303,8 +308,8 @@ function AppShell() {
 
   const scan = useFolderScan({
     onScanned: handleScanned,
-    // 重新扫描后旧命令指向的照片可能已不在列表里，撤销会写到一个不该碰的文件上。
-    beforeScan: clearCullUndo,
+    // 重新扫描后旧命令指向的照片可能已不在列表里，撤销会写到一个不该碰的文件上；同时清理旧 LR 导入计划。
+    beforeScan: handleBeforeScan,
     persistFolders,
     persistIncludeSubfolders,
     getSelectedIndex,
@@ -351,30 +356,8 @@ function AppShell() {
     return mutex.blockReason('scan');
   }, [isLoading, scanTask.isRunning, mutex]);
 
-  const handleSelectRecentFolder = useCallback(
-    (entry: RecentFolderEntry) => {
-      const blocked = scanBusyReason();
-      if (blocked) {
-        toast.info(blocked);
-        return;
-      }
-      void openRecentFolder(entry).then((ok) => {
-        if (!ok) setMissingRecentEntry(entry);
-      });
-    },
-    [scanBusyReason, openRecentFolder, toast],
-  );
-
-  // Tauri 窗口拖放监听：拖入悬停显示全视口遮罩，放下后直接识别并扫描首个目录。
-  const dropActionRef = useRef<(path: string) => void>(() => {});
-  dropActionRef.current = (path: string) => {
-    const blocked = scanBusyReason();
-    if (blocked) {
-      toast.info(blocked);
-      return;
-    }
-    void openFolderPath(path);
-  };
+  // Tauri 窗口拖放监听：拖入悬停显示全视口遮罩，放下后经 guardToneLeave 识别并扫描首个目录。
+  const dropActionRef = useRef<(paths: string[]) => void>(() => {});
 
   useEffect(() => {
     let disposed = false;
@@ -391,9 +374,8 @@ function AppShell() {
             setIsDragOver(false);
           } else if (payload.type === 'drop') {
             setIsDragOver(false);
-            const firstPath = payload.paths[0];
-            if (firstPath) {
-              dropActionRef.current(firstPath);
+            if (payload.paths.length > 0) {
+              dropActionRef.current(payload.paths);
             }
           }
         })
@@ -476,6 +458,39 @@ function AppShell() {
   } = tone;
   toneSeedRef.current = toneSeed;
 
+  // 切目录与拖放都必须经过 guardToneLeave：手动调色未保存时弹确认，自动保存开启时先刷盘。
+  const handleSelectRecentFolder = useCallback(
+    (entry: RecentFolderEntry) => {
+      const blocked = scanBusyReason();
+      if (blocked) {
+        toast.info(blocked);
+        return;
+      }
+      guardToneLeave(() => {
+        void openRecentFolder(entry).then((result) => {
+          if (result.status === 'missing') setMissingRecentEntry(entry);
+        });
+      });
+    },
+    [scanBusyReason, guardToneLeave, openRecentFolder, toast],
+  );
+
+  dropActionRef.current = (paths: string[]) => {
+    const firstPath = paths[0];
+    if (!firstPath) return;
+    const blocked = scanBusyReason();
+    if (blocked) {
+      toast.info(blocked);
+      return;
+    }
+    guardToneLeave(() => {
+      if (paths.length > 1) {
+        toast.info(`一次仅支持打开一个文件夹，已忽略其余 ${paths.length - 1} 项。`);
+      }
+      void openFolderPath(firstPath);
+    });
+  };
+
   /**
    * PB-13：右侧栏交叉淡入。
    * `tonalPanelVisible` 是面板可见真值；切换时退场面板在 EXIT_MS 内仍挂载、
@@ -550,6 +565,7 @@ function AppShell() {
       setSelectedIds(new Set());
       setPinnedId(null);
       clearCullUndo();
+      lrcatDismissRef.current();
     },
   });
   albumClearRef.current = album.clear;
@@ -563,7 +579,14 @@ function AppShell() {
    * —— 每张只改一次，没必要等合并窗口。互斥用 `batch-write`：导入写的就是
    * 批量评级，不该另开一个活动。
    */
-  const lrcat = useLrcatImport({ groups, onGroupPatched: patchGroup });
+  const lrcat = useLrcatImport({
+    groups,
+    onGroupPatched: patchGroup,
+    pushCommand,
+    markSynced,
+    markUnsynced,
+  });
+  lrcatDismissRef.current = lrcat.dismiss;
   const [isLrcatOpen, setIsLrcatOpen] = useState(false);
 
   /**
@@ -1205,7 +1228,10 @@ function AppShell() {
 
       <LrcatDialog
         isOpen={isLrcatOpen}
-        onClose={() => setIsLrcatOpen(false)}
+        onClose={() => {
+          setIsLrcatOpen(false);
+          lrcat.dismiss();
+        }}
         reading={lrcat.reading}
         applying={lrcat.applying}
         report={lrcat.report}

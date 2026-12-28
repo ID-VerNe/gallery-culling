@@ -394,18 +394,26 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
     return <ViewportEmptyStateView emptyState={emptyState} />;
   }
 
-  // C1/C2：RAW-only 解码中 → 走主视图显示「正在渲染 RAW…」横幅；失败/未启用 → 明确占位而非破图。
+  // C1/C2：RAW-only 解码中 → 走主视图显示「正在渲染 RAW…」横幅；失败/未启用或图片加载失败 → 明确占位与重试。
   if (!displaySrc && !(image.rawOnly && image.loading)) {
     const engineAvailable = lumenStatus?.available === true;
-    return (
-      <ViewportEmptyStateView
-        emptyState={
-          image.rawOnly
-            ? rawOnlyEmptyState({ engineAvailable })
-            : emptyState
+    const recoveryEmptyState: ViewportEmptyState = image.rawOnly
+      ? engineAvailable
+        ? {
+            ...rawOnlyEmptyState({ engineAvailable }),
+            actionLabel: '重试加载',
+            onAction: image.retry,
+          }
+        : rawOnlyEmptyState({ engineAvailable })
+      : image.broken
+      ? {
+          title: '照片加载失败',
+          description: '无法读取该照片文件，请检查磁盘连接或文件权限后重试。',
+          actionLabel: '重试加载',
+          onAction: image.retry,
         }
-      />
-    );
+      : emptyState;
+    return <ViewportEmptyStateView emptyState={recoveryEmptyState} />;
   }
 
   return (

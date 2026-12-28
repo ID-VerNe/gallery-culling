@@ -173,3 +173,54 @@ describe('BeforeAfterViewport —— 浮层胶囊圆角定档（issue #40）', (
     expect(badge?.[1]).toBe('rounded-md');
   });
 });
+
+describe('BeforeAfterViewport —— After 窗格破图恢复', () => {
+  it('After 窗格触发 onError 后仅替换该窗格为重试占位，点击重试或切换照片后恢复', () => {
+    const g1 = makeGroup('IMG_0001', {
+      jpg: jpgFile('IMG_0001', 'D:/shoot'),
+      edited: {
+        name: 'IMG_0001_edited.jpg',
+        extension: 'jpg',
+        path: 'D:/shoot/IMG_0001_edited.jpg',
+        size: 1,
+        mtime: 0,
+      },
+    });
+    const { container, rerender } = render(<BeforeAfterViewport group={g1} />);
+    const imgs = container.querySelectorAll('img');
+    expect(imgs).toHaveLength(2);
+
+    // 触发 After <img> 破图
+    fireEvent.error(imgs[1]);
+
+    // Before 窗格图片保持完好，After 窗格展示带「重试加载」按钮的占位
+    expect(container.querySelectorAll('img')).toHaveLength(1);
+    expect(screen.getByText('精修图加载失败')).toBeInTheDocument();
+    const retryBtn = screen.getByRole('button', { name: '重试加载' });
+
+    fireEvent.click(retryBtn);
+    const retriedImgs = container.querySelectorAll('img');
+    expect(retriedImgs).toHaveLength(2);
+    expect(retriedImgs[1].getAttribute('src')).toBe(
+      'asset://localhost/D:/shoot/IMG_0001_edited.jpg?retry=1',
+    );
+
+    // 再次破图后切换 edited 路径，应自动复位 afterBroken
+    fireEvent.error(retriedImgs[1]);
+    expect(screen.getByText('精修图加载失败')).toBeInTheDocument();
+
+    const g1Updated = {
+      ...g1,
+      edited: {
+        name: 'IMG_0001_edited_v2.jpg',
+        extension: 'jpg',
+        path: 'D:/shoot/IMG_0001_edited_v2.jpg',
+        size: 1,
+        mtime: 0,
+      },
+    };
+    rerender(<BeforeAfterViewport group={g1Updated} />);
+    expect(screen.queryByText('精修图加载失败')).toBeNull();
+    expect(container.querySelectorAll('img')).toHaveLength(2);
+  });
+});
