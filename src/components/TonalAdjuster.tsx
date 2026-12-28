@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Wand2,
   RotateCcw,
@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { ToneAdjustments } from '../types';
 import { DEFAULT_TONE } from '../utils/autoTone';
+import { MASK_REGIONS, getMaskRegionLabel } from '../utils/maskRegions';
 import { usePanelInitialFocus } from '../hooks/usePanelInitialFocus';
 import { useAppliedPreset } from '../hooks/useAppliedPreset';
 import { useAiMask } from '../hooks/useAiMask';
@@ -19,18 +20,6 @@ import { ToneSliders } from './ToneSliders';
 import { HistogramPanel } from './HistogramPanel';
 import type { HistogramData } from '../utils/imageAnalysis';
 import type { HistogramStatus } from '../hooks/useHistogramAnalysis';
-
-/** AI 蒙版可选区域（中文展示，英文 id 落进 .lumen 工程）。 */
-const MASK_REGIONS: Array<{ id: string; label: string }> = [
-  { id: 'sky', label: '天空' },
-  { id: 'subject', label: '主体' },
-  { id: 'person', label: '人像' },
-  { id: 'background', label: '背景' },
-  { id: 'foreground', label: '前景' },
-  { id: 'top', label: '顶部' },
-  { id: 'bottom', label: '底部' },
-  { id: 'edges', label: '边缘' },
-];
 
 interface TonalAdjusterProps {
   tone: ToneAdjustments;
@@ -80,8 +69,12 @@ interface TonalAdjusterProps {
   /** 自动保存失败原因（常驻面板，不随 toast 消失）。 */
   autoSaveError?: string | null;
   /**
-   * FR-07：当前选中照片数。`>= 2` 时才出现「套用到选中」入口 ——
-   * 只有当前这一张时，套用等于什么都没做。
+   * FR-07：实际将被写入的可见目标照片数（已排除当前源照片）。
+   * 为 0 时隐藏批量套用区；传入时优先于 `selectedCount`。
+   */
+  toneTargetCount?: number;
+  /**
+   * FR-07（兼容旧调用）：当前选中照片数。未传 `toneTargetCount` 时，`>= 2` 才显示入口。
    */
   selectedCount?: number;
   /** FR-07：把当前面板值套用到其余选中照片。 */
@@ -123,6 +116,7 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
   autoSaveEnabled = false,
   autoSaveStatus = 'idle',
   autoSaveError = null,
+  toneTargetCount,
   selectedCount = 0,
   onApplyToSelected,
   applying = false,
@@ -139,9 +133,45 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
   // C4：预设与 AI 蒙版都会"点一下即刻写 LUMEN 工程"，属不可逆落盘操作。
   // 先弹二次确认，确认后才真正下发，避免误点直接改到磁盘上。
   // 预设待确认名 / 已套用名 / 序号仲裁在 useAppliedPreset 成组；
-  // 蒙版待确认在 useAiMask 成组；这里只留重置确认（T-03）与保存反馈。
+  // 蒙版待确认在 useAiMask 成组；这里留重置确认（T-03）、批量套用确认与保存反馈。
   /** T-03：重置调色需二次确认（与预设/蒙版一致）。 */
   const [pendingReset, setPendingReset] = useState(false);
+  /** 批量套用调色会不可逆覆盖目标照片的 XMP/LUMEN，点击按钮后先弹二次确认。 */
+  const [pendingBatchApply, setPendingBatchApply] = useState(false);
+
+  const targetCount =
+    toneTargetCount !== undefined
+      ? toneTargetCount
+      : selectedCount >= 2
+        ? selectedCount
+        : 0;
+
+  const photoIdRef = useRef(photoId);
+  photoIdRef.current = photoId;
+  const saveFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearSaveTimers = () => {
+    if (saveFeedbackTimerRef.current) {
+      clearTimeout(saveFeedbackTimerRef.current);
+      saveFeedbackTimerRef.current = null;
+    }
+    if (saveErrorTimerRef.current) {
+      clearTimeout(saveErrorTimerRef.current);
+      saveErrorTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    clearSaveTimers();
+    setSaveFeedback(false);
+    setSaveError(null);
+    return () => clearSaveTimers();
+  }, [photoId]);
+
+  useEffect(() => {
+    if (targetCount === 0) setPendingBatchApply(false);
+  }, [targetCount]);
 
   // issue #115：四工作流成组抽 hook —— 预设（seq 仲裁 + 同帧清零）、蒙版
   //（isMasking 与 useActivity('ai') 同处）、批量入口分别收进各自 hook，
@@ -200,18 +230,29 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
     // 必须兜住 rejection：onSave 现在是一条统一命令（XMP + LUMEN RAW），
     // 任一环节 reject 都会变成未处理的 Promise rejection，用户看不到任何反馈，
     // 按钮也不会复位。失败时明确回报，绝不假装成功。
+    const startedPhotoId = photoIdRef.current;
     try {
       await onSave();
+      if (photoIdRef.current !== startedPhotoId) return;
       // 成功时清掉上一次的错误：否则按钮文案会一直卡在「保存失败」，
       // 即使用户已经重试成功（错误优先级高于成功反馈）。
+      clearSaveTimers();
       setSaveError(null);
       setSaveFeedback(true);
-      setTimeout(() => setSaveFeedback(false), 2000);
+      saveFeedbackTimerRef.current = setTimeout(() => {
+        saveFeedbackTimerRef.current = null;
+        setSaveFeedback(false);
+      }, 2000);
     } catch (err) {
       console.error('保存调色失败:', err);
+      if (photoIdRef.current !== startedPhotoId) return;
+      clearSaveTimers();
       setSaveFeedback(false);
       setSaveError(err instanceof Error ? err.message : String(err));
-      setTimeout(() => setSaveError(null), 5000);
+      saveErrorTimerRef.current = setTimeout(() => {
+        saveErrorTimerRef.current = null;
+        setSaveError(null);
+      }, 5000);
     }
   };
 
@@ -433,18 +474,18 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
         </div>
       )}
 
-      {/* FR-07：套用到其余选中照片。只在 ≥2 张时出现 —— 只有当前这一张时，
+      {/* FR-07：套用到其余可见选中照片。只在目标张数 > 0 时出现 —— 只有当前这一张时，
           套用等于什么都没做。默认只写 XMP：200 张逐张落 .lumen 工程可能几分钟。 */}
-      {selectedCount >= 2 && onApplyToSelected && (
+      {targetCount > 0 && onApplyToSelected && (
         <div className="pt-3 mt-3 border-t border-border-default">
           <button
-            onClick={() => onApplyToSelected({ writeLumen: applyWriteLumen })}
+            onClick={() => setPendingBatchApply(true)}
             disabled={applying || !!applyBlockedReason}
             className="focus-ring w-full flex items-center justify-center gap-1.5 py-2 px-2 bg-background-surface-hover hover:bg-white/10 text-white font-medium rounded-lg text-xs active:scale-[0.98] press disabled:opacity-60 disabled:cursor-not-allowed"
-            title={applyBlockedReason ?? '把当前面板里的 6 个调色参数套用到其余选中照片；星级/旗标/色标不受影响'}
+            title={applyBlockedReason ?? '把当前面板里的 6 个调色参数套用到其余可见选中照片；星级/旗标/色标不受影响'}
           >
             <Copy className="w-3.5 h-3.5 text-white/60" aria-hidden="true" />
-            <span>{applying ? '套用中…' : `套用到选中 ${selectedCount} 张`}</span>
+            <span>{applying ? '套用中…' : `套用到其余 ${targetCount} 张选中照片`}</span>
           </button>
           {applyBlockedReason && (
             <p role="status" className="mt-1 text-[10px] text-amber-200/90">
@@ -558,7 +599,7 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
           void handleApplyMaskClick();
         }}
         title="套用 AI 局部蒙版"
-        message={`AI 将在本地检测「${MASK_REGIONS.find((r) => r.id === maskRegion)?.label ?? maskRegion}」并应用去薄雾，结果会立即写入 LUMEN RAW 工程（约 4 秒），且无法在本应用内撤销。${
+        message={`AI 将在本地检测「${getMaskRegionLabel(maskRegion)}」并应用去薄雾，结果会立即写入 LUMEN RAW 工程（约 4 秒），且无法在本应用内撤销。${
           // 失败后对话框不再自动关闭（closeOnConfirm={false}），若不把原因搬进
           // 对话框，用户会盯着一个「什么都没发生」的弹窗 —— 真实错误信息在它
           // 背后的面板里，被遮罩挡住看不见。
@@ -571,6 +612,22 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
         // closeOnConfirm={false} 让对话框留在原地并显示「处理中」，任务结束后再自行关闭。
         closeOnConfirm={false}
         busy={isMasking}
+      />
+
+      {/* FR-07：批量套用调色会不可逆覆盖多张目标照片的 XMP / LUMEN 工程，先经二次确认。 */}
+      <ConfirmDialog
+        isOpen={pendingBatchApply && targetCount > 0}
+        onClose={() => setPendingBatchApply(false)}
+        onConfirm={() => {
+          setPendingBatchApply(false);
+          onApplyToSelected?.({ writeLumen: applyWriteLumen });
+        }}
+        title={`套用调色到 ${targetCount} 张选中照片？`}
+        message={`将把当前 6 项调色参数写入其余 ${targetCount} 张可见选中照片的 ${
+          applyWriteLumen ? 'XMP 与 LUMEN 工程' : 'XMP '
+        }文件。目标照片中未保存的调色编辑将被覆盖，且此操作无法在本应用内撤销。`}
+        confirmLabel="确认套用"
+        cancelLabel="取消"
       />
 
       {/* T-03：重置会抹掉 6 个调色值且无 undo 可回退，故要二次确认。 */}

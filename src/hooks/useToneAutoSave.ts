@@ -45,14 +45,25 @@ export function useToneAutoSave(opts: {
   const [autoSaveError, setAutoSaveError] = useState<string | null>(null);
   /** 400ms 静默窗口的计时器；同一时刻只允许一个。 */
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** 等待窗口结束的任务（已固化 groupId/path/tone，切图后仍能写回原照片）。 */
-  const pendingAutoSaveRef = useRef<ToneSaveJob | null>(null);
+  /** 等待窗口结束的任务：按 groupId 存储，调度新照片时绝不覆盖上一张尚未落盘的待写任务。 */
+  const pendingAutoSaveMapRef = useRef<Map<string, ToneSaveJob>>(new Map());
   /** 正在写盘：自动保存与手动保存共用，避免同一张照片并发写 XMP/工程。 */
   const saveInFlightRef = useRef(false);
-  /** 写盘期间又产生的新值：按 groupId 各留最新一份，当前这次落地后逐条补写。 */
+  /** 写盘期间又产生的新自动保存值：按 groupId 各留最新一份，当前这次落地后逐条补写。 */
   const queuedAutoSaveRef = useRef<Map<string, ToneSaveJob>>(new Map());
-  /** 当前正在看的照片 id（写盘完成时用来判断状态该不该显示在这一张上）。 */
+  /** 写盘期间到达的手动保存：排队等待当前写入完成后真实落盘，并把成败回传给调用方。 */
+  const queuedManualSaveRef = useRef<
+    Map<
+      string,
+      {
+        job: ToneSaveJob;
+        waiters: Array<{ resolve: () => void; reject: (err: unknown) => void }>;
+      }
+    >
+  >(new Map());
+  /** 当前正在看的照片 id（写盘完成与调度时用来判断状态该不该显示在这一张上）。 */
   const currentGroupIdRef = useRef<string | undefined>(currentGroup?.id);
+  currentGroupIdRef.current = currentGroup?.id;
   /** 真正写盘的单飞函数（定义在下方，供计时器与 flush 回调调用）。 */
   const persistToneRef = useRef<((job: ToneSaveJob, auto: boolean) => Promise<void>) | null>(
     null,
@@ -72,8 +83,9 @@ export function useToneAutoSave(opts: {
    * - 引擎可用时同时写入 LUMEN RAW 编辑态并落盘 .lumen 工程；
    * - 引擎失败不回滚 XMP，只把 warning 如实提示出来。
    *
-   * `auto` 区分两种来源：手动点「保存调色」沿用既有文案；自动保存的
-   * 成败另有一套可见状态（面板状态位 + 常驻错误行），失败绝不静默。
+   * `auto` 区分两种来源：手动点「保存调色」在失败或部分同步告警时必须 throw，
+   * 让面板显示行内 `saveError` 而绝不出现绿色「已保存」；自动保存的成败由
+   * 面板状态位 + 常驻错误行承载，失败绝不静默。
    */
   const persistTone = useCallback(
     async (job: ToneSaveJob, auto: boolean) => {
@@ -96,6 +108,7 @@ export function useToneAutoSave(opts: {
         setAutoSaveStatus('saving');
         setAutoSaveError(null);
       }
+      let manualError: Error | null = null;
       try {
         const report = await api.applyTone(job.path, job.tone);
         onGroupsPatched(job.groupId, {
@@ -105,15 +118,14 @@ export function useToneAutoSave(opts: {
         // 只在「写的仍是当前这张」时清分歧标记 / 刷新自动保存状态，
         // 避免 flush 上一张后把新照片的警告或状态盖掉。
         const stillCurrent = belongsToCurrentGroup();
-        if (stillCurrent) {
-          onPersistSuccess?.();
-          // 手动保存成功也要清掉上一次自动保存的常驻错误行。
-          if (!auto) {
-            setAutoSaveError(null);
-            setAutoSaveStatus('idle');
-          }
-        }
         if (report.lumenApplied) {
+          if (stillCurrent) {
+            onPersistSuccess?.();
+            if (!auto) {
+              setAutoSaveError(null);
+              setAutoSaveStatus('idle');
+            }
+          }
           toast.success(
             auto
               ? '调色已自动保存：XMP 侧边栏 + LUMEN RAW 工程。'
@@ -133,8 +145,17 @@ export function useToneAutoSave(opts: {
           if (auto && stillCurrent) {
             setAutoSaveStatus('error');
             setAutoSaveError(`LUMEN RAW 未同步：${reason}`);
+          } else if (!auto) {
+            manualError = new Error(`XMP 已写入，但 LUMEN RAW 未同步：${reason}`);
           }
         } else {
+          if (stillCurrent) {
+            onPersistSuccess?.();
+            if (!auto) {
+              setAutoSaveError(null);
+              setAutoSaveStatus('idle');
+            }
+          }
           toast.success(
             auto
               ? '调色已自动保存到同名 .xmp 文件。'
@@ -155,70 +176,123 @@ export function useToneAutoSave(opts: {
             `自动保存调色失败：${reason}。改动仍在内存中，可点「保存调色」重试。`,
           );
         } else {
-          toast.error(`保存调色失败：${reason}`);
+          const message = err instanceof Error ? err.message : reason;
+          toast.error(`保存调色失败：${message}`);
+          manualError = err instanceof Error ? err : new Error(message);
         }
       } finally {
         // 无论成功/失败/异常都必须复位，否则按钮会永久卡在「保存中…」。
         saveInFlightRef.current = false;
         setIsSavingTone(false);
-        // 逐条补写排队的最新值：切图很快时可能同时压着两张照片的待写任务。
-        const queued = queuedAutoSaveRef.current;
-        const next = queued.entries().next();
-        if (!next.done) {
-          const [queuedId, queuedJob] = next.value;
-          queued.delete(queuedId);
-          void persistToneRef.current?.(queuedJob, true);
+        // 优先补写排队的手动保存（用户显式等待其真实结果），再补写自动保存队列。
+        const manualQueued = queuedManualSaveRef.current;
+        const nextManual = manualQueued.entries().next();
+        if (!nextManual.done) {
+          const [queuedId, entry] = nextManual.value;
+          manualQueued.delete(queuedId);
+          void persistToneRef.current?.(entry.job, false).then(
+            () => {
+              for (const w of entry.waiters) w.resolve();
+            },
+            (err) => {
+              for (const w of entry.waiters) w.reject(err);
+            },
+          );
+        } else {
+          // 逐条补写排队的最新值：切图很快时可能同时压着两张照片的待写任务。
+          const queued = queuedAutoSaveRef.current;
+          const next = queued.entries().next();
+          if (!next.done) {
+            const [queuedId, queuedJob] = next.value;
+            queued.delete(queuedId);
+            void persistToneRef.current?.(queuedJob, true);
+          }
         }
       }
+      if (manualError) throw manualError;
     },
     [onGroupsPatched, onPersistSuccess, toast],
   );
   persistToneRef.current = persistTone;
 
   /**
-   * 立即落盘待写任务（切图 / 关面板 / 卸载前调用）。
+   * 立即落盘所有待写任务（切图 / 关面板 / 卸载前调用）。
    *
    * 任务在**调度时**就固化了 path 与 tone，即使用户已经切到下一张，
    * 也会正确写回上一张。
    */
   const flushAutoSave = useCallback(() => {
     clearAutoSaveTimer();
-    const pending = pendingAutoSaveRef.current;
-    pendingAutoSaveRef.current = null;
-    if (pending) void persistToneRef.current?.(pending, true);
+    const pending = pendingAutoSaveMapRef.current;
+    if (pending.size === 0) return;
+    const jobs = Array.from(pending.values());
+    pending.clear();
+    for (const job of jobs) {
+      void persistToneRef.current?.(job, true);
+    }
   }, [clearAutoSaveTimer]);
 
   /**
    * 调度一次写盘：400ms 静默窗口后落盘。
    *
-   * 同一照片连续改动会重置计时器，只落盘最后一次；写盘期间的新改动进
-   * `queuedAutoSaveRef`，当前这次落地后再补写最新值，不丢最后一次拖动。
+   * 同一照片连续改动会重置计时器，只落盘最后一次；按 groupId 保存待写任务，
+   * 且仅当 job 属于当前照片时才更新 `autoSaveStatus`。
    */
   const scheduleAutoSave = useCallback(
     (job: ToneSaveJob) => {
-      pendingAutoSaveRef.current = job;
-      setAutoSaveStatus('saving');
-      setAutoSaveError(null);
+      pendingAutoSaveMapRef.current.set(job.groupId, job);
+      if (job.groupId === currentGroupIdRef.current) {
+        setAutoSaveStatus('saving');
+        setAutoSaveError(null);
+      }
       clearAutoSaveTimer();
       autoSaveTimerRef.current = setTimeout(() => {
         autoSaveTimerRef.current = null;
-        const pending = pendingAutoSaveRef.current;
-        pendingAutoSaveRef.current = null;
-        if (pending) void persistToneRef.current?.(pending, true);
+        const pending = pendingAutoSaveMapRef.current;
+        if (pending.size === 0) return;
+        const jobs = Array.from(pending.values());
+        pending.clear();
+        for (const pendingJob of jobs) {
+          void persistToneRef.current?.(pendingJob, true);
+        }
       }, TONE_AUTOSAVE_DEBOUNCE_MS);
     },
     [clearAutoSaveTimer],
   );
 
   /**
-   * 手动保存：清掉待自动保存任务，立即写给定任务（不新增第二个入口）。
-   * 写盘进行中再点直接忽略（与既有「重入短路」一致）。
+   * 手动保存：清掉当前照片的待自动保存任务，立即写给定任务（不新增第二个入口）。
+   * 若已有写盘在进行中，则排队等待当前写入结束后再执行本次手动保存，并返回
+   * 与排队写入真实结果绑定的 Promise，绝不提前假装成功。
    */
   const saveToneNow = useCallback(
     async (job: ToneSaveJob) => {
-      if (saveInFlightRef.current) return;
       clearAutoSaveTimer();
-      pendingAutoSaveRef.current = null;
+      const pending = pendingAutoSaveMapRef.current;
+      pending.delete(job.groupId);
+      // 保留其它照片尚未落盘的待写任务，避免被当前照片的手动保存顺手抹掉。
+      if (pending.size > 0) {
+        for (const [otherId, otherJob] of pending.entries()) {
+          queuedAutoSaveRef.current.set(otherId, otherJob);
+        }
+        pending.clear();
+      }
+      queuedAutoSaveRef.current.delete(job.groupId);
+
+      if (saveInFlightRef.current) {
+        return new Promise<void>((resolve, reject) => {
+          const existing = queuedManualSaveRef.current.get(job.groupId);
+          if (existing) {
+            existing.job = job;
+            existing.waiters.push({ resolve, reject });
+          } else {
+            queuedManualSaveRef.current.set(job.groupId, {
+              job,
+              waiters: [{ resolve, reject }],
+            });
+          }
+        });
+      }
       await persistTone(job, false);
     },
     [clearAutoSaveTimer, persistTone],

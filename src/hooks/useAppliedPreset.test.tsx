@@ -101,4 +101,37 @@ describe('useAppliedPreset —— seq 仲裁 + 同帧清零', () => {
     // 同帧清零：rerender 返回后状态已清，不经过一次旧名闪烁
     expect(result.current.appliedPreset).toBeNull();
   });
+
+  it('预设飞行中切图：递增序号并清空 pendingPreset，迟到结果不污染新照片', async () => {
+    let resolveFirst!: (ok: boolean) => void;
+    const onApplyPreset = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveFirst = resolve;
+        }),
+    );
+    const { result, rerender } = renderHook(
+      ({ photoId }) => useAppliedPreset({ photoId, onApplyPreset }),
+      { initialProps: { photoId: 'IMG_010' as string | undefined } },
+    );
+
+    act(() => result.current.requestPreset('Neutral'));
+    expect(result.current.pendingPreset).toBe('Neutral');
+
+    let inFlight!: Promise<void>;
+    act(() => {
+      inFlight = result.current.confirmPreset();
+    });
+
+    // 切到下一张照片：pendingPreset 立即清零，且序号递增使飞行中的旧结果失效
+    rerender({ photoId: 'IMG_011' });
+    expect(result.current.pendingPreset).toBeNull();
+    expect(result.current.appliedPreset).toBeNull();
+
+    await act(async () => {
+      resolveFirst(true);
+      await inFlight;
+    });
+    expect(result.current.appliedPreset).toBeNull();
+  });
 });
