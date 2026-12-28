@@ -50,6 +50,12 @@ interface SplitCompareViewportProps {
   zoomLockRef?: React.MutableRefObject<() => void>;
   /** 配对照片（RAW+JPG）的图像源模式（默认 jpg）。 */
   pairSourceMode?: PairSourceMode;
+  /** 左/右窗格右键菜单回调（空窗格不触发）。 */
+  onPhotoContextMenu?: (
+    event: React.MouseEvent,
+    group: PhotoGroupInfo,
+    pane: 'left' | 'right',
+  ) => void;
 }
 
 /** 窗格级 LUMEN 渲染宽边（与单图视图一致）。 */
@@ -75,6 +81,7 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
   onHistogramSourceChange,
   zoomLockRef,
   pairSourceMode = 'jpg',
+  onPhotoContextMenu,
 }) => {
   // 缩放/平移机器（联动/独立、绝对系拖拽、命中光标缩放、夹紧、分栏换图复位/锁定缩放）。
   // 分栏传入 [leftId, rightId]：推进未钉住候选图时绝不冲掉已钉住基准栏的缩放与平移。
@@ -263,6 +270,14 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
         onPointerUp={bind.onPointerUp}
         onPointerCancel={bind.onPointerUp}
         onDoubleClick={bind.onDoubleClick}
+        onContextMenu={
+          onPhotoContextMenu
+            ? (e) => {
+                e.preventDefault();
+                onPhotoContextMenu(e, group, pane);
+              }
+            : undefined
+        }
         className={`relative flex-1 bg-background-base overflow-hidden flex items-center justify-center border-r border-border-subtle last:border-r-0 select-none ${
           zoom.isDragging ? 'cursor-grabbing' : 'cursor-grab'
         } ${isPinned ? 'ring-2 ring-inset ring-amber-500/50' : ''}`}

@@ -275,3 +275,37 @@ describe('SettingsModal —— 快捷键方案预设切换', () => {
     expect(screen.getByText(/放弃未保存/)).toBeInTheDocument();
   });
 });
+
+describe('SettingsModal —— 多外部编辑器列表与迁移', () => {
+  it('自动迁移旧 photoshopPath，并支持新增第二编辑器、切换默认与保存同步', async () => {
+    const { user, onSettingsSaved } = setup({
+      photoshopPath: 'C:/Program Files/Adobe/Photoshop.exe',
+      externalEditors: [],
+    });
+
+    const firstName = await screen.findByLabelText('外部编辑器 1 名称');
+    expect(firstName).toHaveValue('Adobe Photoshop');
+    const firstPath = screen.getByLabelText('外部编辑器 1 可执行路径');
+    expect(firstPath).toHaveValue('C:/Program Files/Adobe/Photoshop.exe');
+
+    await user.click(screen.getByRole('button', { name: /添加外部编辑器/ }));
+    const secondName = screen.getByLabelText('外部编辑器 2 名称');
+    const secondPath = screen.getByLabelText('外部编辑器 2 可执行路径');
+    await user.type(secondName, 'Capture One');
+    await user.type(secondPath, 'C:/Program Files/Capture One/CaptureOne.exe');
+
+    const setDefaultButtons = screen.getAllByRole('button', { name: /设为默认/ });
+    await user.click(setDefaultButtons[0]);
+
+    await user.click(saveButton());
+    await waitFor(() => expect(onSettingsSaved).toHaveBeenCalled());
+    const saved = onSettingsSaved.mock.calls[0][0] as AppSettings;
+    expect(saved.externalEditors).toHaveLength(2);
+    expect(saved.externalEditors?.[1]).toMatchObject({
+      name: 'Capture One',
+      path: 'C:/Program Files/Capture One/CaptureOne.exe',
+      isDefault: true,
+    });
+    expect(saved.photoshopPath).toBe('C:/Program Files/Capture One/CaptureOne.exe');
+  });
+});

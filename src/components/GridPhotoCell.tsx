@@ -28,6 +28,8 @@ export interface GridPhotoCellProps {
   isCandidate?: boolean;
   /** B1：点击回调，携带事件与索引以便识别 Ctrl/Shift 修饰键并避免每格新建闭包。 */
   onClick: (e: React.MouseEvent, index: number) => void;
+  /** 右键菜单回调，携带事件与索引。 */
+  onContextMenu?: (e: React.MouseEvent, index: number) => void;
   /** B6：该格写盘失败、尚未同步到 XMP。 */
   isUnsynced?: boolean;
   /** B6：点击"未同步"角标重试。 */
@@ -47,6 +49,7 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = React.memo(({
   isPinned,
   isCandidate = false,
   onClick,
+  onContextMenu,
   isUnsynced = false,
   onRetrySync,
   loader,
@@ -134,6 +137,7 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = React.memo(({
       onPointerUp={() => setPressed(false)}
       onPointerLeave={() => setPressed(false)}
       onClick={(e) => onClick(e, index)}
+      onContextMenu={onContextMenu ? (e) => onContextMenu(e, index) : undefined}
       data-focused={isFocused ? 'true' : undefined}
       className={`relative rounded-lg flex flex-col overflow-hidden cursor-pointer transition-[border-color,transform] border text-left bg-background-surface-hover hover:bg-white/10 ${
         pressed ? 'scale-[0.985]' : ''

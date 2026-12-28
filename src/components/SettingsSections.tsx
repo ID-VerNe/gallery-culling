@@ -1,8 +1,15 @@
 import React, { useState } from 'react';
-import { CheckCircle2, FolderOpen, Zap } from 'lucide-react';
+import { CheckCircle2, FolderOpen, Plus, Star, Trash2, Zap } from 'lucide-react';
 import { probeLumen, pickLumenCliPath } from '../services/lumenApi';
 import { DEFAULT_THUMBNAIL_WIDTH } from '../types';
-import type { AppSettings, LumenCapabilities, LumenStatus, ShortcutPreset } from '../types';
+import type {
+  AppSettings,
+  ExternalEditorProfile,
+  LumenCapabilities,
+  LumenStatus,
+  ShortcutPreset,
+} from '../types';
+import { buildExternalEditorId } from '../utils/externalEditors';
 import { useNumericDraft } from '../hooks/useNumericDraft';
 import { useFieldA11y } from './FormA11y';
 
@@ -168,46 +175,146 @@ export const ShortcutPresetSection: React.FC<{
 };
 
 export const EditorPathSection: React.FC<{
-  photoshopPath: string;
-  onChange: (value: string) => void;
-  onBrowse: () => void;
-}> = ({ photoshopPath, onChange, onBrowse }) => {
+  externalEditors: ExternalEditorProfile[];
+  onChange: (editors: ExternalEditorProfile[]) => void;
+  onBrowse: (editorId: string) => void;
+}> = ({ externalEditors, onChange, onBrowse }) => {
   const field = useFieldA11y({ hasHint: true });
+
+  const handleUpdate = (id: string, patch: Partial<ExternalEditorProfile>) => {
+    onChange(
+      externalEditors.map((editor) =>
+        editor.id === id ? { ...editor, ...patch } : editor,
+      ),
+    );
+  };
+
+  const handleSetDefault = (id: string) => {
+    onChange(
+      externalEditors.map((editor) => ({
+        ...editor,
+        isDefault: editor.id === id,
+      })),
+    );
+  };
+
+  const handleRemove = (id: string) => {
+    const remaining = externalEditors.filter((editor) => editor.id !== id);
+    if (remaining.length > 0 && !remaining.some((editor) => editor.isDefault)) {
+      remaining[0] = { ...remaining[0], isDefault: true };
+    }
+    onChange(remaining);
+  };
+
+  const handleAdd = () => {
+    const nextIndex = externalEditors.length;
+    const nextId = buildExternalEditorId('editor', nextIndex + Date.now() % 1000);
+    const nextEditor: ExternalEditorProfile = {
+      id: nextId,
+      name: '',
+      path: '',
+      isDefault: externalEditors.length === 0,
+    };
+    onChange([...externalEditors, nextEditor]);
+  };
+
   return (
-    <>
-      {/* Photoshop Path */}
-      <div className="flex flex-col gap-1.5">
-        <label
-          htmlFor="settings-photoshop-path"
-          className="text-white/80 font-medium cursor-pointer"
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-white/90 font-medium">外部编辑器列表</span>
+        <button
+          type="button"
+          onClick={handleAdd}
+          className="focus-ring px-2.5 py-1 bg-background-surface-hover hover:bg-white/10 active:scale-[0.96] text-white/90 rounded-md flex items-center gap-1 text-[11px] press shrink-0"
         >
-          Photoshop 可执行程序路径
-        </label>
-        <div className="flex items-center gap-2">
-          <input
-            id="settings-photoshop-path"
-            type="text"
-            value={photoshopPath}
-            onChange={(e) => onChange(e.target.value)}
-            placeholder="例如 C:\\Program Files\\Adobe\\Photoshop.exe"
-            {...field.inputProps}
-            className="focus-ring flex-1 min-w-0 bg-background-base border border-border-default rounded-md px-3 py-1.5 text-white outline-none font-mono text-[11px] focus:border-white/40"
-          />
-          <button
-            onClick={onBrowse}
-            className="focus-ring px-3 py-1.5 bg-background-surface-hover hover:bg-white/10 active:scale-[0.96] text-white rounded-md flex items-center gap-1 press shrink-0"
-            title="选择 Photoshop 路径"
-            aria-label="选择 Photoshop 路径"
-          >
-            <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-        </div>
-        <p id={field.hintId} className="text-[10px] leading-[1.5] text-white/60">
-          用于快捷键 W 或点击“外部打开”时直接通过 Photoshop 打开对应相机 RAW
-          文件。留空则使用系统默认程序。
-        </p>
+          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>添加外部编辑器</span>
+        </button>
       </div>
-    </>
+
+      {externalEditors.length === 0 ? (
+        <div className="rounded-md border border-border-subtle bg-background-base px-3 py-2.5 text-[11px] text-white/60">
+          尚未配置外部编辑器。点击右上角「添加外部编辑器」可配置 Photoshop、Lightroom、Capture One 等程序；留空时将自动使用系统默认程序打开。
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {externalEditors.map((editor, index) => {
+            const nameInputId = `settings-editor-name-${index}`;
+            const pathInputId = `settings-editor-path-${index}`;
+            return (
+              <div
+                key={editor.id}
+                className="rounded-lg border border-border-default bg-background-base p-2.5 flex flex-col gap-2"
+              >
+                <div className="flex items-center gap-2">
+                  <input
+                    id={nameInputId}
+                    type="text"
+                    value={editor.name}
+                    onChange={(e) => handleUpdate(editor.id, { name: e.target.value })}
+                    placeholder="编辑器名称（如 Adobe Photoshop）"
+                    aria-label={`外部编辑器 ${index + 1} 名称`}
+                    className="focus-ring flex-1 min-w-0 bg-background-panel border border-border-default rounded-md px-2.5 py-1 text-white outline-none text-[11px] focus:border-white/40"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleSetDefault(editor.id)}
+                    aria-pressed={editor.isDefault}
+                    className={`focus-ring px-2 py-1 rounded-md text-[11px] flex items-center gap-1 shrink-0 transition-colors ${
+                      editor.isDefault
+                        ? 'bg-white/15 text-white border border-white/25'
+                        : 'bg-background-surface hover:bg-background-surface-hover text-white/70 border border-border-subtle'
+                    }`}
+                    title={editor.isDefault ? '当前默认外部编辑器' : '设为默认外部编辑器'}
+                  >
+                    <Star
+                      className={`w-3 h-3 ${editor.isDefault ? 'fill-amber-400 text-amber-400' : 'text-white/50'}`}
+                      aria-hidden="true"
+                    />
+                    <span>{editor.isDefault ? '默认' : '设为默认'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRemove(editor.id)}
+                    className="focus-ring p-1.5 rounded-md text-white/55 hover:text-rose-300 hover:bg-white/10 transition-colors shrink-0"
+                    title="移除该编辑器"
+                    aria-label={`移除外部编辑器 ${editor.name || index + 1}`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    id={pathInputId}
+                    type="text"
+                    value={editor.path}
+                    onChange={(e) => handleUpdate(editor.id, { path: e.target.value })}
+                    placeholder="例如 C:\\Program Files\\Adobe\\Photoshop.exe"
+                    aria-label={`外部编辑器 ${index + 1} 可执行路径`}
+                    {...(index === 0 ? field.inputProps : {})}
+                    className="focus-ring flex-1 min-w-0 bg-background-panel border border-border-default rounded-md px-2.5 py-1.5 text-white outline-none font-mono text-[11px] focus:border-white/40"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => onBrowse(editor.id)}
+                    className="focus-ring px-3 py-1.5 bg-background-surface-hover hover:bg-white/10 active:scale-[0.96] text-white rounded-md flex items-center gap-1 press shrink-0"
+                    title="选择可执行文件路径"
+                    aria-label={`选择外部编辑器 ${editor.name || index + 1} 路径`}
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <p id={field.hintId} className="text-[10px] leading-[1.5] text-white/60">
+        用于快捷键 W、右键菜单或底栏「外部打开」启动指定外部程序；支持多选批量发送。留空则使用系统默认程序。
+      </p>
+    </div>
   );
 };
 

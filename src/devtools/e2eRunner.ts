@@ -69,9 +69,10 @@ function installExternalApiFake(): ExternalApiFake {
   };
   const realPhotoshop = api.openInPhotoshop;
   const realDefaultApp = api.openInDefaultApp;
-  api.openInPhotoshop = async (filePath: string, customPsPath?: string) => {
-    fake.photoshopCalls.push(filePath);
-    void customPsPath;
+  api.openInPhotoshop = async (filePaths: string | string[], editorPath?: string) => {
+    const list = Array.isArray(filePaths) ? filePaths : [filePaths];
+    fake.photoshopCalls.push(...list);
+    void editorPath;
     if (fake.photoshop === 'false') return false;
     throw new Error('e2e: 模拟 openInPhotoshop 抛错（issue #106 F2/F3）');
   };

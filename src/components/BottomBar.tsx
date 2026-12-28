@@ -1,9 +1,19 @@
-import React, { useSyncExternalStore } from 'react';
-import { PhotoGroupInfo, ToneAdjustments, type ColorLabel, type ShortcutPreset, type ViewMode } from '../types';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  PhotoGroupInfo,
+  ToneAdjustments,
+  type ColorLabel,
+  type ExternalEditorProfile,
+  type ShortcutPreset,
+  type ViewMode,
+} from '../types';
 import {
   Check,
+  ChevronDown,
+  Copy,
   ExternalLink,
   Eye,
+  FolderOpen,
   HardDrive,
   Keyboard,
   Lock,
@@ -19,6 +29,10 @@ import {
   ZoomOut,
   Maximize,
 } from 'lucide-react';
+import {
+  getConfiguredExternalEditors,
+  getDefaultExternalEditor,
+} from '../utils/externalEditors';
 // 键位表单一归属（issue #51）：速查行按 id 从目录取，不在此另写一份文案。
 import {
   BAR_SHORTCUT_IDS,
@@ -80,6 +94,16 @@ interface BottomBarProps {
   currentIndex: number;
   totalCount: number;
   onOpenExternal: () => void;
+  /** 在指定外部编辑器中打开（底栏拆分按钮下拉菜单）。 */
+  onOpenWithEditor?: (editor: ExternalEditorProfile) => void;
+  /** 在系统文件管理器中显示当前照片。 */
+  onRevealInFileManager?: () => void;
+  /** 复制当前或批量选中的文件路径。 */
+  onCopyFilePath?: () => void;
+  /** 已配置的外部编辑器列表（用于拆分按钮下拉菜单与默认编辑器名称）。 */
+  externalEditors?: ExternalEditorProfile[];
+  /** 当前宫格多选张数；> 1 时主按钮标注批量张数。 */
+  selectedCount?: number;
   onOpenMetadataModal?: () => void;
   onOpenShortcutHelp?: () => void;
   /**
@@ -148,6 +172,11 @@ export const BottomBar: React.FC<BottomBarProps> = ({
   currentIndex,
   totalCount,
   onOpenExternal,
+  onOpenWithEditor,
+  onRevealInFileManager,
+  onCopyFilePath,
+  externalEditors,
+  selectedCount = 0,
   onOpenMetadataModal,
   onOpenShortcutHelp,
   searchActive = false,
@@ -392,16 +421,16 @@ export const BottomBar: React.FC<BottomBarProps> = ({
         </button>
 
         {currentGroup && (
-          <button
-            onClick={onOpenExternal}
-            className={STATUS_BUTTON}
-            aria-label="在修图或外部程序中打开当前照片"
-          >
-            <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
-            <span className={`pb-[1px] ${twoPane ? 'hidden 2xl:inline' : 'hidden lg:inline'}`}>
-              外部打开
-            </span>
-          </button>
+          <ExternalOpenSplitButton
+            twoPane={twoPane}
+            selectedCount={selectedCount}
+            externalEditors={externalEditors}
+            shortcutPreset={shortcutPreset}
+            onOpenExternal={onOpenExternal}
+            onOpenWithEditor={onOpenWithEditor}
+            onRevealInFileManager={onRevealInFileManager}
+            onCopyFilePath={onCopyFilePath}
+          />
         )}
 
         <button
@@ -421,6 +450,188 @@ export const BottomBar: React.FC<BottomBarProps> = ({
 
 const NOOP_SUBSCRIBE = () => () => {};
 const NULL_SNAPSHOT = () => null;
+
+const ExternalOpenSplitButton: React.FC<{
+  twoPane: boolean;
+  selectedCount: number;
+  externalEditors?: ExternalEditorProfile[];
+  shortcutPreset: ShortcutPreset;
+  onOpenExternal: () => void;
+  onOpenWithEditor?: (editor: ExternalEditorProfile) => void;
+  onRevealInFileManager?: () => void;
+  onCopyFilePath?: () => void;
+}> = ({
+  twoPane,
+  selectedCount,
+  externalEditors,
+  shortcutPreset,
+  onOpenExternal,
+  onOpenWithEditor,
+  onRevealInFileManager,
+  onCopyFilePath,
+}) => {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const configuredEditors = getConfiguredExternalEditors(externalEditors);
+  const defaultEditor = getDefaultExternalEditor(externalEditors);
+  const openKeys = findShortcut('open-external', shortcutPreset)?.keys ?? 'W';
+  const revealKeys = findShortcut('reveal-in-finder', shortcutPreset)?.keys ?? 'Ctrl/⌘ + R';
+  const isBatch = selectedCount > 1;
+  const primaryTitle = defaultEditor
+    ? `在 ${defaultEditor.name} 中打开${isBatch ? `已选 ${selectedCount} 张照片` : '当前照片'}（${openKeys}）`
+    : `在外部程序中打开${isBatch ? `已选 ${selectedCount} 张照片` : '当前照片'}（${openKeys}）`;
+  const primaryAriaLabel = isBatch
+    ? `在修图或外部程序中批量打开已选 ${selectedCount} 张照片`
+    : '在修图或外部程序中打开当前照片';
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [menuOpen]);
+
+  return (
+    <div ref={containerRef} className="relative flex items-center shrink-0">
+      <div className="flex items-center rounded overflow-hidden">
+        <button
+          type="button"
+          onClick={onOpenExternal}
+          className={`${STATUS_BUTTON} rounded-r-none`}
+          title={primaryTitle}
+          aria-label={primaryAriaLabel}
+        >
+          <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+          <span className={`pb-[1px] ${twoPane ? 'hidden 2xl:inline' : 'hidden lg:inline'}`}>
+            {isBatch ? `外部打开 (${selectedCount})` : '外部打开'}
+          </span>
+          {isBatch && (
+            <span className={`pb-[1px] font-mono text-[10px] ${twoPane ? '2xl:hidden' : 'lg:hidden'}`}>
+              {selectedCount}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setMenuOpen((prev) => !prev)}
+          className="focus-ring flex items-center justify-center h-6 px-1 rounded-r text-white/70 hover:text-white hover:bg-white/10 transition-colors border-l border-white/10"
+          title="更多外部打开与文件操作"
+          aria-label="更多外部打开选项"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+        >
+          <ChevronDown className="w-3 h-3 shrink-0" aria-hidden="true" />
+        </button>
+      </div>
+
+      {menuOpen && (
+        <div
+          role="menu"
+          aria-label="外部打开与文件定位"
+          className="absolute bottom-full right-0 mb-1.5 z-50 min-w-[220px] rounded-lg border border-border-default bg-background-panel py-1 shadow-2xl text-xs text-white/90"
+        >
+          {configuredEditors.length > 0 ? (
+            configuredEditors.map((editor) => (
+              <button
+                key={editor.id}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  if (onOpenWithEditor) onOpenWithEditor(editor);
+                  else onOpenExternal();
+                }}
+                className="w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 hover:bg-white/10 transition-colors"
+              >
+                <span className="flex items-center gap-2 min-w-0 truncate">
+                  <ExternalLink className="w-3.5 h-3.5 text-white/60 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{editor.name}</span>
+                  {editor.isDefault && (
+                    <span className="px-1 py-0.5 rounded bg-white/10 text-[9px] text-white/70 shrink-0">
+                      默认
+                    </span>
+                  )}
+                </span>
+                {editor.isDefault && (
+                  <span className="font-mono text-[10px] text-white/45 shrink-0">{openKeys}</span>
+                )}
+              </button>
+            ))
+          ) : (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                onOpenExternal();
+              }}
+              className="w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 hover:bg-white/10 transition-colors"
+            >
+              <span className="flex items-center gap-2">
+                <ExternalLink className="w-3.5 h-3.5 text-white/60 shrink-0" aria-hidden="true" />
+                <span>使用默认程序打开</span>
+              </span>
+              <span className="font-mono text-[10px] text-white/45 shrink-0">{openKeys}</span>
+            </button>
+          )}
+
+          {(onRevealInFileManager || onCopyFilePath) && (
+            <div role="separator" className="my-1 border-t border-border-subtle" />
+          )}
+
+          {onRevealInFileManager && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                onRevealInFileManager();
+              }}
+              className="w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 hover:bg-white/10 transition-colors"
+            >
+              <span className="flex items-center gap-2">
+                <FolderOpen className="w-3.5 h-3.5 text-white/60 shrink-0" aria-hidden="true" />
+                <span>在文件管理器中显示</span>
+              </span>
+              <span className="font-mono text-[10px] text-white/45 shrink-0">{revealKeys}</span>
+            </button>
+          )}
+
+          {onCopyFilePath && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                onCopyFilePath();
+              }}
+              className="w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 hover:bg-white/10 transition-colors"
+            >
+              <span className="flex items-center gap-2">
+                <Copy className="w-3.5 h-3.5 text-white/60 shrink-0" aria-hidden="true" />
+                <span>{isBatch ? `复制 ${selectedCount} 个文件路径` : '复制文件路径'}</span>
+              </span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
 
 export interface BottomBarZoomControlsProps {
   zoom?: StatusZoom;

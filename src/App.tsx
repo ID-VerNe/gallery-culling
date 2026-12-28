@@ -8,6 +8,8 @@ import { BeforeAfterViewport } from './components/BeforeAfterViewport';
 import { SplitCompareViewport } from './components/SplitCompareViewport';
 import { TonalAdjuster } from './components/TonalAdjuster';
 import { BottomBar } from './components/BottomBar';
+import { PhotoContextMenu } from './components/PhotoContextMenu';
+import { normalizeExternalEditors } from './utils/externalEditors';
 import { BatchExportModal, type MovedFilesInfo } from './components/BatchExportModal';
 import { SettingsModal } from './components/SettingsModal';
 import { MetadataEditorModal } from './components/MetadataEditorModal';
@@ -489,12 +491,69 @@ function AppShell() {
     onRescan: handleScan,
     jpgFolder,
   });
+  const configuredExternalEditors = useMemo(
+    () => normalizeExternalEditors(settings?.externalEditors, settings?.photoshopPath),
+    [settings?.externalEditors, settings?.photoshopPath],
+  );
+
   // 外部应用交互与视图模式（FE-06）：Luminar 往返的终点就是切视图，同单元。
   const external = useExternalApps({
     currentGroup,
+    selectedIds: visibleSelectedIds,
+    visibleGroups,
+    externalEditors: configuredExternalEditors,
     photoshopPath: settings?.photoshopPath,
     onGroupPatched: patchGroup,
   });
+
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    primaryGroup: PhotoGroupInfo;
+    targetGroups: PhotoGroupInfo[];
+    pane?: 'left' | 'right';
+  } | null>(null);
+
+  const handleCloseContextMenu = useCallback(() => {
+    setContextMenu(null);
+  }, []);
+
+  const handleGridPhotoContextMenu = useCallback(
+    (event: React.MouseEvent, group: PhotoGroupInfo, targetGroups: PhotoGroupInfo[]) => {
+      setContextMenu({
+        x: event.clientX,
+        y: event.clientY,
+        primaryGroup: group,
+        targetGroups,
+      });
+    },
+    [],
+  );
+
+  const handleViewportPhotoContextMenu = useCallback(
+    (event: React.MouseEvent, group: PhotoGroupInfo) => {
+      setContextMenu({
+        x: event.clientX,
+        y: event.clientY,
+        primaryGroup: group,
+        targetGroups: [group],
+      });
+    },
+    [],
+  );
+
+  const handleSplitPhotoContextMenu = useCallback(
+    (event: React.MouseEvent, group: PhotoGroupInfo, pane: 'left' | 'right') => {
+      setContextMenu({
+        x: event.clientX,
+        y: event.clientY,
+        primaryGroup: group,
+        targetGroups: [group],
+        pane,
+      });
+    },
+    [],
+  );
 
   const tone = useToneEditing({
     currentGroup,
@@ -964,7 +1023,8 @@ function AppShell() {
     onLabel: applyLabel,
     // B2：`R` 走合并后的单次写盘（清除评级 + 旗标）。
     onClear: () => void handleClearRatingFlag(),
-    onOpenExternal: external.openExternal,
+    onOpenExternal: () => void external.openExternal(),
+    onRevealInFileManager: () => void external.revealInFileManager(),
     onToggleCompare: external.toggleCompare,
     onSwapCompare: handleSwapCompare,
     onTogglePinReference: handleTogglePinBenchmark,
@@ -1125,6 +1185,7 @@ function AppShell() {
             zoomLockRef={zoomLockRef}
             pairSourceMode={pairSourceMode}
             onActiveSourceChange={setPreviewActiveSource}
+            onPhotoContextMenu={handleViewportPhotoContextMenu}
           />
         )}
 
@@ -1143,6 +1204,7 @@ function AppShell() {
             showShadowClipping={showShadowClipping}
             onHistogramSourceChange={setCompareHistogramSource}
             pairSourceMode={pairSourceMode}
+            onPhotoContextMenu={handleViewportPhotoContextMenu}
           />
         )}
 
@@ -1165,6 +1227,7 @@ function AppShell() {
             onHistogramSourceChange={setCompareHistogramSource}
             zoomLockRef={zoomLockRef}
             pairSourceMode={pairSourceMode}
+            onPhotoContextMenu={handleSplitPhotoContextMenu}
           />
         )}        {/* Right Sidebar (Thumbnail Grid OR Tonal Adjuster) */}
         {/* PB-13：交叉淡入。容器相对定位，两面绝对叠放，opacity 过渡；退场面板
@@ -1266,6 +1329,7 @@ function AppShell() {
                   /* B6：写盘失败的照片显示持久"未同步"角标 + 点击重试 */
                   unsyncedIds={unsyncedIds}
                   onRetrySync={handleRetrySync}
+                  onPhotoContextMenu={handleGridPhotoContextMenu}
                 />
               </div>
             );
@@ -1281,7 +1345,14 @@ function AppShell() {
         currentGroup={currentGroup}
         currentIndex={selectedIndex}
         totalCount={filteredGroups.length}
-        onOpenExternal={external.openExternal}
+        onOpenExternal={() => void external.openExternal()}
+        onOpenWithEditor={(editor) =>
+          void external.openExternal({ editorPath: editor.path, editorName: editor.name })
+        }
+        onRevealInFileManager={() => void external.revealInFileManager()}
+        onCopyFilePath={() => void external.copyFilePaths()}
+        externalEditors={configuredExternalEditors}
+        selectedCount={visibleSelectedIds.size}
         onOpenMetadataModal={() => setIsMetadataOpen(true)}
         onOpenShortcutHelp={() => setIsShortcutHelpOpen(true)}
         searchActive={gridSearch.trim().length > 0}
@@ -1307,6 +1378,83 @@ function AppShell() {
         shortcutPreset={shortcutPreset}
         showHighlightClipping={showHighlightClipping}
         showShadowClipping={showShadowClipping}
+      />
+
+      {/* Shared Photo Context Menu */}
+      <PhotoContextMenu
+        isOpen={contextMenu !== null}
+        x={contextMenu?.x ?? 0}
+        y={contextMenu?.y ?? 0}
+        targetGroups={contextMenu?.targetGroups ?? []}
+        primaryGroup={contextMenu?.primaryGroup ?? null}
+        pinnedId={pinnedId}
+        externalEditors={configuredExternalEditors}
+        onClose={handleCloseContextMenu}
+        onRate={(rating) => {
+          if (!contextMenu) return;
+          if (contextMenu.targetGroups.length > 1) {
+            applyRating(rating);
+          } else {
+            void handleRate(rating, contextMenu.primaryGroup);
+          }
+        }}
+        onFlag={(flag) => {
+          if (!contextMenu) return;
+          if (contextMenu.targetGroups.length > 1) {
+            applyFlag(flag);
+          } else {
+            void handleFlag(flag, contextMenu.primaryGroup);
+          }
+        }}
+        onClear={() => {
+          if (!contextMenu) return;
+          if (contextMenu.targetGroups.length > 1) {
+            void handleClearRatingFlag();
+          } else {
+            void handleClearRatingFlag(contextMenu.primaryGroup);
+          }
+        }}
+        onLabel={(label) => {
+          if (!contextMenu) return;
+          if (contextMenu.targetGroups.length > 1) {
+            applyLabel(label);
+          } else {
+            void setLabel(label, contextMenu.primaryGroup);
+          }
+        }}
+        onTogglePin={
+          contextMenu?.pane === 'left'
+            ? handleTogglePinLeft
+            : contextMenu?.pane === 'right'
+              ? handleTogglePinRight
+              : contextMenu && contextMenu.targetGroups.length === 1
+                ? () => {
+                    handleTogglePinCurrent();
+                  }
+                : undefined
+        }
+        onEditMetadata={() => setIsMetadataOpen(true)}
+        onOpenExternal={() => {
+          if (!contextMenu) return;
+          void external.openExternal({ targetGroups: contextMenu.targetGroups });
+        }}
+        onOpenWithEditor={(editor) => {
+          if (!contextMenu) return;
+          void external.openExternal({
+            editorPath: editor.path,
+            editorName: editor.name,
+            targetGroups: contextMenu.targetGroups,
+          });
+        }}
+        onRevealInFileManager={() => {
+          if (!contextMenu) return;
+          void external.revealInFileManager(contextMenu.primaryGroup);
+        }}
+        onCopyFilePaths={() => {
+          if (!contextMenu) return;
+          void external.copyFilePaths(contextMenu.targetGroups);
+        }}
+        onExport={() => setIsExportOpen(true)}
       />
 
       {/* Batch Export Modal */}

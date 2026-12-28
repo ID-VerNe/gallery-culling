@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   Check,
@@ -99,6 +99,12 @@ interface ThumbnailGridProps {
   unsyncedIds?: Set<string>;
   /** B6 点击"未同步"角标时的重试回调。 */
   onRetrySync?: (group: PhotoGroupInfo) => void;
+  /** 右键点击缩略图单元格时触发（保留已有批量选区或选中被右键的单元格）。 */
+  onPhotoContextMenu?: (
+    event: React.MouseEvent,
+    group: PhotoGroupInfo,
+    targetGroups: PhotoGroupInfo[],
+  ) => void;
 }
 
 export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
@@ -120,6 +126,7 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
   onSelectionChange,
   unsyncedIds,
   onRetrySync,
+  onPhotoContextMenu,
 }) => {
   const [columns, setColumns] = useState<3 | 4>(3);
   const parentRef = useRef<HTMLDivElement>(null);
@@ -152,6 +159,48 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
     onSearchQueryChange,
     onSearchOpenChange,
   });
+
+  const contextMenuDepsRef = useRef({
+    onPhotoContextMenu,
+    groups,
+    activeIds,
+    onSelect,
+    multiSelectEnabled,
+    onSelectionChange,
+  });
+  contextMenuDepsRef.current = {
+    onPhotoContextMenu,
+    groups,
+    activeIds,
+    onSelect,
+    multiSelectEnabled,
+    onSelectionChange,
+  };
+
+  const handleCellContextMenu = useCallback((e: React.MouseEvent, index: number) => {
+    const {
+      onPhotoContextMenu: notifyContextMenu,
+      groups: latestGroups,
+      activeIds: latestActiveIds,
+      onSelect: selectIndex,
+      multiSelectEnabled: isMulti,
+      onSelectionChange: setSelection,
+    } = contextMenuDepsRef.current;
+    if (!notifyContextMenu) return;
+    const group = latestGroups[index];
+    if (!group) return;
+    e.preventDefault();
+    if (latestActiveIds.has(group.id) && latestActiveIds.size > 1) {
+      const batch = latestGroups.filter((g) => latestActiveIds.has(g.id));
+      notifyContextMenu(e, group, batch.length > 0 ? batch : [group]);
+      return;
+    }
+    selectIndex(index);
+    if (isMulti) {
+      setSelection?.(new Set([group.id]));
+    }
+    notifyContextMenu(e, group, [group]);
+  }, []);
 
   // issue #107：缩略图去重/缓存是模块级单例（非实例级）。宫格在切调色面板时
   // 整树卸载（useSidebarCrossFade），实例级缓存随卸载释放 — 切回后可见格子
@@ -593,6 +642,7 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
                         isPinned={isPinned}
                         isCandidate={isCandidate}
                         onClick={handleCellClick}
+                        onContextMenu={onPhotoContextMenu ? handleCellContextMenu : undefined}
                         isUnsynced={unsyncedIds?.has(group.id) ?? false}
                         onRetrySync={onRetrySync}
                         loader={loader}

@@ -41,6 +41,8 @@ interface BeforeAfterViewportProps {
   onHistogramSourceChange?: (source: ActiveHistogramSource | null) => void;
   /** 配对照片（RAW+JPG）的图像源模式（默认 jpg）。 */
   pairSourceMode?: PairSourceMode;
+  /** 视口右键菜单回调。 */
+  onPhotoContextMenu?: (event: React.MouseEvent, group: PhotoGroupInfo) => void;
 }
 
 const LUMEN_PANE_WIDTH = 1600;
@@ -61,6 +63,7 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
   showShadowClipping = false,
   onHistogramSourceChange,
   pairSourceMode = 'jpg',
+  onPhotoContextMenu,
   emptyState = {
     title: '未加载照片',
     description: '请选择存放 JPG 的文件夹用于浏览与选片；RAW 文件夹可选。',
@@ -317,6 +320,14 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
           onPointerUp={beforeBind.onPointerUp}
           onPointerCancel={beforeBind.onPointerUp}
           onDoubleClick={beforeBind.onDoubleClick}
+          onContextMenu={
+            onPhotoContextMenu && group
+              ? (e) => {
+                  e.preventDefault();
+                  onPhotoContextMenu(e, group);
+                }
+              : undefined
+          }
           className={`relative flex-1 bg-background-base overflow-hidden flex items-center justify-center border-r border-border-subtle ${
             zoom.isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
@@ -403,6 +414,14 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
           onPointerUp={afterBind.onPointerUp}
           onPointerCancel={afterBind.onPointerUp}
           onDoubleClick={afterBind.onDoubleClick}
+          onContextMenu={
+            onPhotoContextMenu && group
+              ? (e) => {
+                  e.preventDefault();
+                  onPhotoContextMenu(e, group);
+                }
+              : undefined
+          }
           className={`relative flex-1 bg-background-base overflow-hidden flex items-center justify-center ${
             zoom.isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}

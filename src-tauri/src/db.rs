@@ -1,4 +1,6 @@
-use crate::models::{builtin_lens_presets, AppSettings, LensPreset, RecentFolderEntry};
+use crate::models::{
+    builtin_lens_presets, AppSettings, ExternalEditorProfile, LensPreset, RecentFolderEntry,
+};
 use rusqlite::{params, params_from_iter, Connection};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -54,6 +56,10 @@ pub(crate) fn settings_pairs(settings: &AppSettings) -> Vec<(&'static str, Strin
             "recent_folders",
             serde_json::to_string(&settings.recent_folders).unwrap_or_else(|_| "[]".to_string()),
         ),
+        (
+            "external_editors",
+            serde_json::to_string(&settings.external_editors).unwrap_or_else(|_| "[]".to_string()),
+        ),
     ]
 }
 
@@ -99,6 +105,11 @@ pub(crate) fn apply_setting(settings: &mut AppSettings, key: &str, value: &str) 
         "recent_folders" => {
             if let Ok(entries) = serde_json::from_str::<Vec<RecentFolderEntry>>(value) {
                 settings.recent_folders = entries;
+            }
+        }
+        "external_editors" => {
+            if let Ok(editors) = serde_json::from_str::<Vec<ExternalEditorProfile>>(value) {
+                settings.external_editors = editors;
             }
         }
         _ => {}

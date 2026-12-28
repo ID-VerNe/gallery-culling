@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { mockInvokeCommand, mockInvokeError } from '../test/setup';
 import { useExternalApps } from './useExternalApps';
+import type { PhotoGroupInfo } from '../types';
 import { makeGroup, makeFile } from '../test/factories';
 
 const { toastApi, toastCalls } = vi.hoisted(() => {
@@ -96,5 +97,97 @@ describe('useExternalApps —— Luminar 失败诊断 (issue #225)', () => {
     expect(error?.message).toContain('0x80131623');
     expect(error?.message).toContain('事件查看器');
     expect(error?.message).not.toContain('请确认 Luminar AI 已安装');
+  });
+});
+
+describe('useExternalApps —— 多编辑器、批量发送、文件管理器定位与复制路径', () => {
+  it('多选 >1 张时将所有选中路径批量发送给指定或默认编辑器', async () => {
+    const received: unknown[] = [];
+    mockInvokeCommand('open_in_photoshop_cmd', (args) => {
+      received.push(args);
+      return true;
+    });
+
+    const g1: PhotoGroupInfo = {
+      id: 'g1',
+      baseName: 'IMG_001',
+      status: 'JPG_ONLY',
+      jpg: { name: 'IMG_001.JPG', extension: 'JPG', path: 'D:/JPG/IMG_001.JPG', size: 100, mtime: 1 },
+      rating: 0,
+      flag: 'none',
+      label: '',
+      hasXmp: false,
+      retouched: false,
+    };
+    const g2: PhotoGroupInfo = {
+      id: 'g2',
+      baseName: 'IMG_002',
+      status: 'JPG_ONLY',
+      jpg: { name: 'IMG_002.JPG', extension: 'JPG', path: 'D:/JPG/IMG_002.JPG', size: 100, mtime: 1 },
+      rating: 0,
+      flag: 'none',
+      label: '',
+      hasXmp: false,
+      retouched: false,
+    };
+
+    const { result } = renderHook(() =>
+      useExternalApps({
+        currentGroup: g1,
+        selectedIds: new Set(['g1', 'g2']),
+        visibleGroups: [g1, g2],
+        externalEditors: [
+          { id: 'c1', name: 'Capture One', path: 'C:/C1/CaptureOne.exe', isDefault: true },
+        ],
+        onGroupPatched: vi.fn(),
+      }),
+    );
+
+    await act(async () => {
+      await result.current.openExternal();
+    });
+
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({
+      filePaths: ['D:/JPG/IMG_001.JPG', 'D:/JPG/IMG_002.JPG'],
+      editorPath: 'C:/C1/CaptureOne.exe',
+    });
+  });
+
+  it('revealInFileManager 调用 reveal_in_file_manager_cmd 并在失败时提示 toast', async () => {
+    const calls: unknown[] = [];
+    mockInvokeCommand('reveal_in_file_manager_cmd', (args) => {
+      calls.push(args);
+      return true;
+    });
+    const { result } = setup();
+    await act(async () => {
+      await result.current.revealInFileManager();
+    });
+    expect(calls).toHaveLength(1);
+
+    mockInvokeError('reveal_in_file_manager_cmd', new Error('file missing'));
+    await act(async () => {
+      await result.current.revealInFileManager();
+    });
+    expect(toastCalls.some((c) => c.kind === 'error' && c.message.includes('file missing'))).toBe(
+      true,
+    );
+  });
+
+  it('copyFilePaths 将当前或批量文件路径写入剪贴板并提示成功', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+    const { result } = setup();
+    await act(async () => {
+      await result.current.copyFilePaths();
+    });
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(toastCalls.some((c) => c.kind === 'success' && c.message.includes('已复制文件路径'))).toBe(
+      true,
+    );
   });
 });

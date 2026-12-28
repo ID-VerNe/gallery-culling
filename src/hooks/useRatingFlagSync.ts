@@ -326,12 +326,12 @@ export function useRatingFlagSync(opts: {
    * 同一个 .xmp：两条并发写盘存在竞态，磁盘上可能残留旧星级或旧 pick。这里合并
    * 成一条 `updateRatingFlag(0, 'none')`，一次落盘、结果确定。
    */
-  const clearRatingFlag = useCallback(async () => {
-    if (selectedCount > 1) {
+  const clearRatingFlag = useCallback(async (explicitTarget?: PhotoGroupInfo) => {
+    if (!explicitTarget && selectedCount > 1) {
       setPendingBatch({ kind: 'clear' });
       return;
     }
-    const targetGroup = currentGroup;
+    const targetGroup = explicitTarget ?? currentGroup;
     if (!targetGroup) return;
     const targetPath = groupPath(targetGroup);
     if (!targetPath) return;

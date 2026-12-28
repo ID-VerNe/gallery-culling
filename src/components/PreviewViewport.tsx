@@ -72,6 +72,8 @@ interface PreviewViewportProps {
   pairSourceMode?: PairSourceMode;
   /** 上报当前实际渲染的图像源（JPG / RAW），用于直方图面板徽标与即时重算。 */
   onActiveSourceChange?: (source: PairSourceMode | null) => void;
+  /** 视口右键菜单回调。 */
+  onPhotoContextMenu?: (event: React.MouseEvent, group: PhotoGroupInfo) => void;
 }
 
 /** Everything the viewports need to render a meaningful empty state. */
@@ -104,6 +106,7 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
   onImageLoaded,
   pairSourceMode = 'jpg',
   onActiveSourceChange,
+  onPhotoContextMenu,
   emptyState = {
     title: '未加载照片',
     description: '请选择存放 JPG 的文件夹用于浏览与选片；RAW 文件夹可选。',
@@ -441,6 +444,14 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
       onPointerCancel={zoom.bind.onPointerUp}
       onPointerLeave={zoom.bind.onPointerLeave}
       onDoubleClick={handleDoubleClick}
+      onContextMenu={
+        onPhotoContextMenu && group
+          ? (e) => {
+              e.preventDefault();
+              onPhotoContextMenu(e, group);
+            }
+          : undefined
+      }
       className={`relative flex-1 bg-background-base overflow-hidden flex items-center justify-center select-none ${
         zoom.isDragging ? 'cursor-grabbing' : 'cursor-grab'
       }`}

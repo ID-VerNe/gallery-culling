@@ -66,18 +66,119 @@ pub fn plan_external_open(ps_path: &str, elevated: bool, token_available: bool) 
     decide_external_open(ps_exists, elevated, token_available)
 }
 
+/// Windows `CreateProcessW` 命令行上限 32,767 UTF-16 码元，留足余量按 30,000 字符分批。
+const MAX_LAUNCH_CMD_LEN: usize = 30_000;
+
+/// 把批量照片路径按安全命令行长度切分，避免多选几十/上百张时触发 Windows 命令行截断或失败。
+pub(crate) fn chunk_launch_paths(
+    editor_path: &str,
+    file_paths: &[String],
+    max_cmd_len: usize,
+) -> Vec<Vec<String>> {
+    if file_paths.is_empty() {
+        return Vec::new();
+    }
+    let base_len = editor_path.len().saturating_add(2);
+    let mut chunks: Vec<Vec<String>> = Vec::new();
+    let mut current: Vec<String> = Vec::new();
+    let mut current_len = base_len;
+
+    for path in file_paths {
+        // 每个参数格式为 ` "<path>"`（空格 + 前后引号 = +3）
+        let arg_len = path.len().saturating_add(3);
+        if !current.is_empty() && current_len.saturating_add(arg_len) > max_cmd_len {
+            chunks.push(current);
+            current = Vec::new();
+            current_len = base_len;
+        }
+        current_len = current_len.saturating_add(arg_len);
+        current.push(path.clone());
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    chunks
+}
+
+/// 解析本次外部打开的目标编辑器路径：显式参数优先，其次设置中的默认外部编辑器，最后回落旧版 `photoshop_path`。
+pub(crate) fn resolve_configured_editor_path(
+    settings: &crate::models::AppSettings,
+    editor_path: Option<String>,
+    custom_ps_path: Option<String>,
+) -> String {
+    let raw = editor_path
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| custom_ps_path.filter(|s| !s.trim().is_empty()))
+        .or_else(|| {
+            settings
+                .external_editors
+                .iter()
+                .find(|e| e.is_default && !e.path.trim().is_empty())
+                .or_else(|| {
+                    settings
+                        .external_editors
+                        .iter()
+                        .find(|e| !e.path.trim().is_empty())
+                })
+                .map(|e| e.path.clone())
+        })
+        .unwrap_or_else(|| settings.photoshop_path.clone());
+
+    raw.trim_matches(|c| c == '"' || c == '\'' || c == ' ')
+        .to_string()
+}
+
+/// 为 Luminar AI 往返解析 Photoshop 宿主路径（兼容新旧配置）。
+pub(crate) fn resolve_photoshop_path_for_luminar(settings: &crate::models::AppSettings) -> String {
+    let legacy = settings
+        .photoshop_path
+        .trim_matches(|c| c == '"' || c == '\'' || c == ' ')
+        .to_string();
+    if !legacy.is_empty() {
+        return legacy;
+    }
+    settings
+        .external_editors
+        .iter()
+        .find(|e| {
+            !e.path.trim().is_empty()
+                && (e.name.to_ascii_lowercase().contains("photoshop")
+                    || e.path.to_ascii_lowercase().contains("photoshop"))
+        })
+        .or_else(|| {
+            settings
+                .external_editors
+                .iter()
+                .find(|e| e.is_default && !e.path.trim().is_empty())
+        })
+        .map(|e| {
+            e.path
+                .trim_matches(|c| c == '"' || c == '\'' || c == ' ')
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+/// 直连 `<editor> <照片1> <照片2> ...`（继承当前进程 IL）。
+fn spawn_editor_direct(editor_path: &str, file_paths: &[String]) -> Result<(), String> {
+    let mut cmd = crate::proc::silent(editor_path);
+    for path in file_paths {
+        cmd.arg(path);
+    }
+    cmd.stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("启动外部编辑器失败 ({}): {}", editor_path, e))
+}
+
 /// 直连 `Photoshop.exe <照片>`（继承当前进程 IL）。
 ///
 /// `PhotoshopDirect` / `PhotoshopDirectFallback` / 令牌启动失败的回落共用同一组
 /// spawn 参数，避免三处各写一份（#226 抽出来时顺带消除重复）。
+#[cfg_attr(not(test), allow(dead_code))]
 fn spawn_photoshop_direct(ps_path: &str, file_path: &str) -> Result<(), String> {
-    crate::proc::silent(ps_path)
-        .arg(file_path)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("启动 Photoshop 失败 ({}): {}", ps_path, e))
+    spawn_editor_direct(ps_path, &[file_path.to_string()])
 }
 
 /// 令牌启动结果 → 命令结果：成功直接 `Ok(true)`；失败必须回落直连（#226）。
@@ -234,78 +335,115 @@ fn launch_in_default_app(validated: &Path) -> Result<bool, String> {
 }
 
 async fn open_in_photoshop_impl(
-    file_path: String,
+    file_paths: Vec<String>,
+    editor_path: Option<String>,
     custom_ps_path: Option<String>,
     state: &AppState,
 ) -> Result<bool, String> {
     let db = state.db.clone();
-    blocking("打开 Photoshop 任务异常", move || {
-        let validated = validate_openable_photo_path(&file_path)?;
-        let validated_str = validated.to_string_lossy().into_owned();
+    blocking("打开外部编辑器任务异常", move || {
+        if file_paths.is_empty() {
+            return Err("照片路径为空".to_string());
+        }
+        let mut validated_paths: Vec<PathBuf> = Vec::with_capacity(file_paths.len());
+        let mut validated_strs: Vec<String> = Vec::with_capacity(file_paths.len());
+        for raw in &file_paths {
+            let validated = validate_openable_photo_path(raw)?;
+            validated_strs.push(validated.to_string_lossy().into_owned());
+            validated_paths.push(validated);
+        }
 
         let settings = db.load_settings().unwrap_or_default();
-        let raw_ps_path = custom_ps_path
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(settings.photoshop_path);
-
-        let ps_path = raw_ps_path
-            .trim_matches(|c| c == '"' || c == '\'' || c == ' ')
-            .to_string();
+        let ps_path = resolve_configured_editor_path(&settings, editor_path, custom_ps_path);
+        if ps_path.contains('\0') || has_uri_scheme(&ps_path) {
+            return Err(format!("不支持的外部编辑器路径: {}", ps_path));
+        }
 
         let elevated = win32::host_is_elevated();
-        // 仅在「提权 + PS 在盘」时才取令牌：路径缺失走 Default 分支，取来的令牌无处消费，
-        // 会泄漏句柄。取令牌失败的原因保留给 Fallback 分支留痕；启动失败由
-        // `PhotoshopToken` 臂按 #226 回落直连，两者都不静默。
-        let ps_exists = !ps_path.trim().is_empty() && Path::new(&ps_path).exists();
-        let token_result = if elevated && ps_exists {
-            win32::acquire_explorer_token()
-        } else {
-            Err(win32::TokenFailure::NotElevated)
-        };
-        let token_available = token_result.is_ok();
+        let ps_exists = !ps_path.trim().is_empty() && Path::new(&ps_path).is_file();
+        if !ps_exists {
+            // 回落用 false 区分（前端据此 toast，而非静默）。
+            for validated in &validated_paths {
+                launch_in_default_app(validated)?;
+            }
+            return Ok(false);
+        }
 
-        match plan_external_open(&ps_path, elevated, token_available) {
-            ExternalLaunch::PhotoshopToken => {
-                let token = token_result.expect("token_available=true 时令牌必在");
-                let launch = win32::launch_with_token(token, &ps_path, &validated_str)
-                    .map_err(|e| e.to_string());
-                finish_token_launch(launch, || spawn_photoshop_direct(&ps_path, &validated_str))
-            }
-            ExternalLaunch::PhotoshopDirect => {
-                // 非提权宿主直连，继承 Medium —— 现有行为。
-                spawn_photoshop_direct(&ps_path, &validated_str)?;
-                Ok(true)
-            }
-            ExternalLaunch::PhotoshopDirectFallback => {
-                // 降权失败回落直连：不静默 —— eprintln 留痕（失败步骤 + 错误码），PS 将继承 High IL。
-                let reason = token_result
-                    .as_ref()
-                    .err()
-                    .map(|e| e.to_string())
-                    .unwrap_or_else(|| "未知原因".to_string());
-                eprintln!(
-                    "[external-open] 提权宿主下令牌降权失败（{}），已回落直连：PS 将继承 High IL。",
-                    reason
-                );
-                spawn_photoshop_direct(&ps_path, &validated_str)?;
-                Ok(true)
-            }
-            ExternalLaunch::Default => {
-                // 回落用 false 区分（前端据此 toast，而非静默）。
-                launch_in_default_app(&validated).map(|_| false)
+        let chunks = chunk_launch_paths(&ps_path, &validated_strs, MAX_LAUNCH_CMD_LEN);
+        for chunk in chunks {
+            let token_result = if elevated {
+                win32::acquire_explorer_token()
+            } else {
+                Err(win32::TokenFailure::NotElevated)
+            };
+            let token_available = token_result.is_ok();
+
+            match plan_external_open(&ps_path, elevated, token_available) {
+                ExternalLaunch::PhotoshopToken => {
+                    let token = token_result.expect("token_available=true 时令牌必在");
+                    let launch = win32::launch_with_token(token, &ps_path, &chunk)
+                        .map_err(|e| e.to_string());
+                    finish_token_launch(launch, || spawn_editor_direct(&ps_path, &chunk))?;
+                }
+                ExternalLaunch::PhotoshopDirect => {
+                    spawn_editor_direct(&ps_path, &chunk)?;
+                }
+                ExternalLaunch::PhotoshopDirectFallback => {
+                    let reason = token_result
+                        .as_ref()
+                        .err()
+                        .map(|e| e.to_string())
+                        .unwrap_or_else(|| "未知原因".to_string());
+                    eprintln!(
+                        "[external-open] 提权宿主下令牌降权失败（{}），已回落直连：编辑器将继承 High IL。",
+                        reason
+                    );
+                    spawn_editor_direct(&ps_path, &chunk)?;
+                }
+                ExternalLaunch::Default => {
+                    for p in &chunk {
+                        launch_in_default_app(Path::new(p))?;
+                    }
+                    return Ok(false);
+                }
             }
         }
+        Ok(true)
     })
     .await
 }
 
 #[tauri::command]
 pub async fn open_in_photoshop_cmd(
-    file_path: String,
+    file_path: Option<String>,
+    file_paths: Option<Vec<String>>,
     custom_ps_path: Option<String>,
+    editor_path: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
-    open_in_photoshop_impl(file_path, custom_ps_path, &state).await
+    let paths = match file_paths {
+        Some(list) if !list.is_empty() => list,
+        _ => file_path.into_iter().collect(),
+    };
+    open_in_photoshop_impl(paths, editor_path, custom_ps_path, &state).await
+}
+
+/// 在系统文件管理器中定位并高亮指定照片文件（Finder / Explorer）。
+#[tauri::command]
+pub async fn reveal_in_file_manager_cmd(
+    app: tauri::AppHandle,
+    file_path: String,
+) -> Result<bool, String> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let validated = blocking("校验照片路径任务异常", move || {
+        validate_openable_photo_path(&file_path)
+    })
+    .await?;
+    app.opener()
+        .reveal_item_in_dir(&validated)
+        .map(|_| true)
+        .map_err(|e| format!("无法在文件管理器中显示照片: {}", e))
 }
 
 #[tauri::command]
@@ -370,10 +508,7 @@ async fn open_in_luminar_roundtrip_impl(
     let (validated, photoshop_path) = blocking("准备 Luminar 编辑任务异常", move || {
         let validated = validate_openable_photo_path(&file_path)?;
         let settings = db.load_settings().unwrap_or_default();
-        let photoshop_path = settings
-            .photoshop_path
-            .trim_matches(|c| c == '"' || c == '\'' || c == ' ')
-            .to_string();
+        let photoshop_path = resolve_photoshop_path_for_luminar(&settings);
         Ok::<_, String>((validated, photoshop_path))
     })
     .await?;
@@ -681,16 +816,22 @@ mod win32 {
             .collect()
     }
 
-    /// 用复制来的 Medium 令牌启动 PS 并把照片路径作为 argv 传入。
+    /// 用复制来的 Medium 令牌启动编辑器并把照片路径列表作为 argv 传入。
     ///
     /// 进程/线程句柄与令牌句柄用完即关；失败时关闭已返回的句柄并回 [`TokenFailure`]。
     pub fn launch_with_token(
         token: Token,
         ps_path: &str,
-        file_path: &str,
+        file_paths: &[String],
     ) -> Result<(), TokenFailure> {
         let app_name = to_wide(ps_path);
-        let mut command_line = to_wide(&format!("\"{}\" \"{}\"", ps_path, file_path));
+        let mut cmd = format!("\"{}\"", ps_path);
+        for file_path in file_paths {
+            cmd.push_str(" \"");
+            cmd.push_str(file_path);
+            cmd.push('"');
+        }
+        let mut command_line = to_wide(&cmd);
 
         let mut startup: StartupInfoW = unsafe { std::mem::zeroed() };
         startup.cb = std::mem::size_of::<StartupInfoW>() as u32;
@@ -757,7 +898,7 @@ mod win32 {
     pub fn launch_with_token(
         _token: Token,
         _ps_path: &str,
-        _file_path: &str,
+        _file_paths: &[String],
     ) -> Result<(), TokenFailure> {
         Err(TokenFailure::NotElevated)
     }
@@ -1036,7 +1177,12 @@ mod tests {
             .build()
             .unwrap();
 
-        let ps_res = rt.block_on(super::open_in_photoshop_impl(target.clone(), None, &state));
+        let ps_res = rt.block_on(super::open_in_photoshop_impl(
+            vec![target.clone()],
+            None,
+            None,
+            &state,
+        ));
         let direct_res = rt.block_on(super::open_in_default_app_cmd(target.clone()));
         let luminar_res = rt.block_on(super::open_in_luminar_roundtrip_impl(target, &state));
 
@@ -1046,6 +1192,88 @@ mod tests {
             luminar_res.is_err(),
             "open_in_luminar_roundtrip_cmd 必须拒绝 .bat"
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chunk_launch_paths_splits_batches_respecting_max_len() {
+        let paths: Vec<String> = (0..5)
+            .map(|i| format!("D:/Photos/Batch/DSC0000{}.ARW", i))
+            .collect();
+        let chunks = super::chunk_launch_paths("C:/Editor/app.exe", &paths, 85);
+        assert!(chunks.len() >= 2, "超过上限时应切分为多批: {:?}", chunks);
+        let flattened: Vec<String> = chunks.into_iter().flatten().collect();
+        assert_eq!(flattened, paths, "切分后不得丢失或重排任何路径");
+    }
+
+    #[test]
+    fn resolve_configured_editor_path_prefers_explicit_then_default_profile_then_legacy() {
+        let mut settings = crate::models::AppSettings::default();
+        settings.photoshop_path = "C:/Legacy/Photoshop.exe".to_string();
+        settings.external_editors = vec![
+            crate::models::ExternalEditorProfile {
+                id: "lr".to_string(),
+                name: "Lightroom".to_string(),
+                path: "C:/Adobe/Lightroom.exe".to_string(),
+                is_default: false,
+            },
+            crate::models::ExternalEditorProfile {
+                id: "c1".to_string(),
+                name: "Capture One".to_string(),
+                path: "C:/CaptureOne/CaptureOne.exe".to_string(),
+                is_default: true,
+            },
+        ];
+
+        assert_eq!(
+            super::resolve_configured_editor_path(
+                &settings,
+                Some("C:/Custom/Editor.exe".to_string()),
+                None
+            ),
+            "C:/Custom/Editor.exe"
+        );
+        assert_eq!(
+            super::resolve_configured_editor_path(&settings, None, None),
+            "C:/CaptureOne/CaptureOne.exe"
+        );
+
+        settings.external_editors.clear();
+        assert_eq!(
+            super::resolve_configured_editor_path(&settings, None, None),
+            "C:/Legacy/Photoshop.exe"
+        );
+    }
+
+    #[test]
+    fn open_in_photoshop_impl_rejects_batch_if_any_file_is_invalid() {
+        let dir = scratch_dir("batch_reject_invalid");
+        let good = dir.join("DSC0001.jpg");
+        let bad = dir.join("evil.bat");
+        std::fs::write(&good, b"jpg").unwrap();
+        std::fs::write(&bad, b"@echo off").unwrap();
+
+        let db = crate::db::Database::open(&dir.join("state.db")).unwrap();
+        let state = super::AppState::new(db);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        let res = rt.block_on(super::open_in_photoshop_impl(
+            vec![
+                good.to_string_lossy().to_string(),
+                bad.to_string_lossy().to_string(),
+            ],
+            None,
+            None,
+            &state,
+        ));
+        assert!(res.is_err(), "批量中包含非法文件类型时必须整体拒绝");
+
+        let empty_res = rt.block_on(super::open_in_photoshop_impl(vec![], None, None, &state));
+        assert!(empty_res.is_err(), "空路径列表必须返回错误");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
