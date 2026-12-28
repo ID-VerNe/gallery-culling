@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../services/api';
 import { useToast } from '../components/Toast';
 import { computeAutoTone } from '../utils/autoTone';
@@ -24,6 +24,16 @@ export function useAutoTone(opts: {
       全程数秒无任何反馈，按钮看起来像没生效。 */
   const [isAutoToning, setIsAutoToning] = useState(false);
 
+  /** 当前正在查看的照片 id 与采样请求序号：切图后丢弃迟到的采样结果与状态复位。 */
+  const currentGroupIdRef = useRef<string | undefined>(currentGroup?.id);
+  currentGroupIdRef.current = currentGroup?.id;
+  const autoToneSeqRef = useRef(0);
+
+  useEffect(() => {
+    autoToneSeqRef.current += 1;
+    setIsAutoToning(false);
+  }, [currentGroup?.id]);
+
   // The <img> currently rendered in the single-view viewport, so auto-tone can
   // sample the histogram without a fragile DOM query (F-15).
   const previewImageRef = useRef<HTMLImageElement | null>(null);
@@ -33,10 +43,17 @@ export function useAutoTone(opts: {
 
   const handleAutoTone = useCallback(async () => {
     if (!currentGroup || isAutoToning) return;
+    const photoId = currentGroup.id;
+    const seq = ++autoToneSeqRef.current;
+    const isCurrentRequest = () =>
+      currentGroupIdRef.current === photoId && autoToneSeqRef.current === seq;
+
     /** 采样并写入滑杆；失败返回 false（调用方决定回退，绝不静默）。 */
     const finish = (img: HTMLImageElement): boolean => {
+      if (!isCurrentRequest()) return true;
       const result = computeAutoTone(img);
       if (!result) return false;
+      if (!isCurrentRequest()) return true;
       // 自动调色同样是用户主动改动：自动保存开启时要落盘。
       onUserToneChange(result);
       setIsAutoToning(false);
@@ -47,12 +64,15 @@ export function useAutoTone(opts: {
       const tempImg = new Image();
       tempImg.crossOrigin = 'anonymous';
       tempImg.onload = () => {
+        if (!isCurrentRequest()) return;
         if (finish(tempImg)) return;
+        if (!isCurrentRequest()) return;
         // 副本也采不动（画布采样被拦截）→ 如实报错，不留「点了没反应」
         setIsAutoToning(false);
         toast.error('无法读取该照片的像素数据（画布采样被拦截），自动调色已取消。');
       };
       tempImg.onerror = () => {
+        if (!isCurrentRequest()) return;
         setIsAutoToning(false);
         toast.error('无法读取该照片的像素数据，自动调色已取消。');
       };
@@ -92,15 +112,18 @@ export function useAutoTone(opts: {
       setIsAutoToning(true);
       try {
         const prev = await api.getLumenPreview(rawPath, { width: 1024 });
+        if (!isCurrentRequest()) return;
         if (prev.previewPath) {
           loadAndFinish(api.toAssetUrl(prev.previewPath));
           return;
         }
       } catch (e) {
+        if (!isCurrentRequest()) return;
         console.warn('自动调色：LUMEN 预览取样失败', e);
       }
     }
 
+    if (!isCurrentRequest()) return;
     setIsAutoToning(false);
     toast.error(
       '无法读取该照片的像素数据：RAW 自动调色需要启用 LUMEN RAW 引擎（或同时选择 JPG 文件夹）。',

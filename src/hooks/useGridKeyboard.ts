@@ -47,9 +47,16 @@ export function useGridKeyboard(opts: {
   const anchorIndexRef = useRef(-1);
 
   const activeIds = useMemo(() => {
-    if (!multiSelectEnabled || selectedIds.size === 0) return new Set<string>();
-    return new Set(selectedIds);
-  }, [multiSelectEnabled, selectedIds]);
+    if (!multiSelectEnabled || selectedIds.size === 0 || groups.length === 0) {
+      return new Set<string>();
+    }
+    const visible = new Set(groups.map((g) => g.id));
+    const next = new Set<string>();
+    for (const id of selectedIds) {
+      if (visible.has(id)) next.add(id);
+    }
+    return next;
+  }, [multiSelectEnabled, selectedIds, groups]);
 
   const handleSearchKeyDown = useCallback(
     (e: ReactKeyboardEvent) => {

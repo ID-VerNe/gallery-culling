@@ -10,8 +10,16 @@
  * 否则整条 parity 会在一个坏掉的环境上判 PASS。这就是清单要维持的性质：
  * 每一条 check-*.mjs 的外部依赖都落在某条 ci 门禁的加载路径上。
  */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { depProblems, externalImports } from './check-gates-manifest.mjs';
+import {
+  depProblems,
+  externalImports,
+  main,
+  renderAgentsSection,
+} from './check-gates-manifest.mjs';
 
 const row = (name, bucket = 'ci') => ({ name, bucket });
 
@@ -163,5 +171,89 @@ describe('depProblems —— 每个 check-*.mjs 的外部依赖都要有人加�
     );
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain('vitest');
+  });
+
+  it('support 或 manual 档脚本与 ci 门禁共享同一外部依赖 → 绿', () => {
+    const sharedManifest = {
+      ci: [row('check-ci.mjs', 'ci')],
+      support: [row('check-support.mjs', 'support')],
+      manual: [row('check-manual.mjs', 'manual')],
+    };
+    const scripts = [
+      { name: 'check-ci.mjs', source: "import tw from 'tailwindcss';" },
+      { name: 'check-support.mjs', source: "import tw from 'tailwindcss';" },
+      { name: 'check-manual.mjs', source: "import tw from 'tailwindcss';" },
+    ];
+    expect(depProblems(scripts, sharedManifest)).toEqual([]);
+  });
+});
+
+describe('main —— 端到端批量调用 depProblems', () => {
+  function makeWorkspace({ ciSource, supportSource }) {
+    const root = mkdtempSync(join(tmpdir(), 'gates-manifest-main-'));
+    const scriptsDir = join(root, 'scripts');
+    const workflowsDir = join(root, '.github', 'workflows');
+    mkdirSync(scriptsDir, { recursive: true });
+    mkdirSync(workflowsDir, { recursive: true });
+
+    const testManifest = {
+      shards: [{ name: 'static' }],
+      ci: [{ name: 'check-ci.mjs', shard: 'static', cmd: ['node', 'scripts/check-ci.mjs'], why: 'ci' }],
+      manual: [],
+      support: [{ name: 'check-support.mjs', why: 'support' }],
+    };
+
+    writeFileSync(join(scriptsDir, 'gates.json'), JSON.stringify(testManifest, null, 2), 'utf8');
+    writeFileSync(join(scriptsDir, 'check-ci.mjs'), ciSource, 'utf8');
+    writeFileSync(join(scriptsDir, 'check-support.mjs'), supportSource, 'utf8');
+    writeFileSync(join(root, 'AGENTS.md'), `# AGENTS\n\n${renderAgentsSection(testManifest)}\n`, 'utf8');
+    writeFileSync(join(workflowsDir, 'ci.yml'), 'jobs:\n  gates:\n    strategy:\n      matrix:\n        shard: [static]\n', 'utf8');
+    return root;
+  }
+
+  function runMainQuiet(root) {
+    const logs = [];
+    const errors = [];
+    const origLog = console.log;
+    const origError = console.error;
+    console.log = (...args) => logs.push(args.join(' '));
+    console.error = (...args) => errors.push(args.join(' '));
+    try {
+      const code = main(['node', 'scripts/check-gates-manifest.mjs'], { root });
+      return { code, logs: logs.join('\n'), errors: errors.join('\n') };
+    } finally {
+      console.log = origLog;
+      console.error = origError;
+    }
+  }
+
+  it('support 脚本与 ci 脚本共享外部依赖时 main() 返回 0', () => {
+    const root = makeWorkspace({
+      ciSource: "import tw from 'tailwindcss';\nconsole.log(tw);\n",
+      supportSource: "import tw from 'tailwindcss';\nconsole.log(tw);\n",
+    });
+    try {
+      const { code, logs, errors } = runMainQuiet(root);
+      expect(code).toBe(0);
+      expect(logs).toContain('PASS');
+      expect(errors).toBe('');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('support 脚本引入未被任何 ci 脚本加载的外部依赖时 main() 返回 1 并点名包', () => {
+    const root = makeWorkspace({
+      ciSource: "import tw from 'tailwindcss';\nconsole.log(tw);\n",
+      supportSource: "import pad from 'left-pad';\nconsole.log(pad);\n",
+    });
+    try {
+      const { code, errors } = runMainQuiet(root);
+      expect(code).toBe(1);
+      expect(errors).toContain('left-pad');
+      expect(errors).toContain('check-support.mjs');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

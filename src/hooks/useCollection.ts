@@ -79,6 +79,40 @@ export function useCollection() {
     [filteredIndices, filteredGroups],
   );
 
+  const visibleIdSet = useMemo(
+    () => new Set(visibleGroups.map((g) => g.id)),
+    [visibleGroups],
+  );
+
+  /**
+   * 仅保留当前可见宫格内的选中项：搜索或筛选收窄后，下游批量动作与计数
+   * 在同一渲染帧内即拿不到已隐藏的旧 id，避免误改屏幕外的照片。
+   */
+  const visibleSelectedIds = useMemo(() => {
+    if (selectedIds.size === 0) return selectedIds;
+    const next = new Set<string>();
+    for (const id of selectedIds) {
+      if (visibleIdSet.has(id)) next.add(id);
+    }
+    return next.size === selectedIds.size ? selectedIds : next;
+  }, [selectedIds, visibleIdSet]);
+
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (visibleIdSet.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [visibleIdSet]);
+
   const selectedVisibleIndex = useMemo(
     () => filteredIndices.indexOf(selectedIndex),
     [filteredIndices, selectedIndex],
@@ -225,6 +259,7 @@ export function useCollection() {
     /** FR-06：查询解析结果，供宫格显示「N 个条件 / 错误提示」。 */
     queryParse,
     selectedIds,
+    visibleSelectedIds,
     gridSearch,
     gridSearchOpen,
     gridSearchFocusToken,

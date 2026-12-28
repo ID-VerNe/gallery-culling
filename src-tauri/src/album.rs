@@ -170,6 +170,27 @@ fn is_raw_path(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// 路径扩展名是否属于本应用支持的照片格式（复用 `scanner` 单一白名单）。
+fn is_supported_photo_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(crate::scanner::is_supported_photo_extension)
+        .unwrap_or(false)
+}
+
+/// 仅当路径本身与 `canonicalize` 后的真实目标均为受支持照片格式的普通文件时返回元数据，
+/// 防止不受信任的 `.galleryalbum` 将 `.bat`/`.exe`/`.lnk`/`.sh`/`.txt` 或指向非图片的符号链接带入图库 UI。
+fn existing_photo_metadata(path: &Path) -> Option<fs::Metadata> {
+    if !is_supported_photo_path(path) {
+        return None;
+    }
+    let canonical = fs::canonicalize(path).ok()?;
+    if !is_supported_photo_path(&canonical) {
+        return None;
+    }
+    fs::metadata(&canonical).ok().filter(|m| m.is_file())
+}
+
 /// 校验文档数量（写之前与读之后都要过，前端不该是唯一的守门人）。
 pub fn check_document_count(n: usize) -> Result<(), String> {
     if n > ALBUM_MAX_DOCUMENTS {
@@ -256,11 +277,9 @@ pub fn resolve_documents(album_path: &Path, docs: &[AlbumDoc]) -> Vec<ResolvedDo
     let dir = album_dir(album_path);
     let one = |d: &AlbumDoc| -> ResolvedDoc {
         let resolved = resolve_source(dir, &d.source);
-        let meta = fs::metadata(&resolved).ok().filter(|m| m.is_file());
+        let meta = existing_photo_metadata(&resolved);
         let jpg = d.jpg.as_deref().map(|s| resolve_source(dir, s));
-        let jpg_meta = jpg
-            .as_ref()
-            .and_then(|p| fs::metadata(p).ok().filter(|m| m.is_file()));
+        let jpg_meta = jpg.as_deref().and_then(existing_photo_metadata);
         // EXIF：与扫描/水印同一顺序（ADR-010，issue #144）—— 配对 JPG 优先，
         // 坏了回落主路径。stat 守卫保留：选片集记录可能指向已删文件，
         // 不存在的路径不进读取（存在性另喂 exists/jpg_exists 字段）。
@@ -906,6 +925,72 @@ mod tests {
             std::ptr::eq(pool, exif_pool().expect("第二次也应拿到同一个池")),
             "池应只建一次"
         );
+    }
+
+    #[test]
+    fn resolve_documents_accepts_supported_photos_and_rejects_non_image_files() {
+        let dir = scratch("photo_allowlist");
+        let album = dir.join("pick.galleryalbum");
+
+        for name in ["ok.jpg", "ok.ARW", "edited.tif"] {
+            fs::write(dir.join(name), b"photo").unwrap();
+        }
+        for name in ["evil.bat", "tool.exe", "shortcut.lnk", "run.sh", "note.txt"] {
+            fs::write(dir.join(name), b"not-a-photo").unwrap();
+        }
+        fs::create_dir(dir.join("dir.jpg")).unwrap();
+
+        let mut docs = vec![
+            doc("ok.jpg", 0, "none", ""),
+            doc("ok.ARW", 0, "none", ""),
+            doc("edited.tif", 0, "none", ""),
+            doc("evil.bat", 0, "none", ""),
+            doc("tool.exe", 0, "none", ""),
+            doc("shortcut.lnk", 0, "none", ""),
+            doc("run.sh", 0, "none", ""),
+            doc("note.txt", 0, "none", ""),
+            doc("dir.jpg", 0, "none", ""),
+        ];
+        // 配对 jpg 指向非图片文件时，主照片仍存在，但 jpg_exists 必须为 false 且 jpg_path 为 None
+        let mut bad_pair = doc("ok.ARW", 0, "none", "");
+        bad_pair.jpg = Some("evil.bat".to_string());
+        docs.push(bad_pair);
+
+        let out = resolve_documents(&album, &docs);
+        assert!(out[0].exists, ".jpg 应被接受");
+        assert!(out[1].exists, ".ARW 应被接受");
+        assert!(out[2].exists, ".tif 应被接受");
+        for (idx, name) in [
+            (3, "evil.bat"),
+            (4, "tool.exe"),
+            (5, "shortcut.lnk"),
+            (6, "run.sh"),
+            (7, "note.txt"),
+            (8, "dir.jpg"),
+        ] {
+            assert!(!out[idx].exists, "非图片或目录 {} 不得标为存在", name);
+        }
+        assert!(out[9].exists, "合法主路径仍应存在");
+        assert!(!out[9].jpg_exists, "非图片配对 jpg 不得标为存在");
+        assert_eq!(out[9].jpg_path, None, "非图片配对 jpg 不得下发 jpg_path");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_documents_rejects_symlink_pointing_to_non_image() {
+        let dir = scratch("symlink_non_image");
+        let album = dir.join("pick.galleryalbum");
+        let target = dir.join("payload.bat");
+        let link = dir.join("disguised.jpg");
+        fs::write(&target, b"@echo off\n").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let out = resolve_documents(&album, &[doc("disguised.jpg", 0, "none", "")]);
+        assert!(!out[0].exists, "指向非图片目标的符号链接不得被当作有效照片");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// 真实 RAW_ONLY 集合的打开耗时（没有配对 JPG，只能读主路径）。

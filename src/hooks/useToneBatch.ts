@@ -12,7 +12,7 @@
  * 额外多一条：**成功的目标要清掉未保存的旧编辑** —— 否则 `toneMap` 里的旧值
  * 会遮蔽刚写入的基线，用户切过去看到的是套用前的调色。
  */
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { api } from '../services/api';
 import { useToast } from '../components/Toast';
 import { groupPath } from '../utils/groupPath';
@@ -53,6 +53,8 @@ export interface UseToneBatchOptions {
 }
 
 export interface ToneBatchResult {
+  /** 实际将被写入的目标张数（可见选中集合排除源照片，按 id 与归一化路径去重）。 */
+  toneTargetCount: number;
   toneBatchProgress: ToneBatchProgress | null;
   toneBatchCancelling: boolean;
   /** 最近一次批量的真失败；null = 没跑过或全部成功。 */
@@ -93,24 +95,29 @@ export function useToneBatch({
     setCancelling(true);
   }, []);
 
+  const targets = useMemo(() => {
+    if (selectedIds.size === 0) return [];
+    const sourcePath = groupPath(sourceGroup);
+    const normalizedSource = sourcePath ? normalizeFilePath(sourcePath) : null;
+    // 目标 = 选中 ∩ 当前可见集合，且排除源本身。
+    // 排除同时按 id 与归一化路径：同一张照片可能在两个集合里拿到不同写法的路径。
+    return filteredGroups.filter((g) => {
+      if (!selectedIds.has(g.id)) return false;
+      if (sourceGroup && g.id === sourceGroup.id) return false;
+      const p = groupPath(g);
+      if (normalizedSource && p && normalizeFilePath(p) === normalizedSource) {
+        return false;
+      }
+      return true;
+    });
+  }, [filteredGroups, selectedIds, sourceGroup]);
+
   const runApplyTone = useCallback(
     async (opts?: { writeLumen?: boolean }) => {
       if (runningRef.current) return;
       if (!tone) return;
       const writeLumen = opts?.writeLumen ?? false;
 
-      const sourcePath = groupPath(sourceGroup);
-      // 目标 = 选中 ∩ 当前筛选，且排除源本身。
-      // 排除同时按 id 与归一化路径：同一张照片可能在两个集合里拿到不同写法的路径。
-      const targets = filteredGroups.filter((g) => {
-        if (!selectedIds.has(g.id)) return false;
-        if (sourceGroup && g.id === sourceGroup.id) return false;
-        const p = groupPath(g);
-        if (sourcePath && p && normalizeFilePath(p) === normalizeFilePath(sourcePath)) {
-          return false;
-        }
-        return true;
-      });
       if (targets.length === 0) return;
 
       runningRef.current = true;
@@ -124,8 +131,10 @@ export function useToneBatch({
       /**
        * 警告按原因聚合：引擎未启用时 200 张会给出一模一样的警告，
        * 逐条攒下来只会得到 200 条噪音。计数后压成一句。
+       * 受影响的照片张数另用 Set<string> 统计，不与唯一文案条数混淆。
        */
       const warnCounts = new Map<string, number>();
+      const warnedPhotoIds = new Set<string>();
       const succeeded: string[] = [];
       let ok = 0;
 
@@ -150,6 +159,7 @@ export function useToneBatch({
             ok++;
             // XMP 成功但引擎侧没成：不算失败（互操作底线已达成），但必须留档。
             if (!report.lumenApplied && report.warnings.length > 0) {
+              warnedPhotoIds.add(g.id);
               for (const w of report.warnings) {
                 warnCounts.set(w, (warnCounts.get(w) ?? 0) + 1);
               }
@@ -198,14 +208,15 @@ export function useToneBatch({
       }
       if (warned.length > 0) {
         toast.info(
-          `${warned.length} 张的 LUMEN 工程未更新（XMP 已写入）：${warned[0]}`,
+          `${warnedPhotoIds.size} 张的 LUMEN 工程未更新（XMP 已写入）：${warned[0]}`,
         );
       }
     },
-    [filteredGroups, selectedIds, sourceGroup, tone, onGroupPatched, onToneDiscarded, toast],
+    [targets, tone, onGroupPatched, onToneDiscarded, toast],
   );
 
   return {
+    toneTargetCount: targets.length,
     toneBatchProgress: progress,
     toneBatchCancelling: cancelling,
     toneBatchFailures: failures,
