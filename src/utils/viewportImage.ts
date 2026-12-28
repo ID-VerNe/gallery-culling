@@ -29,14 +29,24 @@ export interface ResolvedViewportImage {
  * @param lumen      LUMEN 预览结果（只取 url）
  * @param lumenBroken latch：预览曾渲染成功但随后加载失败（陈旧缓存）
  */
+/**
+ * 为重试 URL 追加缓存穿透查询参数，避免 WebView 复用坏掉的缓存响应。
+ */
+function withRetryToken(url: string | null, retryToken: number): string | null {
+  if (!url || retryToken <= 0) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}retry=${retryToken}`;
+}
+
 export function resolveViewportImage(
   group: PhotoGroupInfo | undefined,
   lumen: { url: string | null },
-  lumenBroken: boolean,
+  broken: boolean,
+  retryToken = 0,
 ): ResolvedViewportImage {
   const hasJpg = Boolean(group?.jpg?.path);
   const hasRaw = Boolean(group?.raw?.path);
-  const lumenActive = Boolean(lumen.url && !lumenBroken);
+  const lumenActive = Boolean(lumen.url && !broken);
   // RAW-only（无 JPG）分组：引擎不可用时不再回落 .NEF 资产 URL（C2，会永久破图）。
   const rawOnly = !hasJpg && hasRaw;
   const legacySrc = group?.jpg?.path
@@ -44,8 +54,15 @@ export function resolveViewportImage(
     : group?.raw?.path
     ? api.toAssetUrl(group.raw.path)
     : null;
+  const baseSrc = broken
+    ? null
+    : rawOnly
+    ? lumenActive
+      ? lumen.url
+      : null
+    : legacySrc;
   return {
-    src: rawOnly ? (lumenActive ? lumen.url : null) : legacySrc,
+    src: withRetryToken(baseSrc, retryToken),
     rawOnly,
     lumenActive,
   };

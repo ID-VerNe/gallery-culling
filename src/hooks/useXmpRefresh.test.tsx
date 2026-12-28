@@ -338,7 +338,7 @@ describe('useXmpRefresh —— 触发与去重', () => {
 /* -------------------------------------------------------------------------- */
 
 describe('useXmpRefresh —— 结果落地', () => {
-  it('只有 baselined / unchanged：一句话都不说（升级用户首次刷新不刷屏）', async () => {
+  it('自动聚焦刷新且只有 baselined / unchanged：一句话都不说（升级用户首次刷新不刷屏）', async () => {
     mockInvokeCommand('refresh_from_xmp_cmd', {
       checked: 10000,
       unchanged: 0,
@@ -348,11 +348,68 @@ describe('useXmpRefresh —— 结果落地', () => {
       failed: [],
     });
     const { result, patched } = setup({ groups: [group('A')] });
-    await manualRefresh(result);
+    await focusAndSettle();
 
     expect(toastCalls).toHaveLength(0);
     expect(patched).toHaveLength(0);
     expect(result.current.conflicts).toBeNull();
+  });
+
+  it('手动 refreshNow() 在无已加载照片时给出提示，不发 IPC', async () => {
+    const { result } = setup({ groups: [] });
+    await manualRefresh(result);
+
+    expect(refreshCalls()).toHaveLength(0);
+    expect(toastCalls).toHaveLength(1);
+    expect(toastCalls[0].kind).toBe('info');
+    expect(toastCalls[0].message).toContain('没有已加载的照片');
+  });
+
+  it('手动 refreshNow() 无任何变化时给出「已是最新」info 提示', async () => {
+    mockInvokeCommand('refresh_from_xmp_cmd', {
+      checked: 5,
+      unchanged: 5,
+      baselined: 0,
+      adopted: [],
+      conflicts: [],
+      failed: [],
+    });
+    const { result } = setup({ groups: [group('A')] });
+    await manualRefresh(result);
+
+    expect(toastCalls).toHaveLength(1);
+    expect(toastCalls[0].kind).toBe('info');
+    expect(toastCalls[0].message).toContain('已是最新');
+  });
+
+  it('dbError 与 failed 分别展示独立错误提示（数据库错误不误报为文件被占用）', async () => {
+    mockInvokeCommand('refresh_from_xmp_cmd', {
+      ...emptyReport(),
+      dbError: '读取 XMP 游标失败：database is locked',
+      failed: [],
+    });
+    const { result } = setup({ groups: [group('A')] });
+    await manualRefresh(result);
+
+    expect(toastCalls).toHaveLength(1);
+    expect(toastCalls[0].kind).toBe('error');
+    expect(toastCalls[0].message).toContain('本地数据库');
+    expect(toastCalls[0].message).not.toContain('文件被占用或已删除');
+
+    toastCalls.length = 0;
+    mockInvokeCommand('refresh_from_xmp_cmd', {
+      ...emptyReport(),
+      dbError: '写入 XMP 刷新状态失败：disk I/O error',
+      failed: ['D:/shoot/RAW/B.ARW'],
+    });
+    await manualRefresh(result);
+
+    expect(toastCalls).toHaveLength(2);
+    expect(toastCalls[0].kind).toBe('error');
+    expect(toastCalls[0].message).toContain('本地数据库');
+    expect(toastCalls[1].kind).toBe('error');
+    expect(toastCalls[1].message).toContain('B.ARW');
+    expect(toastCalls[1].message).toContain('文件被占用或已删除');
   });
 
   it('adopted：按路径回填星级/旗标/色标，并清掉未同步角标', async () => {

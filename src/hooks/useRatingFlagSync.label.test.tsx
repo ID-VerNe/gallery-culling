@@ -6,6 +6,8 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { TaskMutexProvider } from './useTaskMutex';
 import { useRatingFlagSync } from './useRatingFlagSync';
 import { invokeCalls, mockInvokeCommand } from '../test/setup';
 import { makeGroup, rawFile } from '../test/factories';
@@ -20,15 +22,21 @@ const group = (overrides: Partial<PhotoGroupInfo> = {}) =>
     ...overrides,
   });
 
+const wrapper = ({ children }: { children: ReactNode }) => (
+  <TaskMutexProvider>{children}</TaskMutexProvider>
+);
+
 function setup(g: PhotoGroupInfo) {
   mockInvokeCommand('update_rating_flag_cmd', true);
   const onGroupPatched = vi.fn();
-  const { result } = renderHook(() =>
-    useRatingFlagSync({
-      currentGroup: g,
-      onGroupPatched,
-      selectedCount: 1,
-    }),
+  const { result } = renderHook(
+    () =>
+      useRatingFlagSync({
+        currentGroup: g,
+        onGroupPatched,
+        selectedCount: 1,
+      }),
+    { wrapper },
   );
   return { result, onGroupPatched };
 }
@@ -93,12 +101,14 @@ describe('色标写入', () => {
 
   it('多选时进入批量确认而不是逐张写盘', () => {
     mockInvokeCommand('update_rating_flag_cmd', true);
-    const { result } = renderHook(() =>
-      useRatingFlagSync({
-        currentGroup: group(),
-        onGroupPatched: vi.fn(),
-        selectedCount: 3,
-      }),
+    const { result } = renderHook(
+      () =>
+        useRatingFlagSync({
+          currentGroup: group(),
+          onGroupPatched: vi.fn(),
+          selectedCount: 3,
+        }),
+      { wrapper },
     );
 
     act(() => {

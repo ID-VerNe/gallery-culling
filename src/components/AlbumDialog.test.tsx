@@ -99,6 +99,12 @@ describe('AlbumDialog —— 保存范围', () => {
     setup({ saving: true });
     expect(screen.getByRole('button', { name: /存为选片集/ })).toBeDisabled();
     expect(screen.getByRole('button', { name: '打开选片集' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '关闭' })).toBeDisabled();
+  });
+
+  it('打开选片集进行中时底部关闭按钮同样禁用', () => {
+    setup({ opening: true });
+    expect(screen.getByRole('button', { name: '关闭' })).toBeDisabled();
   });
 });
 

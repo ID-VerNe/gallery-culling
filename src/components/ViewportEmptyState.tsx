@@ -1,6 +1,7 @@
 import React from 'react';
 import { ArrowRight, Camera, Folder, FolderOpen } from 'lucide-react';
 import type { ViewportEmptyState } from './PreviewViewport';
+import { isSameDir } from '../utils/pathNormalize';
 
 interface ViewportEmptyStateProps {
   /** Copy + optional action, decided by the shell (shared with all three viewports). */
@@ -22,7 +23,7 @@ export const ViewportEmptyStateView: React.FC<ViewportEmptyStateProps> = ({
   variant = 'full',
 }) => {
   if (variant === 'pane') {
-    // Half width: short, single-line description, no CTA.
+    // Half width: short description + optional retry/recovery CTA when provided.
     return (
       <div className="flex-1 flex flex-col items-center justify-center bg-background-surface-hover text-white/60 p-4 text-center">
         <div className="w-10 h-10 rounded-xl bg-background-surface-hover border border-border-default flex items-center justify-center mb-3">
@@ -30,6 +31,16 @@ export const ViewportEmptyStateView: React.FC<ViewportEmptyStateProps> = ({
         </div>
         <h3 className="text-sm font-medium text-white mb-1">{emptyState.title}</h3>
         <p className="text-[11px] text-white/60 leading-snug">{emptyState.description}</p>
+        {emptyState.onAction && (
+          <button
+            type="button"
+            onClick={emptyState.onAction}
+            className="focus-ring mt-3 px-3 py-1.5 bg-white hover:bg-white/90 text-black active:scale-[0.96] rounded-md text-[11px] font-semibold transition-transform"
+            aria-label={emptyState.actionLabel ?? '重试'}
+          >
+            {emptyState.actionLabel ?? '重试'}
+          </button>
+        )}
       </div>
     );
   }
@@ -63,29 +74,47 @@ export const ViewportEmptyStateView: React.FC<ViewportEmptyStateProps> = ({
           <div className="w-full text-left" data-testid="empty-state-recent-folders">
             <div className="text-[11px] text-white/50 mb-2 px-1">最近打开</div>
             <div className="flex flex-col gap-1">
-              {recentFolders.slice(0, 5).map((entry) => (
-                <button
-                  key={`${entry.jpgFolder}|${entry.rawFolder}`}
-                  type="button"
-                  onClick={() => emptyState.onSelectRecentFolder?.(entry)}
-                  title={entry.jpgFolder}
-                  className="focus-ring w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-background-surface-hover text-left transition-colors group"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <Folder
-                      className="w-4 h-4 text-white/50 group-hover:text-white shrink-0 transition-colors"
+              {recentFolders.slice(0, 5).map((entry) => {
+                const hasSeparateRaw =
+                  Boolean(entry.rawFolder) && !isSameDir(entry.jpgFolder, entry.rawFolder);
+                return (
+                  <button
+                    key={`${entry.jpgFolder}|${entry.rawFolder}`}
+                    type="button"
+                    onClick={() => emptyState.onSelectRecentFolder?.(entry)}
+                    title={
+                      hasSeparateRaw
+                        ? `JPG: ${entry.jpgFolder}\nRAW: ${entry.rawFolder}`
+                        : entry.jpgFolder
+                    }
+                    className="focus-ring w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-background-surface-hover text-left transition-colors group"
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                      <Folder
+                        className="w-4 h-4 text-white/50 group-hover:text-white mt-0.5 shrink-0 transition-colors"
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs text-white/85 group-hover:text-white font-medium truncate">
+                          {entry.label}
+                        </div>
+                        <div className="text-[11px] font-mono text-white/50 truncate">
+                          {entry.jpgFolder}
+                        </div>
+                        {hasSeparateRaw && (
+                          <div className="text-[10px] font-mono text-white/40 truncate">
+                            RAW: {entry.rawFolder}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <ArrowRight
+                      className="w-3.5 h-3.5 text-white/40 group-hover:text-white shrink-0 transition-colors"
                       aria-hidden="true"
                     />
-                    <span className="text-xs text-white/85 group-hover:text-white truncate">
-                      {entry.label}
-                    </span>
-                  </div>
-                  <ArrowRight
-                    className="w-3.5 h-3.5 text-white/40 group-hover:text-white shrink-0 transition-colors"
-                    aria-hidden="true"
-                  />
-                </button>
-              ))}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </>

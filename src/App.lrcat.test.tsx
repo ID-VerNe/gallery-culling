@@ -108,4 +108,23 @@ describe('App —— Lightroom 导入', () => {
       coalesce: false,
     });
   });
+
+  it('关闭 Lightroom 导入弹窗时清理上次读取的 report 与 plan', async () => {
+    mockStartup();
+    const scanBtn = await renderApp();
+    fireEvent.click(scanBtn);
+    await screen.findAllByText('IMG_0001');
+
+    fireEvent.click(screen.getByRole('button', { name: '导入 Lightroom 目录' }));
+    openMock.mockResolvedValueOnce('D:/LR/Lightroom Catalog.lrcat');
+    fireEvent.click(await screen.findByRole('button', { name: /选择目录/ }));
+    await screen.findByRole('button', { name: '导入 1 张' });
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '导入 1 张' })).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: '导入 Lightroom 目录' }));
+    expect(await screen.findByRole('button', { name: /选择目录/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '导入 1 张' })).toBeNull();
+  });
 });

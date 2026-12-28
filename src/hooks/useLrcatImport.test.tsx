@@ -412,4 +412,115 @@ describe('useLrcatImport —— 写盘', () => {
       { id: 'D:/shoot/A', patch: { rating: 0, flag: 'reject', label: 'Red' } },
     ]);
   });
+
+  it('导入成功后向撤销栈压入单条 CullCommand，并标记同步/未同步状态', async () => {
+    mockInvokeCommand('update_rating_flag_cmd', (args) => {
+      const a = args as { filePath: string };
+      if (a.filePath.includes('B.ARW')) throw new Error('磁盘只读');
+      return true;
+    });
+    const pushed: unknown[] = [];
+    const synced: string[] = [];
+    const unsynced: string[] = [];
+    const groups = [group('A'), group('B', { rating: 3 })];
+    const { result } = renderHook(
+      () =>
+        useLrcatImport({
+          groups,
+          onGroupPatched: () => {},
+          pushCommand: (cmd) => pushed.push(cmd),
+          markSynced: (id) => synced.push(id),
+          markUnsynced: (id) => unsynced.push(id),
+        }),
+      { wrapper },
+    );
+
+    openMock.mockResolvedValueOnce('D:/LR/Lightroom Catalog.lrcat');
+    mockInvokeCommand(
+      'read_lrcat_cmd',
+      readResult([
+        photo({ path: 'D:/shoot/A.ARW', rating: 5, flag: 'pick', label: 'Red' }),
+        photo({ path: 'D:/shoot/B.ARW', rating: 1, flag: 'none', label: '' }),
+      ]),
+    );
+    await act(async () => {
+      await result.current.pick();
+    });
+    await act(async () => {
+      await result.current.apply(true);
+    });
+
+    expect(synced).toEqual(['D:/shoot/A']);
+    expect(unsynced).toEqual(['D:/shoot/B']);
+    expect(pushed).toHaveLength(1);
+    expect(pushed[0]).toMatchObject({
+      summary: '从 Lightroom 导入 1 张',
+      items: [
+        {
+          id: 'D:/shoot/A',
+          path: 'D:/shoot/A.ARW',
+          before: { rating: 0, flag: 'none', label: '' },
+          after: { rating: 5, flag: 'pick', label: 'Red' },
+        },
+      ],
+    });
+    // 已成功的 A 从 plan.items 中裁剪，重试只写剩余的 B
+    expect(result.current.plan?.items.map((item) => item.group.id)).toEqual(['D:/shoot/B']);
+  });
+
+  it('取消时也会裁剪已成功项，避免再次点击导入重复写入', async () => {
+    let resolveFirst: (v: boolean) => void = () => {};
+    mockInvokeCommand('update_rating_flag_cmd', () => {
+      if (writeCalls().length === 1) {
+        return new Promise<boolean>((r) => {
+          resolveFirst = r;
+        });
+      }
+      return true;
+    });
+    const pushed: unknown[] = [];
+    const { result } = renderHook(
+      () =>
+        useLrcatImport({
+          groups: [group('A'), group('B')],
+          onGroupPatched: () => {},
+          pushCommand: (cmd) => pushed.push(cmd),
+        }),
+      { wrapper },
+    );
+
+    openMock.mockResolvedValueOnce('D:/LR/Lightroom Catalog.lrcat');
+    mockInvokeCommand(
+      'read_lrcat_cmd',
+      readResult([
+        photo({ path: 'D:/shoot/A.ARW', rating: 5 }),
+        photo({ path: 'D:/shoot/B.ARW', rating: 4 }),
+      ]),
+    );
+    await act(async () => {
+      await result.current.pick();
+    });
+
+    let done: Promise<number> | null = null;
+    act(() => {
+      done = result.current.apply(true);
+    });
+    await act(async () => {
+      result.current.cancel();
+      resolveFirst(true);
+      await done;
+    });
+
+    expect(pushed).toHaveLength(1);
+    expect(result.current.plan?.items.map((item) => item.group.id)).toEqual(['D:/shoot/B']);
+
+    // 再次导入只写 B，不重复写 A
+    await act(async () => {
+      await result.current.apply(true);
+    });
+    expect(writeCalls().map((c) => (c.args as { filePath: string }).filePath)).toEqual([
+      'D:/shoot/A.ARW',
+      'D:/shoot/B.ARW',
+    ]);
+  });
 });

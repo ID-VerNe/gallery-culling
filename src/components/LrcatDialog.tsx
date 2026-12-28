@@ -12,7 +12,7 @@
  *   （整库几十万张），默认展开会把真正的信息淹掉；但完全不给入口，用户就
  *   无法回答「我明明在 LR 里标了」。
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Database } from 'lucide-react';
 import { Modal } from './Modal';
 import { fileNameOf } from '../utils/pathNormalize';
@@ -58,6 +58,12 @@ export const LrcatDialog: React.FC<LrcatDialogProps> = ({
 }) => {
   const [overwrite, setOverwrite] = useState(false);
   const [showUnmatched, setShowUnmatched] = useState(false);
+
+  // 关闭弹窗或切换目录报告时一律复位危险开关与展开态，确保「覆盖」默认关。
+  useEffect(() => {
+    setOverwrite(false);
+    setShowUnmatched(false);
+  }, [isOpen, report]);
 
   const writePlan = plan
     ? selectLrcatWrites(plan.items, overwrite)

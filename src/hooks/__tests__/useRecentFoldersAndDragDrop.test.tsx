@@ -210,6 +210,38 @@ describe('ViewportEmptyStateView —— 拖放提示与最近打开快捷列表'
     fireEvent.click(buttons[0]);
     expect(onSelect).toHaveBeenCalledWith(entries[0]);
   });
+
+  it('空态最近文件夹渲染完整 jpgFolder 与独立 rawFolder，区分同名目录', () => {
+    const entries: RecentFolderEntry[] = [
+      makeRecent(1, {
+        jpgFolder: 'D:\\CardA\\DCIM',
+        rawFolder: 'D:\\CardA\\RAW',
+        label: 'DCIM',
+      }),
+      makeRecent(2, {
+        jpgFolder: 'E:\\CardB\\DCIM',
+        rawFolder: 'E:\\CardB\\DCIM',
+        label: 'DCIM',
+      }),
+    ];
+    const state = selectViewportEmptyState({
+      totalCount: 0,
+      filteredCount: 0,
+      onBrowseAuto: vi.fn(),
+      onShowAll: vi.fn(),
+      recentFolders: entries,
+      onSelectRecentFolder: vi.fn(),
+    });
+
+    render(<ViewportEmptyStateView emptyState={state} />);
+    const list = screen.getByTestId('empty-state-recent-folders');
+    expect(list.textContent).toContain('D:\\CardA\\DCIM');
+    expect(list.textContent).toContain('RAW: D:\\CardA\\RAW');
+    expect(list.textContent).toContain('E:\\CardB\\DCIM');
+    const buttons = list.querySelectorAll('button');
+    expect(buttons[0].getAttribute('title')).toContain('RAW: D:\\CardA\\RAW');
+    expect(buttons[1].getAttribute('title')).toBe('E:\\CardB\\DCIM');
+  });
 });
 
 describe('App 集成 —— 窗口拖放与最近文件夹一键打开', () => {
@@ -257,6 +289,7 @@ describe('App 集成 —— 窗口拖放与最近文件夹一键打开', () => {
       jpgFolder: 'D:/DropShoot',
       rawFolder: 'D:/DropShoot',
     });
+    expect(screen.getByText(/已忽略其余 1 项/)).toBeInTheDocument();
   });
 
   it('扫描进行中拖入新文件夹时被互斥拦截并弹提示，不中断当前扫描', async () => {
@@ -314,7 +347,7 @@ describe('App 集成 —— 窗口拖放与最近文件夹一键打开', () => {
     mockInvokeError('probe_folder_cmd', new Error('文件夹不存在或不是有效目录：D:\\DeletedShoot'));
 
     render(<App />);
-    const quickOpenBtn = await screen.findByRole('button', { name: 'DeletedShoot' });
+    const quickOpenBtn = await screen.findByRole('button', { name: /DeletedShoot/ });
     fireEvent.click(quickOpenBtn);
 
     await waitFor(() =>
@@ -324,10 +357,90 @@ describe('App 集成 —— 窗口拖放与最近文件夹一键打开', () => {
     fireEvent.click(screen.getByRole('button', { name: '移除记录' }));
 
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'DeletedShoot' })).toBeNull(),
+      expect(screen.queryByRole('button', { name: /DeletedShoot/ })).toBeNull(),
     );
     const saved = (lastInvokeArgs('save_settings_cmd') as { settings: { recentFolders: RecentFolderEntry[] } })
       .settings;
     expect(saved.recentFolders).toEqual([]);
+  });
+
+  it('独立 RAW 目录缺失时打开移除记录确认框；扫描临时报错时不弹出移除确认框', async () => {
+    const missingRaw = makeRecent(1, {
+      jpgFolder: 'D:\\Shoot\\JPG',
+      rawFolder: 'D:\\Shoot\\MissingRAW',
+      label: 'ShootWithMissingRaw',
+    });
+    mockAppStartup({ recentFolders: [missingRaw] });
+    mockInvokeCommand('probe_folder_cmd', (args) => {
+      const folder = String((args as { folder?: string })?.folder ?? '');
+      if (folder.includes('MissingRAW')) {
+        throw new Error(`文件夹不存在或不是有效目录：${folder}`);
+      }
+      return { mode: 'jpg_only', jpgCount: 3, rawCount: 0, subdirCount: 0 };
+    });
+
+    const { unmount } = render(<App />);
+    const btn = await screen.findByRole('button', { name: /ShootWithMissingRaw/ });
+    fireEvent.click(btn);
+
+    await waitFor(() =>
+      expect(screen.getByText('移除失效的最近文件夹')).toBeInTheDocument(),
+    );
+    unmount();
+
+    // 扫描临时失败（目录均存在，但 scan_folders_cmd 抛错）→ 不应弹移除确认框
+    const validRecent = makeRecent(2, {
+      jpgFolder: 'D:\\ValidShoot',
+      rawFolder: 'D:\\ValidShoot',
+      label: 'ValidShoot',
+    });
+    mockAppStartup({ recentFolders: [validRecent] });
+    mockInvokeCommand('probe_folder_cmd', {
+      mode: 'mixed',
+      jpgCount: 2,
+      rawCount: 2,
+      subdirCount: 0,
+    });
+    mockInvokeError('scan_folders_cmd', new Error('I/O timeout'));
+
+    render(<App />);
+    const validBtn = await screen.findByRole('button', { name: /ValidShoot/ });
+    fireEvent.click(validBtn);
+
+    await waitFor(() => expect(screen.getByText(/扫描失败/)).toBeInTheDocument());
+    expect(screen.queryByText('移除失效的最近文件夹')).toBeNull();
+  });
+
+  it('已加载会话时拖入空目录不覆盖 topbar-folder-detection 状态徽章', async () => {
+    mockAppStartup();
+    mockInvokeCommand('probe_folder_cmd', (args) => {
+      const folder = String((args as { folder?: string })?.folder ?? '');
+      if (folder.includes('EmptyDrop')) {
+        return { mode: 'empty', jpgCount: 0, rawCount: 0, subdirCount: 0 };
+      }
+      return { mode: 'mixed', jpgCount: 2, rawCount: 2, subdirCount: 0 };
+    });
+    mockInvokeCommand('scan_folders_cmd', {
+      groups: [makeGroup('dsc_1', { baseName: 'DSC_1' })],
+      totalCount: 1,
+      jpgFolder: 'D:/LoadedShoot',
+      rawFolder: 'D:/LoadedShoot',
+      isViewerMode: false,
+    });
+
+    render(<App />);
+    await waitFor(() => expect(invokeCount('get_settings_cmd')).toBe(1));
+
+    act(() => {
+      emitDragDropEvent({ type: 'drop', paths: ['D:/LoadedShoot'], position: { x: 10, y: 10 } });
+    });
+    const badge = await screen.findByTestId('topbar-folder-detection');
+    const beforeText = badge.textContent;
+
+    act(() => {
+      emitDragDropEvent({ type: 'drop', paths: ['D:/EmptyDrop'], position: { x: 10, y: 10 } });
+    });
+    await waitFor(() => expect(screen.getByText(/没有 JPG 或 RAW 照片/)).toBeInTheDocument());
+    expect(screen.getByTestId('topbar-folder-detection').textContent).toBe(beforeText);
   });
 });

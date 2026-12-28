@@ -19,6 +19,7 @@ import { useToast } from '../components/Toast';
 import { useTaskMutex } from './useTaskMutex';
 import { groupPath } from '../utils/groupPath';
 import { normalizeCullState } from '../utils/cullTransition';
+import type { CullCommand, CullItem } from '../utils/cullCommand';
 import { parentDirOf } from '../utils/pathNormalize';
 import {
   planLrcatImport,
@@ -44,6 +45,12 @@ export interface UseLrcatImportOptions {
   groups: PhotoGroupInfo[];
   /** 写盘成功后的乐观更新（与手动评级同一条路径）。 */
   onGroupPatched: (id: string, patch: Partial<PhotoGroupInfo>) => void;
+  /** 整批成功写入压入撤销栈（Ctrl+Z 一步回退整个 LR 导入）。 */
+  pushCommand?: (command: CullCommand) => void;
+  /** 单张写盘成功时清掉「未同步」角标。 */
+  markSynced?: (id: string) => void;
+  /** 单张写盘失败时打上「未同步」角标。 */
+  markUnsynced?: (id: string) => void;
 }
 
 export interface LrcatApi {
@@ -67,6 +74,9 @@ export interface LrcatApi {
 export function useLrcatImport({
   groups,
   onGroupPatched,
+  pushCommand,
+  markSynced,
+  markUnsynced,
 }: UseLrcatImportOptions): LrcatApi {
   const toast = useToast();
   const mutex = useTaskMutex();
@@ -89,6 +99,12 @@ export function useLrcatImport({
   groupsRef.current = groups;
   const onGroupPatchedRef = useRef(onGroupPatched);
   onGroupPatchedRef.current = onGroupPatched;
+  const pushCommandRef = useRef(pushCommand);
+  pushCommandRef.current = pushCommand;
+  const markSyncedRef = useRef(markSynced);
+  markSyncedRef.current = markSynced;
+  const markUnsyncedRef = useRef(markUnsynced);
+  markUnsyncedRef.current = markUnsynced;
 
   const pick = useCallback(async (): Promise<boolean> => {
     if (busyRef.current) return false;
@@ -172,6 +188,8 @@ export function useLrcatImport({
       const release = mutex.begin('batch-write');
 
       const failed: LrcatFailure[] = [];
+      const succeededIds = new Set<string>();
+      const undoItems: CullItem[] = [];
       let written = 0;
       try {
         for (let i = 0; i < writes.length; i += 1) {
@@ -187,6 +205,11 @@ export function useLrcatImport({
             setProgress({ processed: i + 1, total: writes.length });
             continue;
           }
+          const before = {
+            rating: group.rating,
+            flag: group.flag,
+            label: group.label,
+          };
           const normalized = normalizeCullState({
             rating: photo.rating,
             flag: photo.flag,
@@ -204,12 +227,22 @@ export function useLrcatImport({
               jpgPath: group.jpg?.path,
             });
             written += 1;
+            succeededIds.add(group.id);
+            undoItems.push({
+              id: group.id,
+              path,
+              jpgPath: group.jpg?.path,
+              before,
+              after: normalized,
+            });
+            markSyncedRef.current?.(group.id);
             onGroupPatchedRef.current(group.id, {
               rating: normalized.rating,
               flag: normalized.flag,
               label: normalized.label,
             });
           } catch (err) {
+            markUnsyncedRef.current?.(group.id);
             failed.push({
               name: group.baseName,
               path,
@@ -226,10 +259,31 @@ export function useLrcatImport({
         setProgress(null);
       }
 
+      if (undoItems.length > 0) {
+        pushCommandRef.current?.({
+          summary: `从 Lightroom 导入 ${undoItems.length} 张`,
+          items: undoItems,
+        });
+      }
+
       if (failed.length > 0) {
+        if (succeededIds.size > 0) {
+          setPlan((prev) =>
+            prev
+              ? { ...prev, items: prev.items.filter((item) => !succeededIds.has(item.group.id)) }
+              : null,
+          );
+        }
         setFailures(failed);
         toast.error(`导入完成：写入 ${written} 张，失败 ${failed.length} 张。`);
       } else if (cancelledRef.current) {
+        if (succeededIds.size > 0) {
+          setPlan((prev) =>
+            prev
+              ? { ...prev, items: prev.items.filter((item) => !succeededIds.has(item.group.id)) }
+              : null,
+          );
+        }
         toast.info(`已取消：写入 ${written} 张，其余未处理。`);
       } else {
         toast.success(

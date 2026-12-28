@@ -167,6 +167,7 @@ pub struct RefreshConflict {
 
 /// 一次刷新的汇总。
 #[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RefreshReport {
     /// 参与检查的目标数（去重后）
     pub checked: usize,
@@ -178,8 +179,11 @@ pub struct RefreshReport {
     pub adopted: Vec<RefreshItem>,
     /// 待裁决
     pub conflicts: Vec<RefreshConflict>,
-    /// 读失败的路径（权限 / 文件在 stat 之后消失）
+    /// 读失败的路径（仅指侧边栏文件读取失败：权限 / 文件在 stat 之后消失）
     pub failed: Vec<String>,
+    /// 本地 SQLite 数据库错误（读游标 / 查待写意图 / 批量提交失败）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub db_error: Option<String>,
 }
 
 /// 冲突判定：本地有没有未落盘的意图，磁盘同不同意。
@@ -258,7 +262,7 @@ pub fn refresh(
         Ok(map) => map,
         Err(e) => {
             eprintln!("读取 XMP 游标失败（已跳过）: {}", e);
-            report.failed.extend(targets.into_iter().map(|t| t.path));
+            report.db_error = Some(format!("读取 XMP 游标失败：{}", e));
             return report;
         }
     };
@@ -274,12 +278,12 @@ pub fn refresh(
     let mut cursor_deletes: Vec<String> = Vec::new();
 
     enum ReportEffect {
-        Unchanged(String),
-        Baselined(String),
+        Unchanged,
+        Baselined,
         Adopted(RefreshItem),
     }
     // 依赖库批次落库成功的报告项：只有事务提交成功才计入 adopted/baselined/unchanged；
-    // 若提交失败则如实记入 failed，不谎报已采用也不虚增计数。
+    // 若提交失败则记入 db_error，不谎报已采用也不虚增计数。
     let mut deferred_effects: Vec<ReportEffect> = Vec::new();
 
     for ((target, sidecar_key), mtime) in targets.iter().zip(&sidecar_keys).zip(mtimes) {
@@ -341,7 +345,9 @@ pub fn refresh(
             Ok(row) => row,
             Err(e) => {
                 eprintln!("读取待写盘意图失败（已跳过）: {}", e);
-                report.failed.push(target.path.clone());
+                if report.db_error.is_none() {
+                    report.db_error = Some(format!("读取待写盘意图失败：{}", e));
+                }
                 continue;
             }
         };
@@ -391,7 +397,7 @@ pub fn refresh(
                     disk_retouched,
                 );
                 if first_seen {
-                    deferred_effects.push(ReportEffect::Baselined(target.path.clone()));
+                    deferred_effects.push(ReportEffect::Baselined);
                 } else if sidecar_removed {
                     cursor_deletes.push(sidecar_key.clone());
                     deferred_effects.push(ReportEffect::Adopted(RefreshItem {
@@ -406,7 +412,7 @@ pub fn refresh(
                     && cursor.is_some_and(|c| c.retouched == disk_retouched)
                 {
                     // mtime 变了但内容没变（外部只是重新保存）→ 不打扰界面。
-                    deferred_effects.push(ReportEffect::Unchanged(target.path.clone()));
+                    deferred_effects.push(ReportEffect::Unchanged);
                 } else {
                     // 内容或「已精修」有一项变了就推：PS 里只修图不动星级，也要亮标（issue #200）。
                     deferred_effects.push(ReportEffect::Adopted(RefreshItem {
@@ -424,20 +430,16 @@ pub fn refresh(
         Ok(()) => {
             for effect in deferred_effects {
                 match effect {
-                    ReportEffect::Unchanged(_) => report.unchanged += 1,
-                    ReportEffect::Baselined(_) => report.baselined += 1,
+                    ReportEffect::Unchanged => report.unchanged += 1,
+                    ReportEffect::Baselined => report.baselined += 1,
                     ReportEffect::Adopted(item) => report.adopted.push(item),
                 }
             }
         }
         Err(e) => {
-            eprintln!("批量写入 XMP 刷新状态失败（目标计入 failed）: {}", e);
-            for effect in deferred_effects {
-                let path = match effect {
-                    ReportEffect::Unchanged(p) | ReportEffect::Baselined(p) => p,
-                    ReportEffect::Adopted(item) => item.path,
-                };
-                report.failed.push(path);
+            eprintln!("批量写入 XMP 刷新状态失败: {}", e);
+            if report.db_error.is_none() {
+                report.db_error = Some(format!("写入 XMP 刷新状态失败：{}", e));
             }
         }
     }
@@ -1462,9 +1464,15 @@ mod tests {
                 jpg_path: None,
             }],
             failed: Vec::new(),
+            db_error: Some("sqlite busy".to_string()),
         };
 
         let v = serde_json::to_value(&report).expect("必须可序列化");
+        assert_eq!(
+            v["dbError"],
+            serde_json::json!("sqlite busy"),
+            "db_error 必须按 camelCase 序列化为 dbError；实际载荷: {v}"
+        );
         let item = &v["adopted"][0];
         assert_eq!(
             item["sidecarRemoved"],
@@ -1731,10 +1739,10 @@ mod tests {
         let _ = std::fs::remove_file(&db_path);
     }
 
-    /// 错误语义回归：游标读失败不伪造状态；pending 读失败只影响过筛目标；写提交失败不丢报告。
+    /// 错误语义回归：游标读失败不伪造状态；pending 读失败只影响过筛目标；写提交失败记入 db_error 且不污染 failed。
     #[test]
     fn db_read_and_write_error_semantics_preserved() {
-        // 1) 游标批量读失败 → 所有目标记入 failed，不得伪造 baselined / sidecar_removed
+        // 1) 游标批量读失败 → 记入 db_error、failed 保持空，不得伪造 baselined / sidecar_removed
         {
             let (db, db_path) = temp_db("err_cursor_read");
             let probe = FakeProbe::new();
@@ -1746,18 +1754,18 @@ mod tests {
 
             let report = refresh(&db, &probe, targets(&["C:/e/a.ARW", "C:/e/b.ARW"]));
 
-            assert_eq!(
-                report.failed,
-                vec!["C:/e/a.ARW".to_string(), "C:/e/b.ARW".to_string()]
-            );
+            assert!(report.db_error.is_some());
+            assert!(report.failed.is_empty());
             assert_eq!(report.baselined, 0);
             assert_eq!(report.unchanged, 0);
             assert!(report.adopted.is_empty());
             assert!(report.conflicts.is_empty());
+            let json = serde_json::to_value(&report).unwrap();
+            assert!(json.get("dbError").and_then(|v| v.as_str()).is_some());
             let _ = std::fs::remove_file(&db_path);
         }
 
-        // 2) pending 读失败 → 未变化目标仍计入 unchanged（验证懒加载未碰 pending），变化目标记入 failed
+        // 2) pending 读失败 → 未变化目标仍计入 unchanged（验证懒加载未碰 pending），错误记入 db_error、不污染 failed
         {
             let (db, db_path) = temp_db("err_pending_read");
             let probe = FakeProbe::new();
@@ -1775,12 +1783,13 @@ mod tests {
             let report = refresh(&db, &probe, targets(&["C:/e/same.ARW", "C:/e/changed.ARW"]));
 
             assert_eq!(report.unchanged, 1);
-            assert_eq!(report.failed, vec!["C:/e/changed.ARW".to_string()]);
+            assert!(report.db_error.is_some());
+            assert!(report.failed.is_empty());
             assert!(report.adopted.is_empty());
             let _ = std::fs::remove_file(&db_path);
         }
 
-        // 3) 批量写回失败 → 事务回滚，不得把未持久化的目标报成 adopted，必须如实记入 failed
+        // 3) 批量写回失败 → 事务回滚，不得把未持久化的目标报成 adopted，记入 db_error 且不污染 failed
         {
             let (db, db_path) = temp_db("err_batch_write");
             let probe = FakeProbe::new();
@@ -1800,7 +1809,8 @@ mod tests {
             let report = refresh(&db, &probe, targets(&["C:/e/adopted.ARW"]));
 
             assert!(report.adopted.is_empty(), "游标写库失败时不得报成已采用");
-            assert_eq!(report.failed, vec!["C:/e/adopted.ARW".to_string()]);
+            assert!(report.db_error.is_some());
+            assert!(report.failed.is_empty());
             assert_eq!(report.baselined, 0);
             assert_eq!(
                 db.lookup_xmp_cursor("C:/e/adopted.xmp").unwrap().unwrap().mtime_ms,

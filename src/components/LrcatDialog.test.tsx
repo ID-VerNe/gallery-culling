@@ -164,4 +164,32 @@ describe('LrcatDialog —— 未匹配与失败', () => {
     setup({ applying: true });
     expect(screen.getByRole('button', { name: '关闭' })).toBeDisabled();
   });
+
+  it('关闭弹窗或切换 report 时重置 overwrite 与 showUnmatched 状态', async () => {
+    const { rerender, props } = setup();
+    await userEvent.click(screen.getByRole('checkbox'));
+    await userEvent.click(screen.getByRole('button', { name: /Lightroom 有、当前目录没有的 1 张/ }));
+    expect(screen.getByRole('checkbox')).toBeChecked();
+    expect(screen.getByText('shoot/GONE.ARW')).toBeTruthy();
+
+    // 关闭再打开
+    rerender(<LrcatDialog {...props} isOpen={false} />);
+    rerender(<LrcatDialog {...props} isOpen={true} />);
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+    expect(screen.queryByText('shoot/GONE.ARW')).toBeNull();
+
+    // 再次勾选并展开，然后切换新 report
+    await userEvent.click(screen.getByRole('checkbox'));
+    await userEvent.click(screen.getByRole('button', { name: /Lightroom 有、当前目录没有的 1 张/ }));
+    expect(screen.getByRole('checkbox')).toBeChecked();
+
+    rerender(
+      <LrcatDialog
+        {...props}
+        report={report({ catalog: 'D:/LR/Other.lrcat', photos: PHOTOS, total: 3 })}
+      />,
+    );
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+    expect(screen.queryByText('shoot/GONE.ARW')).toBeNull();
+  });
 });

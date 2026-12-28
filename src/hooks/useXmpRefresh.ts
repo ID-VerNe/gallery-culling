@@ -136,12 +136,13 @@ export function useXmpRefresh({
     }
   }, []);
 
-  /** 汇总提示。只在「界面真的变了」或「需要用户动手」时说话。 */
+  /** 汇总提示。自动刷新常态零打扰；手动刷新在无变化时也给明确回执，并区分数据库错误与侧边栏读失败。 */
   const reportRefresh = useCallback(
-    (report: XmpRefreshReport) => {
+    (report: XmpRefreshReport, auto: boolean) => {
       const adopted = report.adopted ?? [];
       const found = report.conflicts ?? [];
       const failed = report.failed ?? [];
+      const dbError = report.dbError?.trim() || null;
 
       applyItems(adopted);
       if (found.length > 0) setConflicts(found);
@@ -156,6 +157,12 @@ export function useXmpRefresh({
             ? `（其中 ${removed} 张的侧边栏已被外部删除，标记已清空）`
             : '';
         toastRef.current.info(`${parts.join('，')}。${tail}`);
+      } else if (!auto && failed.length === 0 && !dbError) {
+        toastRef.current.info('已检查 XMP 侧边栏，所有照片状态已是最新。');
+      }
+
+      if (dbError) {
+        toastRef.current.error(`本地数据库读写出错（${dbError}），请稍后重试。`);
       }
 
       if (failed.length > 0) {
@@ -173,8 +180,8 @@ export function useXmpRefresh({
   /**
    * 真正跑一次。
    *
-   * `auto` 区分触发来源，只影响两件事：被互斥挡住时要不要解释（自动触发静默
-   * 让路，手动点击必须给原因），以及弹窗开着时要不要让路。
+   * `auto` 区分触发来源：自动触发在互斥挡住、无照片、无变化时静默让路；
+   * 手动点击必须给明确回执。
    */
   const runRefresh = useCallback(
     async (auto: boolean) => {
@@ -194,15 +201,20 @@ export function useXmpRefresh({
         const path = groupPath(g);
         return path ? [{ path, jpgPath: g.jpg?.path ?? null }] : [];
       });
-      // 没有照片（还没扫描）→ 一个请求都不发。
-      if (targets.length === 0) return;
+      // 没有照片（还没扫描）→ 一个请求都不发；手动触发时给提示。
+      if (targets.length === 0) {
+        if (!auto) {
+          toastRef.current.info('当前没有已加载的照片，请先扫描文件夹。');
+        }
+        return;
+      }
 
       runningRef.current = true;
       setRefreshing(true);
       // 登记进互斥表：导出按钮的禁用原因里要能看到「正在读取 XMP」。
       const release = current.begin('refresh');
       try {
-        reportRefresh(await api.refreshFromXmp(targets));
+        reportRefresh(await api.refreshFromXmp(targets), auto);
       } catch (err) {
         console.error('refresh_from_xmp_cmd failed:', err);
         toastRef.current.error(`读取 XMP 失败：${String(err)}`);

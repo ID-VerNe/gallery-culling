@@ -268,4 +268,29 @@ describe('thumbnailLoader —— 去重与缓存（issue #116 承接 N-09）', (
     );
     expect(invokeCount('get_thumbnail_cmd')).toBe(0);
   });
+
+  it('invalidate(path, width) 驱逐缓存，下一次请求重新发 IPC', async () => {
+    mockInvokeCommand('get_thumbnail_cmd', 'thumb-v1.jpg');
+    const loader = getSharedThumbnailLoader();
+
+    await expect(loader.thumbnail('D:/shoot/inv.CR3', 200)).resolves.toBe(
+      'asset://localhost/thumb-v1.jpg',
+    );
+    expect(invokeCount('get_thumbnail_cmd')).toBe(1);
+
+    // 驱逐其它宽度不影响 200
+    loader.invalidate('D:/shoot/inv.CR3', 400);
+    await expect(loader.thumbnail('D:/shoot/inv.CR3', 200)).resolves.toBe(
+      'asset://localhost/thumb-v1.jpg',
+    );
+    expect(invokeCount('get_thumbnail_cmd')).toBe(1);
+
+    // 驱逐对应键后重新走 IPC
+    loader.invalidate('D:/shoot/inv.CR3', 200);
+    mockInvokeCommand('get_thumbnail_cmd', 'thumb-v2.jpg');
+    await expect(loader.thumbnail('D:/shoot/inv.CR3', 200)).resolves.toBe(
+      'asset://localhost/thumb-v2.jpg',
+    );
+    expect(invokeCount('get_thumbnail_cmd')).toBe(2);
+  });
 });

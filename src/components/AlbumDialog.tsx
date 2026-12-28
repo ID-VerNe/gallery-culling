@@ -79,7 +79,8 @@ export const AlbumDialog: React.FC<AlbumDialogProps> = ({
       footer={
         <button
           onClick={onClose}
-          className="focus-ring px-3 py-1.5 text-white/80 hover:text-white bg-background-surface-hover hover:bg-white/10 rounded-md text-sm"
+          disabled={busy}
+          className="focus-ring px-3 py-1.5 text-white/80 hover:text-white bg-background-surface-hover hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed rounded-md text-sm"
         >
           关闭
         </button>

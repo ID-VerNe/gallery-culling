@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Columns2,
   Link,
@@ -59,11 +59,26 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
   // 图片源解析（LUMEN 预览 + 失败 latch + C2 口径，三视口共用）。
   const beforeImage = useViewportImage(group, lumenStatus ?? LUMEN_UNAVAILABLE, LUMEN_PANE_WIDTH);
 
+  // 右侧 After 窗格独立破图恢复（覆盖 Luminar 精修图缺失或读取失败，不影响左侧 Before）。
+  const [afterBroken, setAfterBroken] = useState(false);
+  const [afterRetryToken, setAfterRetryToken] = useState(0);
+
+  useEffect(() => {
+    setAfterBroken(false);
+    setAfterRetryToken(0);
+  }, [group?.id, group?.edited?.path]);
+
   // After image source: If Luminar AI edited version exists, use it; otherwise use base image with tone filter
   const hasLuminarEdit = !!group?.edited?.path;
-  const afterSrc = group?.edited?.path
+  const baseAfterSrc = group?.edited?.path
     ? api.toAssetUrl(group.edited.path)
     : beforeImage.src;
+  const afterSrc =
+    afterBroken || !baseAfterSrc
+      ? null
+      : hasLuminarEdit && afterRetryToken > 0
+      ? `${baseAfterSrc}${baseAfterSrc.includes('?') ? '&' : '?'}retry=${afterRetryToken}`
+      : baseAfterSrc;
 
   // LUMEN 命中时不再叠加 CSS 滤镜（否则 develop 两次）；edited 成品与按住原片同样不套。
   const toneFilter =
@@ -78,18 +93,26 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
     return <ViewportEmptyStateView emptyState={emptyState} />;
   }
 
-  // RAW-only：解码中 → 渲染主视图并显示横幅；失败/未启用 → 明确占位而非破图（C2）。
+  // RAW-only：解码中 → 渲染主视图并显示横幅；失败/未启用或原片加载失败 → 明确占位与重试（C2）。
   if (!beforeImage.src && !(beforeImage.rawOnly && beforeImage.loading)) {
     const engineAvailable = lumenStatus?.available === true;
-    return (
-      <ViewportEmptyStateView
-        emptyState={
-          beforeImage.rawOnly
-            ? rawOnlyEmptyState({ engineAvailable })
-            : emptyState
+    const recoveryEmptyState: ViewportEmptyState = beforeImage.rawOnly
+      ? engineAvailable
+        ? {
+            ...rawOnlyEmptyState({ engineAvailable }),
+            actionLabel: '重试加载',
+            onAction: beforeImage.retry,
+          }
+        : rawOnlyEmptyState({ engineAvailable })
+      : beforeImage.broken
+      ? {
+          title: '照片加载失败',
+          description: '无法读取该照片文件，请检查磁盘连接或文件权限后重试。',
+          actionLabel: '重试加载',
+          onAction: beforeImage.retry,
         }
-      />
-    );
+      : emptyState;
+    return <ViewportEmptyStateView emptyState={recoveryEmptyState} />;
   }
 
   const beforeFocused = !zoom.sync && zoom.activePane === 'before';
@@ -262,24 +285,43 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
             />
           )}
 
-          {afterSrc && (
-            <img
-              ref={zoom.imgRef('after')}
-              src={afterSrc}
-              alt={`${group.baseName} 调色后效果`}
-              draggable={false}
-              style={{
-                transform: zoom.transformOf('after'),
-                transition: zoom.transition,
-                filter: toneFilter,
-                imageOrientation: 'from-image',
+          {afterBroken ? (
+            <ViewportEmptyStateView
+              variant="pane"
+              emptyState={{
+                title: hasLuminarEdit ? '精修图加载失败' : '效果预览加载失败',
+                description: hasLuminarEdit
+                  ? '无法读取 Luminar 精修输出文件，请检查文件状态后重试。'
+                  : '无法读取该照片文件，请检查磁盘连接或文件权限后重试。',
+                actionLabel: '重试加载',
+                onAction: () => {
+                  setAfterBroken(false);
+                  setAfterRetryToken((n) => n + 1);
+                  if (!hasLuminarEdit) beforeImage.retry();
+                },
               }}
-              className="max-h-full max-w-full object-contain pointer-events-none origin-center"
             />
+          ) : (
+            afterSrc && (
+              <img
+                ref={zoom.imgRef('after')}
+                src={afterSrc}
+                alt={`${group.baseName} 调色后效果`}
+                draggable={false}
+                onError={() => setAfterBroken(true)}
+                style={{
+                  transform: zoom.transformOf('after'),
+                  transition: zoom.transition,
+                  filter: toneFilter,
+                  imageOrientation: 'from-image',
+                }}
+                className="max-h-full max-w-full object-contain pointer-events-none origin-center"
+              />
+            )
           )}
 
           {/* 未调色提示（C5）：右侧与左侧逐像素相同时，别让人以为功能坏了。 */}
-          {!hasLuminarEdit && !hasTone && (
+          {!afterBroken && !hasLuminarEdit && !hasTone && (
             <div
               role="status"
               className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-10 bg-background-base/85 backdrop-blur-md px-3.5 py-1.5 rounded-md text-xs font-medium text-white/80 border border-border-default pointer-events-none"
