@@ -2,7 +2,8 @@
 
 use serde_json::Value;
 
-use super::{json_f32, LumenError};
+use super::tone::json_f32;
+use super::LumenError;
 
 /// MCP 工具名 → 命令 id（B 通道 `run` 只认命令 id）。
 pub(super) fn tool_to_command_id(tool: &str) -> &'static str {
@@ -20,7 +21,7 @@ pub(super) fn tool_to_command_id(tool: &str) -> &'static str {
 /// 中文/英文区域名 → lumen region id。
 ///
 /// 宿主 UI 用中文展示，但 .lumen 工程与命令载荷必须落英文 id（读回时才认得出）。
-pub fn normalize_mask_region(input: &str) -> Option<&'static str> {
+pub(crate) fn normalize_mask_region(input: &str) -> Option<&'static str> {
     let lowered = input.trim().to_ascii_lowercase();
     Some(match lowered.as_str() {
         "sky" | "天空" => "sky",
@@ -40,7 +41,7 @@ pub fn normalize_mask_region(input: &str) -> Option<&'static str> {
 /// 形状来自真实 sidecar 的命令 schema 与实跑结果：`masks` 是
 /// `[{region, adjustments}]`（新蒙版，region 由 AI 本地检测），一次最多 4 个。
 /// 实跑确认 region 也接受中文自然语言（返回名如"天空（自然语言）"），但写英文 id 最稳。
-pub fn mask_changes(
+pub(crate) fn mask_changes(
     region: &str,
     adjustments: &crate::models::MaskAdjustments,
 ) -> Result<Value, LumenError> {
@@ -63,7 +64,7 @@ pub fn mask_changes(
 }
 
 /// 读回工程里的蒙版列表（`.lumen` 跨进程可读）。
-pub fn project_masks(state: &Value) -> Vec<Value> {
+pub(crate) fn project_masks(state: &Value) -> Vec<Value> {
     state
         .get("masks")
         .and_then(Value::as_array)
@@ -77,6 +78,7 @@ mod tests {
     use crate::lumen::test_support::{ep_inputs, t_plus};
     use crate::lumen::test_support::tmp;
     use super::*;
+    use crate::lumen::tone::recipe_to_tone;
     use crate::lumen::*;
 // ---- AI 蒙版 ----
 #[test]

@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::LumenError;
 
 /// 拼装 `lumen-cli run <command> <compact-json> --headless` 的参数向量。
-pub fn build_run_args(command: &str, args: &Value) -> Vec<String> {
+pub(crate) fn build_run_args(command: &str, args: &Value) -> Vec<String> {
     let json = serde_json::to_string(args).unwrap_or_else(|_| "{}".to_string());
     vec![
         "run".to_string(),
@@ -22,7 +22,11 @@ pub fn build_run_args(command: &str, args: &Value) -> Vec<String> {
 }
 
 /// 把一次已结束子进程的 (退出码, stdout, stderr) 分类为结果或错误。
-pub fn classify_exit(code: Option<i32>, stdout: &str, stderr: &str) -> Result<Value, LumenError> {
+pub(crate) fn classify_exit(
+    code: Option<i32>,
+    stdout: &str,
+    stderr: &str,
+) -> Result<Value, LumenError> {
     match code {
         // 成功：stdout 必须是合法 JSON（lumen-cli 输出美化缩进，容忍首尾空白）。
         Some(0) => {
@@ -67,7 +71,7 @@ pub fn run_lumen(exe: &Path, command: &str, args: &Value) -> Result<Value, Lumen
 ///
 /// `lumen-cli list <query>` 自带 catalog 扫描，而 `run library.list` 走的是
 /// session 图库（未 add 过时为空）——拉取评级必须用前者。
-pub fn run_cli(exe: &Path, args: &[&str]) -> Result<Value, LumenError> {
+pub(crate) fn run_cli(exe: &Path, args: &[&str]) -> Result<Value, LumenError> {
     let mut cmd = crate::proc::silent(exe);
     cmd.args(args);
     exec_and_classify(&mut cmd)

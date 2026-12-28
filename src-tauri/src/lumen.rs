@@ -21,8 +21,8 @@
 
 mod cache;
 mod capabilities;
-mod detail;
 mod cli;
+mod detail;
 mod discovery;
 mod engine;
 mod error;
@@ -36,20 +36,30 @@ mod tone;
 mod tools;
 mod transport;
 
-pub use cache::*;
-pub use capabilities::*;
-pub use detail::*;
-pub use cli::*;
-pub use discovery::*;
-pub use engine::*;
+// 对外显式导出：仅保留 `tests/lumen_cli_contract.rs` 与 `tests/lumen_sidecar_e2e.rs`
+// 依赖的符号，避免通配符 `pub use` 遮蔽未使用的内部辅助函数。
+pub use cache::{ensure_preview, preview_cache_path, PreviewCacheInputs};
+pub use capabilities::{detect_ai_flavor, LumenCapabilities};
+pub use cli::{exec_and_classify, run_lumen};
+pub use discovery::{find_in_path, find_lumen_cli};
 pub use error::LumenError;
-pub use mcp::*;
-pub use runtime::*;
-pub use status::*;
-pub use sync::*;
-pub use tone::*;
-pub use tools::*;
-pub use transport::*;
+pub use runtime::LumenRuntime;
+pub use status::{query_version, LumenStatus};
+pub use sync::{decide_sync, should_push_rating, SyncDecision};
+pub use tone::tone_to_recipe;
+
+// Crate 内部显式导出：供 `lib.rs`、`commands/` 与子模块间调用。
+pub(crate) use cache::{cached_preview, lumen_cache_key_with_recipe};
+pub(crate) use detail::{
+    ensure_detail, evict_detail_cache, DetailCacheInputs, DETAIL_CACHE_LIMIT_BYTES,
+};
+pub(crate) use engine::{
+    pinned_engine_spec, EngineManager, EnginePhase, EngineStatus, HttpFetcher, ENGINE_STATUS_EVENT,
+};
+pub(crate) use runtime::export_photo;
+pub(crate) use status::{lumen_status_from, lumen_status_with_error};
+pub(crate) use tone::recipe_hash;
+pub(crate) use transport::READ_TIMEOUT;
 
 /// 预览变体：Edited = 应用 recipe 后的渲染；Original = 显影原片（未编辑）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

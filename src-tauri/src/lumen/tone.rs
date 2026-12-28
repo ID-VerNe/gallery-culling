@@ -29,7 +29,7 @@ pub fn tone_to_recipe(tone: &crate::models::ToneAdjustments) -> Value {
 }
 
 /// lumen `state.adjustments` → 宿主 ToneAdjustments（缺失字段 → 0）。
-pub fn recipe_to_tone(state: &Value) -> crate::models::ToneAdjustments {
+pub(crate) fn recipe_to_tone(state: &Value) -> crate::models::ToneAdjustments {
     let adj = state.get("adjustments").cloned().unwrap_or(Value::Null);
     let g = |k: &str| adj.get(k).and_then(Value::as_f64).unwrap_or(0.0) as f32;
     crate::models::ToneAdjustments {
@@ -54,7 +54,7 @@ pub(super) fn json_f32(v: f32) -> Value {
 }
 
 /// recipe 的规范化哈希（进缓存键）：键排序 + 浮点归一，保证同配方同 key。
-pub fn recipe_hash(changes: &Value) -> String {
+pub(crate) fn recipe_hash(changes: &Value) -> String {
     let canonical = canonical_json(changes);
     let digest = Sha256::digest(canonical.as_bytes());
     digest

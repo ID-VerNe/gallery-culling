@@ -28,31 +28,9 @@ pub(super) fn mtime_tag(mtime: Option<SystemTime>) -> u128 {
     )
 }
 
-/// 计算预览缓存键：16 位小写 hex。
-///
-/// 输入任一变化（宽高/变体/版本/源文件 mtime/兄弟 .lumen mtime）→ key 变化。
-pub fn lumen_cache_key(
-    src: &Path,
-    width: u32,
-    variant: PreviewVariant,
-    lumen_version: &str,
-    src_mtime: Option<SystemTime>,
-    project_mtime: Option<SystemTime>,
-) -> String {
-    lumen_cache_key_with_recipe(
-        src,
-        width,
-        variant,
-        lumen_version,
-        src_mtime,
-        project_mtime,
-        None,
-    )
-}
-
 /// 带 recipe 的缓存键。recipe 参与键是**硬要求**：改了色必须重新渲染，
 /// 否则用户会看到上一次的图（Step 9 spec 不变量 N4）。
-pub fn lumen_cache_key_with_recipe(
+pub(crate) fn lumen_cache_key_with_recipe(
     src: &Path,
     width: u32,
     variant: PreviewVariant,
@@ -100,7 +78,12 @@ pub fn preview_cache_path(
 }
 
 /// 组装 `render.preview` 的 JSON 参数（4 键，不得多键）。
-pub fn preview_args(src: &Path, width: u32, variant: PreviewVariant, output: &Path) -> Value {
+pub(crate) fn preview_args(
+    src: &Path,
+    width: u32,
+    variant: PreviewVariant,
+    output: &Path,
+) -> Value {
     serde_json::json!({
         "path": src.to_string_lossy(),
         "size": width,
@@ -110,7 +93,7 @@ pub fn preview_args(src: &Path, width: u32, variant: PreviewVariant, output: &Pa
 }
 
 /// 缓存命中判定：目标文件存在且是普通文件。
-pub fn cached_preview(
+pub(crate) fn cached_preview(
     cache_root: &Path,
     key: &str,
     width: u32,
@@ -221,6 +204,7 @@ pub fn ensure_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lumen::status::parse_lumen_version;
     use crate::lumen::test_support::{
         assert_cache_hit_skips_render, assert_cache_missing_output_is_protocol_error,
         assert_cache_propagates_error, assert_cache_success_renames, ep_inputs, t_plus, tmp,
@@ -230,7 +214,7 @@ mod tests {
     use std::time::SystemTime;
 // ---- B7 ----
 fn key(src: &Path, width: u32, variant: PreviewVariant, m: Option<SystemTime>) -> String {
-    lumen_cache_key(src, width, variant, "1.6.0", m, m)
+    lumen_cache_key_with_recipe(src, width, variant, "1.6.0", m, m, None)
 }
 
 #[test]
@@ -281,8 +265,8 @@ fn cache_key_changes_with_variant() {
 fn cache_key_changes_with_version() {
     let src = tmp("ver.ARW");
     std::fs::write(&src, b"raw").unwrap();
-    let a = lumen_cache_key(&src, 1600, PreviewVariant::Edited, "1.6.0", None, None);
-    let b = lumen_cache_key(&src, 1600, PreviewVariant::Edited, "1.7.0", None, None);
+    let a = lumen_cache_key_with_recipe(&src, 1600, PreviewVariant::Edited, "1.6.0", None, None, None);
+    let b = lumen_cache_key_with_recipe(&src, 1600, PreviewVariant::Edited, "1.7.0", None, None, None);
     assert_ne!(a, b);
     let _ = std::fs::remove_file(&src);
 }
@@ -291,20 +275,22 @@ fn cache_key_changes_with_version() {
 fn cache_key_changes_with_src_mtime() {
     let src = tmp("m.ARW");
     std::fs::write(&src, b"raw").unwrap();
-    let a = lumen_cache_key(
+    let a = lumen_cache_key_with_recipe(
         &src,
         1600,
         PreviewVariant::Edited,
         "1.6.0",
         Some(t_plus(10)),
         None,
+        None,
     );
-    let b = lumen_cache_key(
+    let b = lumen_cache_key_with_recipe(
         &src,
         1600,
         PreviewVariant::Edited,
         "1.6.0",
         Some(t_plus(11)),
+        None,
         None,
     );
     assert_ne!(a, b, "源文件 mtime 变化必须换 key");
@@ -315,23 +301,26 @@ fn cache_key_changes_with_src_mtime() {
 fn cache_key_changes_with_project_mtime() {
     let src = tmp("p.ARW");
     std::fs::write(&src, b"raw").unwrap();
-    let none = lumen_cache_key(&src, 1600, PreviewVariant::Edited, "1.6.0", None, None);
-    let some = lumen_cache_key(
+    let none =
+        lumen_cache_key_with_recipe(&src, 1600, PreviewVariant::Edited, "1.6.0", None, None, None);
+    let some = lumen_cache_key_with_recipe(
         &src,
         1600,
         PreviewVariant::Edited,
         "1.6.0",
         None,
         Some(t_plus(5)),
+        None,
     );
     assert_ne!(none, some, "None↔Some 必须换来 key（工程从未存 vs 已存）");
-    let newer = lumen_cache_key(
+    let newer = lumen_cache_key_with_recipe(
         &src,
         1600,
         PreviewVariant::Edited,
         "1.6.0",
         None,
         Some(t_plus(6)),
+        None,
     );
     assert_ne!(some, newer, ".lumen 被外部改过必须换 key");
     let _ = std::fs::remove_file(&src);

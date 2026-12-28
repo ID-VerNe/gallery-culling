@@ -69,7 +69,8 @@ impl LumenRuntime {
     }
 
     /// 连续失败次数（测试/诊断用）。
-    pub fn failure_count(&self) -> u32 {
+    #[cfg(test)]
+    pub(crate) fn failure_count(&self) -> u32 {
         self.inner.lock().map(|g| g.failures).unwrap_or(0)
     }
 
@@ -287,7 +288,8 @@ impl LumenRuntime {
     }
 
     /// A 通道是否活着（调色等 session 态操作的前提）。
-    pub fn has_live_client(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn has_live_client(&self) -> bool {
         self.inner
             .lock()
             .map(|g| g.client.is_some())
@@ -502,7 +504,7 @@ impl LumenRuntime {
 ///    （lumen 侧用「键是否存在」判断是否缩放，而不是判 null）；
 ///  - `overwrite` 恒为 `false`：目标同名文件在调用前就已被 skipped 拦下，
 ///    这里再声明一次是让渲染器本身也成为一道保险。
-pub fn build_export_args(
+pub(crate) fn build_export_args(
     photo: &str,
     output: &str,
     quality: u8,
@@ -525,7 +527,7 @@ pub fn build_export_args(
 ///
 /// 返回渲染器报告的 `output` 路径。调用方**不能**据此认为文件已落盘 ——
 /// 必须再 `is_file()` 校验一次（渲染器返回 Ok 却没写盘是真实存在的情况）。
-pub fn export_photo(
+pub(crate) fn export_photo(
     exe: &Path,
     photo: &str,
     output: &str,

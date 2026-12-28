@@ -38,10 +38,10 @@ pub fn get_xmp_path(image_path: &Path) -> PathBuf {
 }
 
 /// `.acr` 旁车扩展名（issue #206）。旁车命名规则唯一归属在本模块。
-pub const ACR_SIDECAR_EXTENSION: &str = "acr";
+pub(crate) const ACR_SIDECAR_EXTENSION: &str = "acr";
 
 /// 宿主路径旁的同名 `.xmp` 侧边栏是否存在。
-pub fn xmp_sidecar_exists(image_path: &Path) -> bool {
+pub(crate) fn xmp_sidecar_exists(image_path: &Path) -> bool {
     image_path.with_extension("xmp").exists()
 }
 
@@ -49,7 +49,7 @@ pub fn xmp_sidecar_exists(image_path: &Path) -> bool {
 ///
 /// `.acr` 只属于非 RAW 宿主（JPG/TIFF 等）；RAW 不认 `.acr`，调用方必须先按
 /// 扩展名判宿主类型，RAW 旁误放的 `.acr` 不得当成有效旁车（issue #206）。
-pub fn acr_sidecar_exists(image_path: &Path) -> bool {
+pub(crate) fn acr_sidecar_exists(image_path: &Path) -> bool {
     image_path.with_extension(ACR_SIDECAR_EXTENSION).exists()
 }
 
@@ -57,7 +57,7 @@ pub fn acr_sidecar_exists(image_path: &Path) -> bool {
 ///
 /// 宿主类型由调用方按扩展名给出：RAW 宿主只认 `.xmp`；非 RAW 宿主认 `.xmp` 与
 /// `.acr`（issue #206）。命名规则只在这里写一遍。
-pub fn check_sidecar_exists(image_path: &Path, is_raw: bool) -> bool {
+pub(crate) fn check_sidecar_exists(image_path: &Path, is_raw: bool) -> bool {
     xmp_sidecar_exists(image_path) || (!is_raw && acr_sidecar_exists(image_path))
 }
 
@@ -276,18 +276,6 @@ pub fn read_xmp_full(xmp_path: &Path) -> Option<XmpMetadata> {
     })
 }
 
-/// 这张照片是否经 ACR / Photoshop 精修过（issue #200）。
-///
-/// 两个信号取或：sidecar 里的 `crs:HasSettings="True"`（Adobe 写设置时才带），
-/// 或照片旁的同名 `.acr`。前者是持久记录、后者更像可清的缓存，任一中都算修过。
-///
-/// 需要「已经读过 sidecar」的调用点（扫描、增量刷新）直接用 `XmpMetadata::acr_edited`
-/// 拼同样的或，别为此多读一次文件。
-pub fn is_acr_edited(image_path: &Path) -> bool {
-    read_xmp_full(&get_xmp_path(image_path)).is_some_and(|m| m.acr_edited)
-        || image_path.with_extension("acr").is_file()
-}
-
 /// 主路径或配对 JPG 旁是否存在同名 `.acr`（issue #203）。
 ///
 /// `.acr` 是 ACR 点「完成」时写在**图片旁边**的旁证；分目录摆放（`RAW/` 与
@@ -296,17 +284,17 @@ pub fn is_acr_edited(image_path: &Path) -> bool {
 ///
 /// 已经读过 sidecar 的调用点（扫描、选片集）用这一条拼 `.acr` 部分即可，别
 /// 为此多读一次文件；需要连内容判据一起要的用 [`is_acr_edited_with_pair`]。
-pub fn acr_exists_with_pair(primary: &Path, paired: Option<&Path>) -> bool {
+pub(crate) fn acr_exists_with_pair(primary: &Path, paired: Option<&Path>) -> bool {
     primary.with_extension("acr").is_file()
         || paired.is_some_and(|p| p.with_extension("acr").is_file())
 }
 
 /// 一组照片（主路径 + 配对 JPG）是否经 ACR / Photoshop 精修过（issue #203）。
 ///
-/// 与 [`is_acr_edited`] 唯一的区别：`.acr` 旁证看两侧。内容判据
-/// （`crs:HasSettings`）仍只读主路径的 sidecar —— 那是唯一一份真值，配对 JPG
-/// 不会有自己的 sidecar。
-pub fn is_acr_edited_with_pair(primary: &Path, paired: Option<&Path>) -> bool {
+/// 两个信号取或：主路径 sidecar 里的 `crs:HasSettings="True"`（Adobe 写设置时才带），
+/// 或主路径/配对 JPG 旁的同名 `.acr`。内容判据仍只读主路径的 sidecar —— 那是唯一一份
+/// 真值，配对 JPG 不会有自己的 sidecar。
+pub(crate) fn is_acr_edited_with_pair(primary: &Path, paired: Option<&Path>) -> bool {
     read_xmp_full(&get_xmp_path(primary)).is_some_and(|m| m.acr_edited)
         || acr_exists_with_pair(primary, paired)
 }
@@ -378,13 +366,13 @@ const FOREIGN_NS_PREFIXES: [&str; 9] = [
 ];
 
 /// Lightroom 约定的五色色标。大小写不敏感匹配，写出的永远是这里的大小写。
-pub const LABEL_VALUES: [&str; 5] = ["Red", "Yellow", "Green", "Blue", "Purple"];
+pub(crate) const LABEL_VALUES: [&str; 5] = ["Red", "Yellow", "Green", "Blue", "Purple"];
 
 /// 校验色标取值，返回规范写法。空串表示"无/清除"。
 ///
 /// 只认 Lightroom 的五个英文色名：写别的值 Lightroom 读不出来，等于把用户的
 /// 标记藏进一个没人认识的字符串里。前端快捷键与本函数共用这份清单。
-pub fn validate_label(label: &str) -> Result<&'static str, String> {
+pub(crate) fn validate_label(label: &str) -> Result<&'static str, String> {
     let trimmed = label.trim();
     if trimmed.is_empty() {
         return Ok("");
@@ -1005,7 +993,7 @@ fn splice_our_block(existing: &str, our_block: &str) -> Option<String> {
 /// - 无旧文件，或旧文件里找不到本方块（如 Lightroom 写的侧边栏）→ 追加本方块，
 ///   原文档逐字节保留；
 /// - 旧文件含本方块 → 原地替换该块，其余字节不变。
-pub fn write_xmp_preserving(image_path: &Path, meta: &XmpMetadata) -> Result<PathBuf, String> {
+pub(crate) fn write_xmp_preserving(image_path: &Path, meta: &XmpMetadata) -> Result<PathBuf, String> {
     let existing = fs::read_to_string(get_xmp_path(image_path)).ok();
     write_meta_with_existing(image_path, meta, existing.as_deref())
 }
@@ -1115,7 +1103,7 @@ fn read_sidecar(image_path: &Path) -> (PathBuf, XmpMetadata) {
 /// 真正会被别的程序动过的只有 `xmp:Rating` 与 `xmp:Label`。
 ///
 /// 语义与 `write_xmp` 的入参一一对应，所以调用方可以拿「上次写入的意图」直接比对。
-pub fn read_disk_state(image_path: &Path) -> (u8, bool, String) {
+pub(crate) fn read_disk_state(image_path: &Path) -> (u8, bool, String) {
     let (_, meta) = read_sidecar(image_path);
     (meta.rating, meta.rejected, meta.label)
 }
@@ -1129,7 +1117,7 @@ pub fn read_disk_state(image_path: &Path) -> (u8, bool, String) {
 /// - `None` —— 不动色标（评级/旗标写入走这条）；
 /// - `Some("")` —— 清除色标（两份都不留）；
 /// - `Some("Red")` —— 设为该色标（就地改那唯一一份）。
-pub fn write_xmp(
+pub(crate) fn write_xmp(
     image_path: &Path,
     rating: u8,
     flag: &str,
@@ -1201,7 +1189,7 @@ pub fn update_xmp_tone(
 /// Update lens metadata (lens model, focal length, aperture) in XMP, preserving rating & flag,
 /// and return both the written sidecar path and the updated metadata so batch callers avoid
 /// re-reading the file from disk.
-pub fn update_xmp_metadata_returning(
+pub(crate) fn update_xmp_metadata_returning(
     image_path: &Path,
     lens_model: Option<&str>,
     focal_length: Option<&str>,
@@ -1222,7 +1210,8 @@ pub fn update_xmp_metadata_returning(
 }
 
 /// Update lens metadata (lens model, focal length, aperture) in XMP, preserving rating & flag
-pub fn update_xmp_metadata(
+#[cfg(test)]
+pub(crate) fn update_xmp_metadata(
     image_path: &Path,
     lens_model: Option<&str>,
     focal_length: Option<&str>,
@@ -1237,7 +1226,7 @@ pub fn update_xmp_metadata(
 /// 2026-10 之前本应用借 `Label` 存旗标（`Green`=pick、`Red`=reject）。新写入已改由
 /// `cullstore` 承担，这里保留只为不让老文件里的标记凭空消失；一旦该照片在本地
 /// store 里有条目，条目即覆盖本函数的结果。
-pub fn legacy_flag_from_label(label: &str) -> &'static str {
+pub(crate) fn legacy_flag_from_label(label: &str) -> &'static str {
     match label {
         "Green" => "pick",
         "Red" => "reject",
@@ -1252,7 +1241,7 @@ pub fn legacy_flag_from_label(label: &str) -> &'static str {
 ///
 /// 界面旗标的唯一真值是 `cullstore::resolve_flag`（store 优先、`-1` 最高优先）。
 /// 这里只给同步游标、诊断这类"只认 XMP"的场合用。
-pub fn flag_from_xmp(meta: &XmpMetadata) -> String {
+pub(crate) fn flag_from_xmp(meta: &XmpMetadata) -> String {
     if meta.rejected {
         return "reject".to_string();
     }
@@ -2409,7 +2398,7 @@ mod tests {
 
         let meta = read_xmp_full(&xmp).expect("应可读");
         assert!(meta.acr_edited, "Adobe 写下的 HasSettings 必须命中");
-        assert!(is_acr_edited(&img));
+        assert!(is_acr_edited_with_pair(&img, None));
 
         let _ = fs::remove_file(&xmp);
     }
@@ -2461,7 +2450,7 @@ mod tests {
             !read_xmp_full(&xmp).expect("应可读").acr_edited,
             "本应用自己的调色被判成了「已修」—— 判据太宽"
         );
-        assert!(!is_acr_edited(&img));
+        assert!(!is_acr_edited_with_pair(&img, None));
         let _ = fs::remove_file(&xmp);
     }
 
@@ -2469,9 +2458,9 @@ mod tests {
     #[test]
     fn acr_file_alone_marks_retouched() {
         let (img, xmp) = temp_img("acrfile");
-        assert!(!is_acr_edited(&img), "什么都没有时不该判成已修");
+        assert!(!is_acr_edited_with_pair(&img, None), "什么都没有时不该判成已修");
         fs::write(img.with_extension("acr"), b"ACR\0placeholder").unwrap();
-        assert!(is_acr_edited(&img), ".acr 旁证必须命中");
+        assert!(is_acr_edited_with_pair(&img, None), ".acr 旁证必须命中");
         let _ = fs::remove_file(img.with_extension("acr"));
         let _ = fs::remove_file(&xmp);
     }
@@ -2481,7 +2470,7 @@ mod tests {
     fn acr_directory_is_not_retouched() {
         let (img, xmp) = temp_img("acrdir");
         fs::create_dir_all(img.with_extension("acr")).unwrap();
-        assert!(!is_acr_edited(&img), "同名目录不是 ACR 产物");
+        assert!(!is_acr_edited_with_pair(&img, None), "同名目录不是 ACR 产物");
         let _ = fs::remove_dir_all(img.with_extension("acr"));
         let _ = fs::remove_file(&xmp);
     }

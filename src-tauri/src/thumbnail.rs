@@ -228,39 +228,6 @@ fn run_thumbnail_flight(key: &FlightKey, gen: impl FnOnce() -> ThumbResult) -> T
     }
 }
 
-struct PermitPool {
-    available: Mutex<u32>,
-    cvar: Condvar,
-}
-
-static THUMB_POOL: OnceLock<PermitPool> = OnceLock::new();
-
-fn thumbnail_pool() -> &'static PermitPool {
-    THUMB_POOL.get_or_init(|| PermitPool {
-        available: Mutex::new(THUMB_MAX_CONCURRENT as u32),
-        cvar: Condvar::new(),
-    })
-}
-
-/// 拿一个解码 permit（不足则阻塞排队），运行 `gen`，离开时归还。
-fn with_thumbnail_permit<R>(gen: impl FnOnce() -> R) -> R {
-    let pool = thumbnail_pool();
-    {
-        let mut avail = pool.available.lock().unwrap_or_else(|e| e.into_inner());
-        while *avail == 0 {
-            avail = pool.cvar.wait(avail).unwrap_or_else(|e| e.into_inner());
-        }
-        *avail -= 1;
-    }
-    let result = gen();
-    {
-        let mut avail = pool.available.lock().unwrap_or_else(|e| e.into_inner());
-        *avail += 1;
-        pool.cvar.notify_one();
-    }
-    result
-}
-
 static THUMB_SEMAPHORE: OnceLock<Arc<Semaphore>> = OnceLock::new();
 
 pub(crate) fn thumbnail_semaphore() -> Arc<Semaphore> {
@@ -302,22 +269,16 @@ pub fn lookup_cached_thumbnail(file_path: &Path, target_width: u32) -> Option<St
 }
 
 /// 已持有异步信号量许可时的缩略图生成入口：保留路径级单飞、索引/磁盘命中与
-/// 错误处理，不再在 `THUMB_POOL` 同步 Condvar 上二次排队；`_permit` 随函数
-/// 返回或 panic 自动释放。
+/// 错误处理；`_permit` 随函数返回或 panic 自动释放。
 pub fn get_or_create_thumbnail_admitted(
     file_path: &Path,
     target_width: u32,
     _permit: OwnedSemaphorePermit,
 ) -> Result<String, String> {
-    get_or_create_thumbnail_with_mode(file_path, target_width, read_exif_for_thumbnail, false)
+    get_or_create_thumbnail_with_exif(file_path, target_width, read_exif_for_thumbnail)
 }
 
-/// Generate or retrieve thumbnail path with automatic orientation correction
-pub fn get_or_create_thumbnail(file_path: &Path, target_width: u32) -> Result<String, String> {
-    get_or_create_thumbnail_with_mode(file_path, target_width, read_exif_for_thumbnail, true)
-}
-
-/// 与 [`get_or_create_thumbnail`] 相同，但 orientation 读取可注入 —— 仅为可测试性：
+/// 与 [`get_or_create_thumbnail_admitted`] 共用核心路径，但 orientation 读取可注入 —— 仅为可测试性：
 /// 测试传入计数闭包，即可断言"索引命中时不再读 EXIF"（不碰 lumen.rs、不引新依赖）。
 ///
 /// 顺序（N-09 的关键）：**先查进程内索引，命中直接返回**；只有未命中才读
@@ -329,19 +290,13 @@ fn get_or_create_thumbnail_with(
     target_width: u32,
     read_orientation_fn: impl Fn(&Path) -> u32,
 ) -> Result<String, String> {
-    get_or_create_thumbnail_with_mode(
-        file_path,
-        target_width,
-        |p| (read_orientation_fn(p), None),
-        true,
-    )
+    get_or_create_thumbnail_with_exif(file_path, target_width, |p| (read_orientation_fn(p), None))
 }
 
-fn get_or_create_thumbnail_with_mode(
+fn get_or_create_thumbnail_with_exif(
     file_path: &Path,
     target_width: u32,
     read_exif_fn: impl Fn(&Path) -> (u32, Option<exif::Exif>),
-    use_sync_permit: bool,
 ) -> Result<String, String> {
     if !file_path.exists() {
         return Err(format!("文件不存在: {}", file_path.display()));
@@ -354,14 +309,7 @@ fn get_or_create_thumbnail_with_mode(
     };
     // 同路径并发只让一个线程真正生成，其余等待后复用内存索引/磁盘缓存。
     run_thumbnail_flight(&flight_key, || {
-        get_or_create_thumbnail_single(
-            file_path,
-            target_width,
-            &abs_path,
-            mtime,
-            &read_exif_fn,
-            use_sync_permit,
-        )
+        get_or_create_thumbnail_single(file_path, target_width, &abs_path, mtime, &read_exif_fn)
     })
 }
 
@@ -371,7 +319,6 @@ fn get_or_create_thumbnail_single(
     abs_path: &Path,
     mtime: u128,
     read_exif_fn: &impl Fn(&Path) -> (u32, Option<exif::Exif>),
-    use_sync_permit: bool,
 ) -> Result<String, String> {
     let index_key = ThumbIndexKey {
         path: abs_path.to_path_buf(),
@@ -398,29 +345,15 @@ fn get_or_create_thumbnail_single(
         return Ok(cache_path.to_string_lossy().to_string());
     }
 
-    // ④ 生成：异步入口已在 `spawn_blocking` 前拿到 `OwnedSemaphorePermit`，
-    // 同步入口仍走 `with_thumbnail_permit`（命中路径均不占 permit）。
-    if use_sync_permit {
-        with_thumbnail_permit(|| {
-            generate_thumbnail(
-                file_path,
-                target_width,
-                orientation,
-                exif.as_ref(),
-                &cache_path,
-                index_key,
-            )
-        })
-    } else {
-        generate_thumbnail(
-            file_path,
-            target_width,
-            orientation,
-            exif.as_ref(),
-            &cache_path,
-            index_key,
-        )
-    }
+    // ④ 生成：异步入口已在 `spawn_blocking` 前拿到 `OwnedSemaphorePermit`（命中路径不占 permit）。
+    generate_thumbnail(
+        file_path,
+        target_width,
+        orientation,
+        exif.as_ref(),
+        &cache_path,
+        index_key,
+    )
 }
 
 /// 真生成：优先复用已解析 EXIF 中的相机内嵌缩略图，退回整图 SIMD 缩放。
@@ -683,45 +616,6 @@ mod tests {
         assert_eq!(counter.load(Ordering::SeqCst), 2, "不同路径各生成一次");
     }
 
-    /// issue #107 PB 墓碑：解码并发上限为 8（超限排队，不拒绝）。
-    /// 变异：把上限改成无上限必须红（观测到的最大并发会 > 8）。
-    #[test]
-    fn thumbnail_decode_concurrency_is_capped() {
-        use std::sync::atomic::{AtomicUsize as AUsize, Ordering as O};
-        let current = std::sync::Arc::new(AUsize::new(0));
-        let max_seen = std::sync::Arc::new(AUsize::new(0));
-        let mut handles = Vec::new();
-        for _ in 0..16 {
-            let cur = current.clone();
-            let max = max_seen.clone();
-            handles.push(std::thread::spawn(move || {
-                with_thumbnail_permit(|| {
-                    let n = cur.fetch_add(1, O::SeqCst) + 1;
-                    loop {
-                        let m = max.load(O::SeqCst);
-                        if n > m && max.compare_exchange(m, n, O::SeqCst, O::SeqCst).is_ok() {
-                            break;
-                        }
-                        if n <= m {
-                            break;
-                        }
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(90));
-                    cur.fetch_sub(1, O::SeqCst);
-                });
-            }));
-        }
-        for h in handles {
-            h.join().expect("thread");
-        }
-        let peak = max_seen.load(O::SeqCst);
-        // 硬编码 8 而非 `THUMB_MAX_CONCURRENT`：变异放大常量时断言必须红，
-        // 否则测试会跟着常量一起放宽（无效变异）。
-        assert!(peak <= 8, "并发峰值 {peak} 必须 ≤ 8");
-        assert!(peak > 1, "上限应允许真实并发，而非串行");
-        assert_eq!(current.load(O::SeqCst), 0, "permit 必须全部归还");
-    }
-
     /* -------------------- issue #107 · PA：跨进程磁盘命中不重生成 -------------------- */
 
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -757,7 +651,7 @@ mod tests {
         }
         let _guard = EnvGuard(prev);
 
-        let first = get_or_create_thumbnail(&src, 200).expect("首次生成");
+        let first = get_or_create_thumbnail_with(&src, 200, read_orientation).expect("首次生成");
         let cache_path = PathBuf::from(&first);
         assert!(
             cache_path.starts_with(&data_dir),
@@ -779,7 +673,7 @@ mod tests {
         // 等跨过文件系统 mtime 粒度（秒级）：若第二次真重写，mtime 必前进。
         std::thread::sleep(std::time::Duration::from_millis(1100));
 
-        let second = get_or_create_thumbnail(&src, 200).expect("磁盘命中");
+        let second = get_or_create_thumbnail_with(&src, 200, read_orientation).expect("磁盘命中");
         assert_eq!(first, second, "磁盘命中必须返回同一缓存路径");
         let meta1 = std::fs::metadata(&cache_path).expect("cache meta after");
         assert_eq!(len0, meta1.len(), "磁盘命中不得重写文件");
@@ -839,7 +733,7 @@ mod tests {
         }
         let _guard = EnvGuard(prev);
 
-        let first = get_or_create_thumbnail(&src, 200).expect("首次生成");
+        let first = get_or_create_thumbnail_with(&src, 200, read_orientation).expect("首次生成");
         let first_bytes = std::fs::read(&first).expect("read first thumb");
         assert!(
             PathBuf::from(&first).starts_with(&data_dir),
@@ -1207,19 +1101,14 @@ mod embedded_thumbnail_tests {
         let _guard = EnvGuard(prev);
 
         let exif_opens = Cell::new(0u32);
-        let cache_path_str = get_or_create_thumbnail_with_mode(
-            &src,
-            80,
-            |p| {
-                exif_opens.set(exif_opens.get() + 1);
-                let parsed = read_exif_for_thumbnail(p);
-                // 首次 EXIF 解析完成后立刻破坏源文件：若后续再二次打开 EXIF 或退回整图解码，必败。
-                std::fs::write(p, b"corrupted-after-single-exif-parse")
-                    .expect("overwrite after single exif parse");
-                parsed
-            },
-            true,
-        )
+        let cache_path_str = get_or_create_thumbnail_with_exif(&src, 80, |p| {
+            exif_opens.set(exif_opens.get() + 1);
+            let parsed = read_exif_for_thumbnail(p);
+            // 首次 EXIF 解析完成后立刻破坏源文件：若后续再二次打开 EXIF 或退回整图解码，必败。
+            std::fs::write(p, b"corrupted-after-single-exif-parse")
+                .expect("overwrite after single exif parse");
+            parsed
+        })
         .expect("应复用首次 EXIF 解析出的 IFD1 内嵌缩略图生成缓存");
 
         assert_eq!(exif_opens.get(), 1, "冷缓存未命中时 EXIF 只能解析一次");

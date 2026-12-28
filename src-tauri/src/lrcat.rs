@@ -119,21 +119,41 @@ fn read_once(path: &Path, folders: &[String]) -> Result<LrcatRead, String> {
     }
 }
 
+const PHOTO_SELECT_COLUMNS: &str =
+    "r.absolutePath, f.pathFromRoot, lf.baseName, lf.extension, i.rating, i.pick, i.colorLabels";
+
+const PHOTO_FROM_JOIN: &str = "FROM Adobe_images i
+             JOIN AgLibraryFile lf ON lf.id_local = i.rootFile
+             JOIN AgLibraryFolder f ON f.id_local = lf.folder
+             JOIN AgLibraryRootFolder r ON r.id_local = f.rootFolder";
+
+fn missing_tables_err(e: rusqlite::Error) -> String {
+    format!("这不是 Lightroom 目录（缺 Adobe_images / AgLibraryFile 等表）：{e}")
+}
+
+fn photo_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LrcatPhoto> {
+    let root = row.get::<_, String>(0)?;
+    let sub = row.get::<_, String>(1)?;
+    let base = row.get::<_, String>(2)?;
+    let ext = row.get::<_, String>(3)?;
+    // `rating`/`pick` 在真实库里**没有类型声明**，实际存 REAL 或 NULL。
+    // 用 Option<i64> 读会因 InvalidColumnType 整库读不出来。
+    let rating = row.get::<_, Option<f64>>(4)?;
+    let pick = row.get::<_, Option<f64>>(5)?;
+    let label = row.get::<_, Option<String>>(6)?;
+    Ok(LrcatPhoto {
+        path: join_photo_path(&root, &sub, &base, &ext),
+        rating: rating_of(rating),
+        flag: flag_of(pick, rating),
+        label: label_of(label.as_deref().unwrap_or("")),
+    })
+}
+
 fn read_all_photos(conn: &Connection) -> Result<LrcatRead, String> {
     // 四表联查：`Adobe_images` 是照片（评级/旗标/色标），`AgLibraryFile` 是文件名，
     // 后面两张拼目录。`masterImage` 非空即虚拟副本，在 Rust 侧跳过并计数。
-    let mut stmt = conn
-        .prepare(
-            "SELECT r.absolutePath, f.pathFromRoot, lf.baseName, lf.extension,
-                    i.rating, i.pick, i.colorLabels, i.masterImage
-             FROM Adobe_images i
-             JOIN AgLibraryFile lf ON lf.id_local = i.rootFile
-             JOIN AgLibraryFolder f ON f.id_local = lf.folder
-             JOIN AgLibraryRootFolder r ON r.id_local = f.rootFolder",
-        )
-        .map_err(|e| {
-            format!("这不是 Lightroom 目录（缺 Adobe_images / AgLibraryFile 等表）：{e}")
-        })?;
+    let sql = format!("SELECT {PHOTO_SELECT_COLUMNS}, i.masterImage {PHOTO_FROM_JOIN}");
+    let mut stmt = conn.prepare(&sql).map_err(missing_tables_err)?;
 
     let mut photos = Vec::new();
     let mut skipped_virtual = 0usize;
@@ -141,35 +161,21 @@ fn read_all_photos(conn: &Connection) -> Result<LrcatRead, String> {
 
     let rows = stmt
         .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                // `rating`/`pick` 在真实库里**没有类型声明**，实际存 REAL 或 NULL。
-                // 用 Option<i64> 读会因 InvalidColumnType 整库读不出来。
-                row.get::<_, Option<f64>>(4)?,
-                row.get::<_, Option<f64>>(5)?,
-                row.get::<_, Option<String>>(6)?,
-                row.get::<_, Option<i64>>(7)?,
-            ))
+            let master = row.get::<_, Option<i64>>(7)?;
+            if master.is_some() {
+                return Ok(None);
+            }
+            Ok(Some(photo_from_row(row)?))
         })
         .map_err(|e| format!("查询 Lightroom 目录失败：{e}"))?;
 
     for row in rows {
-        let (root, sub, base, ext, rating, pick, label, master) =
-            row.map_err(|e| format!("读取 Lightroom 目录行失败：{e}"))?;
+        let maybe_photo = row.map_err(|e| format!("读取 Lightroom 目录行失败：{e}"))?;
         total += 1;
-        if master.is_some() {
-            skipped_virtual += 1;
-            continue;
+        match maybe_photo {
+            Some(photo) => photos.push(photo),
+            None => skipped_virtual += 1,
         }
-        photos.push(LrcatPhoto {
-            path: join_photo_path(&root, &sub, &base, &ext),
-            rating: rating_of(rating),
-            flag: flag_of(pick, rating),
-            label: label_of(label.as_deref().unwrap_or("")),
-        });
     }
 
     Ok(LrcatRead {
@@ -182,15 +188,10 @@ fn read_all_photos(conn: &Connection) -> Result<LrcatRead, String> {
 
 fn read_filtered_photos(conn: &Connection, folders: &[String]) -> Result<LrcatRead, String> {
     // 先在 SQLite 内统计全库总数与虚拟副本数，同时校验四张核心表结构完整。
+    let count_sql = format!("SELECT COUNT(*), COUNT(i.masterImage) {PHOTO_FROM_JOIN}");
     let (total, skipped_virtual) = conn
-        .prepare(
-            "SELECT COUNT(*), COUNT(i.masterImage)
-             FROM Adobe_images i
-             JOIN AgLibraryFile lf ON lf.id_local = i.rootFile
-             JOIN AgLibraryFolder f ON f.id_local = lf.folder
-             JOIN AgLibraryRootFolder r ON r.id_local = f.rootFolder",
-        )
-        .map_err(|e| format!("这不是 Lightroom 目录（缺 Adobe_images / AgLibraryFile 等表）：{e}"))?
+        .prepare(&count_sql)
+        .map_err(missing_tables_err)?
         .query_row([], |row| {
             Ok((
                 row.get::<_, i64>(0)?.max(0) as usize,
@@ -243,30 +244,11 @@ fn read_filtered_photos(conn: &Connection, folders: &[String]) -> Result<LrcatRe
             .prepare(&sql)
             .map_err(|e| format!("查询 Lightroom 目录失败：{e}"))?;
         let rows = stmt
-            .query_map(params_from_iter(chunk.iter()), |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    // `rating`/`pick` 在真实库里**没有类型声明**，实际存 REAL 或 NULL。
-                    // 用 Option<i64> 读会因 InvalidColumnType 整库读不出来。
-                    row.get::<_, Option<f64>>(4)?,
-                    row.get::<_, Option<f64>>(5)?,
-                    row.get::<_, Option<String>>(6)?,
-                ))
-            })
+            .query_map(params_from_iter(chunk.iter()), photo_from_row)
             .map_err(|e| format!("查询 Lightroom 目录失败：{e}"))?;
 
         for row in rows {
-            let (root, sub, base, ext, rating, pick, label) =
-                row.map_err(|e| format!("读取 Lightroom 目录行失败：{e}"))?;
-            photos.push(LrcatPhoto {
-                path: join_photo_path(&root, &sub, &base, &ext),
-                rating: rating_of(rating),
-                flag: flag_of(pick, rating),
-                label: label_of(label.as_deref().unwrap_or("")),
-            });
+            photos.push(row.map_err(|e| format!("读取 Lightroom 目录行失败：{e}"))?);
         }
     }
 
@@ -281,12 +263,8 @@ fn read_filtered_photos(conn: &Connection, folders: &[String]) -> Result<LrcatRe
 fn filtered_photos_sql(placeholder_count: usize) -> String {
     let placeholders = vec!["?"; placeholder_count].join(", ");
     format!(
-        "SELECT r.absolutePath, f.pathFromRoot, lf.baseName, lf.extension,
-                i.rating, i.pick, i.colorLabels
-         FROM Adobe_images i
-         JOIN AgLibraryFile lf ON lf.id_local = i.rootFile
-         JOIN AgLibraryFolder f ON f.id_local = lf.folder
-         JOIN AgLibraryRootFolder r ON r.id_local = f.rootFolder
+        "SELECT {PHOTO_SELECT_COLUMNS}
+         {PHOTO_FROM_JOIN}
          WHERE i.masterImage IS NULL AND lf.folder IN ({placeholders})"
     )
 }
@@ -1051,6 +1029,39 @@ mod tests {
             joined.contains("index_AgLibraryFile_folder"),
             "期望查询计划使用 AgLibraryFile(folder) 索引，实际：{joined}"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn filtered_and_unfiltered_read_catalog_match_for_identical_photos() {
+        let dir = scratch("parity");
+        let cat = make_catalog(
+            &dir,
+            &[
+                Row::new("D:/Photos/", "IMG_001", "ARW")
+                    .sub("2026/")
+                    .rating(4.0)
+                    .pick(1.0)
+                    .label("Red"),
+                Row::new("D:/Photos/", "IMG_002", "JPG")
+                    .sub("2026/")
+                    .rating(0.0)
+                    .pick(-1.0)
+                    .label("Blue"),
+                Row::new("D:/Photos/", "IMG_001", "ARW")
+                    .sub("2026/")
+                    .rating(5.0)
+                    .virt(1),
+            ],
+        );
+
+        let all = read_catalog(&cat, &[]).expect("全量读取应成功");
+        let filtered = read_catalog(&cat, &["D:/Photos/2026".to_string()]).expect("过滤读取应成功");
+
+        assert_eq!(filtered.total, all.total);
+        assert_eq!(filtered.skipped_virtual, all.skipped_virtual);
+        assert_eq!(filtered.photos, all.photos);
+
         let _ = fs::remove_dir_all(&dir);
     }
 
