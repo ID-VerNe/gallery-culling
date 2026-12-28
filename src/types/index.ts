@@ -361,6 +361,12 @@ export interface ExportOutcome {
    * Q4 已拍板「临时目录 + 原子搬迁」= all-or-nothing：取消即目标目录零污染。
    */
   cancelled?: boolean;
+  /**
+   * 原片移动模式中实际已被删除的源文件路径列表（不含被跳过或删除失败的源文件）。
+   *
+   * 仅在 `move` 模式且至少删除一个源文件时返回；旧后端或不涉及删除的模式省略此键。
+   */
+  movedPaths?: string[];
 }
 
 /**

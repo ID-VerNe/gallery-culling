@@ -802,6 +802,24 @@ describe('当前多选范围、零文件阻断、移动模式与模板校验', (
     expect(result.current.templateError).toBeNull();
     expect(result.current.canRun).toBe(true);
     expect(result.current.previewPath).toBe('2026-05-10/Nikon Z8/A_007_5s_Red.nef');
+
+    // 缺省 EXIF / 星级 / 色标时的回退值必须与 Rust 后端完全一致
+    const bare: PhotoGroupInfo[] = [
+      {
+        ...mk('IMG_0401', { flag: 'pick', rating: 0 }),
+        label: '',
+        jpg: { name: 'IMG_0401.jpg', extension: 'jpg', path: 'D:/src/IMG_0401.jpg', size: 1, mtime: 1 },
+        raw: undefined,
+      },
+    ];
+    const { result: bareResult } = renderHook(() =>
+      useExportForm({ groups: bare, lumenAvailable: true }),
+    );
+    act(() => {
+      bareResult.current.setSubfolderTemplate('{date}/{camera}');
+      bareResult.current.setFilenameTemplate('{original}_{rating}_{label}');
+    });
+    expect(bareResult.current.previewPath).toBe('unknown-date/Unknown/IMG_0401_0s_None.jpg');
   });
 
   it('嵌套相对子目录与目标目录拼接后命中源目录时拦截 targetIsSourceDir', () => {

@@ -207,7 +207,11 @@ function AppShell() {
   const handleFilesMoved = useCallback(
     ({ movedGroups, includeRaw, includeJpg, outcome }: MovedFilesInfo) => {
       const movedIds = new Set(movedGroups.map((g) => g.id));
+      const movedPaths =
+        outcome.movedPaths !== undefined ? new Set(outcome.movedPaths) : null;
       const failedPaths = new Set(outcome.failed.map((f) => f.path));
+      const canFallbackWithoutMovedPaths =
+        movedPaths === null && outcome.skipped === 0;
       const removedIds = new Set<string>();
 
       setGroups((prev) => {
@@ -217,8 +221,18 @@ function AppShell() {
             next.push(g);
             continue;
           }
-          const rawRemoved = includeRaw && !!g.raw && !failedPaths.has(g.raw.path);
-          const jpgRemoved = includeJpg && !!g.jpg && !failedPaths.has(g.jpg.path);
+          const rawRemoved =
+            includeRaw &&
+            !!g.raw &&
+            (movedPaths !== null
+              ? movedPaths.has(g.raw.path)
+              : canFallbackWithoutMovedPaths && !failedPaths.has(g.raw.path));
+          const jpgRemoved =
+            includeJpg &&
+            !!g.jpg &&
+            (movedPaths !== null
+              ? movedPaths.has(g.jpg.path)
+              : canFallbackWithoutMovedPaths && !failedPaths.has(g.jpg.path));
           const nextRaw = rawRemoved ? undefined : g.raw;
           const nextJpg = jpgRemoved ? undefined : g.jpg;
           if (!nextRaw && !nextJpg) {

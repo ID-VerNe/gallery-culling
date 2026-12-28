@@ -44,6 +44,7 @@ pub struct ExportFailure {
 
 /// 批量导出结果。**这是与前端约定好的固定契约，字段名不要改。**
 #[derive(Debug, serde::Serialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct ExportOutcome {
     /// 本次真正复制成功的文件数
     pub exported: usize,
@@ -54,6 +55,9 @@ pub struct ExportOutcome {
     /// 是否因用户取消而提前结束（字段名固定为 `cancelled`，勿改成 `canceled`）。
     /// 策略 3 下取消 = 目标目录零新增文件（临时目录被整体删除）。
     pub cancelled: bool,
+    /// 原片移动模式中实际已被删除的源文件路径列表（不含被跳过或删除失败的源文件）。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub moved_paths: Vec<String>,
 }
 
 /// 导出清单里的一项（记录每个源文件的最终处置）。
@@ -274,19 +278,18 @@ pub fn validate_relative_dir(rel_dir: &str) -> Result<PathBuf, String> {
 /// 在暂存开始前校验用户输入的命名模板与子目录模板（CWE-22 防线）。
 pub fn validate_template_inputs(naming: &ExportNamingOptions) -> Result<(), String> {
     let fname = naming.filename_template.trim();
-    if !fname.is_empty() {
-        if fname.contains('\0')
+    if !fname.is_empty()
+        && (fname.contains('\0')
             || fname.contains('/')
             || fname.contains('\\')
             || fname.contains("..")
             || has_windows_drive_prefix(fname)
             || has_invalid_path_char(fname)
-            || matches!(fname, "." | "..")
-        {
-            return Err(
-                "文件名模板包含非法路径字符或目录引用（如 ..、/、\\、:），请修改后重试".to_string(),
-            );
-        }
+            || matches!(fname, "." | ".."))
+    {
+        return Err(
+            "文件名模板包含非法路径字符或目录引用（如 ..、/、\\、:），请修改后重试".to_string(),
+        );
     }
 
     let sub = naming.subfolder_template.trim();
@@ -405,7 +408,7 @@ fn apply_template_tokens(
         out = out.replace("{original}", &orig);
     }
     if out.contains("{rating}") {
-        out = out.replace("{rating}", &item.rating.unwrap_or(0).to_string());
+        out = out.replace("{rating}", &format!("{}s", item.rating.unwrap_or(0)));
     }
     if out.contains("{label}") {
         let label = item
@@ -747,13 +750,20 @@ impl ExportStaging {
 
         if move_files {
             for (src, manifest_idx) in committed_sources {
-                if let Err(e) = fs::remove_file(&src) {
-                    let msg = format!("文件已移动到目标目录，但删除源文件失败: {}", e);
-                    self.outcome.failed.push(ExportFailure {
-                        path: src.to_string_lossy().to_string(),
-                        reason: msg.clone(),
-                    });
-                    self.manifest[manifest_idx].warning = Some(msg);
+                match fs::remove_file(&src) {
+                    Ok(_) => {
+                        self.outcome
+                            .moved_paths
+                            .push(src.to_string_lossy().to_string());
+                    }
+                    Err(e) => {
+                        let msg = format!("文件已移动到目标目录，但删除源文件失败: {}", e);
+                        self.outcome.failed.push(ExportFailure {
+                            path: src.to_string_lossy().to_string(),
+                            reason: msg.clone(),
+                        });
+                        self.manifest[manifest_idx].warning = Some(msg);
+                    }
                 }
             }
         }
@@ -3671,7 +3681,7 @@ mod tests {
         ];
 
         let naming = ExportNamingOptions {
-            filename_template: "{date}_{seq}_{rating}s_{label}".to_string(),
+            filename_template: "{date}_{seq}_{rating}_{label}".to_string(),
             subfolder_template: "{date}/{camera}".to_string(),
             seq_start: 10,
             seq_padding: 3,
@@ -3789,6 +3799,110 @@ mod tests {
             assert!(!err.is_empty());
         }
         assert!(dir_entries(&dst_dir).is_empty(), "非法模板不得写出任何文件");
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
+    }
+
+    #[test]
+    fn move_mode_records_only_deleted_moved_paths_and_excludes_skipped_files() {
+        let src_dir = unique_dir("move_skip_src");
+        let dst_dir = unique_dir("move_skip_dst");
+
+        let jpg_keep = src_dir.join("IMG_0301.jpg");
+        let jpg_move = src_dir.join("IMG_0302.jpg");
+        fs::write(&jpg_keep, b"SRC-KEEP").unwrap();
+        fs::write(&jpg_move, b"SRC-MOVE").unwrap();
+        // 目标目录已有同名 IMG_0301.jpg，overwrite=false 时应跳过且不删源文件
+        fs::write(dst_dir.join("IMG_0301.jpg"), b"EXISTING-DST").unwrap();
+
+        let items = vec![
+            ExportItem {
+                base_name: "IMG_0301".to_string(),
+                jpg_path: Some(jpg_keep.to_string_lossy().to_string()),
+                ..Default::default()
+            },
+            ExportItem {
+                base_name: "IMG_0302".to_string(),
+                jpg_path: Some(jpg_move.to_string_lossy().to_string()),
+                ..Default::default()
+            },
+        ];
+
+        let no_cancel = AtomicBool::new(false);
+        let outcome = export_items_with_options(
+            items,
+            &dst_dir,
+            false,
+            true,
+            false,
+            true,
+            None,
+            &no_cancel,
+            |_, _, _| {},
+        )
+        .expect("含跳过的移动不应报错");
+
+        assert_eq!(outcome.exported, 1);
+        assert_eq!(outcome.skipped, 1);
+        assert!(outcome.failed.is_empty());
+        assert_eq!(
+            outcome.moved_paths,
+            vec![jpg_move.to_string_lossy().to_string()]
+        );
+        // 被跳过的源文件仍在磁盘上，已移动的源文件已被删除
+        assert!(jpg_keep.exists());
+        assert!(!jpg_move.exists());
+        assert_eq!(
+            fs::read(dst_dir.join("IMG_0301.jpg")).unwrap(),
+            b"EXISTING-DST"
+        );
+        assert_eq!(fs::read(dst_dir.join("IMG_0302.jpg")).unwrap(), b"SRC-MOVE");
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
+    }
+
+    #[test]
+    fn token_templates_fallback_values_match_frontend_preview() {
+        let src_dir = unique_dir("tpl_fallback_src");
+        let dst_dir = unique_dir("tpl_fallback_dst");
+
+        let jpg = src_dir.join("IMG_0401.jpg");
+        fs::write(&jpg, b"J").unwrap();
+        let items = vec![ExportItem {
+            base_name: "IMG_0401".to_string(),
+            jpg_path: Some(jpg.to_string_lossy().to_string()),
+            ..Default::default()
+        }];
+
+        let naming = ExportNamingOptions {
+            filename_template: "{original}_{rating}_{label}".to_string(),
+            subfolder_template: "{date}/{camera}".to_string(),
+            seq_start: 1,
+            seq_padding: 4,
+        };
+        let no_cancel = AtomicBool::new(false);
+        let outcome = export_items_with_options(
+            items,
+            &dst_dir,
+            false,
+            true,
+            false,
+            false,
+            Some(&naming),
+            &no_cancel,
+            |_, _, _| {},
+        )
+        .expect("缺省元数据模板导出不应报错");
+
+        assert_eq!(outcome.exported, 1);
+        assert!(outcome.moved_paths.is_empty());
+        assert!(dst_dir
+            .join("unknown-date")
+            .join("Unknown")
+            .join("IMG_0401_0s_None.jpg")
+            .exists());
 
         let _ = fs::remove_dir_all(&src_dir);
         let _ = fs::remove_dir_all(&dst_dir);

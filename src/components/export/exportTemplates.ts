@@ -79,7 +79,7 @@ function applyTokens(
 ): string {
   const date = extractDateToken(group.exif?.dateTime);
   const seq = String(clampSeqStart(seqStart)).padStart(clampSeqPadding(seqPadding), '0');
-  const camera = sanitizeTokenValue(group.exif?.cameraModel ?? '') || 'UnknownCamera';
+  const camera = sanitizeTokenValue(group.exif?.cameraModel ?? '') || 'Unknown';
   const original = sanitizeTokenValue(group.baseName) || 'photo';
   const rating = `${group.rating}s`;
   const label = sanitizeTokenValue(group.label ?? '') || 'None';
