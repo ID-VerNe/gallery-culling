@@ -34,7 +34,10 @@ import { useXmpRefresh } from './hooks/useXmpRefresh';
 import { useAlbum } from './hooks/useAlbum';
 import { useLrcatImport } from './hooks/useLrcatImport';
 import { useToneEditing } from './hooks/useToneEditing';
-import { useHistogramAnalysis } from './hooks/useHistogramAnalysis';
+import {
+  useHistogramAnalysis,
+  type ActiveHistogramSource,
+} from './hooks/useHistogramAnalysis';
 import { useSidebarCrossFade, type SidebarPanel } from './hooks/useSidebarCrossFade';
 import { useToneBatch } from './hooks/useToneBatch';
 import { useTaskMutex, useActivity, TaskMutexProvider } from './hooks/useTaskMutex';
@@ -411,6 +414,8 @@ function AppShell() {
   const [isHoldOriginal, setIsHoldOriginal] = useState(false);
   const [previewImageEl, setPreviewImageEl] = useState<HTMLImageElement | null>(null);
   const [previewLoadToken, setPreviewLoadToken] = useState(0);
+  const [compareHistogramSource, setCompareHistogramSource] =
+    useState<ActiveHistogramSource | null>(null);
   const [showHighlightClipping, setShowHighlightClipping] = useState(false);
   const [showShadowClipping, setShowShadowClipping] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -751,12 +756,29 @@ function AppShell() {
     setShowShadowClipping((prev) => !prev);
   }, []);
 
+  const activeHistogramSource: ActiveHistogramSource =
+    external.viewMode === 'single'
+      ? {
+          imgElement: previewImageEl,
+          photoId: currentGroup?.id,
+          imageLoadToken: previewLoadToken,
+          tone: currentTone,
+          paneLabel: undefined,
+        }
+      : (compareHistogramSource ?? {
+          imgElement: null,
+          photoId: currentGroup?.id,
+          imageLoadToken: 0,
+          tone: currentTone,
+          paneLabel: undefined,
+        });
+
   const { histogram, status: histogramStatus } = useHistogramAnalysis({
-    imgElement: external.viewMode === 'single' ? previewImageEl : null,
-    photoId: currentGroup?.id,
-    imageLoadToken: previewLoadToken,
-    tone: currentTone,
-    isHoldOriginal,
+    imgElement: activeHistogramSource.imgElement,
+    photoId: activeHistogramSource.photoId,
+    imageLoadToken: activeHistogramSource.imageLoadToken,
+    tone: activeHistogramSource.tone,
+    isHoldOriginal: external.viewMode === 'split' ? false : isHoldOriginal,
     enabled: tonalPanelVisible,
   });
 
@@ -1078,6 +1100,9 @@ function AppShell() {
             isLuminarRunning={external.isLuminarRunning}
             emptyState={viewportEmptyState}
             lumenStatus={lumenStatus}
+            showHighlightClipping={showHighlightClipping}
+            showShadowClipping={showShadowClipping}
+            onHistogramSourceChange={setCompareHistogramSource}
           />
         )}
 
@@ -1095,6 +1120,9 @@ function AppShell() {
             /* C7：对比视图补翻页入口，与单图一致 */
             onPrev={guardedPrev}
             onNext={guardedNext}
+            showHighlightClipping={showHighlightClipping}
+            showShadowClipping={showShadowClipping}
+            onHistogramSourceChange={setCompareHistogramSource}
           />
         )}        {/* Right Sidebar (Thumbnail Grid OR Tonal Adjuster) */}
         {/* PB-13：交叉淡入。容器相对定位，两面绝对叠放，opacity 过渡；退场面板
@@ -1152,6 +1180,7 @@ function AppShell() {
                     applying={toneBatch.toneBatchProgress !== null}
                     histogram={histogram}
                     histogramStatus={histogramStatus}
+                    histogramPaneLabel={activeHistogramSource.paneLabel}
                     showHighlightClipping={showHighlightClipping}
                     showShadowClipping={showShadowClipping}
                     onToggleHighlightClipping={handleToggleHighlightClipping}
@@ -1233,6 +1262,8 @@ function AppShell() {
         }
         onHoldOriginalEnd={external.viewMode !== 'split' ? handleHoldOriginalEnd : undefined}
         shortcutPreset={shortcutPreset}
+        showHighlightClipping={showHighlightClipping}
+        showShadowClipping={showShadowClipping}
       />
 
       {/* Batch Export Modal */}

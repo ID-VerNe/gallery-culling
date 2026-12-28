@@ -3,11 +3,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Sparkles, Wand2 } from 'lucide-react';
 import { PhotoGroupInfo, RecentFolderEntry, ToneAdjustments, LumenStatus } from '../types';
 import { getToneFilterString } from '../utils/autoTone';
-import {
-  clearClippingOverlay,
-  renderClippingOverlay,
-} from '../utils/imageAnalysis';
-import { HISTOGRAM_DEBOUNCE_MS } from '../hooks/useHistogramAnalysis';
 import { isFitScale } from '../utils/viewportZoom';
 import { useZoomPan } from '../hooks/useZoomPan';
 import { useViewportImage } from '../hooks/useViewportImage';
@@ -16,6 +11,7 @@ import { LUMEN_UNAVAILABLE } from '../hooks/useLumenStatus';
 import { ViewportEmptyStateView } from './ViewportEmptyState';
 import { ExifCapsule } from './ExifCapsule';
 import { RawRenderingBanner } from './RawRenderingBanner';
+import { ClippingOverlayCanvas } from './ClippingOverlayCanvas';
 import { rawOnlyEmptyState } from '../utils/viewportRawCopy';
 
 /**
@@ -99,9 +95,7 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
   // 缩放/平移机器（绝对系拖拽、命中光标缩放、夹紧、换图复位）。
   const zoom = useZoomPan(group?.id, onImageElement);
   const imgElRef = useRef<HTMLImageElement | null>(null);
-  const clippingCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [imgLoadToken, setImgLoadToken] = useState(0);
-  const [overlaySize, setOverlaySize] = useState<{ width: number; height: number } | null>(null);
 
   const setCombinedImageRef = useCallback(
     (el: HTMLImageElement | null) => {
@@ -110,19 +104,6 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
     },
     [zoom.imageRef],
   );
-
-  const syncOverlaySize = useCallback(() => {
-    const img = imgElRef.current;
-    if (img && img.offsetWidth > 0 && img.offsetHeight > 0) {
-      setOverlaySize((prev) =>
-        prev && prev.width === img.offsetWidth && prev.height === img.offsetHeight
-          ? prev
-          : { width: img.offsetWidth, height: img.offsetHeight },
-      );
-    } else {
-      setOverlaySize(null);
-    }
-  }, []);
 
   /**
    * 把缩放面交给宿主状态栏（issue #62）。
@@ -334,62 +315,6 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
     ? 'none'
     : getToneFilterString(isHoldOriginal ? undefined : tone);
 
-  const clippingActive = showHighlightClipping || showShadowClipping;
-  const clippingImmediateKeyRef = useRef<string>('');
-
-  // 监听图片布局尺寸变化，保证溢出画布的 CSS 宽高始终与 <img> 精确贴合。
-  useEffect(() => {
-    if (!clippingActive || !displaySrc) return;
-    syncOverlaySize();
-    const img = imgElRef.current;
-    if (!img || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => syncOverlaySize());
-    ro.observe(img);
-    return () => ro.disconnect();
-  }, [clippingActive, displaySrc, imgLoadToken, syncOverlaySize]);
-
-  // 渲染高光/暗部溢出画布：切图、加载完成、按住 V 或开关切换时立即重绘；
-  // 连续拖动调色滑杆（仅 toneFilter 变化）时防抖 60ms，保持拖动顺滑。
-  useEffect(() => {
-    const canvas = clippingCanvasRef.current;
-    if (!clippingActive || !displaySrc) {
-      if (canvas) clearClippingOverlay(canvas);
-      return;
-    }
-
-    const renderNow = () => {
-      const targetCanvas = clippingCanvasRef.current;
-      const img = imgElRef.current;
-      if (!targetCanvas || !img) return;
-      renderClippingOverlay(targetCanvas, img, {
-        toneFilter,
-        showHighlights: showHighlightClipping,
-        showShadows: showShadowClipping,
-      });
-    };
-
-    const immediateKey = `${group?.id ?? ''}|${displaySrc}|${imgLoadToken}|${isHoldOriginal ? 'orig' : 'edit'}|${showHighlightClipping ? 'h1' : 'h0'}|${showShadowClipping ? 's1' : 's0'}`;
-    const isImmediate = immediateKey !== clippingImmediateKeyRef.current;
-    clippingImmediateKeyRef.current = immediateKey;
-
-    if (isImmediate) {
-      renderNow();
-      return;
-    }
-
-    const timer = window.setTimeout(renderNow, HISTOGRAM_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [
-    clippingActive,
-    displaySrc,
-    group?.id,
-    imgLoadToken,
-    isHoldOriginal,
-    showHighlightClipping,
-    showShadowClipping,
-    toneFilter,
-  ]);
-
   if (!group) {
     return <ViewportEmptyStateView emptyState={emptyState} />;
   }
@@ -487,7 +412,6 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
           // protocol/asset.rs），可安全启用。
           crossOrigin="anonymous"
           onLoad={() => {
-            syncOverlaySize();
             setImgLoadToken((t) => t + 1);
             onImageLoaded?.();
             // 细节图加载完才知道真实像素宽：此刻才能算 1:1。
@@ -514,21 +438,18 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
         />
       )}
 
-      {displaySrc && clippingActive && (
-        <canvas
-          ref={clippingCanvasRef}
-          data-testid="clipping-overlay-canvas"
-          aria-hidden="true"
-          style={{
-            transform: zoom.transform,
-            transition: zoom.transition,
-            ...(overlaySize
-              ? { width: `${overlaySize.width}px`, height: `${overlaySize.height}px` }
-              : {}),
-          }}
-          className="absolute max-h-full max-w-full object-contain pointer-events-none origin-center"
-        />
-      )}
+      <ClippingOverlayCanvas
+        imgRef={imgElRef}
+        src={displaySrc}
+        photoId={group.id}
+        imageLoadToken={imgLoadToken}
+        toneFilter={toneFilter}
+        isHoldOriginal={isHoldOriginal}
+        showHighlights={showHighlightClipping}
+        showShadows={showShadowClipping}
+        transform={zoom.transform}
+        transition={zoom.transition}
+      />
 
       {/* 左上角状态角标：已精修（issue #200）与「含成品」并排成竖列。
           两者都是「这张图被外部工具动过」的事实，同时成立时必须都看得见，

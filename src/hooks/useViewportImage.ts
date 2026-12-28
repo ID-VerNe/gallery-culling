@@ -41,16 +41,17 @@ export function useViewportImage(
   group: PhotoGroupInfo | undefined,
   lumenStatus: LumenStatus,
   width = 1600,
+  original = false,
 ): ViewportImage {
-  const lumen = useLumenPreview(group, lumenStatus, width);
+  const lumen = useLumenPreview(group, lumenStatus, width, original);
   const [broken, setBroken] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
 
-  // 换图复位 latch 与重试令牌：新照片的旧失败记录不作数。
+  // 换图或切换原片/成品变体时复位 latch 与重试令牌：旧失败记录不作数。
   useEffect(() => {
     setBroken(false);
     setRetryToken(0);
-  }, [group?.id]);
+  }, [group?.id, original]);
 
   const resolved = resolveViewportImage(group, lumen, broken, retryToken);
   const { rawOnly } = resolved;

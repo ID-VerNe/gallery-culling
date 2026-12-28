@@ -60,17 +60,48 @@ describe('HistogramPanel', () => {
     expect(onToggleHighlight).toHaveBeenCalledTimes(1);
   });
 
-  it('shows subtle unavailable state without zeroed percentages when sampling fails', () => {
+  it('shows subtle unavailable state without zeroed percentages and disables clipping toggles', () => {
+    const onToggleShadow = vi.fn();
+    const onToggleHighlight = vi.fn();
+
     render(
       <HistogramPanel
         histogram={null}
         status="unavailable"
-        showShadowClipping={false}
-        showHighlightClipping={false}
+        showShadowClipping={true}
+        showHighlightClipping={true}
+        onToggleShadowClipping={onToggleShadow}
+        onToggleHighlightClipping={onToggleHighlight}
       />,
     );
 
     expect(screen.getByTestId('histogram-unavailable')).toHaveTextContent('直方图暂不可用');
     expect(screen.queryByText(/0\.0%/)).toBeNull();
+
+    const shadowBtn = screen.getByRole('button', { name: '切换暗部溢出警告叠加层' });
+    const highlightBtn = screen.getByRole('button', { name: /切换高光溢出警告叠加层/ });
+    expect(shadowBtn).toBeDisabled();
+    expect(highlightBtn).toBeDisabled();
+    expect(shadowBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(highlightBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(shadowBtn.className).not.toContain('bg-blue-500/20');
+    expect(highlightBtn.className).not.toContain('bg-red-500/20');
+
+    fireEvent.click(shadowBtn);
+    fireEvent.click(highlightBtn);
+    expect(onToggleShadow).not.toHaveBeenCalled();
+    expect(onToggleHighlight).not.toHaveBeenCalled();
+  });
+
+  it('renders measuredPaneLabel when provided for compare modes', () => {
+    render(
+      <HistogramPanel
+        histogram={makeHistogram(0, 0)}
+        status="ready"
+        measuredPaneLabel="左图 · IMG_0001"
+      />,
+    );
+
+    expect(screen.getByTestId('histogram-pane-label')).toHaveTextContent('左图 · IMG_0001');
   });
 });

@@ -9,6 +9,8 @@ export interface HistogramPanelProps {
   showShadowClipping?: boolean;
   onToggleHighlightClipping?: () => void;
   onToggleShadowClipping?: () => void;
+  /** 对比视图中当前被采样的窗格标签（如「左图 · IMG_0001」「原片」）。 */
+  measuredPaneLabel?: string;
 }
 
 const CANVAS_WIDTH = 320;
@@ -89,6 +91,7 @@ export const HistogramPanel: React.FC<HistogramPanelProps> = ({
   showShadowClipping = false,
   onToggleHighlightClipping,
   onToggleShadowClipping,
+  measuredPaneLabel,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -146,36 +149,61 @@ export const HistogramPanel: React.FC<HistogramPanelProps> = ({
     );
   }, [histogram, status]);
 
+  const isUnavailable = status === 'unavailable';
   const hasData = status === 'ready' && histogram !== null;
   const shadowClipped = hasData && histogram.shadowClipPct > 0;
   const highlightClipped = hasData && histogram.highlightClipPct > 0;
+  const shadowPressed = !isUnavailable && showShadowClipping;
+  const highlightPressed = !isUnavailable && showHighlightClipping;
 
   return (
     <div
       data-testid="histogram-panel"
       className="bg-background-base border border-border-default rounded-xl p-3 flex flex-col gap-2"
     >
+      {measuredPaneLabel && (
+        <div
+          data-testid="histogram-pane-label"
+          className="flex items-center justify-between gap-2 text-[10px] text-white/60"
+        >
+          <span className="shrink-0">当前采样窗格</span>
+          <span
+            className="font-mono text-white/80 truncate"
+            title={measuredPaneLabel}
+          >
+            {measuredPaneLabel}
+          </span>
+        </div>
+      )}
+
       {/* Clipping Warning Toggle Row */}
       <div className="flex items-center justify-between gap-2">
         {/* Top-Left: Shadow Clipping Toggle (Blue) */}
         <button
           type="button"
+          disabled={isUnavailable}
           onClick={onToggleShadowClipping}
-          aria-pressed={showShadowClipping}
+          aria-pressed={shadowPressed}
           aria-label="切换暗部溢出警告叠加层"
           title="切换暗部溢出警告（蓝色遮罩，快捷键 J 同时切换高光与暗部）"
           className={`focus-ring press flex items-center gap-1.5 px-2 py-0.5 rounded border font-mono text-[11px] tabular-nums transition-colors ${
-            showShadowClipping
-              ? 'bg-blue-500/20 border-blue-400/60 text-blue-300'
-              : shadowClipped
-                ? 'bg-white/5 border-white/15 text-white/80 hover:text-white hover:bg-white/10'
-                : 'bg-white/5 border-white/10 text-white/55 hover:text-white/80 hover:bg-white/10'
+            isUnavailable
+              ? 'bg-white/5 border-white/10 text-white/40 opacity-45 cursor-not-allowed'
+              : shadowPressed
+                ? 'bg-blue-500/20 border-blue-400/60 text-blue-300'
+                : shadowClipped
+                  ? 'bg-white/5 border-white/15 text-white/80 hover:text-white hover:bg-white/10'
+                  : 'bg-white/5 border-white/10 text-white/55 hover:text-white/80 hover:bg-white/10'
           }`}
         >
           <span
             aria-hidden="true"
             className={`inline-block w-0 h-0 border-l-[4px] border-l-transparent border-r-[4px] border-r-transparent border-b-[7px] ${
-              showShadowClipping || shadowClipped ? 'border-b-blue-400' : 'border-b-white/35'
+              isUnavailable
+                ? 'border-b-white/25'
+                : shadowPressed || shadowClipped
+                  ? 'border-b-blue-400'
+                  : 'border-b-white/35'
             }`}
           />
           <span>
@@ -186,22 +214,29 @@ export const HistogramPanel: React.FC<HistogramPanelProps> = ({
         {/* Top-Right: Highlight Clipping Toggle (Red) + J shortcut badge */}
         <button
           type="button"
+          disabled={isUnavailable}
           onClick={onToggleHighlightClipping}
-          aria-pressed={showHighlightClipping}
+          aria-pressed={highlightPressed}
           aria-label="切换高光溢出警告叠加层（快捷键 J）"
           title="切换高光溢出警告（红色遮罩，快捷键 J 同时切换高光与暗部）"
           className={`focus-ring press flex items-center gap-1.5 px-2 py-0.5 rounded border font-mono text-[11px] tabular-nums transition-colors ${
-            showHighlightClipping
-              ? 'bg-red-500/20 border-red-400/60 text-red-300'
-              : highlightClipped
-                ? 'bg-white/5 border-white/15 text-white/80 hover:text-white hover:bg-white/10'
-                : 'bg-white/5 border-white/10 text-white/55 hover:text-white/80 hover:bg-white/10'
+            isUnavailable
+              ? 'bg-white/5 border-white/10 text-white/40 opacity-45 cursor-not-allowed'
+              : highlightPressed
+                ? 'bg-red-500/20 border-red-400/60 text-red-300'
+                : highlightClipped
+                  ? 'bg-white/5 border-white/15 text-white/80 hover:text-white hover:bg-white/10'
+                  : 'bg-white/5 border-white/10 text-white/55 hover:text-white/80 hover:bg-white/10'
           }`}
         >
           <span
             aria-hidden="true"
             className={`inline-block w-0 h-0 border-l-[4px] border-l-transparent border-r-[4px] border-r-transparent border-b-[7px] ${
-              showHighlightClipping || highlightClipped ? 'border-b-red-400' : 'border-b-white/35'
+              isUnavailable
+                ? 'border-b-white/25'
+                : highlightPressed || highlightClipped
+                  ? 'border-b-red-400'
+                  : 'border-b-white/35'
             }`}
           />
           <span>

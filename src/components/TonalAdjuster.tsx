@@ -85,6 +85,8 @@ interface TonalAdjusterProps {
   histogram?: HistogramData | null;
   /** 直方图状态（idle / ready / unavailable）。 */
   histogramStatus?: HistogramStatus;
+  /** 对比视图中当前被采样的窗格标签。 */
+  histogramPaneLabel?: string;
   /** 高光溢出叠加层是否开启。 */
   showHighlightClipping?: boolean;
   /** 暗部溢出叠加层是否开启。 */
@@ -122,6 +124,7 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
   applying = false,
   histogram = null,
   histogramStatus = 'idle',
+  histogramPaneLabel,
   showHighlightClipping = false,
   showShadowClipping = false,
   onToggleHighlightClipping,
@@ -323,6 +326,7 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
       <HistogramPanel
         histogram={histogram}
         status={histogramStatus}
+        measuredPaneLabel={histogramPaneLabel}
         showHighlightClipping={showHighlightClipping}
         showShadowClipping={showShadowClipping}
         onToggleHighlightClipping={onToggleHighlightClipping}

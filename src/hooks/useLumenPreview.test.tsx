@@ -242,4 +242,41 @@ describe('useLumenPreview', () => {
     expect(result.current.failed).toBe(false);
     expect(invokeCount('lumen_preview_cmd')).toBe(3);
   });
+
+  it('original=true 时向 lumen_preview_cmd 传递 original: true，且 original/edited 失败计数互不干扰', async () => {
+    mockInvokeCommand('lumen_preview_cmd', (args) => {
+      if (args?.original === true) {
+        return {
+          previewPath: 'C:/cache/a-orig-1600.jpg',
+          width: 1600,
+          original: true,
+          cached: false,
+        };
+      }
+      return Promise.reject(new Error('edited failed'));
+    });
+
+    const { result, rerender } = renderHook(
+      ({ original, width }: { original: boolean; width: number }) =>
+        useLumenPreview(photo('a'), available, width, original),
+      { initialProps: { original: false, width: 1600 } },
+    );
+
+    // edited 变体失败 2 次达到 MAX_ATTEMPTS
+    await waitFor(() => expect(result.current.failed).toBe(true));
+    rerender({ original: false, width: 1601 });
+    await waitFor(() => expect(invokeCount('lumen_preview_cmd')).toBe(2));
+
+    // 切换到 original=true：应独立计数，正常请求并拿到原片 URL
+    rerender({ original: true, width: 1601 });
+    await waitFor(() =>
+      expect(result.current.url).toBe('asset://localhost/C:/cache/a-orig-1600.jpg'),
+    );
+    expect(result.current.failed).toBe(false);
+    expect(lastInvokeArgs('lumen_preview_cmd')).toMatchObject({
+      filePath: 'D:/shoot/a.CR3',
+      width: 1601,
+      original: true,
+    });
+  });
 });

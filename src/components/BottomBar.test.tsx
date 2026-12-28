@@ -432,4 +432,40 @@ describe('issue #32 —— 状态栏里的鼠标入口与键位可达性', () =>
     expect(filenameEl).toHaveAttribute('title', 'Day1/CardA/DSC04812');
     expect(screen.getByTestId('status-relative-dir')).toHaveTextContent('Day1/CardA');
   });
+
+  it('高光/暗部溢出警告开启时在底栏显示紧凑常驻徽标，关闭时不渲染', () => {
+    renderBar({
+      panes: [makePane()],
+      showHighlightClipping: false,
+      showShadowClipping: false,
+    });
+    expect(screen.queryByTestId('bottombar-clipping-badge')).toBeNull();
+
+    cleanup();
+    renderBar({
+      panes: [makePane()],
+      showHighlightClipping: true,
+      showShadowClipping: true,
+    });
+    const bothBadge = screen.getByTestId('bottombar-clipping-badge');
+    expect(bothBadge).toHaveTextContent('溢出');
+    expect(bothBadge).toHaveTextContent('J');
+    expect(bothBadge.className).toContain('shrink-0');
+
+    cleanup();
+    renderBar({
+      panes: [makePane()],
+      showHighlightClipping: true,
+      showShadowClipping: false,
+    });
+    expect(screen.getByTestId('bottombar-clipping-badge')).toHaveTextContent('高光');
+
+    cleanup();
+    renderBar({
+      panes: [makePane()],
+      showHighlightClipping: false,
+      showShadowClipping: true,
+    });
+    expect(screen.getByTestId('bottombar-clipping-badge')).toHaveTextContent('暗部');
+  });
 });
