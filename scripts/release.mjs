@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -10,10 +10,47 @@ const __dirname = path.dirname(__filename);
 
 /** 发版前必须跑的真窗口 e2e；走 package.json 的脚本，别和本地手跑的口径分叉。 */
 export const E2E_UI_CMD = 'npm run e2e:ui';
+export const E2E_UI_ARGS = ['run', 'e2e:ui'];
+export const TAURI_BUILD_ARGS = ['run', 'tauri', 'build'];
 /** 唯一允许的跳过开关。除了它，没有任何绕过路径。 */
 export const E2E_SKIP_ENV = 'SKIP_E2E';
 /** `--publish`：在构建之后接续「提交 / tag / Release / 资产 / 复核」全链（issue #83）。 */
 export const PUBLISH_FLAG = '--publish';
+
+const SEMVER_RE =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/i;
+
+export function validateVersion(version) {
+  if (typeof version !== 'string' || !SEMVER_RE.test(version)) {
+    throw new Error(`❌ 非法版本号 ${JSON.stringify(version)}：必须符合严格 semver（如 2.0.20）。`);
+  }
+  return version;
+}
+
+export function validateRepo(repo) {
+  if (typeof repo !== 'string' || !REPO_RE.test(repo) || repo.includes('..')) {
+    throw new Error(`❌ 非法仓库名 ${JSON.stringify(repo)}：必须符合 owner/repo 格式。`);
+  }
+  return repo;
+}
+
+export function validateReleaseId(releaseId) {
+  const validNumber = typeof releaseId === 'number' && Number.isInteger(releaseId) && releaseId > 0;
+  const validString = typeof releaseId === 'string' && /^[1-9]\d*$/.test(releaseId);
+  if (!validNumber && !validString) {
+    throw new Error(`❌ 非法 releaseId ${JSON.stringify(releaseId)}：必须为正整数。`);
+  }
+  return Number(releaseId);
+}
+
+export function validateCommitSha(sha, label = 'commitSha') {
+  if (typeof sha !== 'string' || !COMMIT_SHA_RE.test(sha)) {
+    throw new Error(`❌ 非法 ${label} ${JSON.stringify(sha)}：必须为 7-40 位十六进制提交 SHA。`);
+  }
+  return sha;
+}
 
 /**
  * 发版前的 e2e 闸门判定（纯函数，便于单测与变异）。
@@ -75,7 +112,7 @@ export function assertE2eUiPassed({ exitCode = 0 } = {}) {
  *
  * 跳过只认 `SKIP_E2E=1`，且必须留下醒目痕迹：静默跳过 = 这个闸门等于没装。
  */
-export function runE2eUiGate({ exec = execSync, rootDir, env = process.env } = {}) {
+export function runE2eUiGate({ exec = execFileSync, rootDir, env = process.env } = {}) {
   const skipped = String(env[E2E_SKIP_ENV] || '').trim() === '1';
   if (skipped) {
     console.warn(
@@ -88,9 +125,14 @@ export function runE2eUiGate({ exec = execSync, rootDir, env = process.env } = {
   console.log(`🧪 发版前强制运行真窗口 e2e（${E2E_UI_CMD}）…`);
   let exitCode = 0;
   try {
-    exec(E2E_UI_CMD, { stdio: 'inherit', cwd: rootDir, env });
+    exec('npm', E2E_UI_ARGS, {
+      stdio: 'inherit',
+      cwd: rootDir,
+      env,
+      shell: process.platform === 'win32',
+    });
   } catch (err) {
-    // execSync 在非 0 退出时抛错，退出码在 err.status；拿不到就按「环境类」保守处理。
+    // execFileSync 在非 0 退出时抛错，退出码在 err.status；拿不到就按「环境类」保守处理。
     exitCode = typeof err.status === 'number' ? err.status : 2;
   }
   const verdict = assertE2eUiPassed({ exitCode });
@@ -211,6 +253,31 @@ export function stabilizePubDate({ previous, next }) {
 
 
 /**
+ * 从分页拉取的 Release 列表中按 tag 选出目标 Release（纯函数，便于单测）：
+ * - 只看 `tag_name === tag` 的条目；
+ * - 已有已发布 Release（`!draft`）时优先复用已发布项；
+ * - 仅有 1 个 draft 时复用该 draft，避免重跑时反复建重复草稿；
+ * - 若存在多个 draft，中止并列出重复 draft ID（不做远端回滚），由人工清理后重跑。
+ */
+export function selectReleaseForTag({ releases = [], tag }) {
+  const matches = (Array.isArray(releases) ? releases : []).filter(
+    (item) => item && item.tag_name === tag,
+  );
+  if (matches.length === 0) return null;
+
+  const published = matches.find((item) => !item.draft);
+  if (published) return published;
+
+  if (matches.length === 1) return matches[0];
+
+  const draftIds = matches.map((item) => item.id).join(', ');
+  throw new Error(
+    `❌ 标签 ${tag} 下存在多个 draft Release（id: ${draftIds}）：无法确定应复用哪一个，发布中止。\n` +
+      '下一步：在 GitHub Releases 页面删除多余草稿（脚本不做远端回滚），只保留目标草稿或全部删除后重跑。',
+  );
+}
+
+/**
  * 资产决策：同名资产按 digest 判定。
  *
  * GitHub 不允许同名资产覆盖，所以「已存在但 digest 不同」只能是「同名文件被重新构建」——
@@ -282,14 +349,15 @@ export function summarizePublish(facts = {}) {
  */
 export function publishRelease({
   rootDir = path.join(__dirname, '..'),
-  exec = execSync,
+  exec = execFileSync,
   version,
   productName = 'gallery-culling',
   notes,
 } = {}) {
-  const tag = `v${version}`;
+  const safeVersion = validateVersion(version);
+  const tag = `v${safeVersion}`;
   const facts = {
-    version,
+    version: safeVersion,
     tag,
     commitSha: null,
     releaseUrl: null,
@@ -301,28 +369,29 @@ export function publishRelease({
     status: null,
   };
   let stage = 'branch';
-  const run = (cmd) => String(exec(cmd, { cwd: rootDir, encoding: 'utf8' }) ?? '').trim();
-  const runJson = (cmd) => {
-    const out = run(cmd);
+  const run = (file, args) =>
+    String(exec(file, args, { cwd: rootDir, encoding: 'utf8', shell: false }) ?? '').trim();
+  const runJson = (file, args) => {
+    const out = run(file, args);
     try {
       return JSON.parse(out);
     } catch {
-      throw new Error(`❌ 无法解析 \`${cmd}\` 的 JSON 输出：${out.slice(0, 200)}`);
+      throw new Error(`❌ 无法解析 \`${[file, ...args].join(' ')}\` 的 JSON 输出：${out.slice(0, 200)}`);
     }
   };
 
   try {
     // 0. 分支闸门：`--publish` 只在 master 上跑（tag 打在 HEAD，清单要进 master）。
-    decidePublishBranch({ currentBranch: run('git rev-parse --abbrev-ref HEAD') });
+    decidePublishBranch({ currentBranch: run('git', ['rev-parse', '--abbrev-ref', 'HEAD']) });
 
     // 1. 清单版本与远端签名自检：宁可中止，也不把旧清单或签名不匹配的重建清单推给老客户端。
     stage = 'manifest';
     const updater = JSON.parse(fs.readFileSync(path.join(rootDir, 'updater.json'), 'utf8'));
-    decideUpdaterVersion({ confVersion: version, updaterVersion: updater.version });
+    decideUpdaterVersion({ confVersion: safeVersion, updaterVersion: updater.version });
 
     let originUpdater = null;
     try {
-      originUpdater = runJson('git show origin/master:updater.json');
+      originUpdater = runJson('git', ['show', 'origin/master:updater.json']);
     } catch {
       // 首次发布（origin/master 尚无 updater.json）按未发布处理。
       originUpdater = null;
@@ -335,10 +404,12 @@ export function publishRelease({
 
     // 2. annotated tag（先于 Release，且不推 updater.json）：目标提交必须已经在 origin/master 上。
     stage = 'tag';
-    const existingTagSha = run(`git tag --list ${tag}`) ? run(`git rev-list -n1 ${tag}`) : null;
+    const existingTagSha = run('git', ['tag', '--list', '--', tag])
+      ? validateCommitSha(run('git', ['rev-list', '-n1', tag, '--']), 'existingTagSha')
+      : null;
     if (existingTagSha) {
       try {
-        run(`git merge-base --is-ancestor ${existingTagSha} origin/master`);
+        run('git', ['merge-base', '--is-ancestor', existingTagSha, 'origin/master']);
       } catch {
         throw new Error(
           '❌ tag 已在，但 origin/master 不含该提交：远端基线不一致，发布中止。\n' +
@@ -351,9 +422,9 @@ export function publishRelease({
       // origin/master 已有同版本同签名清单（完整重跑）：直接复用既有 tag 指向的提交。
       facts.commitSha = existingTagSha;
     } else {
-      const headSha = run('git rev-parse HEAD');
+      const headSha = validateCommitSha(run('git', ['rev-parse', 'HEAD']), 'headSha');
       try {
-        run(`git merge-base --is-ancestor ${headSha} origin/master`);
+        run('git', ['merge-base', '--is-ancestor', headSha, 'origin/master']);
       } catch {
         throw new Error(
           `❌ 当前 HEAD（${headSha.slice(0, 7)}）尚未存在于 origin/master：不能给未推送的提交打 tag。\n` +
@@ -363,57 +434,78 @@ export function publishRelease({
       facts.commitSha = headSha;
     }
 
+    validateCommitSha(facts.commitSha, 'facts.commitSha');
     const tagDecision = decideTag({ existingTagSha, updaterSha: facts.commitSha });
     if (tagDecision.action === 'create') {
-      run(`git tag -a ${tag} -m "${tag}" ${facts.commitSha}`);
-      run(`git push origin ${tag}`);
+      run('git', ['tag', '-a', tag, '-m', tag, facts.commitSha]);
+      run('git', ['push', 'origin', tag]);
       console.log(`🏷️ 已创建并推送 annotated tag ${tag}。`);
     } else {
       console.log(`ℹ️ tag ${tag} 已存在且指向目标提交，跳过。`);
     }
 
-    // 3. Release：先 REST 建 draft，资产传完再发布。
+    // 3. Release：先 REST 列表探测（GET /releases/tags/{tag} 对 draft 返回 404），建 draft 后资产传完再发布。
     stage = 'release';
-    const repo = run('gh repo view --json nameWithOwner --jq .nameWithOwner');
-    let release = null;
-    try {
-      release = runJson(`gh api repos/${repo}/releases/tags/${tag}`);
-    } catch (err) {
-      // 404 = 本版本还没有 Release；其它错误（鉴权、网络）必须原样抛出去。
-      if (!/404|not found/i.test(err.message)) throw err;
-    }
+    const repo = validateRepo(
+      run('gh', ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner']),
+    );
+    const rawPages = runJson('gh', [
+      'api',
+      '--paginate',
+      '--slurp',
+      `repos/${repo}/releases?per_page=100`,
+    ]);
+    const releases = Array.isArray(rawPages)
+      ? rawPages.flatMap((page) => (Array.isArray(page) ? page : [page]))
+      : [];
+    const release = selectReleaseForTag({ releases, tag });
 
     let releaseId;
     let releaseAssets = [];
     let releaseDraft = true;
     if (release) {
-      releaseId = release.id;
+      releaseId = validateReleaseId(release.id);
       releaseDraft = Boolean(release.draft);
       releaseAssets = Array.isArray(release.assets)
         ? release.assets
-        : runJson(`gh api repos/${repo}/releases/${releaseId}/assets`);
+        : runJson('gh', ['api', `repos/${repo}/releases/${releaseId}/assets`]);
       facts.releaseUrl = release.html_url || null;
-      console.log(`ℹ️ Release ${tag} 已存在（id=${releaseId}），复用。`);
+      console.log(`ℹ️ Release ${tag} 已存在（id=${releaseId}，draft=${releaseDraft}），复用。`);
     } else {
       const releaseNotes = (notes || '').trim() || updater.notes || tag;
-      const notesPath = path.join(os.tmpdir(), `gallery-culling-release-notes-${version}-${process.pid}.md`);
+      const notesPath = path.join(
+        os.tmpdir(),
+        `gallery-culling-release-notes-${safeVersion}-${process.pid}.md`,
+      );
       fs.writeFileSync(notesPath, releaseNotes, 'utf8');
       let created;
       try {
-        created = runJson(
-          `gh api -X POST repos/${repo}/releases -f tag_name=${tag} -f name=${tag} ` +
-            `-F "body=@${notesPath}" -F draft=true -F prerelease=false`,
-        );
+        created = runJson('gh', [
+          'api',
+          '-X',
+          'POST',
+          `repos/${repo}/releases`,
+          '-f',
+          `tag_name=${tag}`,
+          '-f',
+          `name=${tag}`,
+          '-F',
+          `body=@${notesPath}`,
+          '-F',
+          'draft=true',
+          '-F',
+          'prerelease=false',
+        ]);
       } finally {
         fs.rmSync(notesPath, { force: true });
       }
-      releaseId = created.id;
+      releaseId = validateReleaseId(created.id);
       releaseAssets = Array.isArray(created.assets) ? created.assets : [];
       facts.releaseUrl = created.html_url || null;
       console.log(`📦 已通过 REST 创建 draft Release ${tag}（id=${releaseId}）。`);
     }
 
-    // 4. 资产：只传 NSIS setup.exe（MSI 不传，AGENTS.md §5）。
+    // 4. 资产：只传 NSIS setup.exe（MSI 不传，AGENTS.md §5），按数字 releaseId 走 REST 上传。
     stage = 'asset';
     const setupExe = path.join(
       rootDir,
@@ -422,7 +514,7 @@ export function publishRelease({
       'release',
       'bundle',
       'nsis',
-      `${productName}_${version}_x64-setup.exe`,
+      `${productName}_${safeVersion}_x64-setup.exe`,
     );
     if (!fs.existsSync(setupExe)) throw new Error(`❌ 找不到安装包：${setupExe}`);
     facts.assetName = path.basename(setupExe);
@@ -434,7 +526,16 @@ export function publishRelease({
       localDigest: facts.localDigest,
     });
     if (assetDecision.action === 'upload') {
-      run(`gh release upload ${tag} "${setupExe}"`);
+      run('gh', [
+        'api',
+        '-X',
+        'POST',
+        `https://uploads.github.com/repos/${repo}/releases/${releaseId}/assets?name=${encodeURIComponent(facts.assetName)}`,
+        '-H',
+        'Content-Type: application/octet-stream',
+        '--input',
+        setupExe,
+      ]);
       console.log(`⬆️ 已上传 ${facts.assetName}（${facts.assetSize} 字节）。`);
     } else if (assetDecision.unverified) {
       console.log('ℹ️ Release 上已有同名资产但 digest 尚未回填，跳过上传，判定交给末尾复核。');
@@ -445,17 +546,17 @@ export function publishRelease({
     // 5. 发布：draft → false，`releases/latest` 才会指向本版本。
     stage = 'publish';
     if (releaseDraft) {
-      run(`gh api -X PATCH repos/${repo}/releases/${releaseId} -F draft=false`);
+      run('gh', ['api', '-X', 'PATCH', `repos/${repo}/releases/${releaseId}`, '-F', 'draft=false']);
       console.log(`🚀 已将 Release ${tag} 置为已发布。`);
     }
 
     // 6. 复核：digest 与 latest 都是「用户真的能装到这个版本」的必要条件，必须早于推送 updater.json。
     stage = 'verify';
-    const finalRelease = runJson(`gh api repos/${repo}/releases/tags/${tag}`);
+    const finalRelease = runJson('gh', ['api', `repos/${repo}/releases/tags/${tag}`]);
     facts.releaseUrl = finalRelease.html_url || facts.releaseUrl;
     const remoteAsset = (finalRelease.assets || []).find((item) => item.name === facts.assetName);
     facts.remoteDigest = remoteAsset ? remoteAsset.digest ?? null : null;
-    facts.latestTag = run(`gh api repos/${repo}/releases/latest --jq .tag_name`);
+    facts.latestTag = run('gh', ['api', `repos/${repo}/releases/latest`, '--jq', '.tag_name']);
 
     const latest = evaluateLatest({ latestTag: facts.latestTag, tag });
     if (!latest.ok) throw new Error(latest.message);
@@ -473,19 +574,19 @@ export function publishRelease({
     if (originManifestDecision.action === 'skip') {
       console.log('ℹ️ origin/master 的 updater.json 已是本版本且签名一致，跳过提交与 push。');
     } else {
-      if (run('git status --porcelain updater.json')) {
-        run('git add updater.json');
+      if (run('git', ['status', '--porcelain', '--', 'updater.json'])) {
+        run('git', ['add', '--', 'updater.json']);
         // 带 pathspec：只提交清单，不把别人暂存区里的东西卷进发布提交。
-        run(`git commit -m "chore(release): 更新 updater.json 至 ${tag}" -- updater.json`);
+        run('git', ['commit', '-m', `chore(release): 更新 updater.json 至 ${tag}`, '--', 'updater.json']);
         console.log('📝 已提交 updater.json。');
       } else {
         console.log('ℹ️ updater.json 无变更，跳过提交。');
       }
-      run('git push origin master');
-      const pushedSha = run('git rev-parse HEAD');
+      run('git', ['push', 'origin', 'master']);
+      const pushedSha = validateCommitSha(run('git', ['rev-parse', 'HEAD']), 'pushedSha');
       // push 之后必须确认远端 master 就是本提交：push 被拒或被别的分支截胡时，
       // 老客户端将永远读不到这份清单。
-      if (run('git rev-parse origin/master') !== pushedSha) {
+      if (run('git', ['rev-parse', 'origin/master']) !== pushedSha) {
         throw new Error(
           '❌ push 之后 origin/master 不等于本次提交：清单没能进 master，发布中止。\n' +
             '下一步：`git status` 确认分支与远端是否分叉，处理完再重跑。',
@@ -505,17 +606,17 @@ export function publishRelease({
 
 export async function main({
   rootDir = path.join(__dirname, '..'),
-  exec = execSync,
+  exec = execFileSync,
   env = process.env,
   argv = [],
 } = {}) {
   const { publish } = parseArgs(argv);
   console.log('🚀 开始自动构建与发版流程...\n');
 
-  // 1. 获取当前版本号
+  // 1. 获取当前版本号并做严格 semver 校验
   const tauriConfPath = path.join(rootDir, 'src-tauri', 'tauri.conf.json');
   const tauriConf = JSON.parse(fs.readFileSync(tauriConfPath, 'utf8'));
-  const version = tauriConf.version;
+  const version = validateVersion(tauriConf.version);
   const productName = tauriConf.productName || 'gallery-culling';
   console.log(`📦 当前打包版本: v${version}`);
 
@@ -534,7 +635,7 @@ export async function main({
   const privateKey = fs.existsSync(keyPath) ? fs.readFileSync(keyPath, 'utf8') : '';
   // 用 npm 而不是 pnpm：项目已从 pnpm 迁到 npm（仓库里没有 pnpm-lock.yaml），
   // 用 pnpm 会按它自己的解析规则重装一遍依赖，与 node_modules 现状分叉。
-  exec('npm run tauri build', {
+  exec('npm', TAURI_BUILD_ARGS, {
     stdio: 'inherit',
     cwd: rootDir,
     env: {
@@ -542,6 +643,7 @@ export async function main({
       TAURI_SIGNING_PRIVATE_KEY: privateKey,
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '',
     },
+    shell: process.platform === 'win32',
   });
 
   // 5. 寻找更新包和签名文件 (Tauri v2 Windows 默认提供 exe 和 msi，以及对应的 .sig 文件)

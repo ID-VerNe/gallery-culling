@@ -10,8 +10,10 @@
  *
  * 判定链：
  *  1. 改动集 = `git diff --name-only <base>...HEAD`（三点，按 merge-base），只取门禁执行链：
- *     `scripts/check-*.mjs`、`scripts/gates.json`、`scripts/run-gates.mjs`、
- *     `.github/workflows/ci.yml`，外加 `.githooks/` 下全部钩子——改清单、执行器、
+ *     `scripts/check-*.mjs`、门禁共享辅助模块（`scripts/tailwind-gate-lib.mjs`、
+ *     `scripts/sidecar-lock.mjs`）、核心门禁单测（`scripts/gates.test.mjs`）、
+ *     `scripts/gates.json`、`scripts/run-gates.mjs`、`.github/workflows/*.yml`，
+ *     外加 `.githooks/` 下全部钩子——改共享模块、核心单测、清单、执行器、
  *     workflow 或钩子与改断言等价（钩子是门禁执行入口）；
  *  2. 命中时正文必须有 `## 门禁改动` 段，且每个被改路径都**出现在该段内**（段外提到不算）；
  *  3. 段末必须有一条独立复核结论（`独立复核`：`APPROVE` / `APPROVED` / `REQUEST_CHANGES`）；
@@ -46,9 +48,12 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
  */
 export const PATTERNS = [
   'scripts/check-*.mjs',
+  'scripts/tailwind-gate-lib.mjs',
+  'scripts/sidecar-lock.mjs',
+  'scripts/gates.test.mjs',
   'scripts/gates.json',
   'scripts/run-gates.mjs',
-  '.github/workflows/ci.yml',
+  '.github/workflows/*.yml',
   '.githooks/*', // 钩子是门禁执行入口：改 pre-push 与改断言等价
 ];
 

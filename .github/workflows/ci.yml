@@ -19,9 +19,9 @@ concurrency:
 
 jobs:
   gates:
-    # 本仓仅 Windows（WebView2 + NSIS），没有第二条平台链要验。
+    # static 分片纯跨平台检查跑在 ubuntu-latest；unit / rust 保持 windows-latest（WebView2 + NSIS）。
     name: gates (${{ matrix.shard }})
-    runs-on: windows-latest
+    runs-on: ${{ matrix.shard == 'static' && 'ubuntu-latest' || 'windows-latest' }}
     timeout-minutes: 40
     strategy:
       # 分片互不影响：一片红不取消其余片，一次红灯看全貌。
@@ -29,16 +29,16 @@ jobs:
       matrix:
         shard: [static, unit, rust]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # issue #8：check-gate-change-review.mjs 要算 `base...HEAD` 的改动集，
-          # 浅克隆里 merge-base 不存在，diff 会退化成空集——那正是闸门最怕的「静默放行」。
-          fetch-depth: 0
+          # issue #8：check-gate-change-review.mjs（static 分片）要算 `base...HEAD` 的改动集，
+          # 浅克隆里 merge-base 不存在，diff 会退化成空集——仅 static 需完整历史，unit/rust 浅克隆即可。
+          fetch-depth: ${{ matrix.shard == 'static' && 0 || 1 }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
-          cache: npm
+          cache: ${{ matrix.shard != 'rust' && 'npm' || '' }}
 
       # rust 分片不跑前端门禁，省一次 npm ci。
       - name: 安装前端依赖
@@ -47,24 +47,15 @@ jobs:
 
       # static 分片也要 rustfmt（check-fmt-baseline.mjs 数的是 cargo fmt 的差异处数），
       # 所以只装工具链、不编译；rust 分片才需要缓存与编译。
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         if: matrix.shard != 'unit'
         with:
           components: rustfmt
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: matrix.shard == 'rust'
         with:
           workspaces: src-tauri
-
-      # src-tauri/binaries/ 被 gitignore（184MB sidecar），但 tauri 构建脚本要求
-      # `resources` 的 glob 至少命中一个文件，否则 build script 直接失败。
-      - name: 占位 sidecar 资源
-        if: matrix.shard == 'rust'
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force src-tauri/binaries/lumen-cli | Out-Null
-          New-Item -ItemType File -Force src-tauri/binaries/lumen-cli/ci-placeholder.txt | Out-Null
 
       - name: 门禁（scripts/gates.json）
         # issue #8：check-gate-change-review.mjs 需要 PR 上下文。
@@ -86,13 +77,15 @@ jobs:
     name: checks
     needs: gates
     if: always()
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: 汇总分片结果
-        shell: pwsh
+        shell: bash
         env:
           MATRIX_RESULT: ${{ needs.gates.result }}
         run: |
-          "分片矩阵结果：$env:MATRIX_RESULT" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
-          if ($env:MATRIX_RESULT -ne 'success') { exit 1 }
+          echo "分片矩阵结果：${MATRIX_RESULT}" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$MATRIX_RESULT" != "success" ]; then
+            exit 1
+          fi
