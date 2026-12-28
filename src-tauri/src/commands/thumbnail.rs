@@ -7,7 +7,7 @@ use crate::thumbnail::{
     acquire_thumbnail_permit, get_or_create_thumbnail_admitted, lookup_cached_thumbnail,
 };
 
-use super::blocking;
+use super::{blocking, blocking_value};
 
 /// IPC 未传宽时的目标宽度：后端默认（`models::DEFAULT_THUMBNAIL_WIDTH`），与
 /// `AppSettings::default` 同口径（issue #133 墓碑：`missing_width_falls_back_to_default_constant`）。
@@ -18,7 +18,12 @@ pub(crate) fn thumbnail_target_width(width: Option<u32>) -> u32 {
 #[tauri::command]
 pub async fn get_thumbnail_cmd(file_path: String, width: Option<u32>) -> Result<String, String> {
     let target_width = thumbnail_target_width(width);
-    if let Some(cached) = lookup_cached_thumbnail(Path::new(&file_path), target_width) {
+    let lookup_path = file_path.clone();
+    if let Some(cached) = blocking_value("查询缩略图缓存任务异常", move || {
+        lookup_cached_thumbnail(Path::new(&lookup_path), target_width)
+    })
+    .await?
+    {
         return Ok(cached);
     }
     let permit = acquire_thumbnail_permit().await?;

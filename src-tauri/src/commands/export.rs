@@ -9,7 +9,8 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
 
 use tauri::{Emitter, State};
 
@@ -1287,6 +1288,42 @@ fn validate_export_base_name(base_name: &str) -> Result<(), String> {
     }
 }
 
+/// 根据输出分辨率计算成片渲染的默认并发上限：
+/// - 1:1 全分辨率（`long_edge.is_none()`）单张峰值约 761MB，上限 2 路以防 OOM；
+/// - 缩边导出（`long_edge.is_some()`）内存占用显著更低，上限 4 路。
+fn default_render_workers(long_edge: Option<u32>) -> usize {
+    let cap = if long_edge.is_none() { 2 } else { 4 };
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2)
+        .clamp(1, cap)
+}
+
+struct RenderJob {
+    idx: usize,
+    src: PathBuf,
+    dst: PathBuf,
+    tmp: PathBuf,
+}
+
+enum RenderSlotOutcome {
+    Rendered {
+        src: PathBuf,
+        tmp: PathBuf,
+        dst: PathBuf,
+        watermark: Option<WatermarkOutcome>,
+    },
+    Skipped {
+        src: PathBuf,
+        dst: PathBuf,
+    },
+    Failed {
+        src: PathBuf,
+        dst: PathBuf,
+        reason: String,
+    },
+}
+
 /// `too_many_arguments` 豁免：十个参数依次是输出形态（format/quality/long_edge）、
 /// 策略（overwrite）、取消（cancel）、水印方案，以及两个注入（render/on_progress）。
 /// 收成 `Options` 结构体会让测试里每次调用多包一层，而这里最珍视的正是
@@ -1303,7 +1340,7 @@ pub fn render_export_items(
     // 水印方案参数**排在后面**：既有调用点只要多加一个 `None`，
     // 不必重排前八个实参（重排是静默错位，编译器看不出来）。
     watermark: Option<WatermarkPlan>,
-    render: impl FnMut(&Path, &Path) -> Result<(), String>,
+    render: impl Fn(&Path, &Path) -> Result<(), String> + Sync,
     on_progress: impl FnMut(usize, usize, &str),
 ) -> Result<ExportOutcome, String> {
     render_export_items_with_options(
@@ -1332,7 +1369,39 @@ pub fn render_export_items_with_options(
     naming: Option<&ExportNamingOptions>,
     cancel: &AtomicBool,
     watermark: Option<WatermarkPlan>,
-    mut render: impl FnMut(&Path, &Path) -> Result<(), String>,
+    render: impl Fn(&Path, &Path) -> Result<(), String> + Sync,
+    on_progress: impl FnMut(usize, usize, &str),
+) -> Result<ExportOutcome, String> {
+    render_export_items_with_workers(
+        items,
+        target_folder,
+        format,
+        quality,
+        long_edge,
+        overwrite,
+        naming,
+        cancel,
+        watermark,
+        default_render_workers(long_edge),
+        render,
+        on_progress,
+    )
+}
+
+/// 内部可配置并发数的成片渲染导出入口（供确定性单测覆写 worker 数量）。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_export_items_with_workers(
+    items: Vec<ExportItem>,
+    target_folder: &Path,
+    format: &str,
+    quality: u8,
+    long_edge: Option<u32>,
+    overwrite: bool,
+    naming: Option<&ExportNamingOptions>,
+    cancel: &AtomicBool,
+    watermark: Option<WatermarkPlan>,
+    workers: usize,
+    render: impl Fn(&Path, &Path) -> Result<(), String> + Sync,
     mut on_progress: impl FnMut(usize, usize, &str),
 ) -> Result<ExportOutcome, String> {
     // 与复制同款自检（源优先取 RAW，见 `SrcOrder::RawFirst`）：目标 == 源目录
@@ -1347,14 +1416,18 @@ pub fn render_export_items_with_options(
         ..Default::default()
     };
     let mut claimed_stems: HashSet<(PathBuf, String)> = HashSet::new();
+    let mut slots: Vec<Option<RenderSlotOutcome>> = (0..total).map(|_| None).collect();
+    let mut render_jobs: Vec<RenderJob> = Vec::new();
+    let mut processed = 0usize;
     let mut cancelled = false;
 
+    // 阶段 1：串行预筛（文件名/子目录校验、源存在性、重复目标冲突、已存在跳过）。
+    // 非法项与跳过项直接落位，不派给工作线程，同时保证重名编号顺序与输入一致。
     for (idx, item) in items.iter().enumerate() {
         if cancel.load(Ordering::SeqCst) {
             cancelled = true;
             break;
         }
-        on_progress(idx, total, item.base_name.as_str());
 
         let src_label = item
             .raw_path
@@ -1365,7 +1438,13 @@ pub fn render_export_items_with_options(
         let sub_dir = match resolve_item_sub_dir(item, idx, naming) {
             Ok(dir) => dir,
             Err(reason) => {
-                staging.record_failure(Path::new(src_label), Path::new(""), reason);
+                slots[idx] = Some(RenderSlotOutcome::Failed {
+                    src: PathBuf::from(src_label),
+                    dst: PathBuf::new(),
+                    reason,
+                });
+                processed += 1;
+                on_progress(processed, total, item.base_name.as_str());
                 continue;
             }
         };
@@ -1373,7 +1452,13 @@ pub fn render_export_items_with_options(
         let custom_stem = match resolve_item_stem(item, idx, &sub_dir, naming, &mut claimed_stems) {
             Ok(stem) => stem,
             Err(reason) => {
-                staging.record_failure(Path::new(src_label), Path::new(""), reason);
+                slots[idx] = Some(RenderSlotOutcome::Failed {
+                    src: PathBuf::from(src_label),
+                    dst: PathBuf::new(),
+                    reason,
+                });
+                processed += 1;
+                on_progress(processed, total, item.base_name.as_str());
                 continue;
             }
         };
@@ -1382,7 +1467,13 @@ pub fn render_export_items_with_options(
             Some(s) => s,
             None => {
                 if let Err(reason) = validate_export_base_name(&item.base_name) {
-                    staging.record_failure(Path::new(src_label), Path::new(""), reason);
+                    slots[idx] = Some(RenderSlotOutcome::Failed {
+                        src: PathBuf::from(src_label),
+                        dst: PathBuf::new(),
+                        reason,
+                    });
+                    processed += 1;
+                    on_progress(processed, total, item.base_name.as_str());
                     continue;
                 }
                 item.base_name.clone()
@@ -1404,70 +1495,160 @@ pub fn render_export_items_with_options(
             .or(item.jpg_path.as_deref())
             .map(Path::new)
         else {
-            staging.record_failure(
-                Path::new(&item.base_name),
-                &dst,
-                "该项没有可用的源文件路径".to_string(),
-            );
+            slots[idx] = Some(RenderSlotOutcome::Failed {
+                src: PathBuf::from(&item.base_name),
+                dst,
+                reason: "该项没有可用的源文件路径".to_string(),
+            });
+            processed += 1;
+            on_progress(processed, total, item.base_name.as_str());
             continue;
         };
         if !src.exists() {
-            staging.record_failure(src, &dst, "源文件不存在".to_string());
+            slots[idx] = Some(RenderSlotOutcome::Failed {
+                src: src.to_path_buf(),
+                dst,
+                reason: "源文件不存在".to_string(),
+            });
+            processed += 1;
+            on_progress(processed, total, item.base_name.as_str());
             continue;
         }
         if !staging.claimed_dsts.insert(dst.clone()) {
-            staging.record_failure(
-                src,
-                &dst,
-                "目标路径与本批次其他文件冲突，已跳过以防覆盖".to_string(),
-            );
+            slots[idx] = Some(RenderSlotOutcome::Failed {
+                src: src.to_path_buf(),
+                dst,
+                reason: "目标路径与本批次其他文件冲突，已跳过以防覆盖".to_string(),
+            });
+            processed += 1;
+            on_progress(processed, total, item.base_name.as_str());
             continue;
         }
         // 目标同名且**不覆盖**：计入 skipped 且不调用渲染器 —— 渲染一张注定被
         // 丢弃的图在大图上是几秒到几十秒的纯浪费。覆盖模式下必须照常渲染，
         // 否则「调色 → 再导出」永远拿不到新版本。
         if dst.exists() && !overwrite {
-            staging.outcome.skipped += 1;
-            staging.manifest.push(ExportManifestItem {
-                src: src.to_string_lossy().to_string(),
-                dst: dst.to_string_lossy().to_string(),
-                result: "skipped".to_string(),
-                error: None,
-                watermark: None,
-                warning: None,
-                copied_acr: false,
+            slots[idx] = Some(RenderSlotOutcome::Skipped {
+                src: src.to_path_buf(),
+                dst,
             });
+            processed += 1;
+            on_progress(processed, total, item.base_name.as_str());
             continue;
         }
 
-        let tmp = if sub_dir.as_os_str().is_empty() {
-            tmp_dir.join(&file_name)
-        } else {
-            tmp_dir.join(&sub_dir).join(&file_name)
-        };
-        if let Some(parent) = tmp.parent() {
-            if let Err(e) = fs::create_dir_all(parent) {
-                staging.record_failure(src, &dst, e.to_string());
-                continue;
-            }
-        }
-        match render(src, &tmp) {
-            Ok(()) => {
-                // 渲染器说成功但没写盘（磁盘满 / 输出被拒）：绝不能算已导出。
-                if tmp.is_file() {
-                    let note = apply_watermark(format, watermark.as_ref(), item, &tmp, quality);
-                    staging.stage_rendered(src, &tmp, &dst, note);
-                } else {
-                    staging.record_failure(src, &dst, "渲染器返回成功但未写出文件".to_string());
-                }
-            }
-            Err(e) => staging.record_failure(src, &dst, e),
-        }
+        // 临时文件用 `<idx>_<stem>.<format>` 落在 `tmp_dir` 根下，彻底消除同名冲突，
+        // 最终搬迁目标仍保持 `dst`（含子目录）不变。
+        let tmp = tmp_dir.join(format!("{}_{}.{}", idx, stem, format));
+        render_jobs.push(RenderJob {
+            idx,
+            src: src.to_path_buf(),
+            dst,
+            tmp,
+        });
+    }
 
-        // 检查点：每张渲完再看一次取消（单张大图可能耗时数十秒）
+    // 阶段 2：有界工作线程池并发执行渲染与水印，结果通过 mpsc 回传给协调线程单调汇报进度。
+    if !cancelled && !render_jobs.is_empty() {
+        let worker_count = workers.max(1).min(render_jobs.len());
+        let cursor = AtomicUsize::new(0);
+        let (tx, rx) = mpsc::channel::<(usize, RenderSlotOutcome)>();
+        let items_ref = &items;
+        let jobs_ref = &render_jobs;
+        let watermark_ref = watermark.as_ref();
+        let render_ref = &render;
+
+        std::thread::scope(|s| {
+            for _ in 0..worker_count {
+                let tx_worker = tx.clone();
+                let cursor_ref = &cursor;
+                s.spawn(move || loop {
+                    if cancel.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let job_idx = cursor_ref.fetch_add(1, Ordering::SeqCst);
+                    if job_idx >= jobs_ref.len() {
+                        break;
+                    }
+                    let job = &jobs_ref[job_idx];
+                    let outcome = match render_ref(&job.src, &job.tmp) {
+                        Ok(()) => {
+                            // 渲染器说成功但没写盘（磁盘满 / 输出被拒）：绝不能算已导出。
+                            if job.tmp.is_file() {
+                                let note = if cancel.load(Ordering::SeqCst) {
+                                    None
+                                } else {
+                                    apply_watermark(
+                                        format,
+                                        watermark_ref,
+                                        &items_ref[job.idx],
+                                        &job.tmp,
+                                        quality,
+                                    )
+                                };
+                                RenderSlotOutcome::Rendered {
+                                    src: job.src.clone(),
+                                    tmp: job.tmp.clone(),
+                                    dst: job.dst.clone(),
+                                    watermark: note,
+                                }
+                            } else {
+                                RenderSlotOutcome::Failed {
+                                    src: job.src.clone(),
+                                    dst: job.dst.clone(),
+                                    reason: "渲染器返回成功但未写出文件".to_string(),
+                                }
+                            }
+                        }
+                        Err(e) => RenderSlotOutcome::Failed {
+                            src: job.src.clone(),
+                            dst: job.dst.clone(),
+                            reason: e,
+                        },
+                    };
+                    if tx_worker.send((job.idx, outcome)).is_err() {
+                        break;
+                    }
+                });
+            }
+            drop(tx);
+
+            for (idx, outcome) in rx {
+                slots[idx] = Some(outcome);
+                processed += 1;
+                on_progress(processed, total, items_ref[idx].base_name.as_str());
+            }
+        });
+
         if cancel.load(Ordering::SeqCst) {
             cancelled = true;
-            break;
+        }
+    }
+
+    // 阶段 3：严格按输入下标 `0..items.len()` 归并结果进 `ExportStaging`，确保清单与失败顺序稳定。
+    for slot in slots.into_iter().flatten() {
+        match slot {
+            RenderSlotOutcome::Rendered {
+                src,
+                tmp,
+                dst,
+                watermark,
+            } => staging.stage_rendered(&src, &tmp, &dst, watermark),
+            RenderSlotOutcome::Skipped { src, dst } => {
+                staging.outcome.skipped += 1;
+                staging.manifest.push(ExportManifestItem {
+                    src: src.to_string_lossy().to_string(),
+                    dst: dst.to_string_lossy().to_string(),
+                    result: "skipped".to_string(),
+                    error: None,
+                    watermark: None,
+                    warning: None,
+                    copied_acr: false,
+                });
+            }
+            RenderSlotOutcome::Failed { src, dst, reason } => {
+                staging.record_failure(&src, &dst, reason);
+            }
         }
     }
 
@@ -1592,11 +1773,7 @@ pub async fn batch_render_export_cmd(
         .try_begin(crate::taskgate::Activity::Render)
         .map_err(|e| e.to_string())?;
 
-    let settings = state.db.load_settings()?;
-    // 引擎不可用 → 立即失败，**绝不静默回退到复制**。
-    // 用户要的是调色成片，悄悄给他一堆未调色的原片是最糟的结果。
-    let exe = super::require_lumen(&settings)?;
-
+    let db = state.db.clone();
     let quality = quality.unwrap_or(92);
     // 缺省 false：老前端不传这个键时必须保持「从不覆盖」的旧行为。
     let overwrite = overwrite.unwrap_or(false);
@@ -1605,6 +1782,10 @@ pub async fn batch_render_export_cmd(
     let app_for_progress = app.clone();
 
     blocking("渲染导出任务异常", move || {
+        let settings = db.load_settings()?;
+        // 引擎不可用 → 立即失败，**绝不静默回退到复制**。
+        // 用户要的是调色成片，悄悄给他一堆未调色的原片是最糟的结果。
+        let exe = super::require_lumen(&settings)?;
         let plan = resolve_watermark(&format, watermark.as_ref(), quality)?;
         render_export_items_with_options(
             items,
@@ -2539,7 +2720,7 @@ mod tests {
         let (src, dst, items) = render_fixture("r5", &["IMG_A"]);
         fs::write(dst.join("IMG_A.jpg"), b"USER-ORIGINAL").unwrap();
 
-        let mut called = false;
+        let called = AtomicBool::new(false);
         let no_cancel = AtomicBool::new(false);
         let outcome = render_export_items(
             items,
@@ -2551,7 +2732,7 @@ mod tests {
             &no_cancel,
             None,
             |_src, out| {
-                called = true;
+                called.store(true, Ordering::SeqCst);
                 fs::write(out, b"RENDERED").map_err(|e| e.to_string())
             },
             |_, _, _| {},
@@ -2560,7 +2741,7 @@ mod tests {
 
         assert_eq!(outcome.exported, 0);
         assert_eq!(outcome.skipped, 1);
-        assert!(!called, "同名已存在时不应浪费时间去渲染");
+        assert!(!called.load(Ordering::SeqCst), "同名已存在时不应浪费时间去渲染");
         assert_eq!(
             fs::read(dst.join("IMG_A.jpg")).unwrap(),
             b"USER-ORIGINAL",
@@ -2577,7 +2758,7 @@ mod tests {
         let (src, dst, items) = render_fixture("r5b", &["IMG_A"]);
         fs::write(dst.join("IMG_A.jpg"), b"USER-OLD-RENDER").unwrap();
 
-        let mut called = false;
+        let called = AtomicBool::new(false);
         let no_cancel = AtomicBool::new(false);
         let outcome = render_export_items(
             items,
@@ -2589,7 +2770,7 @@ mod tests {
             &no_cancel,
             None,
             |_src, out| {
-                called = true;
+                called.store(true, Ordering::SeqCst);
                 fs::write(out, b"RENDERED-NEW").map_err(|e| e.to_string())
             },
             |_, _, _| {},
@@ -2598,7 +2779,7 @@ mod tests {
 
         assert_eq!(outcome.exported, 1);
         assert_eq!(outcome.skipped, 0);
-        assert!(called, "覆盖模式必须真的重新渲染，不能跳过");
+        assert!(called.load(Ordering::SeqCst), "覆盖模式必须真的重新渲染，不能跳过");
         assert_eq!(
             fs::read(dst.join("IMG_A.jpg")).unwrap(),
             b"RENDERED-NEW",
@@ -2614,7 +2795,7 @@ mod tests {
     #[test]
     fn render_rejects_target_equal_to_source_dir() {
         let (src, _dst, items) = render_fixture("r6", &["IMG_A"]);
-        let mut called = false;
+        let called = AtomicBool::new(false);
         let no_cancel = AtomicBool::new(false);
 
         let res = render_export_items(
@@ -2627,7 +2808,7 @@ mod tests {
             &no_cancel,
             None,
             |_s, _o| {
-                called = true;
+                called.store(true, Ordering::SeqCst);
                 Ok(())
             },
             |_, _, _| {},
@@ -2635,7 +2816,7 @@ mod tests {
 
         assert!(res.is_err(), "目标==源目录时必须整体拒绝");
         assert_eq!(res.unwrap_err(), TARGET_IS_SOURCE_MSG);
-        assert!(!called, "拒绝发生在渲染之前");
+        assert!(!called.load(Ordering::SeqCst), "拒绝发生在渲染之前");
 
         let _ = fs::remove_dir_all(&src);
     }
@@ -2716,8 +2897,8 @@ mod tests {
     fn render_writes_into_tmp_before_commit() {
         let (src, dst, items) = render_fixture("r9", &["IMG_A"]);
         let final_dst = dst.join("IMG_A.jpg");
-        let mut seen_outputs: Vec<PathBuf> = Vec::new();
-        let mut target_existed_during_render = true;
+        let seen_outputs = std::sync::Mutex::new(Vec::<PathBuf>::new());
+        let target_existed_during_render = AtomicBool::new(true);
         let no_cancel = AtomicBool::new(false);
 
         let outcome = render_export_items(
@@ -2730,8 +2911,8 @@ mod tests {
             &no_cancel,
             None,
             |_s, out| {
-                seen_outputs.push(out.to_path_buf());
-                target_existed_during_render = final_dst.exists();
+                seen_outputs.lock().unwrap().push(out.to_path_buf());
+                target_existed_during_render.store(final_dst.exists(), Ordering::SeqCst);
                 fs::write(out, b"RENDERED").map_err(|e| e.to_string())
             },
             |_, _, _| {},
@@ -2739,6 +2920,7 @@ mod tests {
         .expect("不应报错");
 
         assert_eq!(outcome.exported, 1);
+        let seen_outputs = seen_outputs.into_inner().unwrap();
         assert_eq!(seen_outputs.len(), 1);
         let parent = seen_outputs[0].parent().unwrap();
         assert!(
@@ -2751,7 +2933,7 @@ mod tests {
             seen_outputs[0]
         );
         assert!(
-            !target_existed_during_render,
+            !target_existed_during_render.load(Ordering::SeqCst),
             "提交前目标文件不得存在（否则就是边渲边覆盖）"
         );
         assert!(final_dst.exists(), "提交后目标文件必须存在");
@@ -3125,7 +3307,7 @@ mod tests {
             },
         ];
 
-        let mut render_calls = 0usize;
+        let render_calls = AtomicUsize::new(0);
         let no_cancel = AtomicBool::new(false);
         let outcome = render_export_items(
             items,
@@ -3137,14 +3319,18 @@ mod tests {
             &no_cancel,
             None,
             |_src, out| {
-                render_calls += 1;
+                render_calls.fetch_add(1, Ordering::SeqCst);
                 fs::write(out, b"OVERWRITTEN").map_err(|e| e.to_string())
             },
             |_, _, _| {},
         )
         .expect("单条非法 base_name 应记为失败而非整批 panic");
 
-        assert_eq!(render_calls, 0, "非法 base_name 不得调用渲染器");
+        assert_eq!(
+            render_calls.load(Ordering::SeqCst),
+            0,
+            "非法 base_name 不得调用渲染器"
+        );
         assert_eq!(outcome.exported, 0, "非法 base_name 不得计入已导出");
         assert_eq!(
             outcome.failed.len(),
@@ -3906,5 +4092,286 @@ mod tests {
 
         let _ = fs::remove_dir_all(&src_dir);
         let _ = fs::remove_dir_all(&dst_dir);
+    }
+
+    #[test]
+    fn render_parallel_preserves_input_order_when_later_items_finish_faster() {
+        let src_dir = unique_dir("par_order_src");
+        let dst_dir = unique_dir("par_order_dst");
+
+        let mut items = Vec::new();
+        for i in 0..4 {
+            let p = src_dir.join(format!("IMG_{i:04}.ARW"));
+            fs::write(&p, format!("RAW-{i}")).unwrap();
+            items.push(item_with_raw(&format!("IMG_{i:04}"), &p));
+        }
+
+        let no_cancel = AtomicBool::new(false);
+        let outcome = render_export_items_with_workers(
+            items.clone(),
+            &dst_dir,
+            "jpg",
+            92,
+            Some(2048),
+            false,
+            None,
+            &no_cancel,
+            None,
+            4,
+            |src, out| {
+                let name = src.file_stem().unwrap().to_string_lossy();
+                match name.as_ref() {
+                    "IMG_0000" => {
+                        std::thread::sleep(std::time::Duration::from_millis(80));
+                        Err("fail-0".to_string())
+                    }
+                    "IMG_0001" => {
+                        std::thread::sleep(std::time::Duration::from_millis(60));
+                        fs::write(out, b"JPG-1").unwrap();
+                        Ok(())
+                    }
+                    "IMG_0002" => {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        Err("fail-2".to_string())
+                    }
+                    _ => {
+                        fs::write(out, b"JPG-3").unwrap();
+                        Ok(())
+                    }
+                }
+            },
+            |_, _, _| {},
+        )
+        .expect("并行渲染不应整体报错");
+
+        assert_eq!(outcome.exported, 2);
+        assert_eq!(outcome.failed.len(), 2);
+        assert_eq!(
+            outcome.failed[0].path,
+            items[0].raw_path.as_deref().unwrap()
+        );
+        assert_eq!(outcome.failed[0].reason, "fail-0");
+        assert_eq!(
+            outcome.failed[1].path,
+            items[2].raw_path.as_deref().unwrap()
+        );
+        assert_eq!(outcome.failed[1].reason, "fail-2");
+
+        let manifest = read_manifest(&dst_dir);
+        let manifest_items = manifest["items"].as_array().unwrap();
+        assert_eq!(manifest_items.len(), 4);
+        for (i, entry) in manifest_items.iter().enumerate() {
+            assert_eq!(
+                entry["src"].as_str().unwrap(),
+                items[i].raw_path.as_deref().unwrap(),
+                "清单项顺序必须与输入下标一致"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
+    }
+
+    #[test]
+    fn render_parallel_cancel_while_active_stops_remaining_and_cleans_target() {
+        let src_dir = unique_dir("par_cancel_src");
+        let dst_dir = unique_dir("par_cancel_dst");
+
+        let mut items = Vec::new();
+        for i in 0..8 {
+            let p = src_dir.join(format!("IMG_{i:04}.ARW"));
+            fs::write(&p, format!("RAW-{i}")).unwrap();
+            items.push(item_with_raw(&format!("IMG_{i:04}"), &p));
+        }
+
+        let cancel = AtomicBool::new(false);
+        let started = AtomicUsize::new(0);
+        let outcome = render_export_items_with_workers(
+            items,
+            &dst_dir,
+            "jpg",
+            92,
+            Some(2048),
+            false,
+            None,
+            &cancel,
+            None,
+            2,
+            |_src, out| {
+                let n = started.fetch_add(1, Ordering::SeqCst) + 1;
+                if n >= 2 {
+                    cancel.store(true, Ordering::SeqCst);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+                fs::write(out, b"JPG").unwrap();
+                Ok(())
+            },
+            |_, _, _| {},
+        )
+        .expect("取消不应返回 Err");
+
+        assert!(outcome.cancelled);
+        assert_eq!(outcome.exported, 0);
+        assert!(
+            started.load(Ordering::SeqCst) < 8,
+            "取消后不应继续派发剩余所有任务"
+        );
+        let entries = dir_entries(&dst_dir);
+        assert!(
+            !entries.iter().any(|n| n.starts_with(EXPORT_TMP_PREFIX)),
+            "取消后临时目录必须彻底清理"
+        );
+        assert!(
+            !entries.iter().any(|n| n.ends_with(".jpg")),
+            "取消后目标目录不得残留导出成片"
+        );
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
+    }
+
+    #[test]
+    fn render_parallel_progress_is_monotonic_and_ends_at_total() {
+        let src_dir = unique_dir("par_prog_src");
+        let dst_dir = unique_dir("par_prog_dst");
+
+        let mut items = Vec::new();
+        for i in 0..8 {
+            let p = src_dir.join(format!("IMG_{i:04}.ARW"));
+            fs::write(&p, format!("RAW-{i}")).unwrap();
+            items.push(item_with_raw(&format!("IMG_{i:04}"), &p));
+        }
+
+        let no_cancel = AtomicBool::new(false);
+        let mut progress = Vec::new();
+        let outcome = render_export_items_with_workers(
+            items,
+            &dst_dir,
+            "jpg",
+            92,
+            Some(2048),
+            false,
+            None,
+            &no_cancel,
+            None,
+            4,
+            |src, out| {
+                let name = src.file_stem().unwrap().to_string_lossy();
+                let ms = if name.ends_with('0') || name.ends_with('2') {
+                    30
+                } else {
+                    5
+                };
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                fs::write(out, b"JPG").unwrap();
+                Ok(())
+            },
+            |done, total, _| progress.push((done, total)),
+        )
+        .expect("并行渲染应成功");
+
+        assert_eq!(outcome.exported, 8);
+        assert!(!progress.is_empty());
+        let mut prev = 0usize;
+        for &(done, total) in &progress {
+            assert_eq!(total, 8);
+            assert!(done >= prev, "进度必须单调不减: {:?}", progress);
+            assert!(done <= total);
+            prev = done;
+        }
+        assert_eq!(progress.last(), Some(&(8, 8)));
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
+    }
+
+    #[test]
+    fn render_parallel_12_items_achieves_speedup_and_respects_worker_cap() {
+        let src_dir = unique_dir("par_bench_src");
+        let dst_seq = unique_dir("par_bench_seq");
+        let dst_par = unique_dir("par_bench_par");
+
+        let mut items = Vec::new();
+        for i in 0..12 {
+            let p = src_dir.join(format!("IMG_{i:04}.ARW"));
+            fs::write(&p, format!("RAW-{i}")).unwrap();
+            items.push(item_with_raw(&format!("IMG_{i:04}"), &p));
+        }
+
+        let no_cancel = AtomicBool::new(false);
+        let t_seq0 = std::time::Instant::now();
+        let out_seq = render_export_items_with_workers(
+            items.clone(),
+            &dst_seq,
+            "jpg",
+            92,
+            Some(2048),
+            false,
+            None,
+            &no_cancel,
+            None,
+            1,
+            |_src, out| {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                fs::write(out, b"JPG").unwrap();
+                Ok(())
+            },
+            |_, _, _| {},
+        )
+        .expect("串行基线应成功");
+        let t_seq = t_seq0.elapsed();
+        assert_eq!(out_seq.exported, 12);
+
+        let active = AtomicUsize::new(0);
+        let max_active = AtomicUsize::new(0);
+        let t_par0 = std::time::Instant::now();
+        let out_par = render_export_items_with_workers(
+            items,
+            &dst_par,
+            "jpg",
+            92,
+            Some(2048),
+            false,
+            None,
+            &no_cancel,
+            None,
+            3,
+            |_src, out| {
+                let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                max_active.fetch_max(cur, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                fs::write(out, b"JPG").unwrap();
+                active.fetch_sub(1, Ordering::SeqCst);
+                Ok(())
+            },
+            |_, _, _| {},
+        )
+        .expect("并行渲染应成功");
+        let t_par = t_par0.elapsed();
+        assert_eq!(out_par.exported, 12);
+
+        let peak = max_active.load(Ordering::SeqCst);
+        let speedup = t_seq.as_secs_f64() / t_par.as_secs_f64();
+        println!(
+            "[bench] render_export 12x50ms: seq={}ms, par(w=3)={}ms, speedup={:.2}x, max_concurrent={}",
+            t_seq.as_millis(),
+            t_par.as_millis(),
+            speedup,
+            peak
+        );
+        assert!(
+            peak > 1 && peak <= 3,
+            "峰值并发必须在 (1, 3]，实际 {}",
+            peak
+        );
+        assert!(
+            speedup >= 2.0,
+            "3 worker 并行应达到 >=2.0x 加速，实际 {:.2}x",
+            speedup
+        );
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_seq);
+        let _ = fs::remove_dir_all(&dst_par);
     }
 }

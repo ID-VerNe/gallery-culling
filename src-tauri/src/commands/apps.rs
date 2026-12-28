@@ -200,66 +200,103 @@ pub(crate) fn validate_openable_photo_path(file_path: &str) -> Result<PathBuf, S
     Ok(format_launch_path(canonical))
 }
 
+fn launch_in_default_app(validated: &Path) -> Result<bool, String> {
+    #[cfg(target_os = "windows")]
+    {
+        // 只负责用文件的默认关联程序打开；路径作为独立 argv 交给 explorer（& 安全）。
+        // 注意：这里**不承诺任何 IL 降权** —— 实测 explorer 不会代为启动指定 exe（#197），
+        // 提权宿主下经此路径打开的文件仍可能落在 High IL 进程里。
+        crate::proc::silent("explorer.exe")
+            .arg(validated)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("无法使用系统默认程序打开文件: {}", e))?;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        crate::proc::silent("open")
+            .arg(validated)
+            .spawn()
+            .map_err(|e| format!("无法使用系统默认程序打开文件: {}", e))?;
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        crate::proc::silent("xdg-open")
+            .arg(validated)
+            .spawn()
+            .map_err(|e| format!("无法使用系统默认程序打开文件: {}", e))?;
+    }
+
+    Ok(true)
+}
+
 async fn open_in_photoshop_impl(
     file_path: String,
     custom_ps_path: Option<String>,
     state: &AppState,
 ) -> Result<bool, String> {
-    let validated = validate_openable_photo_path(&file_path)?;
-    let validated_str = validated.to_string_lossy().into_owned();
+    let db = state.db.clone();
+    blocking("打开 Photoshop 任务异常", move || {
+        let validated = validate_openable_photo_path(&file_path)?;
+        let validated_str = validated.to_string_lossy().into_owned();
 
-    let settings = state.db.load_settings().unwrap_or_default();
-    let raw_ps_path = custom_ps_path
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(settings.photoshop_path);
+        let settings = db.load_settings().unwrap_or_default();
+        let raw_ps_path = custom_ps_path
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(settings.photoshop_path);
 
-    let ps_path = raw_ps_path
-        .trim_matches(|c| c == '"' || c == '\'' || c == ' ')
-        .to_string();
+        let ps_path = raw_ps_path
+            .trim_matches(|c| c == '"' || c == '\'' || c == ' ')
+            .to_string();
 
-    let elevated = win32::host_is_elevated();
-    // 仅在「提权 + PS 在盘」时才取令牌：路径缺失走 Default 分支，取来的令牌无处消费，
-    // 会泄漏句柄。取令牌失败的原因保留给 Fallback 分支留痕；启动失败由
-    // `PhotoshopToken` 臂按 #226 回落直连，两者都不静默。
-    let ps_exists = !ps_path.trim().is_empty() && Path::new(&ps_path).exists();
-    let token_result = if elevated && ps_exists {
-        win32::acquire_explorer_token()
-    } else {
-        Err(win32::TokenFailure::NotElevated)
-    };
-    let token_available = token_result.is_ok();
+        let elevated = win32::host_is_elevated();
+        // 仅在「提权 + PS 在盘」时才取令牌：路径缺失走 Default 分支，取来的令牌无处消费，
+        // 会泄漏句柄。取令牌失败的原因保留给 Fallback 分支留痕；启动失败由
+        // `PhotoshopToken` 臂按 #226 回落直连，两者都不静默。
+        let ps_exists = !ps_path.trim().is_empty() && Path::new(&ps_path).exists();
+        let token_result = if elevated && ps_exists {
+            win32::acquire_explorer_token()
+        } else {
+            Err(win32::TokenFailure::NotElevated)
+        };
+        let token_available = token_result.is_ok();
 
-    match plan_external_open(&ps_path, elevated, token_available) {
-        ExternalLaunch::PhotoshopToken => {
-            let token = token_result.expect("token_available=true 时令牌必在");
-            let launch = win32::launch_with_token(token, &ps_path, &validated_str)
-                .map_err(|e| e.to_string());
-            finish_token_launch(launch, || spawn_photoshop_direct(&ps_path, &validated_str))
+        match plan_external_open(&ps_path, elevated, token_available) {
+            ExternalLaunch::PhotoshopToken => {
+                let token = token_result.expect("token_available=true 时令牌必在");
+                let launch = win32::launch_with_token(token, &ps_path, &validated_str)
+                    .map_err(|e| e.to_string());
+                finish_token_launch(launch, || spawn_photoshop_direct(&ps_path, &validated_str))
+            }
+            ExternalLaunch::PhotoshopDirect => {
+                // 非提权宿主直连，继承 Medium —— 现有行为。
+                spawn_photoshop_direct(&ps_path, &validated_str)?;
+                Ok(true)
+            }
+            ExternalLaunch::PhotoshopDirectFallback => {
+                // 降权失败回落直连：不静默 —— eprintln 留痕（失败步骤 + 错误码），PS 将继承 High IL。
+                let reason = token_result
+                    .as_ref()
+                    .err()
+                    .map(|e| e.to_string())
+                    .unwrap_or_else(|| "未知原因".to_string());
+                eprintln!(
+                    "[external-open] 提权宿主下令牌降权失败（{}），已回落直连：PS 将继承 High IL。",
+                    reason
+                );
+                spawn_photoshop_direct(&ps_path, &validated_str)?;
+                Ok(true)
+            }
+            ExternalLaunch::Default => {
+                // 回落用 false 区分（前端据此 toast，而非静默）。
+                launch_in_default_app(&validated).map(|_| false)
+            }
         }
-        ExternalLaunch::PhotoshopDirect => {
-            // 非提权宿主直连，继承 Medium —— 现有行为。
-            spawn_photoshop_direct(&ps_path, &validated_str)?;
-            Ok(true)
-        }
-        ExternalLaunch::PhotoshopDirectFallback => {
-            // 降权失败回落直连：不静默 —— eprintln 留痕（失败步骤 + 错误码），PS 将继承 High IL。
-            let reason = token_result
-                .as_ref()
-                .err()
-                .map(|e| e.to_string())
-                .unwrap_or_else(|| "未知原因".to_string());
-            eprintln!(
-                "[external-open] 提权宿主下令牌降权失败（{}），已回落直连：PS 将继承 High IL。",
-                reason
-            );
-            spawn_photoshop_direct(&ps_path, &validated_str)?;
-            Ok(true)
-        }
-        ExternalLaunch::Default => {
-            // 回落用 false 区分（前端据此 toast，而非静默）。
-            open_in_default_app_cmd(validated_str).await.map(|_| false)
-        }
-    }
+    })
+    .await
 }
 
 #[tauri::command]
@@ -273,38 +310,11 @@ pub async fn open_in_photoshop_cmd(
 
 #[tauri::command]
 pub async fn open_in_default_app_cmd(file_path: String) -> Result<bool, String> {
-    let validated = validate_openable_photo_path(&file_path)?;
-
-    #[cfg(target_os = "windows")]
-    {
-        // 只负责用文件的默认关联程序打开；路径作为独立 argv 交给 explorer（& 安全）。
-        // 注意：这里**不承诺任何 IL 降权** —— 实测 explorer 不会代为启动指定 exe（#197），
-        // 提权宿主下经此路径打开的文件仍可能落在 High IL 进程里。
-        crate::proc::silent("explorer.exe")
-            .arg(&validated)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .map_err(|e| format!("无法使用系统默认程序打开文件: {}", e))?;
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        crate::proc::silent("open")
-            .arg(&validated)
-            .spawn()
-            .map_err(|e| format!("无法使用系统默认程序打开文件: {}", e))?;
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        crate::proc::silent("xdg-open")
-            .arg(&validated)
-            .spawn()
-            .map_err(|e| format!("无法使用系统默认程序打开文件: {}", e))?;
-    }
-
-    Ok(true)
+    blocking("打开文件任务异常", move || {
+        let validated = validate_openable_photo_path(&file_path)?;
+        launch_in_default_app(&validated)
+    })
+    .await
 }
 
 /// 在系统文件管理器中打开一个**目录**。
@@ -320,15 +330,20 @@ pub async fn open_in_default_app_cmd(file_path: String) -> Result<bool, String> 
 pub async fn open_folder_cmd(app: tauri::AppHandle, path: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
 
-    let trimmed = path.trim();
+    let trimmed = path.trim().to_string();
     if trimmed.is_empty() {
         return Err("目录路径为空".to_string());
     }
-    if !Path::new(trimmed).is_dir() {
-        return Err(format!("目录不存在或已被移动：{}", trimmed));
-    }
+    let dir_to_check = trimmed.clone();
+    blocking("检查目录任务异常", move || {
+        if !Path::new(&dir_to_check).is_dir() {
+            return Err(format!("目录不存在或已被移动：{}", dir_to_check));
+        }
+        Ok::<_, String>(())
+    })
+    .await?;
     app.opener()
-        .open_path(trimmed.to_string(), None::<&str>)
+        .open_path(trimmed, None::<&str>)
         .map_err(|e| format!("无法打开目录: {}", e))
 }
 
@@ -351,12 +366,17 @@ async fn open_in_luminar_roundtrip_impl(
     file_path: String,
     state: &AppState,
 ) -> Result<String, String> {
-    let validated = validate_openable_photo_path(&file_path)?;
-    let settings = state.db.load_settings().unwrap_or_default();
-    let photoshop_path = settings
-        .photoshop_path
-        .trim_matches(|c| c == '"' || c == '\'' || c == ' ')
-        .to_string();
+    let db = state.db.clone();
+    let (validated, photoshop_path) = blocking("准备 Luminar 编辑任务异常", move || {
+        let validated = validate_openable_photo_path(&file_path)?;
+        let settings = db.load_settings().unwrap_or_default();
+        let photoshop_path = settings
+            .photoshop_path
+            .trim_matches(|c| c == '"' || c == '\'' || c == ' ')
+            .to_string();
+        Ok::<_, String>((validated, photoshop_path))
+    })
+    .await?;
     let edited_path =
         crate::luminar::edit_in_luminar(&validated, std::path::Path::new(&photoshop_path)).await?;
     Ok(edited_path.to_string_lossy().to_string())

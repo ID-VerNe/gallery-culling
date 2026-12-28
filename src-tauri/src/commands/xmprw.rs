@@ -8,6 +8,7 @@
 //! 照片的连续改动折叠成一次写盘。命令本身仍然**阻塞到真正写完**，所以调用方
 //! 拿到的是磁盘上的事实，不是「已排队」。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -20,7 +21,7 @@ use crate::lumen;
 use crate::syncqueue::{Coalescer, Intent, IntentSink, Outcome};
 use crate::taskgate::Activity;
 use crate::xmp;
-use crate::xmp::{update_xmp_metadata, write_xmp};
+use crate::xmp::{update_xmp_metadata_returning, write_xmp, XmpMetadata};
 
 use super::{blocking, lumen_exe, AppState, ProgressThrottle};
 
@@ -153,9 +154,11 @@ fn submit_rating_flag(
     Ok(outcome)
 }
 
-#[tauri::command]
-pub async fn update_rating_flag_cmd(
-    state: State<'_, AppState>,
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn update_rating_flag_impl(
+    db: Database,
+    queue: Arc<Coalescer>,
+    runtime: lumen::LumenRuntime,
     file_path: String,
     rating: u8,
     flag: String,
@@ -164,12 +167,8 @@ pub async fn update_rating_flag_cmd(
     coalesce: Option<bool>,
     jpg_path: Option<String>,
 ) -> Result<bool, String> {
-    let runtime = state.lumen.clone();
-    let settings = state.db.load_settings()?;
-    let db = state.db.clone();
-    let queue = Arc::clone(&state.sync);
-
     blocking("更新评级任务异常", move || {
+        let settings = db.load_settings()?;
         let outcome = submit_rating_flag(
             &db,
             &queue,
@@ -194,12 +193,8 @@ pub async fn update_rating_flag_cmd(
             let intent = &outcome.intent;
             if lumen::should_push_rating(intent.rating, &intent.flag) {
                 if let Some(exe) = lumen_exe(&settings) {
-                    match runtime.push_rating(
-                        &exe,
-                        &intent.photo_path,
-                        intent.rating,
-                        &intent.flag,
-                    ) {
+                    match runtime.push_rating(&exe, &intent.photo_path, intent.rating, &intent.flag)
+                    {
                         Ok(()) => {
                             let xmp_path = xmp::get_xmp_path(&intent.photo_path);
                             let _ = db.upsert_rating_sync(
@@ -219,6 +214,33 @@ pub async fn update_rating_flag_cmd(
         }
         Ok::<_, String>(true)
     })
+    .await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn update_rating_flag_cmd(
+    state: State<'_, AppState>,
+    file_path: String,
+    rating: u8,
+    flag: String,
+    label: Option<String>,
+    sync_xmp: bool,
+    coalesce: Option<bool>,
+    jpg_path: Option<String>,
+) -> Result<bool, String> {
+    update_rating_flag_impl(
+        state.db.clone(),
+        Arc::clone(&state.sync),
+        state.lumen.clone(),
+        file_path,
+        rating,
+        flag,
+        label,
+        sync_xmp,
+        coalesce,
+        jpg_path,
+    )
     .await
 }
 
@@ -254,24 +276,29 @@ pub fn cancel_metadata_batch_cmd(state: State<'_, AppState>) -> Result<(), Strin
 
 /// 为刚写完镜头元数据的 sidecar 构造最新游标：
 /// 已有游标时保留其评级/旗标/色标/精修状态，只推进 mtime；
-/// 无游标时从磁盘读回实际状态，避免下次增量刷新误判或重复解析。
-fn build_metadata_cursor(db: &Database, photo_path: &Path, xmp_path: &Path) -> Option<XmpCursor> {
+/// 无游标时直接复用刚写盘的 `XmpMetadata`，避免逐张查库或二次读盘。
+fn build_metadata_cursor(
+    existing_cursors: &HashMap<String, XmpCursor>,
+    photo_path: &Path,
+    xmp_path: &Path,
+    meta: &XmpMetadata,
+) -> Option<XmpCursor> {
     let mtime_ms = crate::db::file_mtime_ms(xmp_path)?;
     let sidecar_path = xmp_path.to_string_lossy().to_string();
-    if let Ok(Some(mut existing)) = db.lookup_xmp_cursor(&sidecar_path) {
-        existing.mtime_ms = mtime_ms;
-        return Some(existing);
+    if let Some(existing) = existing_cursors.get(&sidecar_path) {
+        let mut updated = existing.clone();
+        updated.mtime_ms = mtime_ms;
+        return Some(updated);
     }
-    let meta = xmp::read_xmp_full(xmp_path).unwrap_or_default();
     let rating = if meta.rejected { 0 } else { meta.rating };
-    let flag = xmp::flag_from_xmp(&meta);
+    let flag = xmp::flag_from_xmp(meta);
     let retouched = meta.acr_edited || xmp::is_acr_edited_with_pair(photo_path, None);
     Some(XmpCursor {
         sidecar_path,
         mtime_ms,
         rating,
         flag,
-        label: meta.label,
+        label: meta.label.clone(),
         retouched,
     })
 }
@@ -290,6 +317,16 @@ pub fn batch_update_metadata_inner(
     let mut result = BatchMetadataResult::default();
     let mut cursors: Vec<XmpCursor> = Vec::new();
     let mut processed = 0usize;
+
+    let sidecar_paths: Vec<String> = file_paths
+        .iter()
+        .map(|p| {
+            xmp::get_xmp_path(Path::new(p))
+                .to_string_lossy()
+                .to_string()
+        })
+        .collect();
+    let existing_cursors = db.lookup_xmp_cursors(&sidecar_paths).unwrap_or_default();
 
     on_progress(0, total, "");
 
@@ -311,10 +348,12 @@ pub fn batch_update_metadata_inner(
                 reason: "文件不存在".to_string(),
             });
         } else {
-            match update_xmp_metadata(path, lens_model, focal_length, aperture) {
-                Ok(xmp_path) => {
+            match update_xmp_metadata_returning(path, lens_model, focal_length, aperture) {
+                Ok((xmp_path, meta)) => {
                     result.succeeded.push(file_path.clone());
-                    if let Some(cursor) = build_metadata_cursor(db, path, &xmp_path) {
+                    if let Some(cursor) =
+                        build_metadata_cursor(&existing_cursors, path, &xmp_path, &meta)
+                    {
                         cursors.push(cursor);
                     }
                 }
@@ -927,6 +966,186 @@ mod tests {
         // 已写完的第 1 张必须提交游标。
         let s1 = xmp::get_xmp_path(&p1).to_string_lossy().to_string();
         assert!(db.lookup_xmp_cursor(&s1).unwrap().is_some());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_rating_flag_yields_caller_thread_while_sqlite_mutex_is_held() {
+        use std::future::Future;
+        use std::time::{Duration, Instant};
+
+        let dir = temp_dir("rating_nonblock");
+        let photo = dir.join("DSC_0401.ARW");
+        fs::write(&photo, b"raw").expect("写照片");
+        let db = Database::open(&dir.join("test.db")).expect("临时库");
+        let queue = Arc::new(queue_for(&db));
+
+        let batch: Vec<XmpCursor> = (0..4000)
+            .map(|i| XmpCursor {
+                sidecar_path: format!("C:/fake/rate_{i}.xmp"),
+                mtime_ms: i as i64,
+                rating: 2,
+                flag: "none".to_string(),
+                label: String::new(),
+                retouched: false,
+            })
+            .collect();
+
+        let started = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let holder_db = db.clone();
+        let holder_started = started.clone();
+        let holder_stop = stop.clone();
+        let holder = std::thread::spawn(move || {
+            holder_started.store(true, Ordering::Release);
+            while !holder_stop.load(Ordering::Acquire) {
+                let _ = holder_db.upsert_xmp_cursors(&batch);
+            }
+        });
+
+        while !started.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+        std::thread::sleep(Duration::from_millis(5));
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("构建单线程 tokio 运行时");
+
+        rt.block_on(async {
+            let t0 = Instant::now();
+            let mut fut = Box::pin(update_rating_flag_impl(
+                db.clone(),
+                queue.clone(),
+                lumen::LumenRuntime::new(),
+                photo.to_string_lossy().to_string(),
+                4,
+                "pick".to_string(),
+                Some("Red".to_string()),
+                true,
+                Some(false),
+                None,
+            ));
+            let first_poll_pending = std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(fut.as_mut().poll(cx).is_pending())
+            })
+            .await;
+            let first_poll_elapsed = t0.elapsed();
+
+            assert!(
+                first_poll_pending,
+                "SQLite 锁被占用时首次 poll 必须立即让出"
+            );
+            assert!(
+                first_poll_elapsed < Duration::from_millis(50),
+                "首次 poll 不应阻塞调用线程，实际耗时 {:?}",
+                first_poll_elapsed
+            );
+
+            let sibling = tokio::spawn(async { 99usize });
+            assert_eq!(sibling.await.unwrap(), 99, "同线程兄弟任务必须能正常推进");
+
+            stop.store(true, Ordering::Release);
+            let written = fut.await.expect("释放锁后评级写入应成功");
+            assert!(written);
+        });
+
+        holder.join().expect("持锁线程退出");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn batch_metadata_cursor_miss_uses_returned_metadata_and_acr_pair() {
+        let dir = temp_dir("batch_meta_acr_miss");
+        let photo = dir.join("DSC_0501.ARW");
+        fs::write(&photo, b"raw").expect("写照片");
+        fs::write(photo.with_extension("acr"), b"acr").expect("写 .acr 旁车");
+        xmp::write_xmp(&photo, 4, "none", Some("Green")).expect("预置 XMP");
+
+        let db = Database::open(&dir.join("test.db")).expect("临时库");
+        let cancel = AtomicBool::new(false);
+        let res = batch_update_metadata_inner(
+            &db,
+            vec![photo.to_string_lossy().to_string()],
+            Some("Summilux 50mm"),
+            Some("50mm"),
+            Some("f/1.4"),
+            &cancel,
+            |_, _, _| {},
+        );
+
+        assert!(!res.cancelled);
+        assert!(res.failed.is_empty());
+        assert_eq!(res.succeeded.len(), 1);
+
+        let sidecar = xmp::get_xmp_path(&photo).to_string_lossy().to_string();
+        let cursor = db
+            .lookup_xmp_cursor(&sidecar)
+            .expect("查游标")
+            .expect("游标缺失时应基于写回的 XmpMetadata 重建游标");
+        assert_eq!(cursor.rating, 4);
+        assert_eq!(cursor.flag, "pick");
+        assert_eq!(cursor.label, "Green");
+        assert!(cursor.retouched, "主路径旁的 .acr 必须保留已修状态");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn batch_metadata_500_photos_updates_all_sidecars_and_cursors() {
+        let dir = temp_dir("batch_meta_500");
+        let db = Database::open(&dir.join("test.db")).expect("临时库");
+        let mut paths = Vec::with_capacity(500);
+        let mut pre_cursors = Vec::with_capacity(250);
+        let mut all_sidecars = Vec::with_capacity(500);
+
+        for i in 0..500 {
+            let p = dir.join(format!("DSC_{i:04}.ARW"));
+            fs::write(&p, b"raw").expect("写照片");
+            let sidecar = xmp::get_xmp_path(&p).to_string_lossy().to_string();
+            all_sidecars.push(sidecar.clone());
+            if i < 250 {
+                pre_cursors.push(XmpCursor {
+                    sidecar_path: sidecar,
+                    mtime_ms: 1,
+                    rating: 4,
+                    flag: "pick".to_string(),
+                    label: "Blue".to_string(),
+                    retouched: false,
+                });
+            }
+            paths.push(p.to_string_lossy().to_string());
+        }
+        db.upsert_xmp_cursors(&pre_cursors)
+            .expect("预置 250 条游标");
+
+        let cancel = AtomicBool::new(false);
+        let t0 = std::time::Instant::now();
+        let res = batch_update_metadata_inner(
+            &db,
+            paths,
+            Some("Noctilux 50mm"),
+            Some("50mm"),
+            Some("f/1.2"),
+            &cancel,
+            |_, _, _| {},
+        );
+        let elapsed = t0.elapsed();
+        println!(
+            "[bench] batch_update_metadata_inner 500 photos: {} ms",
+            elapsed.as_millis()
+        );
+
+        assert!(!res.cancelled);
+        assert!(res.failed.is_empty());
+        assert_eq!(res.succeeded.len(), 500);
+
+        let loaded = db.lookup_xmp_cursors(&all_sidecars).expect("批量查回游标");
+        assert_eq!(loaded.len(), 500);
+        assert_eq!(loaded[&all_sidecars[0]].rating, 4);
+        assert_eq!(loaded[&all_sidecars[0]].label, "Blue");
 
         let _ = fs::remove_dir_all(&dir);
     }
