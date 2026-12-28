@@ -89,20 +89,20 @@ describe('PreviewViewport —— RAW+JPG 图像源切换与 1:1 细节', () => {
       />,
     );
 
-    await waitFor(() =>
-      expect(container.querySelector('img')?.src).toContain('C:/cache/pair1-1600.jpg'),
-    );
+    await waitFor(() => {
+      expect(container.querySelector('img')?.src).toContain('C:/cache/pair1-1600.jpg');
+      expect(onActiveSourceChange).toHaveBeenLastCalledWith('raw');
+      expect(renderSpy).toHaveBeenLastCalledWith(
+        expect.any(HTMLCanvasElement),
+        expect.any(HTMLImageElement),
+        expect.objectContaining({ toneFilter: 'none' }),
+      );
+    });
 
     const rawImg = container.querySelector('img') as HTMLImageElement;
     expect(rawImg.dataset.lumenActive).toBe('true');
     expect(rawImg.style.filter).toBe('none');
     expect(screen.getByTestId('viewport-source-badge')).toHaveTextContent('RAW · LUMEN');
-    expect(onActiveSourceChange).toHaveBeenLastCalledWith('raw');
-    expect(renderSpy).toHaveBeenLastCalledWith(
-      expect.any(HTMLCanvasElement),
-      expect.any(HTMLImageElement),
-      expect.objectContaining({ toneFilter: 'none' }),
-    );
   });
 
   it('RAW 模式下 LUMEN 解码失败时静默回退到配对 JPG，徽标回落为 JPG', async () => {
@@ -278,6 +278,9 @@ describe('SplitCompareViewport & BeforeAfterViewport —— RAW+JPG 图像源切
       expect(imgs).toHaveLength(2);
       expect(imgs[0].src).toContain('left-raw.jpg');
       expect(imgs[1].src).toContain('right-raw.jpg');
+      expect(onHistogramSourceChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sourceBadge: 'raw', lumenActive: true }),
+      );
     });
 
     const imgs = container.querySelectorAll('img');
@@ -287,9 +290,6 @@ describe('SplitCompareViewport & BeforeAfterViewport —— RAW+JPG 图像源切
     expect(imgs[1].style.filter).toBe('none');
     expect(screen.getByTestId('split-source-badge-left')).toHaveTextContent('RAW');
     expect(screen.getByTestId('split-source-badge-right')).toHaveTextContent('RAW');
-    expect(onHistogramSourceChange).toHaveBeenLastCalledWith(
-      expect.objectContaining({ sourceBadge: 'raw', lumenActive: true }),
-    );
   });
 
   it('BeforeAfterViewport 在 RAW 模式下前后窗格均渲染 LUMEN 预览且禁用 CSS 滤镜', async () => {
@@ -316,6 +316,9 @@ describe('SplitCompareViewport & BeforeAfterViewport —— RAW+JPG 图像源切
       expect(imgs).toHaveLength(2);
       expect(imgs[0].src).toContain('pair1-before-raw.jpg');
       expect(imgs[1].src).toContain('pair1-after-raw.jpg');
+      expect(onHistogramSourceChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sourceBadge: 'raw', lumenActive: true }),
+      );
     });
 
     const imgs = container.querySelectorAll('img');
@@ -324,9 +327,6 @@ describe('SplitCompareViewport & BeforeAfterViewport —— RAW+JPG 图像源切
     expect(imgs[1].style.filter).toBe('none');
     expect(screen.getByTestId('before-source-badge')).toHaveTextContent('RAW');
     expect(screen.getByTestId('after-source-badge')).toHaveTextContent('RAW');
-    expect(onHistogramSourceChange).toHaveBeenLastCalledWith(
-      expect.objectContaining({ sourceBadge: 'raw', lumenActive: true }),
-    );
   });
 });
 
