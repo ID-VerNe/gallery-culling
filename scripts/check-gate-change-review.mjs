@@ -272,7 +272,7 @@ function argValue(args, flag) {
   return index === -1 ? null : (args[index + 1] ?? null);
 }
 
-export function main(argv, env = process.env) {
+export function main(argv, env = process.env, cwd = ROOT) {
   const args = argv.slice(2);
   const base = argValue(args, '--base') ?? env.PR_BASE_SHA ?? '';
   const declared = args.includes('--gate-changes') || env.GATE_CHANGES === '1';
@@ -286,7 +286,7 @@ export function main(argv, env = process.env) {
     console.log('  note push 事件：push 上无 PR 正文可读，门禁链改动的披露由 PR 闸门负责');
     if (base) {
       try {
-        const touched = gateChain(changedFiles(base));
+        const touched = gateChain(changedFiles(base, cwd));
         if (touched.length === 0) {
           console.log(`     ${base.slice(0, 7)}...HEAD 门禁链无改动`);
         } else {
@@ -320,14 +320,14 @@ export function main(argv, env = process.env) {
 
   let touched;
   try {
-    touched = gateChain(changedFiles(base));
+    touched = gateChain(changedFiles(base, cwd));
   } catch (error) {
     console.log(`  FAIL 无法计算 ${base}...HEAD 的改动集：${error.message.split('\n')[0]}`);
     console.log('FAIL: 门禁改动段校验无法完成（fail-closed）。');
     return 1;
   }
 
-  const stamp = baseCommittedAt(base);
+  const stamp = baseCommittedAt(base, cwd);
   const gated = gateApplies(stamp);
   console.log(
     gated

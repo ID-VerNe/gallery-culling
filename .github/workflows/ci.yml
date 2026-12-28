@@ -33,7 +33,7 @@ jobs:
         with:
           # issue #8：check-gate-change-review.mjs（static 分片）要算 `base...HEAD` 的改动集，
           # 浅克隆里 merge-base 不存在，diff 会退化成空集——仅 static 需完整历史，unit/rust 浅克隆即可。
-          fetch-depth: ${{ matrix.shard == 'static' && 0 || 1 }}
+          fetch-depth: ${{ matrix.shard == 'static' && '0' || '1' }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

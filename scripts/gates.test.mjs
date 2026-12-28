@@ -6,7 +6,7 @@
  *
  * 最后一组直接拿仓库现状跑一遍：门禁清单漂移应该在本机就被发现，而不是等 CI。
  */
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import {
   existsSync,
@@ -927,7 +927,7 @@ describe('main —— 退出码契约（SKIP / fail-closed / 判定）', () => {
     console.log = (line) => output.push(String(line));
     console.error = (line) => output.push(String(line));
     try {
-      const rc = main(['node', 'scripts/check-gate-change-review.mjs', ...code.argv], code.env);
+      const rc = main(['node', 'scripts/check-gate-change-review.mjs', ...code.argv], code.env, code.cwd);
       return { rc, output: output.join('\n') };
     } finally {
       console.log = log;
@@ -975,34 +975,60 @@ describe('main —— 退出码契约（SKIP / fail-closed / 判定）', () => {
    * `${{ github.event.pull_request.* }}` 求值为空字符串，分支永远进不去。
    * 现在改由 `GATE_CHANGE_REVIEW_EVENT=push` 显式分流，且必须留痕。
    */
-  const gateChainBase = () => {
-    // 不写死 sha：取「引入 scripts/gates.json 的那个提交」的父提交，其 diff 必然命中门禁链。
-    const sha = execFileSync('git', ['log', '--format=%H', '--diff-filter=A', '--', 'scripts/gates.json'], {
-      cwd: ROOT,
-      encoding: 'utf8',
-    })
-      .trim()
-      .split('\n')
-      .filter(Boolean)
-      .pop();
-    return `${sha}^`;
-  };
+  // 自包含临时 2-commit git 仓库夹具：不依赖主仓历史深度，CI unit 分片浅克隆（fetch-depth: 1）下也能稳定命中门禁链 diff。
+  let fixtureDir;
+  let fixtureBase;
+  beforeAll(() => {
+    fixtureDir = mkdtempSync(join(tmpdir(), 'gate-review-git-'));
+    const git = (args) =>
+      execFileSync('git', args, {
+        cwd: fixtureDir,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }).trim();
+    const commit = (message) =>
+      git([
+        '-c',
+        'user.name=test',
+        '-c',
+        'user.email=test@example.com',
+        '-c',
+        'commit.gpgsign=false',
+        'commit',
+        '-m',
+        message,
+      ]);
+    git(['init']);
+    writeFileSync(join(fixtureDir, 'README.md'), 'init\n');
+    git(['add', 'README.md']);
+    commit('init');
+    fixtureBase = git(['rev-parse', 'HEAD']);
+    mkdirSync(join(fixtureDir, 'scripts'), { recursive: true });
+    writeFileSync(join(fixtureDir, 'scripts', 'gates.json'), '{}\n');
+    git(['add', 'scripts/gates.json']);
+    commit('add gates manifest');
+  });
+  afterAll(() => {
+    if (fixtureDir) rmSync(fixtureDir, { recursive: true, force: true });
+  });
 
   it('push 事件（有 base）→ 通过且逐条留痕', () => {
-    const base = gateChainBase();
     const { rc, output } = quiet({
       argv: [],
       env: {
         GATE_CHANGE_REVIEW_EVENT: 'push',
         GATE_CHANGES: '1',
-        PR_BASE_SHA: base,
+        PR_BASE_SHA: fixtureBase,
         PR_NUMBER: '',
         PR_BODY: '',
       },
+      cwd: fixtureDir,
     });
     expect(rc).toBe(0);
     expect(output).toContain('push 事件');
     expect(output).toContain('门禁链改动');
+    expect(output).toContain('scripts/gates.json');
+    expect(output).not.toContain('无法计算');
     expect(output).not.toContain('fail-closed');
   });
 
@@ -1018,20 +1044,20 @@ describe('main —— 退出码契约（SKIP / fail-closed / 判定）', () => {
   });
 
   it('同一 base 下 PR 事件、无正文 → 仍然红（push 分支不削弱 PR 闸门）', () => {
-    const base = gateChainBase();
     const { rc, output } = quiet({
-      argv: ['--base', base],
+      argv: ['--base', fixtureBase],
       env: { GATE_CHANGE_REVIEW_EVENT: 'pull_request' },
+      cwd: fixtureDir,
     });
     expect(rc).toBe(1);
     expect(output).toContain('门禁改动段缺失');
   });
 
   it('PR 事件、正文是空字符串（≠ null）→ 仍然红（缺 `## 门禁改动` 段）', () => {
-    const base = gateChainBase();
     const { rc, output } = quiet({
-      argv: ['--base', base],
+      argv: ['--base', fixtureBase],
       env: { GATE_CHANGE_REVIEW_EVENT: 'pull_request', PR_BODY: '' },
+      cwd: fixtureDir,
     });
     expect(rc).toBe(1);
     expect(output).toContain('门禁改动段缺失');
