@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Columns2,
   Link,
@@ -8,15 +8,17 @@ import {
 } from 'lucide-react';
 import { PhotoGroupInfo, ToneAdjustments, LumenStatus } from '../types';
 import { api } from '../services/api';
-import { getToneFilterString } from '../utils/autoTone';
+import { DEFAULT_TONE, getToneFilterString, toneEquals } from '../utils/autoTone';
 import { useViewportImage } from '../hooks/useViewportImage';
 import { useDualZoomPan } from '../hooks/useDualZoomPan';
 import { LUMEN_UNAVAILABLE } from '../hooks/useLumenStatus';
+import type { ActiveHistogramSource } from '../hooks/useHistogramAnalysis';
 import type { ViewportEmptyState } from './PreviewViewport';
 import { ViewportEmptyStateView } from './ViewportEmptyState';
 import { ViewportZoomBar } from './ViewportZoomBar';
 import { ExifCapsule } from './ExifCapsule';
 import { RawRenderingBanner } from './RawRenderingBanner';
+import { ClippingOverlayCanvas } from './ClippingOverlayCanvas';
 import { rawOnlyEmptyState } from '../utils/viewportRawCopy';
 
 interface BeforeAfterViewportProps {
@@ -31,6 +33,12 @@ interface BeforeAfterViewportProps {
   lumenStatus?: LumenStatus;
   /** Copy and action for the "nothing to show" state, decided by the shell. */
   emptyState?: ViewportEmptyState;
+  /** 是否显示高光溢出警告（红色遮罩）。 */
+  showHighlightClipping?: boolean;
+  /** 是否显示暗部溢出警告（蓝色遮罩）。 */
+  showShadowClipping?: boolean;
+  /** 上报当前聚焦窗格的直方图采样源（默认调色后窗格，点击左侧切换至原片）。 */
+  onHistogramSourceChange?: (source: ActiveHistogramSource | null) => void;
 }
 
 const LUMEN_PANE_WIDTH = 1600;
@@ -47,6 +55,9 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
   isLuminarRunning = false,
   isTonalPanelOpen = false,
   lumenStatus,
+  showHighlightClipping = false,
+  showShadowClipping = false,
+  onHistogramSourceChange,
   emptyState = {
     title: '未加载照片',
     description: '请选择存放 JPG 的文件夹用于浏览与选片；RAW 文件夹可选。',
@@ -56,8 +67,31 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
   // 调色结果在右侧，独立模式的默认作用栏是 after。
   const zoom = useDualZoomPan(PANES, group?.id, PANES[1]);
 
-  // 图片源解析（LUMEN 预览 + 失败 latch + C2 口径，三视口共用）。
-  const beforeImage = useViewportImage(group, lumenStatus ?? LUMEN_UNAVAILABLE, LUMEN_PANE_WIDTH);
+  const zoomImgRefRef = useRef(zoom.imgRef);
+  zoomImgRefRef.current = zoom.imgRef;
+  const beforeImgElRef = useRef<HTMLImageElement | null>(null);
+  const afterImgElRef = useRef<HTMLImageElement | null>(null);
+  const [beforeImgEl, setBeforeImgEl] = useState<HTMLImageElement | null>(null);
+  const [afterImgEl, setAfterImgEl] = useState<HTMLImageElement | null>(null);
+  const [beforeLoadToken, setBeforeLoadToken] = useState(0);
+  const [afterLoadToken, setAfterLoadToken] = useState(0);
+
+  const setBeforeCombinedRef = useCallback((el: HTMLImageElement | null) => {
+    zoomImgRefRef.current('before')(el);
+    beforeImgElRef.current = el;
+    setBeforeImgEl((prev) => (prev === el ? prev : el));
+  }, []);
+
+  const setAfterCombinedRef = useCallback((el: HTMLImageElement | null) => {
+    zoomImgRefRef.current('after')(el);
+    afterImgElRef.current = el;
+    setAfterImgEl((prev) => (prev === el ? prev : el));
+  }, []);
+
+  // 图片源解析：左栏请求未调色原片（original: true），右栏请求调色后版本（original: false）。
+  const effectiveLumenStatus = lumenStatus ?? LUMEN_UNAVAILABLE;
+  const beforeImage = useViewportImage(group, effectiveLumenStatus, LUMEN_PANE_WIDTH, true);
+  const afterImage = useViewportImage(group, effectiveLumenStatus, LUMEN_PANE_WIDTH, false);
 
   // 右侧 After 窗格独立破图恢复（覆盖 Luminar 精修图缺失或读取失败，不影响左侧 Before）。
   const [afterBroken, setAfterBroken] = useState(false);
@@ -68,25 +102,75 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
     setAfterRetryToken(0);
   }, [group?.id, group?.edited?.path]);
 
-  // After image source: If Luminar AI edited version exists, use it; otherwise use base image with tone filter
+  // After image source: If Luminar AI edited version exists, use it;
+  // when holding original on a LUMEN RAW photo, show the left original preview on the right pane.
   const hasLuminarEdit = !!group?.edited?.path;
-  const baseAfterSrc = group?.edited?.path
-    ? api.toAssetUrl(group.edited.path)
-    : beforeImage.src;
+  const showHoldOriginalLumen = !hasLuminarEdit && isHoldOriginal && afterImage.lumenActive;
+  const baseAfterSrc = hasLuminarEdit
+    ? api.toAssetUrl(group!.edited!.path)
+    : showHoldOriginalLumen
+      ? beforeImage.src
+      : afterImage.src;
   const afterSrc =
     afterBroken || !baseAfterSrc
       ? null
       : hasLuminarEdit && afterRetryToken > 0
       ? `${baseAfterSrc}${baseAfterSrc.includes('?') ? '&' : '?'}retry=${afterRetryToken}`
       : baseAfterSrc;
+  const afterLumenActive =
+    !hasLuminarEdit && (showHoldOriginalLumen ? beforeImage.lumenActive : afterImage.lumenActive);
 
   // LUMEN 命中时不再叠加 CSS 滤镜（否则 develop 两次）；edited 成品与按住原片同样不套。
   const toneFilter =
-    !hasLuminarEdit && !isHoldOriginal && !beforeImage.lumenActive
+    !hasLuminarEdit && !isHoldOriginal && !afterImage.lumenActive
       ? getToneFilterString(tone)
       : 'none';
-  // C5：未做任何调色时左右逐像素相同，需给出提示而非误标 Before/After。
-  const hasTone = toneFilter !== 'none';
+  // 直接从 tone 判定是否已调色，与 CSS 滤镜输出解耦（避免 LUMEN RAW 或按住 V 时误判为未调色）。
+  const hasTone = Boolean(tone && !toneEquals(tone, DEFAULT_TONE));
+
+  // 上报当前聚焦窗格给宿主直方图采样 Hook（默认右侧调色后，点击左侧切换至原片）。
+  useEffect(() => {
+    if (!onHistogramSourceChange) return;
+    if (!group) {
+      onHistogramSourceChange(null);
+      return;
+    }
+    if (zoom.activePane === 'before') {
+      onHistogramSourceChange({
+        imgElement: beforeImgEl,
+        photoId: group.id,
+        imageLoadToken: beforeLoadToken,
+        tone: undefined,
+        paneLabel: '原片 (Before)',
+      });
+    } else {
+      onHistogramSourceChange({
+        imgElement: afterBroken ? null : afterImgEl,
+        photoId: group.id,
+        imageLoadToken: afterLoadToken,
+        tone: hasLuminarEdit ? undefined : tone,
+        paneLabel: hasLuminarEdit ? '精修 (After)' : '调色后 (After)',
+      });
+    }
+  }, [
+    onHistogramSourceChange,
+    group,
+    zoom.activePane,
+    beforeImgEl,
+    afterImgEl,
+    afterBroken,
+    beforeLoadToken,
+    afterLoadToken,
+    hasLuminarEdit,
+    tone,
+  ]);
+
+  useEffect(
+    () => () => {
+      onHistogramSourceChange?.(null);
+    },
+    [onHistogramSourceChange],
+  );
 
   if (!group) {
     // Same shared empty state as the single view (M-03).
@@ -234,10 +318,13 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
 
           {beforeImage.src && (
             <img
-              ref={zoom.imgRef('before')}
+              ref={setBeforeCombinedRef}
               src={beforeImage.src}
               alt={`${group.baseName} 调色前原片`}
               draggable={false}
+              crossOrigin="anonymous"
+              data-lumen-active={beforeImage.lumenActive ? 'true' : undefined}
+              onLoad={() => setBeforeLoadToken((t) => t + 1)}
               onError={beforeImage.markBroken}
               style={{
                 transform: zoom.transformOf('before'),
@@ -248,18 +335,35 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
             />
           )}
 
+          <ClippingOverlayCanvas
+            imgRef={beforeImgElRef}
+            src={beforeImage.src}
+            photoId={group.id}
+            imageLoadToken={beforeLoadToken}
+            toneFilter="none"
+            isHoldOriginal={false}
+            showHighlights={showHighlightClipping}
+            showShadows={showShadowClipping}
+            transform={zoom.transformOf('before')}
+            transition={zoom.transition}
+            pane="before"
+          />
+
           {beforeImage.loading && <RawRenderingBanner />}
 
-          {/* V-07：与 Preview 视口对齐的 EXIF 胶囊（原先只有 Preview 有）。 */}
-          <ExifCapsule exif={group.exif} relativeDir={group.relativeDir} />
+          {/* 左侧顶栏弹性防碰撞行：Before 徽章与 EXIF 胶囊共享同一行，窄屏自动截断不重叠。 */}
+          <div className="absolute inset-x-3 top-3 flex items-start justify-between gap-2 pointer-events-none">
+            {/* Before Badge */}
+            <div className="bg-background-base/85 backdrop-blur-xl px-3 py-1.5 rounded-md text-xs text-white/80 flex items-center gap-2 border border-white/15 select-text pointer-events-auto min-w-0 shrink">
+              <span className="font-semibold text-white shrink-0">原片 (Before)</span>
+              <span className="text-white/40 shrink-0">|</span>
+              <span className="font-mono text-[11px] text-white/70 truncate">
+                {group.baseName}
+              </span>
+            </div>
 
-          {/* Before Badge */}
-          <div className="absolute top-3 left-3 bg-background-base/85 backdrop-blur-xl px-3 py-1.5 rounded-md text-xs text-white/80 flex items-center gap-2 border border-white/15 select-text">
-            <span className="font-semibold text-white">原片 (Before)</span>
-            <span className="text-white/40">|</span>
-            <span className="font-mono text-[11px] text-white/70">
-              {group.baseName}
-            </span>
+            {/* V-07：与 Preview 视口对齐的 EXIF 胶囊（行内模式参与弹性排版）。 */}
+            <ExifCapsule exif={group.exif} relativeDir={group.relativeDir} inline />
           </div>
         </div>
 
@@ -297,31 +401,64 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
                 onAction: () => {
                   setAfterBroken(false);
                   setAfterRetryToken((n) => n + 1);
-                  if (!hasLuminarEdit) beforeImage.retry();
+                  if (!hasLuminarEdit) {
+                    afterImage.retry();
+                    if (showHoldOriginalLumen) beforeImage.retry();
+                  }
                 },
               }}
             />
           ) : (
             afterSrc && (
-              <img
-                ref={zoom.imgRef('after')}
-                src={afterSrc}
-                alt={`${group.baseName} 调色后效果`}
-                draggable={false}
-                onError={() => setAfterBroken(true)}
-                style={{
-                  transform: zoom.transformOf('after'),
-                  transition: zoom.transition,
-                  filter: toneFilter,
-                  imageOrientation: 'from-image',
-                }}
-                className="max-h-full max-w-full object-contain pointer-events-none origin-center"
-              />
+              <>
+                <img
+                  ref={setAfterCombinedRef}
+                  src={afterSrc}
+                  alt={`${group.baseName} 调色后效果`}
+                  draggable={false}
+                  crossOrigin="anonymous"
+                  data-lumen-active={hasLuminarEdit || afterLumenActive ? 'true' : undefined}
+                  onLoad={() => setAfterLoadToken((t) => t + 1)}
+                  onError={() => setAfterBroken(true)}
+                  style={{
+                    transform: zoom.transformOf('after'),
+                    transition: zoom.transition,
+                    filter: toneFilter,
+                    imageOrientation: 'from-image',
+                  }}
+                  className="max-h-full max-w-full object-contain pointer-events-none origin-center"
+                />
+                <ClippingOverlayCanvas
+                  imgRef={afterImgElRef}
+                  src={afterSrc}
+                  photoId={group.id}
+                  imageLoadToken={afterLoadToken}
+                  toneFilter={toneFilter}
+                  isHoldOriginal={isHoldOriginal}
+                  showHighlights={showHighlightClipping}
+                  showShadows={showShadowClipping}
+                  transform={zoom.transformOf('after')}
+                  transition={zoom.transition}
+                  pane="after"
+                />
+              </>
             )
           )}
 
-          {/* 未调色提示（C5）：右侧与左侧逐像素相同时，别让人以为功能坏了。 */}
-          {!afterBroken && !hasLuminarEdit && !hasTone && (
+          {!hasLuminarEdit && afterImage.loading && <RawRenderingBanner />}
+
+          {/* Hold Original Indicator — static, no pulsing animation (F-20) */}
+          {isHoldOriginal && (
+            <div
+              role="status"
+              className="absolute top-14 left-1/2 -translate-x-1/2 z-10 bg-background-base/90 backdrop-blur-md px-3.5 py-1.5 rounded-md text-xs font-semibold text-amber-300 border border-amber-500/40 pointer-events-none whitespace-nowrap"
+            >
+              正在查看原片（松开 V 键恢复）
+            </div>
+          )}
+
+          {/* 未调色提示（C5）：右侧与左侧逐像素相同时，别让人以为功能坏了；按住看原片时不误闪。 */}
+          {!afterBroken && !hasLuminarEdit && !hasTone && !isHoldOriginal && (
             <div
               role="status"
               className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-10 bg-background-base/85 backdrop-blur-md px-3.5 py-1.5 rounded-md text-xs font-medium text-white/80 border border-border-default pointer-events-none"
@@ -350,6 +487,11 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
                     EV)
                   </span>
                 )}
+              </span>
+            ) : isHoldOriginal ? (
+              <span className="font-semibold flex items-center gap-1 text-amber-300">
+                <Sliders className="w-3.5 h-3.5" aria-hidden="true" />
+                原片预览 (V)
               </span>
             ) : (
               <span className="font-semibold flex items-center gap-1 text-white">

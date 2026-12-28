@@ -119,6 +119,10 @@ interface BottomBarProps {
   onHoldOriginalEnd?: () => void;
   /** 当前生效的快捷键方案预设（缺省左手单手方案）。 */
   shortcutPreset?: ShortcutPreset;
+  /** 是否开启高光溢出警告叠加层（J 快捷键持久化状态指示，不依赖调色面板打开）。 */
+  showHighlightClipping?: boolean;
+  /** 是否开启暗部溢出警告叠加层（J 快捷键持久化状态指示，不依赖调色面板打开）。 */
+  showShadowClipping?: boolean;
 }
 
 /**
@@ -157,6 +161,8 @@ export const BottomBar: React.FC<BottomBarProps> = ({
   onHoldOriginalStart,
   onHoldOriginalEnd,
   shortcutPreset = DEFAULT_SHORTCUT_PRESET,
+  showHighlightClipping = false,
+  showShadowClipping = false,
 }) => {
   const helpKeys = findShortcut('help', shortcutPreset)?.keys ?? 'F1';
   const lensMetaKeys = findShortcut('lens-meta', shortcutPreset)?.keys ?? 'G';
@@ -174,6 +180,19 @@ export const BottomBar: React.FC<BottomBarProps> = ({
     ? `宫格筛选 ${searchResultCount}/${totalCount} 张，当前第 ${humanIndex} 张，共 ${totalCount} 张`
     : `当前第 ${humanIndex} 张，共 ${totalCount} 张`;
   const twoPane = panes.length > 1;
+  const clippingActive = showHighlightClipping || showShadowClipping;
+  const clippingBadgeText =
+    showHighlightClipping && showShadowClipping
+      ? '溢出'
+      : showHighlightClipping
+        ? '高光'
+        : '暗部';
+  const clippingBadgeTitle =
+    showHighlightClipping && showShadowClipping
+      ? '高光与暗部溢出警告已开启（按 J 切换）'
+      : showHighlightClipping
+        ? '高光溢出警告已开启（按 J 切换）'
+        : '暗部溢出警告已开启（按 J 切换）';
 
   return (
     <footer
@@ -234,7 +253,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
         </div>
       )}
 
-      {/* 右：缩放（单图）+ 计数 + 全局动作 */}
+      {/* 右：缩放（单图）+ 溢出状态徽标 + 计数 + 全局动作 */}
       <div className="flex items-center gap-2 select-none shrink-0">
         <BottomBarZoomControls
           zoom={zoom}
@@ -242,6 +261,30 @@ export const BottomBar: React.FC<BottomBarProps> = ({
           viewMode={viewMode}
           currentGroup={currentGroup}
         />
+
+        {clippingActive && (
+          <span
+            data-testid="bottombar-clipping-badge"
+            className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/10 border border-white/15 text-[10px] font-medium text-white/85 shrink-0 whitespace-nowrap"
+            title={clippingBadgeTitle}
+            aria-label={clippingBadgeTitle}
+          >
+            {showShadowClipping && (
+              <span
+                aria-hidden="true"
+                className="w-1.5 h-1.5 rounded-full bg-blue-400 shrink-0"
+              />
+            )}
+            {showHighlightClipping && (
+              <span
+                aria-hidden="true"
+                className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0"
+              />
+            )}
+            <span>{clippingBadgeText}</span>
+            <span className="font-mono text-[9px] text-white/55">J</span>
+          </span>
+        )}
 
         {searchActive && (
           <span

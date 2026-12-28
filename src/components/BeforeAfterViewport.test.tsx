@@ -15,24 +15,40 @@
  * 依旧不成立 —— 翻页由 App 的全局快捷键与单图视口承担。这里不写「永远查不到按钮」
  * 的假用例，只如实说明。
  */
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import viewportSource from './BeforeAfterViewport.tsx?raw';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { BeforeAfterViewport } from './BeforeAfterViewport';
-import { jpgFile, makeGroup } from '../test/factories';
+import { jpgFile, makeGroup, rawFile } from '../test/factories';
+import { mockInvokeCommand } from '../test/setup';
+import * as imageAnalysis from '../utils/imageAnalysis';
+import { DEFAULT_TONE } from '../utils/autoTone';
+import type { LumenStatus } from '../types';
+
+const AVAILABLE: LumenStatus = {
+  available: true,
+  enabled: true,
+  pinnedVersion: '1.0.0',
+  foundVersion: '1.0.0',
+  detail: 'ok',
+};
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const withJpg = (id: string) => makeGroup(id, { jpg: jpgFile(id, 'D:/shoot') });
 
 function renderBA(props: Partial<ComponentProps<typeof BeforeAfterViewport>> = {}) {
-  const { container } = render(
+  const { container, rerender } = render(
     <BeforeAfterViewport
       group={withJpg('IMG_0001')}
       {...props}
     />,
   );
   // DOM 顺序即 [before, after]：两个窗格各一张 <img>。
-  return { imgs: container.querySelectorAll('img'), container };
+  return { imgs: container.querySelectorAll('img'), container, rerender };
 }
 
 /** 关闭联动锁焦，进入「独立对照」。 */
@@ -156,10 +172,13 @@ describe('BeforeAfterViewport —— 不再有悬浮底栏（issue #62）', () =
  * className 的圆角子串，有人写回 `rounded-lg` 即红（本 issue 的墓碑）。
  */
 describe('BeforeAfterViewport —— 浮层胶囊圆角定档（issue #40）', () => {
-  it('「原片 (Before)」徽章胶囊圆角是 rounded-md，不是 rounded-lg', () => {
-    // 以「定位 + 底色 + 虚化 + 内边距」锁定该徽章那一行，再取其圆角类。
+  it('「原片 (Before)」徽章胶囊圆角是 rounded-md，不是 rounded-lg，且位于弹性防碰撞行内', () => {
+    // Before 徽章已迁入 inset-x-3 top-3 弹性防碰撞行，以「底色 + 虚化 + 内边距」锁定该徽章并检查圆角。
+    expect(viewportSource).toContain(
+      'absolute inset-x-3 top-3 flex items-start justify-between gap-2 pointer-events-none',
+    );
     const badge = viewportSource.match(
-      /absolute top-3 left-3 bg-background-base\/85 backdrop-blur-xl px-3 py-1\.5 (rounded-\S+)/,
+      /bg-background-base\/85 backdrop-blur-xl px-3 py-1\.5 (rounded-\S+) text-xs text-white\/80 flex items-center gap-2 border border-white\/15 select-text pointer-events-auto min-w-0/,
     );
     expect(badge).not.toBeNull();
     expect(badge?.[1]).toBe('rounded-md');
@@ -222,5 +241,123 @@ describe('BeforeAfterViewport —— After 窗格破图恢复', () => {
     rerender(<BeforeAfterViewport group={g1Updated} />);
     expect(screen.queryByText('精修图加载失败')).toBeNull();
     expect(container.querySelectorAll('img')).toHaveLength(2);
+  });
+});
+
+describe('BeforeAfterViewport —— LUMEN 原片变体、hasTone 与按住 V 守卫', () => {
+  it('RAW-only 启用 LUMEN 时左栏请求 original:true、右栏请求 original:false，已调色时不显示未调色横幅', async () => {
+    mockInvokeCommand('lumen_preview_cmd', (args) => ({
+      previewPath: args?.original ? 'D:/cache/r1-original.jpg' : 'D:/cache/r1-edited.jpg',
+      width: 1600,
+      original: Boolean(args?.original),
+      cached: false,
+    }));
+
+    const rawGroup = makeGroup('R1', {
+      status: 'RAW_ONLY',
+      raw: rawFile('R1', 'NEF', 'D:/shoot'),
+      jpg: undefined,
+    });
+    const toned = { ...DEFAULT_TONE, exposure: 0.75 };
+
+    const { container, rerender } = render(
+      <BeforeAfterViewport group={rawGroup} tone={toned} lumenStatus={AVAILABLE} />,
+    );
+
+    await waitFor(() => {
+      const imgs = container.querySelectorAll('img');
+      expect(imgs).toHaveLength(2);
+      expect(imgs[0].getAttribute('src')).toBe('asset://localhost/D:/cache/r1-original.jpg');
+      expect(imgs[1].getAttribute('src')).toBe('asset://localhost/D:/cache/r1-edited.jpg');
+    });
+
+    const imgs = container.querySelectorAll('img');
+    expect(imgs[0]).toHaveAttribute('crossorigin', 'anonymous');
+    expect(imgs[1]).toHaveAttribute('crossorigin', 'anonymous');
+    expect(imgs[0]).toHaveAttribute('data-lumen-active', 'true');
+    expect(imgs[1]).toHaveAttribute('data-lumen-active', 'true');
+    // LUMEN 渲染不叠加 CSS 滤镜，但 hasTone 仍为 true
+    expect(imgs[1].style.filter).toBe('none');
+    expect(screen.queryByText('尚未调色，拖动滑杆查看效果')).toBeNull();
+    expect(screen.getByText(/调色预检 \(After\)/)).toBeInTheDocument();
+
+    // 按住 V（isHoldOriginal=true）时，右栏展示左侧原片 URL 且不误闪未调色提示
+    rerender(
+      <BeforeAfterViewport
+        group={rawGroup}
+        tone={toned}
+        lumenStatus={AVAILABLE}
+        isHoldOriginal={true}
+      />,
+    );
+
+    const holdImgs = container.querySelectorAll('img');
+    expect(holdImgs[1].getAttribute('src')).toBe('asset://localhost/D:/cache/r1-original.jpg');
+    expect(screen.queryByText('尚未调色，拖动滑杆查看效果')).toBeNull();
+    expect(screen.queryByText(/未调色 \(After\)/)).toBeNull();
+    expect(screen.getByText('正在查看原片（松开 V 键恢复）')).toBeInTheDocument();
+  });
+
+  it('JPG 已调色照片按住 V 时清除 CSS 滤镜，但不闪现未调色横幅或未调色徽章', () => {
+    const toned = { ...DEFAULT_TONE, exposure: 1.0 };
+    const { container, rerender } = renderBA({ tone: toned, isHoldOriginal: false });
+
+    expect(container.querySelectorAll('img')[1].style.filter).toContain('brightness(');
+    expect(screen.getByText(/调色预检 \(After\)/)).toBeInTheDocument();
+
+    rerender(
+      <BeforeAfterViewport
+        group={withJpg('IMG_0001')}
+        tone={toned}
+        isHoldOriginal={true}
+      />,
+    );
+
+    expect(container.querySelectorAll('img')[1].style.filter).toBe('none');
+    expect(screen.queryByText('尚未调色，拖动滑杆查看效果')).toBeNull();
+    expect(screen.queryByText(/未调色 \(After\)/)).toBeNull();
+    expect(screen.getByText('正在查看原片（松开 V 键恢复）')).toBeInTheDocument();
+  });
+});
+
+describe('BeforeAfterViewport —— 溢出叠加层与直方图激活窗格上报', () => {
+  it('开启溢出警告时双窗格均渲染对齐的溢出画布，且默认上报右侧窗格、点击左侧切至原片', () => {
+    vi.spyOn(imageAnalysis, 'renderClippingOverlay').mockReturnValue(true);
+    const onHistogramSourceChange = vi.fn();
+    const toned = { ...DEFAULT_TONE, exposure: 0.8 };
+
+    const { container } = renderBA({
+      tone: toned,
+      showHighlightClipping: true,
+      showShadowClipping: true,
+      onHistogramSourceChange,
+    });
+
+    const canvases = screen.getAllByTestId('clipping-overlay-canvas');
+    expect(canvases).toHaveLength(2);
+    expect(canvases[0]).toHaveAttribute('data-clipping-pane', 'before');
+    expect(canvases[1]).toHaveAttribute('data-clipping-pane', 'after');
+
+    // 默认上报右侧调色后窗格
+    const imgs = container.querySelectorAll('img');
+    expect(onHistogramSourceChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        imgElement: imgs[1],
+        photoId: 'IMG_0001',
+        tone: toned,
+        paneLabel: '调色后 (After)',
+      }),
+    );
+
+    // 点击左侧窗格后切换直方图采样源到原片（tone 为 undefined）
+    fireEvent.mouseDown(imgs[0].parentElement as HTMLElement, { button: 0 });
+    expect(onHistogramSourceChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        imgElement: imgs[0],
+        photoId: 'IMG_0001',
+        tone: undefined,
+        paneLabel: '原片 (Before)',
+      }),
+    );
   });
 });

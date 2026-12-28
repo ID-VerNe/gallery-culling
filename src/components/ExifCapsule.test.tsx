@@ -64,10 +64,26 @@ describe('ExifCapsule —— 浮层胶囊圆角定档（issue #40）', () => {
   it('胶囊外层圆角是 rounded-md，不是 rounded-lg', () => {
     // 用「底色 + 虚化 + 内边距」锁定外层胶囊那一行，再取其圆角类。
     const capsule = capsuleSource.match(
-      /absolute top-3 right-3 bg-background-base\/85 backdrop-blur-lg px-3\.5 py-2\.5 (rounded-\S+)/,
+      /bg-background-base\/85 backdrop-blur-lg px-3\.5 py-2\.5 (rounded-\S+)/,
     );
     expect(capsule).not.toBeNull();
     expect(capsule?.[1]).toBe('rounded-md');
+  });
+
+  it('inline=true 移除 absolute top-3 right-3 并保留材质与 rounded-md；默认保留 absolute', () => {
+    const { container, rerender } = render(<ExifCapsule exif={exif} />);
+    const defaultCapsule = container.firstElementChild as HTMLElement;
+    expect(defaultCapsule.className).toContain('absolute');
+    expect(defaultCapsule.className).toContain('top-3');
+    expect(defaultCapsule.className).toContain('right-3');
+
+    rerender(<ExifCapsule exif={exif} inline />);
+    const inlineCapsule = container.firstElementChild as HTMLElement;
+    expect(inlineCapsule.className).not.toContain('absolute');
+    expect(inlineCapsule.className).toContain('min-w-0');
+    expect(inlineCapsule.className).toContain('bg-background-base/85');
+    expect(inlineCapsule.className).toContain('backdrop-blur-lg');
+    expect(inlineCapsule.className).toContain('rounded-md');
   });
 });
 

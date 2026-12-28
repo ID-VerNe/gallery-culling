@@ -17,11 +17,17 @@ import type { ExifData } from '../types';
 export const ExifCapsule: React.FC<{
   exif: ExifData | undefined;
   relativeDir?: string;
-}> = ({ exif, relativeDir }) => {
+  /** 为 true 时移除 absolute top-3 right-3，作为 flex 行内子项参与防碰撞排版。 */
+  inline?: boolean;
+}> = ({ exif, relativeDir, inline = false }) => {
   if (!exif && !relativeDir) return null;
 
   return (
-    <div className="absolute top-3 right-3 bg-background-base/85 backdrop-blur-lg px-3.5 py-2.5 rounded-md text-xs text-white/85 flex flex-col gap-1 border border-border-default pointer-events-auto select-text max-w-[16rem]">
+    <div
+      className={`${
+        inline ? 'min-w-0 ' : 'absolute top-3 right-3 '
+      }bg-background-base/85 backdrop-blur-lg px-3.5 py-2.5 rounded-md text-xs text-white/85 flex flex-col gap-1 border border-border-default pointer-events-auto select-text max-w-[16rem]`}
+    >
       {exif && (
         <>
           <div className="font-semibold text-white truncate">

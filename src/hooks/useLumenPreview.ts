@@ -29,6 +29,7 @@ export const useLumenPreview = (
   group: PhotoGroupInfo | undefined,
   status: LumenStatus,
   width = 1600,
+  original = false,
 ): UseLumenPreviewResult => {
   const [url, setUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -40,19 +41,21 @@ export const useLumenPreview = (
   const hasJpg = Boolean(group?.jpg?.path);
   const rawPath = group?.raw?.path;
   const available = status.available;
+  const variant = original ? 'original' : 'edited';
+  const attemptKey = groupId ? `${groupId}:${variant}` : undefined;
 
   useEffect(() => {
-    // 切图：立即作废旧结果
+    // 切图或切换变体：立即作废旧结果
     setUrl(null);
     setFailed(false);
     setLoading(false);
 
-    if (!groupId) return;
+    if (!groupId || !attemptKey) return;
     if (hasJpg) return; // JPG 优先（速度优先，选片心智不变）
     if (!available || !rawPath) return; // 引擎不可用 → 静默降级
 
     const attempts = attemptsRef.current;
-    if ((attempts.get(groupId) ?? 0) >= MAX_ATTEMPTS) {
+    if ((attempts.get(attemptKey) ?? 0) >= MAX_ATTEMPTS) {
       setFailed(true);
       return;
     }
@@ -60,19 +63,19 @@ export const useLumenPreview = (
     let cancelled = false;
     setLoading(true);
     api
-      .getLumenPreview(rawPath, { width, original: false })
+      .getLumenPreview(rawPath, { width, original })
       .then((res) => {
         if (cancelled) return;
         if (res.previewPath) {
           setUrl(api.toAssetUrl(res.previewPath));
         } else {
-          attempts.set(groupId, (attempts.get(groupId) ?? 0) + 1);
+          attempts.set(attemptKey, (attempts.get(attemptKey) ?? 0) + 1);
           setFailed(true);
         }
       })
       .catch(() => {
         if (cancelled) return;
-        attempts.set(groupId, (attempts.get(groupId) ?? 0) + 1);
+        attempts.set(attemptKey, (attempts.get(attemptKey) ?? 0) + 1);
         setFailed(true);
       })
       .finally(() => {
@@ -82,23 +85,26 @@ export const useLumenPreview = (
     return () => {
       cancelled = true;
     };
-  }, [groupId, hasJpg, available, rawPath, width, retryToken]);
+  }, [groupId, attemptKey, hasJpg, available, rawPath, width, original, retryToken]);
 
   const retry = useCallback(() => {
-    if (groupId) attemptsRef.current.delete(groupId);
+    if (attemptKey) attemptsRef.current.delete(attemptKey);
     setFailed(false);
     setRetryToken((n) => n + 1);
-  }, [groupId]);
+  }, [attemptKey]);
 
   // UX-31：attemptsRef 只增不删 —— MAX_ATTEMPTS 只是阻止同一张反复重试，
   // 但 Map 每浏览一张新照片就多一个条目。万张规模的浏览会话会让它无界增长，
-  // 而键（group id）在会话内早已失去意义。按分组切换时驱逐旧条目。
+  // 而键（group id）在会话内早已失去意义。按分组切换时驱逐旧条目（同时清理 original 与 edited）。
   useEffect(() => {
     const attempts = attemptsRef.current;
     return () => {
       // 卸载/切换后清理本分组累积的计数，避免长会话无限堆积。
-      // 只清当前 groupId 的键，不碰其它分组正在进行的重试状态。
-      if (groupId) attempts.delete(groupId);
+      // 只清当前 groupId 对应的变体键，不碰其它分组正在进行的重试状态。
+      if (groupId) {
+        attempts.delete(`${groupId}:original`);
+        attempts.delete(`${groupId}:edited`);
+      }
     };
   }, [groupId]);
 

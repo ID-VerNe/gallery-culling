@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Columns2,
   Link,
@@ -14,9 +14,11 @@ import { getToneFilterString } from '../utils/autoTone';
 import { useViewportImage, type ViewportImage } from '../hooks/useViewportImage';
 import { useDualZoomPan } from '../hooks/useDualZoomPan';
 import { LUMEN_UNAVAILABLE } from '../hooks/useLumenStatus';
+import type { ActiveHistogramSource } from '../hooks/useHistogramAnalysis';
 import { ViewportEmptyStateView } from './ViewportEmptyState';
 import { ViewportZoomBar } from './ViewportZoomBar';
 import { RawRenderingBanner } from './RawRenderingBanner';
+import { ClippingOverlayCanvas } from './ClippingOverlayCanvas';
 import { rawOnlyEmptyState } from '../utils/viewportRawCopy';
 
 interface SplitCompareViewportProps {
@@ -34,6 +36,12 @@ interface SplitCompareViewportProps {
   /** 翻页回调（C7）：仅当传入时渲染左右翻页覆盖层按钮；由宿主接线。 */
   onPrev?: () => void;
   onNext?: () => void;
+  /** 是否显示高光溢出警告（红色遮罩）。 */
+  showHighlightClipping?: boolean;
+  /** 是否显示暗部溢出警告（蓝色遮罩）。 */
+  showShadowClipping?: boolean;
+  /** 上报当前激活窗格的直方图采样源（跟随左/右窗格聚焦与基准切换）。 */
+  onHistogramSourceChange?: (source: ActiveHistogramSource | null) => void;
 }
 
 /** 窗格级 LUMEN 渲染宽边（与单图视图一致）。 */
@@ -54,10 +62,34 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
   getTone,
   onPrev,
   onNext,
+  showHighlightClipping = false,
+  showShadowClipping = false,
+  onHistogramSourceChange,
 }) => {
   // 缩放/平移机器（联动/独立、绝对系拖拽、命中光标缩放、夹紧、换图复位）。
   // 两栏 id 任一变化都算换图（F-03：不复位会 zoom 进新图的空白里）。
   const zoom = useDualZoomPan(PANES, `${leftGroup?.id ?? ''}|${rightGroup?.id ?? ''}`);
+
+  const zoomImgRefRef = useRef(zoom.imgRef);
+  zoomImgRefRef.current = zoom.imgRef;
+  const leftImgElRef = useRef<HTMLImageElement | null>(null);
+  const rightImgElRef = useRef<HTMLImageElement | null>(null);
+  const [leftImgEl, setLeftImgEl] = useState<HTMLImageElement | null>(null);
+  const [rightImgEl, setRightImgEl] = useState<HTMLImageElement | null>(null);
+  const [leftLoadToken, setLeftLoadToken] = useState(0);
+  const [rightLoadToken, setRightLoadToken] = useState(0);
+
+  const setLeftCombinedRef = useCallback((el: HTMLImageElement | null) => {
+    zoomImgRefRef.current('left')(el);
+    leftImgElRef.current = el;
+    setLeftImgEl((prev) => (prev === el ? prev : el));
+  }, []);
+
+  const setRightCombinedRef = useCallback((el: HTMLImageElement | null) => {
+    zoomImgRefRef.current('right')(el);
+    rightImgElRef.current = el;
+    setRightImgEl((prev) => (prev === el ? prev : el));
+  }, []);
 
   // 两个窗格各自的图片源（LUMEN 预览 + 失败 latch + C2 口径，三视口共用；
   // 有 JPG 时 hook 内短路 → 零请求、零额外成本）。
@@ -75,6 +107,46 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
     if (isLeftPinned && !isRightPinned) zoom.focusPane('right');
     else if (isRightPinned && !isLeftPinned) zoom.focusPane('left');
   }, [isLeftPinned, isRightPinned, zoom]);
+
+  const leftTone = leftGroup ? getTone?.(leftGroup) : undefined;
+  const rightTone = rightGroup ? getTone?.(rightGroup) : undefined;
+
+  // 上报当前聚焦窗格给宿主直方图采样 Hook，并在 HistogramPanel 标注采样侧。
+  useEffect(() => {
+    if (!onHistogramSourceChange) return;
+    const isLeftActive = zoom.activePane === 'left';
+    const activeGroup = isLeftActive ? leftGroup : rightGroup;
+    const activeImgEl = isLeftActive ? leftImgEl : rightImgEl;
+    const activeLoadToken = isLeftActive ? leftLoadToken : rightLoadToken;
+    const activeTone = isLeftActive ? leftTone : rightTone;
+    const sideLabel = isLeftActive ? '左图' : '右图';
+
+    onHistogramSourceChange({
+      imgElement: activeGroup ? activeImgEl : null,
+      photoId: activeGroup?.id,
+      imageLoadToken: activeLoadToken,
+      tone: activeTone,
+      paneLabel: activeGroup ? `${sideLabel} · ${activeGroup.baseName}` : sideLabel,
+    });
+  }, [
+    onHistogramSourceChange,
+    zoom.activePane,
+    leftGroup,
+    rightGroup,
+    leftImgEl,
+    rightImgEl,
+    leftLoadToken,
+    rightLoadToken,
+    leftTone,
+    rightTone,
+  ]);
+
+  useEffect(
+    () => () => {
+      onHistogramSourceChange?.(null);
+    },
+    [onHistogramSourceChange],
+  );
 
   const renderPane = (
     group: PhotoGroupInfo | undefined,
@@ -125,12 +197,20 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
     const pane = isLeft ? 'left' : 'right';
     const bind = zoom.bindPane(pane);
     const isFocused = !zoom.sync && zoom.activePane === pane;
+    const paneImgElRef = isLeft ? leftImgElRef : rightImgElRef;
+    const setPaneImgRef = isLeft ? setLeftCombinedRef : setRightCombinedRef;
+    const paneLoadToken = isLeft ? leftLoadToken : rightLoadToken;
+    const bumpPaneLoadToken = isLeft
+      ? () => setLeftLoadToken((t) => t + 1)
+      : () => setRightLoadToken((t) => t + 1);
 
     return (
       <div
         ref={bind.ref}
         data-viewport-photo
         onWheel={bind.onWheel}
+        onMouseDown={() => zoom.focusPane(pane)}
+        onFocus={() => zoom.focusPane(pane)}
         onPointerDown={bind.onPointerDown}
         onPointerMove={bind.onPointerMove}
         onPointerUp={bind.onPointerUp}
@@ -151,10 +231,13 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
 
         {image.src && (
           <img
-            ref={zoom.imgRef(pane)}
+            ref={setPaneImgRef}
             src={image.src}
             alt={group.baseName}
             draggable={false}
+            crossOrigin="anonymous"
+            data-lumen-active={image.lumenActive ? 'true' : undefined}
+            onLoad={bumpPaneLoadToken}
             onError={image.markBroken}
             style={{
               transform,
@@ -166,79 +249,95 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
           />
         )}
 
+        <ClippingOverlayCanvas
+          imgRef={paneImgElRef}
+          src={image.src}
+          photoId={group.id}
+          imageLoadToken={paneLoadToken}
+          toneFilter={toneFilter}
+          isHoldOriginal={false}
+          showHighlights={showHighlightClipping}
+          showShadows={showShadowClipping}
+          transform={transform}
+          transition={zoom.transition}
+          pane={pane}
+        />
+
         {/* RAW-only 首次进入时的轻提示（与单图视图一致，不弹窗） */}
         {image.loading && <RawRenderingBanner />}
 
+        {/* 顶边弹性防碰撞行：标题/EXIF/基准按钮与「含成品」徽章共享同一行，窄屏不重叠。 */}
+        <div className="absolute inset-x-3 top-3 flex items-start justify-between gap-2 pointer-events-none">
+          {/* Top title, Reference status & Pin button */}
+          <div className="flex items-center gap-2 select-none flex-wrap min-w-0">
+            <div className="bg-background-base/85 backdrop-blur px-3 py-1.5 rounded-md text-xs text-white flex items-center gap-2 border border-border-default select-text pointer-events-auto min-w-0 max-w-full">
+              <span className="font-mono font-medium truncate">{group.baseName}</span>
+              {group.relativeDir && (
+                <span
+                  className="px-1.5 py-0.5 rounded bg-white/10 border border-border-default font-mono text-[10px] leading-tight text-white/70 truncate max-w-[160px]"
+                  title={group.relativeDir}
+                >
+                  {group.relativeDir}
+                </span>
+              )}
+              {group.exif && (
+                <span className="text-[11px] text-white/70 font-mono tabular-nums shrink-0">
+                  {[
+                    group.exif.focalLength,
+                    group.exif.aperture,
+                    group.exif.shutterSpeed,
+                    group.exif.iso ? `ISO${group.exif.iso}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                </span>
+              )}
+            </div>
 
-        {/* 含成品提示：该分组存在 edited（Luminar 成果）。
-            仅作提示，主图口径仍是工作版（jpg/raw + LUMEN 调色）。 */}
-        {group.edited && (
-          <div
-            className="absolute top-3 right-3 bg-purple-500/15 border border-purple-500/30 text-purple-300 backdrop-blur px-2 py-1 rounded-md text-[10px] font-medium flex items-center gap-1 pointer-events-none"
-            title="包含精修成果 (Luminar AI)"
-          >
-            <Sparkles className="w-3 h-3" aria-hidden="true" />
-            <span>含成品</span>
-          </div>
-        )}
-
-        {/* Top title, Reference status & Pin button */}
-        <div className="absolute top-3 left-3 flex items-center gap-2 select-none pointer-events-auto flex-wrap max-w-[calc(100%-1.5rem)]">
-          <div className="bg-background-base/85 backdrop-blur px-3 py-1.5 rounded-md text-xs text-white flex items-center gap-2 border border-border-default select-text">
-            <span className="font-mono font-medium">{group.baseName}</span>
-            {group.relativeDir && (
-              <span
-                className="px-1.5 py-0.5 rounded bg-white/10 border border-border-default font-mono text-[10px] leading-tight text-white/70 truncate max-w-[160px]"
-                title={group.relativeDir}
-              >
-                {group.relativeDir}
+            {/* Reference / Candidate badge & Pin trigger */}
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onTogglePin();
+              }}
+              className={`focus-ring pointer-events-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                isPinned
+                  ? 'bg-amber-500 text-black font-semibold ring-1 ring-amber-400'
+                  : 'bg-background-base/85 hover:bg-white/15 text-white/80 hover:text-white border border-white/15'
+              }`}
+              title={
+                isPinned
+                  ? `已锁定为基准（按 B 或对应键取消）`
+                  : `锁定对比基准（${shortcutHint}）`
+              }
+              aria-label={
+                isPinned
+                  ? `取消将 ${group.baseName} 锁定为对比基准`
+                  : `将 ${group.baseName} 锁定为对比基准（${shortcutHint}）`
+              }
+              aria-pressed={isPinned}
+            >
+              <Pin
+                className={`w-3.5 h-3.5 ${isPinned ? 'fill-black' : ''}`}
+                aria-hidden="true"
+              />
+              <span className="pb-[1px] whitespace-nowrap">
+                {isPinned ? '基准参考' : `设为基准 (${shortcutHint})`}
               </span>
-            )}
-            {group.exif && (
-              <span className="text-[11px] text-white/70 font-mono tabular-nums">
-                {[
-                  group.exif.focalLength,
-                  group.exif.aperture,
-                  group.exif.shutterSpeed,
-                  group.exif.iso ? `ISO${group.exif.iso}` : null,
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-              </span>
-            )}
+            </button>
           </div>
 
-          {/* Reference / Candidate badge & Pin trigger */}
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onTogglePin();
-            }}
-            className={`focus-ring flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
-              isPinned
-                ? 'bg-amber-500 text-black font-semibold ring-1 ring-amber-400'
-                : 'bg-background-base/85 hover:bg-white/15 text-white/80 hover:text-white border border-white/15'
-            }`}
-            title={
-              isPinned
-                ? `已锁定为基准（按 B 或对应键取消）`
-                : `锁定对比基准（${shortcutHint}）`
-            }
-            aria-label={
-              isPinned
-                ? `取消将 ${group.baseName} 锁定为对比基准`
-                : `将 ${group.baseName} 锁定为对比基准（${shortcutHint}）`
-            }
-            aria-pressed={isPinned}
-          >
-            <Pin
-              className={`w-3.5 h-3.5 ${isPinned ? 'fill-black' : ''}`}
-              aria-hidden="true"
-            />
-            <span className="pb-[1px] whitespace-nowrap">
-              {isPinned ? '基准参考' : `设为基准 (${shortcutHint})`}
-            </span>
-          </button>
+          {/* 含成品提示：该分组存在 edited（Luminar 成果）。
+              仅作提示，主图口径仍是工作版（jpg/raw + LUMEN 调色）。 */}
+          {group.edited && (
+            <div
+              className="shrink-0 bg-purple-500/15 border border-purple-500/30 text-purple-300 backdrop-blur px-2 py-1 rounded-md text-[10px] font-medium flex items-center gap-1 pointer-events-none"
+              title="包含精修成果 (Luminar AI)"
+            >
+              <Sparkles className="w-3 h-3" aria-hidden="true" />
+              <span>含成品</span>
+            </div>
+          )}
         </div>
 
         {/* 评级 / 旗标 / 色标已迁到窗口底部常驻状态栏（issue #62）：

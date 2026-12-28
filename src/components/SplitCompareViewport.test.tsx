@@ -4,14 +4,20 @@
  *  - 已调色分组两窗格都要套上 tone CSS 滤镜（LUMEN 未命中时）；
  *  - 有 JPG 的照片零 lumen 请求（防止「顺手把解码成本翻倍」）。
  */
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import viewportSource from './SplitCompareViewport.tsx?raw';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { SplitCompareViewport } from './SplitCompareViewport';
 import { invokeCount, mockInvokeCommand } from '../test/setup';
 import { makeGroup, rawFile, jpgFile } from '../test/factories';
+import * as imageAnalysis from '../utils/imageAnalysis';
+import { DEFAULT_TONE } from '../utils/autoTone';
 import type { LumenStatus, ToneAdjustments } from '../types';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const AVAILABLE: LumenStatus = {
   available: true,
@@ -246,5 +252,82 @@ describe('SplitCompareViewport —— 嵌套子目录徽章展示', () => {
     const badge = screen.getByText('Day1/CardA');
     expect(badge).toBeInTheDocument();
     expect(badge).toHaveAttribute('title', 'Day1/CardA');
+  });
+});
+
+describe('SplitCompareViewport —— 溢出叠加层、直方图激活窗格与弹性防碰撞行', () => {
+  it('双窗格图片带 crossOrigin="anonymous"，开启溢出时渲染同步 transform 的双画布并按聚焦窗格上报直方图源', () => {
+    vi.spyOn(imageAnalysis, 'renderClippingOverlay').mockReturnValue(true);
+    const onHistogramSourceChange = vi.fn();
+    const leftTone: ToneAdjustments = { ...DEFAULT_TONE, exposure: 0.5 };
+    const rightTone: ToneAdjustments = { ...DEFAULT_TONE, exposure: -0.5 };
+
+    const left = withJpg('IMG_L');
+    const right = withJpg('IMG_R');
+    const { container } = renderSplit({
+      leftGroup: left,
+      rightGroup: right,
+      getTone: (g) => (g.id === 'IMG_L' ? leftTone : rightTone),
+      showHighlightClipping: true,
+      showShadowClipping: true,
+      onHistogramSourceChange,
+    });
+
+    const imgs = container.querySelectorAll('img');
+    expect(imgs).toHaveLength(2);
+    expect(imgs[0]).toHaveAttribute('crossorigin', 'anonymous');
+    expect(imgs[1]).toHaveAttribute('crossorigin', 'anonymous');
+
+    const canvases = screen.getAllByTestId('clipping-overlay-canvas');
+    expect(canvases).toHaveLength(2);
+    expect(canvases[0]).toHaveAttribute('data-clipping-pane', 'left');
+    expect(canvases[1]).toHaveAttribute('data-clipping-pane', 'right');
+
+    // 默认聚焦左窗格
+    expect(onHistogramSourceChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        imgElement: imgs[0],
+        photoId: 'IMG_L',
+        tone: leftTone,
+        paneLabel: '左图 · IMG_L',
+      }),
+    );
+
+    // 点击右窗格切换直方图采样源
+    const rightPane = imgs[1].parentElement as HTMLElement;
+    fireEvent.mouseDown(rightPane, { button: 0 });
+    expect(onHistogramSourceChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        imgElement: imgs[1],
+        photoId: 'IMG_R',
+        tone: rightTone,
+        paneLabel: '右图 · IMG_R',
+      }),
+    );
+
+    // 缩放后双窗格溢出画布与各自图片 transform 同步
+    fireEvent.wheel(rightPane, { clientX: 1200, clientY: 800, deltaY: -100 });
+    expect(canvases[0].style.transform).toBe(imgs[0].style.transform);
+    expect(canvases[1].style.transform).toBe(imgs[1].style.transform);
+  });
+
+  it('标题/基准区与「含成品」徽章共处同一 inset-x-3 top-3 弹性行且徽章带 shrink-0', () => {
+    expect(viewportSource).toContain(
+      'absolute inset-x-3 top-3 flex items-start justify-between gap-2 pointer-events-none',
+    );
+    const editedGroup = makeGroup('IMG_E', {
+      jpg: jpgFile('IMG_E', 'D:/shoot'),
+      edited: {
+        name: 'IMG_E_edited.jpg',
+        extension: 'jpg',
+        path: 'D:/shoot/IMG_E_edited.jpg',
+        size: 1,
+        mtime: 0,
+      },
+    });
+    renderSplit({ leftGroup: editedGroup, rightGroup: withJpg('IMG_R') });
+    const badge = screen.getByText('含成品').parentElement as HTMLElement;
+    expect(badge.className).toContain('shrink-0');
+    expect(badge.className).not.toContain('absolute');
   });
 });

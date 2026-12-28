@@ -24,6 +24,15 @@ export interface UseHistogramAnalysisOptions {
   sampleSize?: number;
 }
 
+export interface ActiveHistogramSource {
+  imgElement: HTMLImageElement | null;
+  photoId?: string;
+  imageLoadToken: number;
+  tone?: ToneAdjustments;
+  /** 对比视图中当前被采样的窗格标签（如「左图 · IMG_0001」「原片」）。 */
+  paneLabel?: string;
+}
+
 export interface UseHistogramAnalysisResult {
   histogram: HistogramData | null;
   status: HistogramStatus;
