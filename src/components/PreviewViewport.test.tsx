@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { PreviewViewport } from './PreviewViewport';
+import { ShortcutPresetProvider } from '../contexts/ShortcutPresetContext';
 import {
   invokeCount,
   mockInvokeCommand,
@@ -745,5 +746,43 @@ describe('PreviewViewport —— 破图与 RAW 解码失败恢复', () => {
     fireEvent.click(retryBtn);
 
     await waitFor(() => expect(invokeCount('lumen_preview_cmd')).toBe(2));
+  });
+});
+
+describe('PreviewViewport —— 快捷键预设提示跟随上下文', () => {
+  it('默认左手预设下，上下张与按住看原图提示显示 A / D 与 V 键', () => {
+    render(
+      <PreviewViewport
+        group={group}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        isHoldOriginal
+      />,
+    );
+
+    const prevBtn = screen.getByRole('button', { name: '上一张照片（快捷键 A）' });
+    const nextBtn = screen.getByRole('button', { name: '下一张照片（快捷键 D）' });
+    expect(prevBtn).toHaveAttribute('title', '上一张 (A)');
+    expect(nextBtn).toHaveAttribute('title', '下一张 (D)');
+    expect(screen.getByText('正在查看原片（松开 V 键恢复）')).toBeInTheDocument();
+  });
+
+  it('Lightroom Classic 预设下，上下张与按住看原图提示显示 ← / A、→ / D 与 \\ 或 V 键', () => {
+    render(
+      <ShortcutPresetProvider preset="lightroom_classic">
+        <PreviewViewport
+          group={group}
+          onPrev={vi.fn()}
+          onNext={vi.fn()}
+          isHoldOriginal
+        />
+      </ShortcutPresetProvider>,
+    );
+
+    const prevBtn = screen.getByRole('button', { name: '上一张照片（快捷键 ← / A）' });
+    const nextBtn = screen.getByRole('button', { name: '下一张照片（快捷键 → / D）' });
+    expect(prevBtn).toHaveAttribute('title', '上一张 (← / A)');
+    expect(nextBtn).toHaveAttribute('title', '下一张 (→ / D)');
+    expect(screen.getByText('正在查看原片（松开 \\ 或 V 键恢复）')).toBeInTheDocument();
   });
 });

@@ -4,9 +4,10 @@ import {
   COLOR_LABELS,
   LABEL_DOT_CLASS,
   LABEL_NAMES,
-  LABEL_SHORTCUTS,
+  getLabelShortcut,
   isColorLabel,
 } from '../utils/labels';
+import { useShortcutPreset } from '../contexts/ShortcutPresetContext';
 import { STATUS_DOT_BUTTON } from './viewportBarStyles';
 
 interface LabelDotsProps {
@@ -32,6 +33,7 @@ interface LabelDotsProps {
  */
 export const LabelDots: React.FC<LabelDotsProps> = ({ label, onSelect, scopeName }) => {
   const current = isColorLabel(label) ? label : null;
+  const shortcutPreset = useShortcutPreset();
 
   return (
     <div
@@ -41,7 +43,7 @@ export const LabelDots: React.FC<LabelDotsProps> = ({ label, onSelect, scopeName
     >
       {COLOR_LABELS.map((color) => {
         const name = LABEL_NAMES[color];
-        const shortcut = LABEL_SHORTCUTS[color];
+        const shortcut = getLabelShortcut(color, shortcutPreset);
         const text = `${name}色标（快捷 ${shortcut}）`;
         const accessibleName = scopeName ? `${scopeName}：${text}` : text;
         const pressed = current === color;

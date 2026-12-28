@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Keyboard } from 'lucide-react';
 import { Modal, ModalFooterButton } from './Modal';
 import type { ShortcutPreset } from '../types';
@@ -37,6 +37,10 @@ export const ShortcutHelpModal: React.FC<ShortcutHelpModalProps> = ({
   // UX-18：~20 项快捷键原先只能靠扫描。记不住键位的人打开这个弹窗是为了
   // 找「打星是哪个键」，却必须逐行读 —— 加一个按 label/keys 子串过滤的输入框。
   const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    setQuery('');
+  }, [isOpen]);
   const groups = useMemo(() => getShortcutGroups(shortcutPreset), [shortcutPreset]);
   const filtered = useMemo(
     () =>
@@ -118,23 +122,25 @@ export const ShortcutHelpModal: React.FC<ShortcutHelpModalProps> = ({
           </section>
         ))}
 
-        <section className="sm:col-span-2">
-          <h3 className="text-[11px] font-semibold text-white/60 uppercase tracking-wide mb-2">
-            鼠标
-          </h3>
-          <dl className="flex flex-col gap-1.5 sm:grid sm:grid-cols-3 sm:gap-3">
-            {mouseFiltered.map((item) => (
-              <div key={item.keys} className="flex items-center gap-2">
-                <dt className="shrink-0">
-                  <kbd className="bg-white/10 border border-white/15 px-1.5 py-0.5 rounded text-[10px] font-mono text-white/90 whitespace-nowrap">
-                    {item.keys}
-                  </kbd>
-                </dt>
-                <dd className="text-[11px] text-white/80">{item.label}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
+        {mouseFiltered.length > 0 && (
+          <section className="sm:col-span-2">
+            <h3 className="text-[11px] font-semibold text-white/60 uppercase tracking-wide mb-2">
+              鼠标
+            </h3>
+            <dl className="flex flex-col gap-1.5 sm:grid sm:grid-cols-3 sm:gap-3">
+              {mouseFiltered.map((item) => (
+                <div key={item.keys} className="flex items-center gap-2">
+                  <dt className="shrink-0">
+                    <kbd className="bg-white/10 border border-white/15 px-1.5 py-0.5 rounded text-[10px] font-mono text-white/90 whitespace-nowrap">
+                      {item.keys}
+                    </kbd>
+                  </dt>
+                  <dd className="text-[11px] text-white/80">{item.label}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        )}
       </div>
       )}
     </Modal>

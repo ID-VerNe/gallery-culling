@@ -13,6 +13,8 @@ import { useGridKeyboard } from '../hooks/useGridKeyboard';
 import { QUERY_EXAMPLES, type QueryParseResult } from '../utils/queryMatch';
 import { GridPhotoCell, makeOptionId } from './GridPhotoCell';
 import { getSharedThumbnailLoader } from './thumbnailLoader';
+import { useShortcutPreset } from '../contexts/ShortcutPresetContext';
+import { formatShortcutKeys } from '../utils/shortcutCatalog';
 
 // issue #116：IO 层与 Cell 已移出本文件；旧导入路径经 re-export 保持兼容。
 export { GRID_THUMB_WIDTH, resetThumbnailLoaderForTest } from './thumbnailLoader';
@@ -122,6 +124,8 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
   const [columns, setColumns] = useState<3 | 4>(3);
   const parentRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const shortcutPreset = useShortcutPreset();
+  const searchKeys = formatShortcutKeys('search', shortcutPreset);
   // 多选受控：宿主提供了回调才启用；否则保持既有单选语义。
   const multiSelectEnabled = !!onSelectionChange;
 
@@ -131,7 +135,9 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
    */
   const {
     activeIds,
-    activeGroup,
+    focusedIndex,
+    focusedGroup,
+    focusDecoupled,
     handleCellClick,
     handleListKeyDown,
     handleSearchKeyDown,
@@ -188,16 +194,16 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
     overscan: 4,
   });
 
-  // Scroll active item into view
+  // Scroll focused item into view
   useEffect(() => {
-    if (selectedIndex >= 0 && selectedIndex < groups.length) {
-      const rowIndex = Math.floor(selectedIndex / columns);
+    if (focusedIndex >= 0 && focusedIndex < groups.length) {
+      const rowIndex = Math.floor(focusedIndex / columns);
       gridVirtualizer.scrollToIndex(rowIndex, {
         align: 'auto',
         behavior: 'auto',
       });
     }
-  }, [selectedIndex, columns, groups.length, gridVirtualizer]);
+  }, [focusedIndex, columns, groups.length, gridVirtualizer]);
 
   // Roving-tabindex listbox keyboard model: Up/Down/Home/End move the
   // selection, Left/Right stay bound to the global prev/next photo.
@@ -256,11 +262,11 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
   // 的节点、读屏静默。这里在选中行未被渲染时补一个视觉隐藏的 `role="option"`
   // 幽灵节点，保证引用始终可解析（比改成 roving tabindex 改动面小得多）。
   const virtualRows = gridVirtualizer.getVirtualItems();
-  const selectedRowIndex =
-    selectedIndex >= 0 ? Math.floor(selectedIndex / columns) : -1;
-  const selectedRowRendered =
-    selectedRowIndex < 0 ||
-    virtualRows.some((v) => v.index === selectedRowIndex);
+  const focusedRowIndex =
+    focusedIndex >= 0 ? Math.floor(focusedIndex / columns) : -1;
+  const focusedRowRendered =
+    focusedRowIndex < 0 ||
+    virtualRows.some((v) => v.index === focusedRowIndex);
 
   return (
     <div className="h-full w-full flex flex-col bg-background-base border-l border-border-default select-none">
@@ -360,7 +366,7 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
                   ? 'bg-white text-black font-medium'
                   : 'text-white/60 hover:text-white hover:bg-white/10'
               }`}
-              title="按条件筛选 (快捷键 Ctrl+F)"
+              title={`按条件筛选 (快捷键 ${searchKeys})`}
               aria-label="按条件筛选照片"
               aria-pressed={searchOpen}
             >
@@ -520,9 +526,7 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
           // 用户根本不知道 Ctrl/Shift 点选与 Ctrl+A 可用。
           aria-multiselectable={multiSelectEnabled}
           aria-activedescendant={
-            selectedIndex >= 0 && groups[selectedIndex]
-              ? makeOptionId(groups[selectedIndex].id)
-              : undefined
+            focusedGroup ? makeOptionId(focusedGroup.id) : undefined
           }
           tabIndex={0}
           onKeyDown={handleListKeyDown}
@@ -567,8 +571,11 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
                     // selectedIds。若集合非空就完全以集合为准，用户点过任意缩略图后
                     // 宫格高亮会永久停在旧格 —— 底栏与主视口已切到下一张，宫格却指着
                     // 上一张，**用户看到的选中格与实际被评级的照片不是同一张**。
+                    const isFocused = itemIndex === focusedIndex;
                     const isSelected =
-                      itemIndex === selectedIndex || activeIds.has(group.id);
+                      focusDecoupled && activeIds.size > 0
+                        ? activeIds.has(group.id)
+                        : itemIndex === selectedIndex || activeIds.has(group.id);
                     const isPinned = pinnedId === group.id;
                     const isCandidate =
                       candidateId != null && candidateId === group.id;
@@ -582,6 +589,7 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
                         columns={columns}
                         cellHeight={GRID_CELL_HEIGHT[columns]}
                         isSelected={isSelected}
+                        isFocused={isFocused}
                         isPinned={isPinned}
                         isCandidate={isCandidate}
                         onClick={handleCellClick}
@@ -600,12 +608,16 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
               之后是**正确**的：幽灵代表的就是当前照片，而当前照片恒在高亮集合内。
               （原审计担心的「ghost 说选中但实际未选中」是旧的互斥语义下的现象，
               并集语义下不成立。） */}
-          {!selectedRowRendered && activeGroup && (
+          {!focusedRowRendered && focusedGroup && (
             <div
               role="option"
-              id={makeOptionId(activeGroup.id)}
-              aria-selected="true"
-              aria-label={`第 ${selectedIndex + 1} / ${groups.length} 张，${activeGroup.baseName}`}
+              id={makeOptionId(focusedGroup.id)}
+              aria-selected={
+                activeIds.size > 0
+                  ? activeIds.has(focusedGroup.id)
+                  : focusedIndex === selectedIndex
+              }
+              aria-label={`第 ${focusedIndex + 1} / ${groups.length} 张，${focusedGroup.baseName}`}
               className="sr-only"
             />
           )}

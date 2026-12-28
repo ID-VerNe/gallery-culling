@@ -101,4 +101,16 @@ describe('ToolbarRow —— 排序键与升降序切换按钮', () => {
     expect(descBtn).toHaveAttribute('aria-pressed', 'true');
     expect(descBtn).toHaveAttribute('title', '当前降序，点击切换升序');
   });
+
+  it('排序分组容器不设 overflow-hidden，且下拉与方向按钮各自保留外侧圆角', () => {
+    renderToolbar();
+
+    const select = screen.getByLabelText('照片排序方式');
+    const dirBtn = screen.getByRole('button', { name: '切换排序方向（当前升序）' });
+    const wrapper = select.parentElement!;
+
+    expect(wrapper.className).not.toContain('overflow-hidden');
+    expect(select.className).toContain('rounded-l-md');
+    expect(dirBtn.className).toContain('rounded-r-md');
+  });
 });

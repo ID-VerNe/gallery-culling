@@ -1436,6 +1436,16 @@ async function scenarioLumenPreset(jpgFolder: string, el: () => string) {
   const pick = options[0];
   setControlValue(presetSel, pick.value);
   raw(`[${el()}] 已选预设 = ${pick.textContent}（value=${pick.value}）`);
+  await sleep(300);
+
+  const applyPresetBtn = await waitFor(
+    () => document.querySelector<HTMLButtonElement>('button[aria-label="套用 LUMEN RAW 预设"]'),
+    5_000,
+    200,
+  );
+  raw(`[${el()}] 「套用 LUMEN RAW 预设」按钮 = ${!!applyPresetBtn}`);
+  if (!applyPresetBtn) return;
+  applyPresetBtn.click();
   await sleep(700);
 
   const confirmBtn = await waitFor(() => findButton('套用并保存'), 10_000, 300);

@@ -21,6 +21,8 @@ export interface GridPhotoCellProps {
    */
   cellHeight: number;
   isSelected: boolean;
+  /** 当前键盘焦点游标所在格（与多选选中态解耦，WCAG 2.2 SC 2.4.7）。 */
+  isFocused?: boolean;
   isPinned: boolean;
   /** 该格是否是对比候选（钉左基准时的右视口照片）。 */
   isCandidate?: boolean;
@@ -41,6 +43,7 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = React.memo(({
   columns,
   cellHeight,
   isSelected,
+  isFocused = false,
   isPinned,
   isCandidate = false,
   onClick,
@@ -131,8 +134,11 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = React.memo(({
       onPointerUp={() => setPressed(false)}
       onPointerLeave={() => setPressed(false)}
       onClick={(e) => onClick(e, index)}
+      data-focused={isFocused ? 'true' : undefined}
       className={`relative rounded-lg flex flex-col overflow-hidden cursor-pointer transition-[border-color,transform] border text-left bg-background-surface-hover hover:bg-white/10 ${
         pressed ? 'scale-[0.985]' : ''
+      } ${
+        isFocused ? 'outline outline-2 outline-white outline-offset-1 z-10' : ''
       } ${
         isPinned
           ? 'border-white/90 ring-1 ring-inset ring-white/90'

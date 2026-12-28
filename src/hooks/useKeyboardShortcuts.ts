@@ -348,13 +348,13 @@ export function useKeyboardShortcuts({
           onNext();
           break;
         case 'ArrowLeft':
-          if (isLightroom) {
+          if (isLightroom && !e.shiftKey) {
             e.preventDefault();
             onPrev();
           }
           break;
         case 'ArrowRight':
-          if (isLightroom) {
+          if (isLightroom && !e.shiftKey) {
             e.preventDefault();
             onNext();
           }
@@ -488,6 +488,7 @@ export function useKeyboardShortcuts({
         // 发生了什么 —— 与 ShortcutHelpModal 承诺的「空格 = 设为基准」矛盾。
         // `Shift+Q` 仍是"钉右窗格"（见上面的 KeyQ 分支），语义与空格不同。
         case ' ':
+          if (isFocusInsideGrid()) break;
           if (onTogglePinCurrent) {
             e.preventDefault();
             // SH-03：无论焦点停在宫格、按钮还是链接，失败都不该是静默的。

@@ -168,12 +168,12 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
       </div>
 
       {/* Sort */}
-      <div className="flex items-center bg-background-base border border-border-default rounded-md text-white/80 overflow-hidden">
+      <div className="flex items-center bg-background-base border border-border-default rounded-md text-white/80">
         <select
           value={sortOrder}
           onChange={(e) => onSortChange(e.target.value as SortOrder)}
           aria-label="照片排序方式"
-          className="focus-ring bg-transparent border-none outline-none text-white cursor-pointer text-xs max-w-[8rem] pl-2 pr-1 py-1"
+          className="focus-ring rounded-l-md bg-transparent border-none outline-none text-white cursor-pointer text-xs max-w-[8rem] pl-2 pr-1 py-1"
         >
           <option value="time_filename" className="bg-background-base">
             拍摄时间排序
@@ -197,7 +197,7 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
         <button
           type="button"
           onClick={onToggleSortDirection}
-          className="focus-ring flex items-center justify-center px-1.5 py-1 border-l border-border-default text-white/80 hover:text-white hover:bg-white/10 active:scale-[0.96] press"
+          className="focus-ring rounded-r-md flex items-center justify-center px-1.5 py-1 border-l border-border-default text-white/80 hover:text-white hover:bg-white/10 active:scale-[0.96] press"
           aria-label={
             sortDirection === 'asc'
               ? '切换排序方向（当前升序）'

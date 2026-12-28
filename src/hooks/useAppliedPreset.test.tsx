@@ -134,4 +134,26 @@ describe('useAppliedPreset —— seq 仲裁 + 同帧清零', () => {
     });
     expect(result.current.appliedPreset).toBeNull();
   });
+
+  it('草稿选择 selectedPreset 与确认态解耦：取消不清空下拉、切图同帧归零', () => {
+    const onApplyPreset = vi.fn(async (): Promise<boolean> => true);
+    const { result, rerender } = renderHook(
+      ({ photoId }) => useAppliedPreset({ photoId, onApplyPreset }),
+      { initialProps: { photoId: 'IMG_010' as string | undefined } },
+    );
+
+    expect(result.current.selectedPreset).toBe('');
+    act(() => result.current.setSelectedPreset('Portra Warm'));
+    expect(result.current.selectedPreset).toBe('Portra Warm');
+    expect(result.current.pendingPreset).toBeNull();
+
+    act(() => result.current.requestPreset('Portra Warm'));
+    expect(result.current.pendingPreset).toBe('Portra Warm');
+    act(() => result.current.cancelPendingPreset());
+    expect(result.current.pendingPreset).toBeNull();
+    expect(result.current.selectedPreset).toBe('Portra Warm');
+
+    rerender({ photoId: 'IMG_011' });
+    expect(result.current.selectedPreset).toBe('');
+  });
 });

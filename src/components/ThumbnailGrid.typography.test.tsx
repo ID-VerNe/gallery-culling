@@ -10,6 +10,7 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { ThumbnailGrid } from './ThumbnailGrid';
+import { ShortcutPresetProvider } from '../contexts/ShortcutPresetContext';
 import { mockInvokeCommand } from '../test/setup';
 import { makeGroup, rawFile } from '../test/factories';
 import type { PhotoGroupInfo } from '../types';
@@ -228,7 +229,7 @@ describe('issue #105 墓碑：格头单行不折行（flex 收缩竖排回归）
     const search = screen.getByRole('button', { name: '按条件筛选照片' });
     expect(c3.getAttribute('title')).toBe('一行 3 张缩略图');
     expect(c4.getAttribute('title')).toBe('一行 4 张缩略图');
-    expect(search.getAttribute('title')).toBe('按条件筛选 (快捷键 Ctrl+F)');
+    expect(search.getAttribute('title')).toBe('按条件筛选 (快捷键 Ctrl/⌘ + F)');
     expect(c3.getAttribute('aria-pressed')).not.toBeNull();
     expect(c4.getAttribute('aria-pressed')).not.toBeNull();
     expect(search.getAttribute('aria-pressed')).not.toBeNull();
@@ -243,5 +244,22 @@ describe('issue #105 墓碑：格头单行不折行（flex 收缩竖排回归）
     expect(all.getAttribute('aria-pressed')).not.toBeNull();
     expect(all.getAttribute('aria-keyshortcuts')).toBe('Control+A');
     expect(all.getAttribute('title')).toBe('全选当前宫格（Ctrl+A）');
+  });
+
+  it('Lightroom Classic 预设下筛选图标提示显示 / 或 Ctrl/⌘ + F', () => {
+    mockInvokeCommand('get_thumbnail_cmd', 'thumb.jpg');
+    render(
+      <ShortcutPresetProvider preset="lightroom_classic">
+        <ThumbnailGrid
+          groups={[group('a'), group('b'), group('c')]}
+          selectedIndex={0}
+          onSelect={() => {}}
+          onSearchOpenChange={() => {}}
+        />
+      </ShortcutPresetProvider>,
+    );
+
+    const search = screen.getByRole('button', { name: '按条件筛选照片' });
+    expect(search.getAttribute('title')).toBe('按条件筛选 (快捷键 / 或 Ctrl/⌘ + F)');
   });
 });

@@ -175,14 +175,24 @@ describe('TonalAdjuster —— LUMEN RAW 预设', () => {
     ]);
   });
 
-  it('选择预设先弹二次确认：确认前不调用、下拉保持占位', async () => {
+  const applyPresetBtn = () => screen.getByRole('button', { name: '套用 LUMEN RAW 预设' });
+
+  it('选择预设时不自动弹窗，点击显式「套用」按钮才弹二次确认', async () => {
     const onApplyPreset = vi.fn(async (): Promise<boolean> => true);
     const { user } = renderAdjuster({ lumenPresets: presets, onApplyPreset });
 
+    expect(applyPresetBtn()).toBeDisabled();
+
     await user.selectOptions(presetSelect(), 'Clarity Boost');
 
-    // C4：写工程前有二次确认；名字只有确认且成功后才出现
-    expect(presetSelect()).toHaveValue('');
+    // WCAG 3.2.2：切换下拉选项只更新草稿值，不弹模态、不调用回调
+    expect(presetSelect()).toHaveValue('Clarity Boost');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onApplyPreset).not.toHaveBeenCalled();
+    expect(applyPresetBtn()).toBeEnabled();
+
+    await user.click(applyPresetBtn());
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
     expect(onApplyPreset).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole('button', { name: '套用并保存' }));
@@ -191,54 +201,62 @@ describe('TonalAdjuster —— LUMEN RAW 预设', () => {
     expect(onApplyPreset).toHaveBeenCalledWith('Clarity Boost');
   });
 
-  it('套用成功后下拉显示所选预设名（用户报告：不再复位到占位项）', async () => {
+  it('套用成功后展示「已套用：…」状态行', async () => {
     const onApplyPreset = vi.fn(async (): Promise<boolean> => true);
     const { user } = renderAdjuster({ lumenPresets: presets, onApplyPreset });
 
     await user.selectOptions(presetSelect(), 'Clarity Boost');
+    await user.click(applyPresetBtn());
     await user.click(screen.getByRole('button', { name: '套用并保存' }));
 
-    await waitFor(() => expect(presetSelect()).toHaveValue('Clarity Boost'));
+    await waitFor(() =>
+      expect(screen.getByText('已套用：Clarity Boost')).toBeInTheDocument(),
+    );
+    expect(presetSelect()).toHaveValue('Clarity Boost');
   });
 
-  it('套用失败不写标记：保留上一次成功的名字（绝不假装成功）', async () => {
+  it('套用失败不写标记：保留上一次成功的名字，下拉保持当前选择便于重试', async () => {
     const onApplyPreset = vi.fn(async (): Promise<boolean> => true);
     onApplyPreset.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     const { user } = renderAdjuster({ lumenPresets: presets, onApplyPreset });
 
     await user.selectOptions(presetSelect(), 'Neutral');
+    await user.click(applyPresetBtn());
     await user.click(screen.getByRole('button', { name: '套用并保存' }));
-    await waitFor(() => expect(presetSelect()).toHaveValue('Neutral'));
+    await waitFor(() => expect(screen.getByText('已套用：Neutral')).toBeInTheDocument());
 
     await user.selectOptions(presetSelect(), 'Portra Warm');
+    await user.click(applyPresetBtn());
     await user.click(screen.getByRole('button', { name: '套用并保存' }));
 
-    // 第二次失败：显示必须停在 'Neutral' —— 不是 'Portra Warm'（失败不标记），
-    // 也不是占位（不抹掉已知成功的信息）
     await waitFor(() => expect(onApplyPreset).toHaveBeenCalledTimes(2));
     await act(async () => {
       await Promise.resolve();
     });
-    expect(presetSelect()).toHaveValue('Neutral');
+    expect(screen.getByText('已套用：Neutral')).toBeInTheDocument();
+    expect(presetSelect()).toHaveValue('Portra Warm');
   });
 
-  it('二次确认取消：不改标记，上一次成功名保持', async () => {
+  it('二次确认取消：不改已套用标记，且下拉保留所选项以支持继续键盘浏览', async () => {
     const onApplyPreset = vi.fn(async (): Promise<boolean> => true);
     const { user } = renderAdjuster({ lumenPresets: presets, onApplyPreset });
 
     await user.selectOptions(presetSelect(), 'Neutral');
+    await user.click(applyPresetBtn());
     await user.click(screen.getByRole('button', { name: '套用并保存' }));
-    await waitFor(() => expect(presetSelect()).toHaveValue('Neutral'));
+    await waitFor(() => expect(screen.getByText('已套用：Neutral')).toBeInTheDocument());
 
     await user.selectOptions(presetSelect(), 'Portra Warm');
+    await user.click(applyPresetBtn());
     const dlg = await screen.findByRole('dialog');
     await user.click(within(dlg).getByRole('button', { name: '取消' }));
 
     expect(onApplyPreset).toHaveBeenCalledTimes(1);
-    expect(presetSelect()).toHaveValue('Neutral');
+    expect(screen.getByText('已套用：Neutral')).toBeInTheDocument();
+    expect(presetSelect()).toHaveValue('Portra Warm');
   });
 
-  it('换照片（photoId 变化）重置显示：预设名不跨照片残留', async () => {
+  it('换照片（photoId 变化）重置下拉与已套用显示：预设名不跨照片残留', async () => {
     const onApplyPreset = vi.fn(async (): Promise<boolean> => true);
     const { user, view, props } = renderAdjuster({
       lumenPresets: presets,
@@ -247,16 +265,18 @@ describe('TonalAdjuster —— LUMEN RAW 预设', () => {
     });
 
     await user.selectOptions(presetSelect(), 'Neutral');
+    await user.click(applyPresetBtn());
     await user.click(screen.getByRole('button', { name: '套用并保存' }));
-    await waitFor(() => expect(presetSelect()).toHaveValue('Neutral'));
+    await waitFor(() => expect(screen.getByText('已套用：Neutral')).toBeInTheDocument());
 
-    // 箭头键切图时面板不卸载：仅换 photoId，显示必须回到占位项
+    // 箭头键切图时面板不卸载：仅换 photoId，下拉与状态行必须同时清空
     view.rerender(
       <TaskMutexProvider>
         <TonalAdjuster {...props} photoId="IMG_011" />
       </TaskMutexProvider>,
     );
     expect(presetSelect()).toHaveValue('');
+    expect(screen.queryByText(/已套用：/)).toBeNull();
   });
 
   it('连续套用以最后一次确认为准：迟到的旧结果不覆盖新选择', async () => {
@@ -270,21 +290,23 @@ describe('TonalAdjuster —— LUMEN RAW 预设', () => {
     const { user } = renderAdjuster({ lumenPresets: presets, onApplyPreset });
 
     await user.selectOptions(presetSelect(), 'Neutral');
+    await user.click(applyPresetBtn());
     await user.click(screen.getByRole('button', { name: '套用并保存' })); // 第 1 次（挂起）
     await user.selectOptions(presetSelect(), 'Portra Warm');
+    await user.click(applyPresetBtn());
     await user.click(screen.getByRole('button', { name: '套用并保存' })); // 第 2 次（挂起）
 
     // 第 2 次先成功 → 显示 'Portra Warm'
     await act(async () => {
       resolvers[1](true);
     });
-    await waitFor(() => expect(presetSelect()).toHaveValue('Portra Warm'));
+    await waitFor(() => expect(screen.getByText('已套用：Portra Warm')).toBeInTheDocument());
 
     // 第 1 次现在才成功 —— 迟到的结果不许把显示翻回 'Neutral'
     await act(async () => {
       resolvers[0](true);
     });
-    expect(presetSelect()).toHaveValue('Portra Warm');
+    expect(screen.getByText('已套用：Portra Warm')).toBeInTheDocument();
   });
 
   it('aiAvailable=false 时说明需要 GPU 版本', () => {

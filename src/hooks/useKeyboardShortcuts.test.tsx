@@ -111,16 +111,40 @@ describe('useKeyboardShortcuts 守卫作用域', () => {
     expect(h.onNotify).toHaveBeenCalledTimes(1);
   });
 
-  it('宫格 listbox 内空格仍为设为基准（listbox 不进守卫）', () => {
+  it('宫格 listbox 内空格让位给宫格多选切换，不触发设为基准', () => {
     const h = setup();
     const grid = mount(document.createElement('div'));
     grid.setAttribute('role', 'listbox');
     grid.tabIndex = 0;
     grid.focus();
 
-    fireEvent.keyDown(grid, { key: ' ' });
+    const notPrevented = fireEvent.keyDown(grid, { key: ' ' });
 
-    expect(h.onTogglePinCurrent).toHaveBeenCalledTimes(1);
+    expect(h.onTogglePinCurrent).not.toHaveBeenCalled();
+    expect(notPrevented).toBe(true);
+  });
+
+  it('Lightroom 预设下 Shift+ArrowLeft / Shift+ArrowRight 不触发单张翻页', () => {
+    const handlers = {
+      onPrev: vi.fn(),
+      onNext: vi.fn(),
+      onRate: vi.fn(),
+      onFlag: vi.fn(),
+      onOpenExternal: vi.fn(),
+      onToggleCompare: vi.fn(),
+      shortcutPreset: 'lightroom_classic' as const,
+    };
+    renderHook(() => useKeyboardShortcuts(handlers));
+
+    fireEvent.keyDown(document.body, { key: 'ArrowLeft', shiftKey: true });
+    fireEvent.keyDown(document.body, { key: 'ArrowRight', shiftKey: true });
+    expect(handlers.onPrev).not.toHaveBeenCalled();
+    expect(handlers.onNext).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document.body, { key: 'ArrowLeft' });
+    fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+    expect(handlers.onPrev).toHaveBeenCalledTimes(1);
+    expect(handlers.onNext).toHaveBeenCalledTimes(1);
   });
 
   it('range 滑杆聚焦时方向键不被劫持，也不阻止默认', () => {

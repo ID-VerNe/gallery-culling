@@ -64,6 +64,8 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       // issue #79：宫格连选。只加 Shift 分支，既有 A/D、↑/↓ 单张语义不变。
       { id: 'grid-extend-rows', keys: 'Shift + ↑ / ↓', label: '宫格内从锚点按行扩展选区' },
       { id: 'grid-extend-steps', keys: 'Shift + A / D', label: '宫格内从锚点逐张扩展选区' },
+      { id: 'grid-focus-move', keys: 'Ctrl/⌘ + ↑ / ↓ / ← / →', label: '宫格内移动焦点而不改选区' },
+      { id: 'grid-toggle-select', keys: '空格', label: '宫格内切换当前焦点照片选中（宫格外为设为基准）' },
       { id: 'open-external', keys: 'W', label: '在 Photoshop / 默认程序中打开' },
     ],
   },
@@ -127,7 +129,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { id: 'base-left', keys: 'Q', label: '将左图设为基准（再按取消）' },
       { id: 'base-right', keys: 'Shift + Q', label: '将右图设为新基准' },
       { id: 'base-toggle', keys: 'B', label: '切换基准（有基准则取消，否则钉左）' },
-      { id: 'base-current', keys: '空格', label: '将当前照片设为基准（再按取消）' },
+      { id: 'base-current', keys: '空格', label: '将当前照片设为基准（再按取消；宫格内用于切换多选）' },
       { id: 'swap', keys: 'S', label: '左右互换' },
       { id: 'lens-meta', keys: 'G', label: '手动镜头元数据编辑' },
     ],
@@ -187,6 +189,7 @@ const LIGHTROOM_CLASSIC_OVERRIDES: Record<string, Partial<Pick<ShortcutItem, 'ke
   prev: { keys: '← / A' },
   next: { keys: '→ / D' },
   search: { keys: '/ 或 Ctrl/⌘ + F' },
+  'grid-extend-steps': { keys: 'Shift + ← / → / A / D' },
   clear: { keys: 'U / 0 / R' },
   pick: { keys: 'P', label: '标记保留 (Pick)（也支持 F）' },
   'label-left': {
@@ -236,4 +239,19 @@ export function findShortcut(
   preset: ShortcutPreset = DEFAULT_SHORTCUT_PRESET,
 ): ShortcutItem | undefined {
   return (SHORTCUT_BY_PRESET[preset] ?? SHORTCUT_BY_PRESET.left_hand).get(id);
+}
+
+/** 按 id 与方案取当前生效的快捷键文案，供视口/按钮 tooltip 与 aria-label 复用。 */
+export function formatShortcutKeys(
+  id: string,
+  preset: ShortcutPreset = DEFAULT_SHORTCUT_PRESET,
+): string {
+  return findShortcut(id, preset)?.keys ?? '';
+}
+
+/** 格式化「按住查看原片」横幅里的松键提示。 */
+export function formatHoldOriginalReleaseHint(
+  preset: ShortcutPreset = DEFAULT_SHORTCUT_PRESET,
+): string {
+  return preset === 'lightroom_classic' ? '松开 \\ 或 V 键恢复' : '松开 V 键恢复';
 }

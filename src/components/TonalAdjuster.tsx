@@ -180,6 +180,8 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
   //（isMasking 与 useActivity('ai') 同处）、批量入口分别收进各自 hook，
   // 本组件只负责组合渲染与保存/重置（400ms 自动保存链路（Refs #67）不动）。
   const {
+    selectedPreset,
+    setSelectedPreset,
     appliedPreset,
     pendingPreset,
     requestPreset,
@@ -368,14 +370,8 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
           <div className="flex items-center gap-1.5">
             <select
               id="tonal-preset"
-              // 受控：显示「已成功套用」的预设名（没套过 = 占位项）。
-              // 选择新预设只开二次确认框、不改这里 —— 确认前下拉保持原值，
-              // 成功后才切换（见 useAppliedPreset.confirmPreset）。
-              value={appliedPreset ?? ''}
-              onChange={(e) => {
-                // C4：先记下要套用的预设，弹二次确认后再真正下发。
-                if (e.target.value) requestPreset(e.target.value);
-              }}
+              value={selectedPreset}
+              onChange={(e) => setSelectedPreset(e.target.value)}
               className="focus-ring flex-1 min-w-0 bg-background-base border border-border-default rounded-md px-2 py-1.5 text-white outline-none text-xs focus:border-white/40"
             >
               <option value="">选择预设…</option>
@@ -385,10 +381,27 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
                 </option>
               ))}
             </select>
+            <button
+              type="button"
+              onClick={() => {
+                if (selectedPreset) requestPreset(selectedPreset);
+              }}
+              disabled={!selectedPreset}
+              aria-label="套用 LUMEN RAW 预设"
+              className="focus-ring shrink-0 px-2.5 py-1.5 bg-background-surface-hover hover:bg-white/10 active:scale-[0.98] text-white rounded-md text-xs press disabled:opacity-40"
+              title="将所选预设套用到当前照片的 LUMEN RAW 工程"
+            >
+              套用
+            </button>
           </div>
           <p className="text-[10px] leading-[1.5] text-white/60">
             预设直接改 LUMEN RAW 的编辑状态，套用后滑杆会读回真实数值。
           </p>
+          {appliedPreset && (
+            <p className="text-[10px] text-white/60">
+              已套用：{appliedPreset}
+            </p>
+          )}
           {!aiAvailable && (
             <p className="text-[10px] leading-[1.5] text-amber-200/70">
               AI 蒙版与降噪/超分需要带 GPU 推理的 LUMEN RAW 版本（当前 CPU 版不含），
