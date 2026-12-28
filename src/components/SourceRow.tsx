@@ -142,28 +142,94 @@ export const SourceRow: React.FC<SourceRowProps> = ({
 
   const [recentOpen, setRecentOpen] = useState(false);
   const recentMenuRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const folderButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const pendingFocusIndexRef = useRef<number | null>(null);
+  const recentPanelId = 'recent-folders-panel';
   const visibleRecent = recentFolders.slice(0, 10);
+  folderButtonRefs.current.length = visibleRecent.length;
 
   useEffect(() => {
     if (!recentOpen) return;
+    if (visibleRecent.length > 0) {
+      folderButtonRefs.current[0]?.focus();
+    } else {
+      panelRef.current?.focus();
+    }
+    // 仅在打开瞬间把焦点移入面板，列表项增减由下方的 pendingFocusIndexRef 接管。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recentOpen]);
+
+  useEffect(() => {
+    if (!recentOpen || pendingFocusIndexRef.current === null) return;
+    const targetIdx = pendingFocusIndexRef.current;
+    pendingFocusIndexRef.current = null;
+    if (visibleRecent.length === 0 || targetIdx < 0) {
+      triggerRef.current?.focus();
+      return;
+    }
+    const clamped = Math.min(targetIdx, visibleRecent.length - 1);
+    folderButtonRefs.current[clamped]?.focus();
+  }, [recentOpen, visibleRecent.length]);
+
+  useEffect(() => {
+    if (!recentOpen) return;
+    const container = recentMenuRef.current;
     const handlePointerDown = (e: MouseEvent) => {
-      if (recentMenuRef.current && !recentMenuRef.current.contains(e.target as Node)) {
+      if (container && !container.contains(e.target as Node)) {
         setRecentOpen(false);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
+        e.preventDefault();
+        setRecentOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    const handleFocusOut = (e: FocusEvent) => {
+      const next = e.relatedTarget as Node | null;
+      if (next && container && !container.contains(next)) {
         setRecentOpen(false);
       }
     };
     document.addEventListener('mousedown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
+    container?.addEventListener('focusout', handleFocusOut);
     return () => {
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
+      container?.removeEventListener('focusout', handleFocusOut);
     };
   }, [recentOpen]);
+
+  const handleRecentListKeyDown = (e: React.KeyboardEvent<HTMLUListElement>) => {
+    const count = visibleRecent.length;
+    if (count === 0) return;
+
+    const currentIdx = folderButtonRefs.current.findIndex(
+      (btn) => btn !== null && (btn === document.activeElement || btn.parentElement?.contains(document.activeElement)),
+    );
+
+    let targetIdx = -1;
+    if (e.key === 'ArrowDown') {
+      targetIdx = currentIdx < 0 ? 0 : Math.min(currentIdx + 1, count - 1);
+    } else if (e.key === 'ArrowUp') {
+      targetIdx = currentIdx < 0 ? count - 1 : Math.max(currentIdx - 1, 0);
+    } else if (e.key === 'Home') {
+      targetIdx = 0;
+    } else if (e.key === 'End') {
+      targetIdx = count - 1;
+    } else {
+      return;
+    }
+
+    e.preventDefault();
+    e.stopPropagation();
+    folderButtonRefs.current[targetIdx]?.focus();
+  };
 
   return (
     <div className="flex items-center gap-2 min-w-0">
@@ -194,13 +260,14 @@ export const SourceRow: React.FC<SourceRowProps> = ({
         <span className="hidden 2xl:inline">打开文件夹</span>
       </button>
 
-      {/* 最近文件夹下拉菜单（最多 10 条） */}
+      {/* 最近文件夹展开列表（最多 10 条） */}
       <div className="relative z-40 shrink-0" ref={recentMenuRef}>
         <button
+          ref={triggerRef}
           type="button"
           onClick={() => setRecentOpen((open) => !open)}
-          aria-haspopup="menu"
           aria-expanded={recentOpen}
+          aria-controls={recentPanelId}
           aria-label="最近文件夹"
           title="最近打开的文件夹"
           className={`focus-ring flex items-center gap-1 px-2 py-1 rounded-md active:scale-[0.96] transition-transform whitespace-nowrap ${
@@ -219,10 +286,13 @@ export const SourceRow: React.FC<SourceRowProps> = ({
 
         {recentOpen && (
           <div
-            role="menu"
+            id={recentPanelId}
+            ref={panelRef}
+            role="region"
             aria-label="最近打开的项目"
+            tabIndex={-1}
             data-testid="recent-folders-popover"
-            className="absolute left-0 top-full mt-1.5 w-[360px] bg-background-toast border border-border-default rounded-xl shadow-[0_12px_32px_rgba(0,0,0,0.65)] overflow-hidden z-50"
+            className="absolute left-0 top-full mt-1.5 w-[360px] bg-background-toast border border-border-default rounded-xl shadow-[0_12px_32px_rgba(0,0,0,0.65)] overflow-hidden z-50 outline-none"
           >
             <div className="px-3 py-2 border-b border-border-subtle flex items-center justify-between">
               <span className="text-xs font-medium text-white/80">最近打开的项目</span>
@@ -234,28 +304,34 @@ export const SourceRow: React.FC<SourceRowProps> = ({
                 暂无最近打开的文件夹
               </div>
             ) : (
-              <div className="py-1 max-h-[360px] overflow-y-auto divide-y divide-white/5">
-                {visibleRecent.map((entry) => {
+              <ul
+                onKeyDown={handleRecentListKeyDown}
+                className="py-1 max-h-[360px] overflow-y-auto divide-y divide-white/5"
+              >
+                {visibleRecent.map((entry, index) => {
                   const hasSeparateRaw =
                     !!entry.rawFolder && !isSameDir(entry.jpgFolder, entry.rawFolder);
                   return (
-                    <div
+                    <li
                       key={`${entry.jpgFolder}|${entry.rawFolder}`}
                       className="flex items-center hover:bg-background-surface-hover transition-colors group"
                     >
                       <button
+                        ref={(el) => {
+                          folderButtonRefs.current[index] = el;
+                        }}
                         type="button"
-                        role="menuitem"
                         onClick={() => {
                           setRecentOpen(false);
                           onSelectRecentFolder?.(entry);
+                          triggerRef.current?.focus();
                         }}
                         title={
                           hasSeparateRaw
                             ? `JPG: ${entry.jpgFolder}\nRAW: ${entry.rawFolder}`
                             : entry.jpgFolder
                         }
-                        className="focus-ring flex-1 min-w-0 px-3 py-2 flex items-start gap-2.5 text-left"
+                        className="focus-ring-inset flex-1 min-w-0 px-3 py-2 flex items-start gap-2.5 text-left"
                       >
                         <Folder
                           className="w-4 h-4 text-white/55 group-hover:text-white mt-0.5 shrink-0 transition-colors"
@@ -280,19 +356,23 @@ export const SourceRow: React.FC<SourceRowProps> = ({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
+                            pendingFocusIndexRef.current =
+                              visibleRecent.length <= 1
+                                ? -1
+                                : Math.min(index, visibleRecent.length - 2);
                             onRemoveRecentFolder(entry);
                           }}
                           title={`移除「${entry.label}」`}
                           aria-label={`从最近文件夹移除 ${entry.label}`}
-                          className="focus-ring mr-2 p-1 rounded text-white/40 hover:text-white hover:bg-white/10 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity shrink-0"
+                          className="focus-ring mr-2 min-w-6 min-h-6 flex items-center justify-center p-1.5 rounded text-white/40 hover:text-white hover:bg-white/10 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity shrink-0"
                         >
                           <X className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
                       )}
-                    </div>
+                    </li>
                   );
                 })}
-              </div>
+              </ul>
             )}
 
             {visibleRecent.length > 0 && onClearRecentFolders && (
@@ -302,6 +382,7 @@ export const SourceRow: React.FC<SourceRowProps> = ({
                   onClick={() => {
                     onClearRecentFolders();
                     setRecentOpen(false);
+                    triggerRef.current?.focus();
                   }}
                   className="focus-ring text-[11px] text-white/60 hover:text-white transition-colors py-0.5 px-1.5 rounded"
                 >

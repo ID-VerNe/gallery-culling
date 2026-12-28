@@ -49,6 +49,14 @@
     outline-offset: 2px;
     border-radius: inherit;
   }
+  .focus-ring-inset {
+    @apply outline-none;
+  }
+  .focus-ring-inset:focus-visible {
+    outline: 2px solid #ffffff;
+    outline-offset: -2px;
+    border-radius: inherit;
+  }
   .focus-ring-within,
   .focus-ring-within-input {
     @apply outline-none;
@@ -229,6 +237,11 @@
   .tone-slider:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
+  }
+
+  .focus-ring-inset:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 
   .focus-ring-within:has(:focus-visible),

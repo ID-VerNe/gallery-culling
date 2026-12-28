@@ -19,7 +19,10 @@ export interface UseAppliedPresetOptions {
 }
 
 export interface UseAppliedPresetResult {
-  /** 已成功套用的预设名（下拉框显示用）。 */
+  /** 下拉框中当前选中的草稿预设名（仅用于选择，不自动触发弹窗）。 */
+  selectedPreset: string;
+  setSelectedPreset: (name: string) => void;
+  /** 已成功套用的预设名（状态文案显示用）。 */
   appliedPreset: string | null;
   /** 待二次确认的预设名（C4）。 */
   pendingPreset: string | null;
@@ -32,18 +35,21 @@ export function useAppliedPreset({
   photoId,
   onApplyPreset,
 }: UseAppliedPresetOptions): UseAppliedPresetResult {
+  /** 下拉框草稿选择：切换选项不触发二次确认，供键盘浏览并由显式「套用」按钮提交。 */
+  const [selectedPreset, setSelectedPreset] = useState<string>('');
   /**
-   * 已成功套用的预设名（下拉框显示用）。只在下发链路 resolve `true` 后写入，
+   * 已成功套用的预设名。只在下发链路 resolve `true` 后写入，
    * 失败/取消一律不改 —— 显示的名字永远对应「确实写进了这张照片的 .lumen」。
    */
   const [appliedPreset, setAppliedPreset] = useState<string | null>(null);
   const [pendingPreset, setPendingPreset] = useState<string | null>(null);
   /** 连续套用的序号：迟到的旧结果不许覆盖新选择（与 Bug B 同类：异步结果不得翻转用户最新动作）。 */
   const applySeqRef = useRef(0);
-  /** 上一次渲染的 photoId：换照片的同一帧就清掉 appliedPreset / pendingPreset 并推进序号（免闪旧名或迟到写回）。 */
+  /** 上一次渲染的 photoId：换照片的同一帧就清掉 selectedPreset / appliedPreset / pendingPreset 并推进序号（免闪旧名或迟到写回）。 */
   const [presetPhotoId, setPresetPhotoId] = useState(photoId);
   if (presetPhotoId !== photoId) {
     setPresetPhotoId(photoId);
+    setSelectedPreset('');
     setAppliedPreset(null);
     setPendingPreset(null);
     applySeqRef.current += 1;
@@ -72,6 +78,8 @@ export function useAppliedPreset({
   };
 
   return {
+    selectedPreset,
+    setSelectedPreset,
     appliedPreset,
     pendingPreset,
     requestPreset,

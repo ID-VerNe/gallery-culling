@@ -1,4 +1,5 @@
-import type { ColorLabel } from '../types';
+import type { ColorLabel, ShortcutPreset } from '../types';
+import { DEFAULT_SHORTCUT_PRESET } from './shortcutCatalog';
 
 /**
  * 五色色标的展示与快捷键映射 —— 唯一真值。
@@ -46,6 +47,25 @@ export const LABEL_SHORTCUTS: Record<ColorLabel, string> = {
   Blue: 'Shift+4',
   Purple: 'Shift+5',
 };
+
+/** Lightroom Classic 方案下的色标快捷键：6–9 对应红/黄/绿/蓝，紫色沿用 Shift+5。 */
+export const LIGHTROOM_LABEL_SHORTCUTS: Record<ColorLabel, string> = {
+  Red: '6',
+  Yellow: '7',
+  Green: '8',
+  Blue: '9',
+  Purple: 'Shift+5',
+};
+
+/** 按当前快捷键方案返回单个色标的按键提示。 */
+export function getLabelShortcut(
+  color: ColorLabel,
+  preset: ShortcutPreset = DEFAULT_SHORTCUT_PRESET,
+): string {
+  return preset === 'lightroom_classic'
+    ? LIGHTROOM_LABEL_SHORTCUTS[color]
+    : LABEL_SHORTCUTS[color];
+}
 
 /** 运行时收窄：后端字段是字符串，只有这五个值才当色标处理。 */
 export function isColorLabel(value: string | undefined | null): value is ColorLabel {

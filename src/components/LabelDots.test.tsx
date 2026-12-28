@@ -10,6 +10,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { LabelDots } from './LabelDots';
+import { ShortcutPresetProvider } from '../contexts/ShortcutPresetContext';
 
 describe('LabelDots —— 色点鼠标入口（SH-01）', () => {
   it('渲染五个色点，点击红点把 Red 交给宿主', () => {
@@ -84,5 +85,22 @@ describe('LabelDots —— 色点鼠标入口（SH-01）', () => {
     expect(screen.getByRole('button', { name: '红色标（快捷 Shift+1）' }).className).toContain(
       'ring-2 ring-white/80',
     );
+  });
+
+  it('Lightroom Classic 预设下色点提示切换为 6/7/8/9 与紫色 Shift+5', () => {
+    render(
+      <ShortcutPresetProvider preset="lightroom_classic">
+        <LabelDots label="" onSelect={vi.fn()} />
+      </ShortcutPresetProvider>,
+    );
+
+    expect(screen.getByRole('button', { name: '红色标（快捷 6）' })).toHaveAttribute(
+      'title',
+      '红色标（快捷 6）',
+    );
+    expect(screen.getByRole('button', { name: '黄色标（快捷 7）' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '绿色标（快捷 8）' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '蓝色标（快捷 9）' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '紫色标（快捷 Shift+5）' })).toBeInTheDocument();
   });
 });

@@ -87,6 +87,27 @@ describe('UX-18 —— 快捷键帮助可搜索', () => {
       .find((el) => /共 \d+ 项|匹配 \d+ 项/.test(el.textContent ?? ''));
     expect(live).toBeTruthy();
   });
+
+  it('关闭再重新打开时清空上次的搜索词', () => {
+    const { rerender } = render(<ShortcutHelpModal isOpen onClose={() => {}} />);
+    const input = screen.getByLabelText('搜索快捷键') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '撤销' } });
+    expect(input.value).toBe('撤销');
+
+    rerender(<ShortcutHelpModal isOpen={false} onClose={() => {}} />);
+    rerender(<ShortcutHelpModal isOpen onClose={() => {}} />);
+
+    expect((screen.getByLabelText('搜索快捷键') as HTMLInputElement).value).toBe('');
+  });
+
+  it('仅命中键盘条目时隐藏空的「鼠标」分组标题', () => {
+    render(<ShortcutHelpModal isOpen onClose={() => {}} />);
+    expect(screen.getByRole('heading', { name: '鼠标' })).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('搜索快捷键'), { target: { value: '撤销' } });
+    expect(screen.getByText(/撤销上一步/)).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: '鼠标' })).toBeNull();
+  });
 });
 
 /**

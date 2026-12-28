@@ -17,6 +17,7 @@ import { XmpConflictDialog } from './components/XmpConflictDialog';
 import { AlbumDialog, type AlbumSaveScope } from './components/AlbumDialog';
 import { LrcatDialog } from './components/LrcatDialog';
 import { ToastProvider, useToast } from './components/Toast';
+import { ShortcutPresetProvider } from './contexts/ShortcutPresetContext';
 import { TaskProgressBar } from './components/TaskProgressBar';
 import { api } from './services/api';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
@@ -975,6 +976,7 @@ function AppShell() {
   );
 
   return (
+    <ShortcutPresetProvider preset={shortcutPreset}>
     <div className="relative flex flex-col h-screen w-screen bg-background-base text-white overflow-hidden antialiased">
       {/* Top Controls Bar */}
       <TopBar
@@ -1453,6 +1455,7 @@ function AppShell() {
         </div>
       )}
     </div>
+    </ShortcutPresetProvider>
   );
 }
 

@@ -14,6 +14,8 @@ import {
   MOUSE_SHORTCUTS,
   SHORTCUT_GROUPS,
   findShortcut,
+  formatHoldOriginalReleaseHint,
+  formatShortcutKeys,
   getShortcutGroups,
   resolveShortcutPreset,
 } from './shortcutCatalog';
@@ -156,7 +158,18 @@ describe('键位目录（issue #51 / #61）', () => {
     expect(findShortcut('label-left', 'lightroom_classic')?.keys).toBe('6 ~ 9');
     expect(findShortcut('hold-original', 'lightroom_classic')?.keys).toBe('\\（按住）');
     expect(findShortcut('search', 'lightroom_classic')?.keys).toBe('/ 或 Ctrl/⌘ + F');
+    expect(findShortcut('grid-extend-steps', 'lightroom_classic')?.keys).toBe('Shift + ← / → / A / D');
+    expect(findShortcut('grid-focus-move')?.keys).toBe('Ctrl/⌘ + ↑ / ↓ / ← / →');
+    expect(findShortcut('grid-toggle-select')?.keys).toBe('空格');
     expect(findShortcut('help', 'lightroom_classic')?.keys).toBe('?');
+
+    expect(formatShortcutKeys('prev', 'left_hand')).toBe('A');
+    expect(formatShortcutKeys('prev', 'lightroom_classic')).toBe('← / A');
+    expect(formatShortcutKeys('next', 'lightroom_classic')).toBe('→ / D');
+    expect(formatShortcutKeys('search', 'left_hand')).toBe('Ctrl/⌘ + F');
+    expect(formatShortcutKeys('search', 'lightroom_classic')).toBe('/ 或 Ctrl/⌘ + F');
+    expect(formatHoldOriginalReleaseHint('left_hand')).toBe('松开 V 键恢复');
+    expect(formatHoldOriginalReleaseHint('lightroom_classic')).toBe('松开 \\ 或 V 键恢复');
 
     const lrBarKeys = BAR_SHORTCUT_IDS.map((id) => findShortcut(id, 'lightroom_classic')!.keys);
     expect(lrBarKeys).toEqual(['1 ~ 5', 'P', 'X', '6 ~ 9', 'T', '\\（按住）']);

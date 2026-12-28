@@ -164,7 +164,8 @@ describe('SourceRow / TopBar —— 最近文件夹下拉菜单', () => {
 
     const popover = screen.getByTestId('recent-folders-popover');
     expect(popover).toBeInTheDocument();
-    expect(screen.getAllByRole('menuitem')).toHaveLength(10);
+    const listItems = popover.querySelectorAll('li > button');
+    expect(listItems).toHaveLength(10);
     expect(screen.getByText('10 项')).toBeInTheDocument();
 
     // Escape 关闭
@@ -173,7 +174,7 @@ describe('SourceRow / TopBar —— 最近文件夹下拉菜单', () => {
 
     // 重新打开并选择第一条
     fireEvent.click(trigger);
-    fireEvent.click(screen.getAllByRole('menuitem')[0]);
+    fireEvent.click(screen.getByTestId('recent-folders-popover').querySelectorAll('li > button')[0]);
     expect(onSelect).toHaveBeenCalledWith(entries[0]);
     expect(screen.queryByTestId('recent-folders-popover')).toBeNull();
 

@@ -13,6 +13,11 @@ import { ExifCapsule } from './ExifCapsule';
 import { RawRenderingBanner } from './RawRenderingBanner';
 import { ClippingOverlayCanvas } from './ClippingOverlayCanvas';
 import { rawOnlyEmptyState } from '../utils/viewportRawCopy';
+import { useShortcutPreset } from '../contexts/ShortcutPresetContext';
+import {
+  formatHoldOriginalReleaseHint,
+  formatShortcutKeys,
+} from '../utils/shortcutCatalog';
 
 /**
  * 单图视口上交给宿主状态栏的缩放面（issue #62）。
@@ -93,6 +98,10 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
   },
 }) => {
   // 缩放/平移机器（绝对系拖拽、命中光标缩放、夹紧、换图复位）。
+  const shortcutPreset = useShortcutPreset();
+  const prevKeys = formatShortcutKeys('prev', shortcutPreset);
+  const nextKeys = formatShortcutKeys('next', shortcutPreset);
+  const holdReleaseHint = formatHoldOriginalReleaseHint(shortcutPreset);
   const zoom = useZoomPan(group?.id, onImageElement);
   const imgElRef = useRef<HTMLImageElement | null>(null);
   const [imgLoadToken, setImgLoadToken] = useState(0);
@@ -485,7 +494,7 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
           role="status"
           className="absolute top-4 left-1/2 -translate-x-1/2 bg-background-base/90 backdrop-blur-md px-3.5 py-1.5 rounded-md text-xs font-semibold text-amber-300 border border-amber-500/40 flex items-center gap-2 pointer-events-none"
         >
-          <span>正在查看原片（松开 V 键恢复）</span>
+          <span>{`正在查看原片（${holdReleaseHint}）`}</span>
         </div>
       )}
 
@@ -498,8 +507,8 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
           onPrev();
         }}
         className="focus-ring absolute left-3 top-1/2 -translate-y-1/2 p-3 bg-background-base/70 hover:ring-1 hover:ring-white/25 active:scale-[0.96] text-white rounded-full press backdrop-blur-sm pointer-events-auto"
-        title="上一张 (A)"
-        aria-label="上一张照片（快捷键 A）"
+        title={`上一张 (${prevKeys})`}
+        aria-label={`上一张照片（快捷键 ${prevKeys}）`}
       >
         <ChevronLeft className="w-6 h-6" aria-hidden="true" />
       </button>
@@ -509,8 +518,8 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
           onNext();
         }}
         className="focus-ring absolute right-3 top-1/2 -translate-y-1/2 p-3 bg-background-base/70 hover:ring-1 hover:ring-white/25 active:scale-[0.96] text-white rounded-full press backdrop-blur-sm pointer-events-auto"
-        title="下一张 (D)"
-        aria-label="下一张照片（快捷键 D）"
+        title={`下一张 (${nextKeys})`}
+        aria-label={`下一张照片（快捷键 ${nextKeys}）`}
       >
         <ChevronRight className="w-6 h-6" aria-hidden="true" />
       </button>

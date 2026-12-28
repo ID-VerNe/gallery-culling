@@ -245,4 +245,90 @@ describe('issue #79：宫格连选（Shift 扩展）', () => {
     expect(notPrevented).toBe(true); // 不吞键，留给全局上一张/下一张
     expect(onSelect).not.toHaveBeenCalled();
   });
+
+  it('Shift+ArrowRight / Shift+ArrowLeft 逐张扩展选区并阻断全局导航', () => {
+    const { onSelect, onSelectionChange } = renderGrid({ selectedIndex: 2 });
+    const globalSpy = vi.fn();
+    window.addEventListener('keydown', globalSpy);
+
+    const rightNotPrevented = key('ArrowRight', { shiftKey: true });
+    expect(rightNotPrevented).toBe(false);
+    expect(onSelect).toHaveBeenCalledWith(3);
+    expect(onSelectionChange).toHaveBeenCalledWith(idsOfRange(2, 3));
+    expect(globalSpy).not.toHaveBeenCalled();
+
+    onSelectionChange.mockClear();
+    const leftNotPrevented = key('ArrowLeft', { shiftKey: true });
+    expect(leftNotPrevented).toBe(false);
+    expect(onSelect).toHaveBeenLastCalledWith(1);
+    expect(onSelectionChange).toHaveBeenCalledWith(idsOfRange(1, 2));
+    expect(globalSpy).not.toHaveBeenCalled();
+
+    window.removeEventListener('keydown', globalSpy);
+  });
+});
+
+describe('非连续多选：焦点与选中解耦（Ctrl/Cmd+方向键 + 空格）', () => {
+  it('Ctrl/Cmd+方向键仅移动 aria-activedescendant 与焦点环，不清空既有选区', () => {
+    const { onSelect, onSelectionChange } = renderGrid({
+      selectedIndex: 0,
+      selectedIds: new Set([GROUPS[0].id]),
+    });
+
+    const listbox = screen.getByRole('listbox');
+    expect(listbox.getAttribute('aria-activedescendant')).toBe('grid-opt-a');
+
+    const downNotPrevented = key('ArrowDown', { ctrlKey: true });
+    expect(downNotPrevented).toBe(false);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    expect(listbox.getAttribute('aria-activedescendant')).toBe('grid-opt-d');
+
+    key('ArrowRight', { metaKey: true });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    expect(listbox.getAttribute('aria-activedescendant')).toBe('grid-opt-e');
+
+    // 未选中的焦点格：data-focused="true" 且 aria-selected="false"；
+    // 已选中但未聚焦的格：aria-selected="true" 且无 data-focused。
+    const options = screen.getAllByRole('option');
+    expect(options[4].getAttribute('data-focused')).toBe('true');
+    expect(options[4].getAttribute('aria-selected')).toBe('false');
+    expect(options[0].getAttribute('data-focused')).toBeNull();
+    expect(options[0].getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('空格切换当前焦点格的选中状态并阻断事件冒泡', () => {
+    const { onSelectionChange, rerender, onSelect } = renderGrid({
+      selectedIndex: 0,
+      selectedIds: new Set([GROUPS[0].id]),
+    });
+    const globalSpy = vi.fn();
+    window.addEventListener('keydown', globalSpy);
+
+    // 焦点移到索引 4（e）并按空格加入选区
+    key('ArrowDown', { ctrlKey: true });
+    key('ArrowRight', { ctrlKey: true });
+    const spaceNotPrevented = key(' ');
+    expect(spaceNotPrevented).toBe(false);
+    expect(globalSpy).not.toHaveBeenCalled();
+    expect(onSelectionChange).toHaveBeenCalledWith(new Set([GROUPS[0].id, GROUPS[4].id]));
+
+    // 宿主同步更新 selectedIds 后，再按一次空格取消选中索引 4
+    const nextIds = new Set([GROUPS[0].id, GROUPS[4].id]);
+    rerender(
+      <ThumbnailGrid
+        groups={GROUPS}
+        selectedIndex={0}
+        onSelect={onSelect}
+        selectedIds={nextIds}
+        onSelectionChange={onSelectionChange}
+      />,
+    );
+    onSelectionChange.mockClear();
+    key(' ');
+    expect(onSelectionChange).toHaveBeenCalledWith(new Set([GROUPS[0].id]));
+
+    window.removeEventListener('keydown', globalSpy);
+  });
 });

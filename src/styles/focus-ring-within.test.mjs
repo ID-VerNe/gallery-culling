@@ -138,4 +138,40 @@ describe('SourceRow FolderInput 与 BottomBar STATUS_PANE 焦点环契约', () =
     expect(classes).toContain('py-1');
     expect(classes).toContain('pr-1');
   });
+
+  it('src/index.css 在 @layer components 与 @media (forced-colors: active) 定义 .focus-ring-inset:focus-visible', () => {
+    const firstLayer = css.indexOf('@layer components');
+    const afterFirstLayer = css.slice(firstLayer);
+    const nextBoundary = afterFirstLayer.slice(1).search(/@(?:layer|media)\b/);
+    const layerBody =
+      nextBoundary === -1 ? afterFirstLayer : afterFirstLayer.slice(0, nextBoundary + 1);
+
+    expect(layerBody).toMatch(
+      /\.focus-ring-inset:focus-visible\s*\{[^}]*outline:\s*2px solid #ffffff[^}]*outline-offset:\s*-2px[^}]*border-radius:\s*inherit[^}]*\}/s,
+    );
+
+    const forcedIdx = css.indexOf('@media (forced-colors: active)');
+    const forcedSection = css.slice(forcedIdx);
+    expect(forcedSection).toMatch(
+      /\.focus-ring-inset:focus-visible\s*\{[^}]*outline:\s*2px solid Highlight[^}]*outline-offset:\s*-2px[^}]*\}/s,
+    );
+  });
+
+  it('ToolbarRow 排序控件容器不设 overflow-hidden，避免裁切焦点环', () => {
+    const toolbar = readFileSync(join(srcRoot, 'components/ToolbarRow.tsx'), 'utf8');
+    const sortStart = toolbar.indexOf('{/* Sort */}');
+    const selectIdx = toolbar.indexOf('aria-label="照片排序方式"', sortStart);
+    expect(sortStart).toBeGreaterThan(-1);
+    expect(selectIdx).toBeGreaterThan(sortStart);
+    const sortWrapper = toolbar.slice(sortStart, selectIdx);
+    expect(sortWrapper).not.toContain('overflow-hidden');
+  });
+
+  it('SourceRow 最近文件夹条目按钮使用 .focus-ring-inset', () => {
+    const sourceRow = readFileSync(join(srcRoot, 'components/SourceRow.tsx'), 'utf8');
+    const popoverStart = sourceRow.indexOf('data-testid="recent-folders-popover"');
+    expect(popoverStart).toBeGreaterThan(-1);
+    const popoverSection = sourceRow.slice(popoverStart);
+    expect(popoverSection).toContain('focus-ring-inset');
+  });
 });

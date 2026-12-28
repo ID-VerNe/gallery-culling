@@ -9,6 +9,7 @@ import viewportSource from './SplitCompareViewport.tsx?raw';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { SplitCompareViewport } from './SplitCompareViewport';
+import { ShortcutPresetProvider } from '../contexts/ShortcutPresetContext';
 import { invokeCount, mockInvokeCommand } from '../test/setup';
 import { makeGroup, rawFile, jpgFile } from '../test/factories';
 import * as imageAnalysis from '../utils/imageAnalysis';
@@ -329,5 +330,51 @@ describe('SplitCompareViewport —— 溢出叠加层、直方图激活窗格与
     const badge = screen.getByText('含成品').parentElement as HTMLElement;
     expect(badge.className).toContain('shrink-0');
     expect(badge.className).not.toContain('absolute');
+  });
+});
+
+describe('SplitCompareViewport —— 快捷键预设提示跟随上下文', () => {
+  it('默认左手预设与 Lightroom Classic 预设下的上下候选提示与预设一致', () => {
+    const { rerender } = render(
+      <ShortcutPresetProvider preset="left_hand">
+        <SplitCompareViewport
+          leftGroup={withJpg('left')}
+          rightGroup={withJpg('right')}
+          isLeftPinned={false}
+          isRightPinned={false}
+          onTogglePinLeft={vi.fn()}
+          onTogglePinRight={vi.fn()}
+          onSwap={vi.fn()}
+          onPrev={vi.fn()}
+          onNext={vi.fn()}
+        />
+      </ShortcutPresetProvider>,
+    );
+
+    const prevLeftHand = screen.getByRole('button', { name: '上一张照片（快捷键 A）' });
+    const nextLeftHand = screen.getByRole('button', { name: '下一张照片（快捷键 D）' });
+    expect(prevLeftHand).toHaveAttribute('title', '上一张 (A)');
+    expect(nextLeftHand).toHaveAttribute('title', '下一张 (D)');
+
+    rerender(
+      <ShortcutPresetProvider preset="lightroom_classic">
+        <SplitCompareViewport
+          leftGroup={withJpg('left')}
+          rightGroup={withJpg('right')}
+          isLeftPinned={false}
+          isRightPinned={false}
+          onTogglePinLeft={vi.fn()}
+          onTogglePinRight={vi.fn()}
+          onSwap={vi.fn()}
+          onPrev={vi.fn()}
+          onNext={vi.fn()}
+        />
+      </ShortcutPresetProvider>,
+    );
+
+    const prevLr = screen.getByRole('button', { name: '上一张照片（快捷键 ← / A）' });
+    const nextLr = screen.getByRole('button', { name: '下一张照片（快捷键 → / D）' });
+    expect(prevLr).toHaveAttribute('title', '上一张 (← / A)');
+    expect(nextLr).toHaveAttribute('title', '下一张 (→ / D)');
   });
 });

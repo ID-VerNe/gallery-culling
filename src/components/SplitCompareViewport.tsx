@@ -20,6 +20,8 @@ import { ViewportZoomBar } from './ViewportZoomBar';
 import { RawRenderingBanner } from './RawRenderingBanner';
 import { ClippingOverlayCanvas } from './ClippingOverlayCanvas';
 import { rawOnlyEmptyState } from '../utils/viewportRawCopy';
+import { useShortcutPreset } from '../contexts/ShortcutPresetContext';
+import { formatShortcutKeys } from '../utils/shortcutCatalog';
 
 interface SplitCompareViewportProps {
   leftGroup?: PhotoGroupInfo;
@@ -68,6 +70,9 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
 }) => {
   // 缩放/平移机器（联动/独立、绝对系拖拽、命中光标缩放、夹紧、换图复位）。
   // 两栏 id 任一变化都算换图（F-03：不复位会 zoom 进新图的空白里）。
+  const shortcutPreset = useShortcutPreset();
+  const prevKeys = formatShortcutKeys('prev', shortcutPreset);
+  const nextKeys = formatShortcutKeys('next', shortcutPreset);
   const zoom = useDualZoomPan(PANES, `${leftGroup?.id ?? ''}|${rightGroup?.id ?? ''}`);
 
   const zoomImgRefRef = useRef(zoom.imgRef);
@@ -427,8 +432,8 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
             onPrev();
           }}
           className="focus-ring absolute left-3 top-1/2 -translate-y-1/2 p-3 z-20 bg-background-base/70 hover:ring-1 hover:ring-white/25 active:scale-[0.96] text-white rounded-full press backdrop-blur-sm pointer-events-auto"
-          title="上一张 (A)"
-          aria-label="上一张照片（快捷键 A）"
+          title={`上一张 (${prevKeys})`}
+          aria-label={`上一张照片（快捷键 ${prevKeys}）`}
         >
           <ChevronLeft className="w-6 h-6" aria-hidden="true" />
         </button>
@@ -440,8 +445,8 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
             onNext();
           }}
           className="focus-ring absolute right-3 top-1/2 -translate-y-1/2 p-3 z-20 bg-background-base/70 hover:ring-1 hover:ring-white/25 active:scale-[0.96] text-white rounded-full press backdrop-blur-sm pointer-events-auto"
-          title="下一张 (D)"
-          aria-label="下一张照片（快捷键 D）"
+          title={`下一张 (${nextKeys})`}
+          aria-label={`下一张照片（快捷键 ${nextKeys}）`}
         >
           <ChevronRight className="w-6 h-6" aria-hidden="true" />
         </button>
