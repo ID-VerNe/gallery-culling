@@ -3,6 +3,7 @@
 //! 两条命令共用 `Activity::Refresh` 任务槽：刷新会读、裁决还会写同一批 sidecar，
 //! 与扫描 / 导出 / 批量写盘并发会让「谁最后写」不可预测。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -10,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::cullstore;
-use crate::db::{Database, XmpCursor};
+use crate::db::{Database, PendingWrite, XmpCursor};
 use crate::syncqueue::{Coalescer, Intent};
 use crate::taskgate::Activity;
 use crate::xmp;
@@ -109,19 +110,37 @@ pub fn resolve_conflicts(
     choices: Vec<ConflictChoice>,
 ) -> ResolveReport {
     let mut report = ResolveReport::default();
+    if choices.is_empty() {
+        return report;
+    }
+
+    let mut pending_map: HashMap<String, PendingWrite> = match db.list_pending() {
+        Ok(rows) => rows
+            .into_iter()
+            .map(|p| (p.photo_path.clone(), p))
+            .collect(),
+        Err(e) => {
+            for choice in choices {
+                report.failed.push(ResolveFailure {
+                    path: choice.path,
+                    message: e.clone(),
+                });
+            }
+            return report;
+        }
+    };
+
+    let mut pending_deletes: Vec<PendingWrite> = Vec::new();
+    let mut cursor_upserts: Vec<XmpCursor> = Vec::new();
+    let mut cursor_deletes: Vec<String> = Vec::new();
+    let mut staged_external_paths: Vec<String> = Vec::new();
+    let mut staged_external_applied: Vec<RefreshItem> = Vec::new();
 
     for choice in choices {
-        let pending = match db.lookup_pending(&choice.path) {
-            Ok(Some(p)) => p,
-            // 没有待裁决的意图：上一次点击已经处理过（双击 / 重放事件）。
-            // 幂等跳过比报错好 —— 用户不该为重复点击看到一条红字。
-            Ok(None) => continue,
-            Err(e) => {
-                report
-                    .failed
-                    .push(ResolveFailure { path: choice.path.clone(), message: e });
-                continue;
-            }
+        // 没有待裁决的意图：上一次点击已经处理过（双击 / 重放事件 / 同批次重复项）。
+        // 幂等跳过比报错好 —— 用户不该为重复点击看到一条红字。
+        let Some(pending) = pending_map.remove(&choice.path) else {
+            continue;
         };
 
         // 裁决只改评级/旗标/色标，ACR 状态原样保留 —— 所以「已修」必须在**裁决前**
@@ -137,9 +156,10 @@ pub fn resolve_conflicts(
                 let state = CullState::new(pending.rating, &pending.flag, &pending.label);
                 // 记录可能来自旧版本：非法旗标不能进合并队列。
                 if let Err(e) = cullstore::validate_flag(&state.flag) {
-                    report
-                        .failed
-                        .push(ResolveFailure { path: choice.path.clone(), message: e });
+                    report.failed.push(ResolveFailure {
+                        path: choice.path.clone(),
+                        message: e,
+                    });
                     continue;
                 }
                 let intent = Intent {
@@ -174,12 +194,8 @@ pub fn resolve_conflicts(
                 }
             }
             ConflictAction::UseExternal => {
-                if let Err(e) = db.delete_pending(&choice.path) {
-                    report
-                        .failed
-                        .push(ResolveFailure { path: choice.path.clone(), message: e });
-                    continue;
-                }
+                pending_deletes.push(pending);
+                staged_external_paths.push(choice.path.clone());
                 let sidecar = xmp::get_xmp_path(Path::new(&choice.path));
                 let sidecar_key = sidecar.to_string_lossy().to_string();
                 match choice.external {
@@ -187,7 +203,7 @@ pub fn resolve_conflicts(
                         // 游标推进到外部值：否则下次刷新会把「刚采用的」再报一遍。
                         match probe.mtime_ms(&sidecar) {
                             Some(mtime_ms) => {
-                                let _ = db.upsert_xmp_cursor(&XmpCursor {
+                                cursor_upserts.push(XmpCursor {
                                     sidecar_path: sidecar_key,
                                     mtime_ms,
                                     rating: state.rating,
@@ -198,10 +214,10 @@ pub fn resolve_conflicts(
                             }
                             // 文件已不在：清掉游标，下次按「首次见到」重建基线。
                             None => {
-                                let _ = db.delete_xmp_cursor(&sidecar_key);
+                                cursor_deletes.push(sidecar_key);
                             }
                         }
-                        report.applied.push(RefreshItem {
+                        staged_external_applied.push(RefreshItem {
                             path: choice.path.clone(),
                             state,
                             retouched,
@@ -210,8 +226,24 @@ pub fn resolve_conflicts(
                     }
                     // 没带回外部值：只清记录，界面由前端自己保持不动。
                     None => {
-                        let _ = db.delete_xmp_cursor(&sidecar_key);
+                        cursor_deletes.push(sidecar_key);
                     }
+                }
+            }
+        }
+    }
+
+    if !pending_deletes.is_empty() || !cursor_upserts.is_empty() || !cursor_deletes.is_empty() {
+        match db.apply_xmp_refresh_batch(&pending_deletes, &cursor_upserts, &cursor_deletes) {
+            Ok(()) => {
+                report.applied.extend(staged_external_applied);
+            }
+            Err(e) => {
+                for path in staged_external_paths {
+                    report.failed.push(ResolveFailure {
+                        path,
+                        message: e.clone(),
+                    });
                 }
             }
         }
@@ -847,6 +879,122 @@ mod tests {
             fifth.adopted.is_empty() && fifth.conflicts.is_empty(),
             "裁决后应归于平静: {fifth:?}"
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn duplicate_conflict_choices_in_one_call_are_idempotent() {
+        let dir = temp_dir("dup_choices");
+        let photo = dir.join("a.ARW");
+        let photo_str = photo.to_string_lossy().to_string();
+        let db = Database::open(&dir.join("t.db")).expect("临时库");
+        xmp::write_xmp(&photo, 5, "none", Some("Blue")).expect("预置侧边栏");
+        db.enqueue_pending(&photo_str, 4, "pick", "", 100, None)
+            .expect("记意图");
+
+        let c = ConflictChoice {
+            path: photo_str.clone(),
+            action: ConflictAction::UseExternal,
+            external: Some(CullState::new(5, "none", "Blue")),
+            jpg_path: None,
+        };
+        let report = resolve_conflicts(&db, &FsProbe, &queue_for(&db), vec![c.clone(), c]);
+
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(report.applied.len(), 1, "同一路径重复提交只能生效一次");
+        assert!(db.lookup_pending(&photo_str).unwrap().is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn use_external_batch_commit_failure_reports_all_staged_items_and_does_not_mark_applied() {
+        let dir = temp_dir("batch_commit_fail");
+        let db_path = dir.join("t.db");
+        let db = Database::open(&db_path).expect("临时库");
+
+        let mut choices = Vec::new();
+        let mut photo_paths = Vec::new();
+        for name in ["a.ARW", "b.ARW"] {
+            let photo = dir.join(name);
+            let photo_str = photo.to_string_lossy().to_string();
+            xmp::write_xmp(&photo, 5, "none", Some("Blue")).expect("预置侧边栏");
+            db.enqueue_pending(&photo_str, 4, "pick", "", 100, None)
+                .expect("记意图");
+            photo_paths.push(photo_str.clone());
+            choices.push(ConflictChoice {
+                path: photo_str,
+                action: ConflictAction::UseExternal,
+                external: Some(CullState::new(5, "none", "Blue")),
+                jpg_path: None,
+            });
+        }
+
+        // 用第二条连接持有写锁：WAL 模式下 `list_pending()` 读操作可过，
+        // 但 `apply_xmp_refresh_batch()` 的写事务必因 SQLITE_BUSY 失败。
+        let blocker = rusqlite::Connection::open(&db_path).expect("打开阻断连接");
+        blocker
+            .execute_batch("BEGIN IMMEDIATE;")
+            .expect("占用 SQLite 写锁");
+
+        let report = resolve_conflicts(&db, &FsProbe, &queue_for(&db), choices);
+
+        blocker.execute_batch("ROLLBACK;").expect("释放写锁");
+
+        assert!(
+            report.applied.is_empty(),
+            "批量提交失败时不得把未落库项报告为 applied"
+        );
+        assert_eq!(
+            report.failed.len(),
+            2,
+            "所有已暂存的 UseExternal 项都必须上报失败"
+        );
+        for p in &photo_paths {
+            assert!(
+                db.lookup_pending(p).unwrap().is_some(),
+                "提交失败后本地待写意图不得丢失"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_conflicts_500_use_external_batch_benchmark() {
+        let dir = temp_dir("resolve_500");
+        let db = Database::open(&dir.join("t.db")).expect("临时库");
+        let mut choices = Vec::with_capacity(500);
+        let mut sidecars = Vec::with_capacity(500);
+
+        for i in 0..500 {
+            let photo = dir.join(format!("IMG_{i:04}.ARW"));
+            let photo_str = photo.to_string_lossy().to_string();
+            xmp::write_xmp(&photo, 5, "none", Some("Blue")).expect("预置侧边栏");
+            db.enqueue_pending(&photo_str, 3, "pick", "", 100, None)
+                .expect("记意图");
+            sidecars.push(xmp::get_xmp_path(&photo).to_string_lossy().to_string());
+            choices.push(ConflictChoice {
+                path: photo_str,
+                action: ConflictAction::UseExternal,
+                external: Some(CullState::new(5, "none", "Blue")),
+                jpg_path: None,
+            });
+        }
+
+        let t0 = std::time::Instant::now();
+        let report = resolve_conflicts(&db, &FsProbe, &queue_for(&db), choices);
+        let elapsed = t0.elapsed();
+        println!(
+            "[bench] resolve_conflicts 500 UseExternal: {} ms",
+            elapsed.as_millis()
+        );
+
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(report.applied.len(), 500);
+        assert_eq!(db.count_pending().unwrap(), 0);
+        assert_eq!(db.lookup_xmp_cursors(&sidecars).unwrap().len(), 500);
 
         let _ = fs::remove_dir_all(&dir);
     }

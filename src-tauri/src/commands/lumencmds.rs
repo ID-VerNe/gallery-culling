@@ -60,33 +60,33 @@ pub fn lumen_engine_ensure_cmd(
 /// 不可用不是错误：返回 available=false + 中文 detail，前端静默降级。
 #[tauri::command]
 pub async fn lumen_status_cmd(state: State<'_, AppState>) -> Result<LumenStatus, String> {
-    let settings = state.db.load_settings()?;
-    if !settings.lumen_enabled {
-        return Ok(lumen::lumen_status_from(false, None, None));
-    }
-    let exe = match lumen::find_lumen_cli(&settings.lumen_cli_path) {
-        Some(e) => e,
-        None => return Ok(state.lumen.status(false, None)),
-    };
+    let db = state.db.clone();
+    let runtime = state.lumen.clone();
+    blocking("LUMEN 版本查询任务异常", move || {
+        let settings = db.load_settings()?;
+        if !settings.lumen_enabled {
+            return Ok::<_, String>(lumen::lumen_status_from(false, None, None));
+        }
+        let exe = match lumen::find_lumen_cli(&settings.lumen_cli_path) {
+            Some(e) => e,
+            None => return Ok(runtime.status(false, None)),
+        };
 
-    // 已握手的运行时直接给缓存版本（零 IO）；否则问一次 --version
-    let cached = state.lumen.status(true, Some(exe.clone()));
-    if cached.available {
-        return Ok(cached);
-    }
+        // 已握手的运行时直接给缓存版本（零 IO）；否则问一次 --version
+        let cached = runtime.status(true, Some(exe.clone()));
+        if cached.available {
+            return Ok(cached);
+        }
 
-    let exe_for_version = exe.clone();
-    let version = blocking_value("LUMEN 版本查询任务异常", move || {
-        lumen::query_version(&exe_for_version)
+        let version = lumen::query_version(&exe);
+        Ok(lumen::lumen_status_with_error(
+            true,
+            Some(exe),
+            version,
+            runtime.last_failure().as_deref(),
+        ))
     })
-    .await?;
-
-    Ok(lumen::lumen_status_with_error(
-        true,
-        Some(exe),
-        version,
-        state.lumen.last_failure().as_deref(),
-    ))
+    .await
 }
 
 /// `probe_lumen_cmd` 的返回：直接回答"这个路径能不能用"。
@@ -115,51 +115,145 @@ pub async fn probe_lumen_cmd(cli_path: Option<String>) -> Result<LumenProbeResul
 
 /// `probe_lumen_cmd` 的实现（与命令属性解耦，便于单测直接调用）。
 pub(crate) async fn probe_lumen_impl(cli_path: Option<String>) -> Result<LumenProbeResult, String> {
-    let unavailable = |msg: String| LumenProbeResult {
-        available: false,
-        version: None,
-        error: Some(msg),
-    };
+    blocking_value("LUMEN 版本查询任务异常", move || {
+        let unavailable = |msg: String| LumenProbeResult {
+            available: false,
+            version: None,
+            error: Some(msg),
+        };
 
-    let trimmed = cli_path.unwrap_or_default();
-    let trimmed = trimmed.trim().to_string();
+        let trimmed = cli_path.unwrap_or_default();
+        let trimmed = trimmed.trim().to_string();
 
-    let exe = if trimmed.is_empty() {
-        // 未指定 → 走自动查找（与 lumen_status_cmd 一致）
-        match lumen::find_lumen_cli("") {
-            Some(e) => e,
-            None => {
-                return Ok(unavailable(
-                    "未找到 lumen-cli，请安装或在设置中指定路径".to_string(),
-                ))
+        let exe = if trimmed.is_empty() {
+            // 未指定 → 走自动查找（与 lumen_status_cmd 一致）
+            match lumen::find_lumen_cli("") {
+                Some(e) => e,
+                None => {
+                    return unavailable("未找到 lumen-cli，请安装或在设置中指定路径".to_string());
+                }
             }
-        }
-    } else {
-        let p = PathBuf::from(&trimmed);
-        if !p.is_file() {
-            return Ok(unavailable(format!("路径不存在或不是文件: {}", trimmed)));
-        }
-        p
-    };
+        } else {
+            let p = PathBuf::from(&trimmed);
+            if !p.is_file() {
+                return unavailable(format!("路径不存在或不是文件: {}", trimmed));
+            }
+            p
+        };
 
-    let exe_for_version = exe.clone();
-    let version = blocking_value("LUMEN 版本查询任务异常", move || {
-        lumen::query_version(&exe_for_version)
+        let version = lumen::query_version(&exe);
+        match version {
+            Some(v) => LumenProbeResult {
+                available: true,
+                version: Some(v),
+                error: None,
+            },
+            // 找到文件但拿不到版本号（不是合法的 lumen-cli，或执行失败）
+            None => unavailable(format!(
+                "找到文件但无法读取版本（可能不是有效的 lumen-cli 或无法执行）: {}",
+                exe.to_string_lossy()
+            )),
+        }
     })
-    .await?;
+    .await
+}
 
-    match version {
-        Some(v) => Ok(LumenProbeResult {
-            available: true,
-            version: Some(v),
-            error: None,
-        }),
-        // 找到文件但拿不到版本号（不是合法的 lumen-cli，或执行失败）
-        None => Ok(unavailable(format!(
-            "找到文件但无法读取版本（可能不是有效的 lumen-cli 或无法执行）: {}",
-            exe.to_string_lossy()
-        ))),
-    }
+pub(crate) async fn lumen_preview_impl(
+    file_path: String,
+    width: Option<u32>,
+    original: Option<bool>,
+    recipe: Option<String>,
+    db: crate::db::Database,
+    runtime: lumen::LumenRuntime,
+) -> Result<LumenPreviewResult, String> {
+    // 坏 JSON 不能让预览整个失败：按"无 recipe"处理，行为退回今天。
+    let recipe: Option<serde_json::Value> = recipe.and_then(|r| match serde_json::from_str(&r) {
+        Ok(v) => Some(v),
+        Err(e) => {
+            eprintln!("lumen_preview_cmd: recipe JSON 解析失败，已忽略: {}", e);
+            None
+        }
+    });
+    // 原图变体不含任何编辑 → 忽略 recipe（避免为原图算两个缓存条目）
+    let original = original.unwrap_or(false);
+    let recipe = if original { None } else { recipe };
+    let width = width.unwrap_or(1600).clamp(128, 1600); // sidecar 源上限 1600
+
+    blocking("LUMEN 渲染任务异常", move || {
+        let settings = db.load_settings()?;
+        let unavailable = || LumenPreviewResult {
+            preview_path: None,
+            width,
+            original,
+            cached: false,
+        };
+
+        let Some(exe) = lumen_exe(&settings) else {
+            return Ok::<_, String>(unavailable());
+        };
+
+        let src = PathBuf::from(&file_path);
+        if !src.exists() {
+            return Err(format!("原图片文件不存在: {}", file_path));
+        }
+
+        let src_mtime = fs::metadata(&src).and_then(|m| m.modified()).ok();
+        // 兄弟 .lumen 工程：存在则把其 mtime 纳入缓存键（session 会自动拾取工程）
+        let project = src.with_extension("lumen");
+        let project_mtime = project
+            .exists()
+            .then(|| fs::metadata(&project).and_then(|m| m.modified()).ok())
+            .flatten();
+
+        let variant = if original {
+            PreviewVariant::Original
+        } else {
+            PreviewVariant::Edited
+        };
+        let cache_root = get_cache_dir().join("gallery");
+
+        let key = lumen::lumen_cache_key_with_recipe(
+            &src,
+            width,
+            variant,
+            PINNED_LUMEN_VERSION,
+            src_mtime,
+            project_mtime,
+            recipe.as_ref(),
+        );
+        let was_cached = lumen::cached_preview(&cache_root, &key, width, variant).is_some();
+
+        let inputs = lumen::PreviewCacheInputs {
+            width,
+            variant,
+            lumen_version: PINNED_LUMEN_VERSION,
+            src_mtime,
+            project_mtime,
+            recipe: recipe.clone(),
+        };
+        let rendered = lumen::ensure_preview(&src, &cache_root, inputs, |_tmp, args| {
+            // 调色 recipe 必须**先** edit.apply 写进 .lumen 工程再渲染：
+            // render.preview 不接受 recipe 参数（真实 sidecar 实测会报
+            // "unknown argument(s) for render.preview: recipe"）。
+            if let Some(recipe) = &recipe {
+                runtime
+                    .apply_recipe(&exe, &src.to_string_lossy(), recipe)
+                    .map_err(|e| LumenError::Protocol(format!("应用调色参数失败: {}", e)))?;
+            }
+            // A 通道优先（常驻 sidecar，热态省掉每次 ~2s 的解释器冷启动）；
+            // 失败时 runtime 内部自动降级到 B 通道单发。
+            runtime.render_preview(&exe, args).map(|_| ())
+        })
+        .map_err(|e| e.to_string())?;
+
+        Ok(LumenPreviewResult {
+            preview_path: Some(rendered.to_string_lossy().to_string()),
+            width,
+            original,
+            cached: was_cached,
+        })
+    })
+    .await
 }
 
 /// 经 LUMEN RAW sidecar 渲染 RAW 预览（命中磁盘缓存直接返回）。
@@ -176,98 +270,15 @@ pub async fn lumen_preview_cmd(
     recipe: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<LumenPreviewResult, String> {
-    let settings = state.db.load_settings()?;
-    // 坏 JSON 不能让预览整个失败：按"无 recipe"处理，行为退回今天。
-    let recipe: Option<serde_json::Value> = recipe.and_then(|r| match serde_json::from_str(&r) {
-        Ok(v) => Some(v),
-        Err(e) => {
-            eprintln!("lumen_preview_cmd: recipe JSON 解析失败，已忽略: {}", e);
-            None
-        }
-    });
-    // 原图变体不含任何编辑 → 忽略 recipe（避免为原图算两个缓存条目）
-    let recipe = if original.unwrap_or(false) {
-        None
-    } else {
-        recipe
-    };
-    let original = original.unwrap_or(false);
-    let width = width.unwrap_or(1600).clamp(128, 1600); // sidecar 源上限 1600
-
-    let unavailable = || LumenPreviewResult {
-        preview_path: None,
+    lumen_preview_impl(
+        file_path,
         width,
         original,
-        cached: false,
-    };
-
-    let Some(exe) = lumen_exe(&settings) else {
-        return Ok(unavailable());
-    };
-
-    let src = PathBuf::from(&file_path);
-    if !src.exists() {
-        return Err(format!("原图片文件不存在: {}", file_path));
-    }
-
-    let src_mtime = fs::metadata(&src).and_then(|m| m.modified()).ok();
-    // 兄弟 .lumen 工程：存在则把其 mtime 纳入缓存键（session 会自动拾取工程）
-    let project = src.with_extension("lumen");
-    let project_mtime = project
-        .exists()
-        .then(|| fs::metadata(&project).and_then(|m| m.modified()).ok())
-        .flatten();
-
-    let variant = if original {
-        PreviewVariant::Original
-    } else {
-        PreviewVariant::Edited
-    };
-    let cache_root = get_cache_dir().join("gallery");
-
-    let key = lumen::lumen_cache_key_with_recipe(
-        &src,
-        width,
-        variant,
-        PINNED_LUMEN_VERSION,
-        src_mtime,
-        project_mtime,
-        recipe.as_ref(),
-    );
-    let was_cached = lumen::cached_preview(&cache_root, &key, width, variant).is_some();
-
-    let runtime = state.lumen.clone();
-    let inputs = lumen::PreviewCacheInputs {
-        width,
-        variant,
-        lumen_version: PINNED_LUMEN_VERSION,
-        src_mtime,
-        project_mtime,
-        recipe: recipe.clone(),
-    };
-    let rendered = blocking("LUMEN 渲染任务异常", move || {
-        lumen::ensure_preview(&src, &cache_root, inputs, |_tmp, args| {
-            // 调色 recipe 必须**先** edit.apply 写进 .lumen 工程再渲染：
-            // render.preview 不接受 recipe 参数（真实 sidecar 实测会报
-            // "unknown argument(s) for render.preview: recipe"）。
-            if let Some(recipe) = &recipe {
-                runtime
-                    .apply_recipe(&exe, &src.to_string_lossy(), recipe)
-                    .map_err(|e| LumenError::Protocol(format!("应用调色参数失败: {}", e)))?;
-            }
-            // A 通道优先（常驻 sidecar，热态省掉每次 ~2s 的解释器冷启动）；
-            // 失败时 runtime 内部自动降级到 B 通道单发。
-            runtime.render_preview(&exe, args).map(|_| ())
-        })
-    })
-    .await?;
-
-    Ok(LumenPreviewResult {
-        preview_path: Some(rendered.to_string_lossy().to_string()),
-        width,
-        original,
-        cached: was_cached,
-    })
+        recipe,
+        state.db.clone(),
+        state.lumen.clone(),
+    )
+    .await
 }
 
 /// 从 LUMEN RAW 拉取评级（catalog 真值）并写回宿主侧边栏。
@@ -282,14 +293,14 @@ pub async fn lumen_sync_ratings_cmd(
     state: State<'_, AppState>,
     folder: String,
 ) -> Result<LumenRatingSync, String> {
-    let settings = state.db.load_settings()?;
-    let Some(exe) = lumen_exe(&settings) else {
-        return Ok(LumenRatingSync::default()); // 不可用 → 静默降级，零请求
-    };
     let runtime = state.lumen.clone();
     let db = state.db.clone();
 
     blocking("评级同步任务异常", move || {
+        let settings = db.load_settings()?;
+        let Some(exe) = lumen_exe(&settings) else {
+            return Ok(LumenRatingSync::default()); // 不可用 → 静默降级，零请求
+        };
         let folder_path = PathBuf::from(&folder);
         let entries = runtime
             .pull_ratings(&exe, &folder_path)
@@ -387,10 +398,11 @@ pub async fn lumen_sync_ratings_cmd(
 pub async fn lumen_capabilities_cmd(
     state: State<'_, AppState>,
 ) -> Result<lumen::LumenCapabilities, String> {
-    let settings = state.db.load_settings()?;
-    let exe = require_lumen(&settings)?;
+    let db = state.db.clone();
     let runtime = state.lumen.clone();
     blocking("能力探测任务异常", move || {
+        let settings = db.load_settings()?;
+        let exe = require_lumen(&settings)?;
         runtime.capabilities(&exe).map_err(|e| e.to_string())
     })
     .await
@@ -404,10 +416,11 @@ pub async fn lumen_apply_preset_cmd(
     name: String,
     amount: Option<u8>,
 ) -> Result<(), String> {
-    let settings = state.db.load_settings()?;
-    let exe = require_lumen(&settings)?;
+    let db = state.db.clone();
     let runtime = state.lumen.clone();
     blocking("应用预设任务异常", move || {
+        let settings = db.load_settings()?;
+        let exe = require_lumen(&settings)?;
         runtime
             .apply_preset(&exe, &file_path, &name, amount.unwrap_or(100))
             .map(|_| ())
@@ -429,17 +442,18 @@ pub async fn lumen_apply_mask_cmd(
         .tasks
         .try_begin(crate::taskgate::Activity::Ai)
         .map_err(|e| e.to_string())?;
-    let settings = state.db.load_settings()?;
-    let exe = require_lumen(&settings)?;
-    if !lumen::detect_ai_flavor(&exe) {
-        return Err(
-            "当前 LUMEN RAW 是 CPU 版，不含 AI 蒙版模型。请改用 GPU 版路径（设置里指定）。"
-                .to_string(),
-        );
-    }
+    let db = state.db.clone();
     let runtime = state.lumen.clone();
 
     blocking("AI 蒙版任务异常", move || {
+        let settings = db.load_settings()?;
+        let exe = require_lumen(&settings)?;
+        if !lumen::detect_ai_flavor(&exe) {
+            return Err(
+                "当前 LUMEN RAW 是 CPU 版，不含 AI 蒙版模型。请改用 GPU 版路径（设置里指定）。"
+                    .to_string(),
+            );
+        }
         let t0 = std::time::Instant::now();
         let applied = runtime
             .apply_mask(&exe, &file_path, &region, &adjustments)
@@ -464,13 +478,14 @@ pub async fn lumen_list_masks_cmd(
     state: State<'_, AppState>,
     file_path: String,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let settings = state.db.load_settings()?;
-    let Some(exe) = lumen_exe(&settings) else {
-        return Ok(Vec::new());
-    };
+    let db = state.db.clone();
     let runtime = state.lumen.clone();
-    blocking_value("读取蒙版任务异常", move || {
-        runtime.list_masks(&exe, &file_path)
+    blocking("读取蒙版任务异常", move || {
+        let settings = db.load_settings()?;
+        let Some(exe) = lumen_exe(&settings) else {
+            return Ok::<_, String>(Vec::new());
+        };
+        Ok(runtime.list_masks(&exe, &file_path))
     })
     .await
 }
@@ -507,16 +522,6 @@ pub async fn lumen_detail_cmd(
     recipe: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<LumenDetailResult, String> {
-    let settings = state.db.load_settings()?;
-    let unavailable = || LumenDetailResult {
-        detail_path: None,
-        cached: false,
-        elapsed_ms: 0,
-    };
-    let Some(exe) = lumen_exe(&settings) else {
-        return Ok(unavailable());
-    };
-
     // 坏 JSON 不能让细节整体失败：按「无 recipe」处理（与预览同口径）。
     let recipe: Option<serde_json::Value> = recipe.and_then(|r| match serde_json::from_str(&r) {
         Ok(v) => Some(v),
@@ -526,12 +531,23 @@ pub async fn lumen_detail_cmd(
         }
     });
 
-    let src = PathBuf::from(&file_path);
-    let cache_root = get_cache_dir().join("gallery");
+    let db = state.db.clone();
     let runtime = state.lumen.clone();
     let busy = state.detail_busy.clone();
 
     blocking("LUMEN 细节渲染任务异常", move || {
+        let settings = db.load_settings()?;
+        let unavailable = || LumenDetailResult {
+            detail_path: None,
+            cached: false,
+            elapsed_ms: 0,
+        };
+        let Some(exe) = lumen_exe(&settings) else {
+            return Ok(unavailable());
+        };
+
+        let src = PathBuf::from(&file_path);
+        let cache_root = get_cache_dir().join("gallery");
         let recipe_for_render = recipe.clone();
         detail_impl(&src, &cache_root, recipe, &busy, |_tmp, args| {
             // `_tmp` 不用：生产路径由 `run_lumen` 按 `args["output"]` 自己写盘，
@@ -882,5 +898,86 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&cache_root);
+    }
+
+    #[test]
+    fn lumen_preview_yields_caller_thread_while_sqlite_mutex_is_held() {
+        use std::future::Future;
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        let root = scratch("preview_nonblock");
+        let photo = fake_raw(&root, "A.ARW");
+        let db = crate::db::Database::open(&root.join("test.db")).expect("临时库");
+
+        let batch: Vec<crate::db::XmpCursor> = (0..4000)
+            .map(|i| crate::db::XmpCursor {
+                sidecar_path: format!("C:/fake/img_{i}.xmp"),
+                mtime_ms: i as i64,
+                rating: 3,
+                flag: "none".to_string(),
+                label: String::new(),
+                retouched: false,
+            })
+            .collect();
+
+        let started = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let holder_db = db.clone();
+        let holder_started = started.clone();
+        let holder_stop = stop.clone();
+        let holder = std::thread::spawn(move || {
+            holder_started.store(true, Ordering::Release);
+            while !holder_stop.load(Ordering::Acquire) {
+                let _ = holder_db.upsert_xmp_cursors(&batch);
+            }
+        });
+
+        while !started.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+        std::thread::sleep(Duration::from_millis(5));
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("构建单线程 tokio 运行时");
+
+        rt.block_on(async {
+            let t0 = Instant::now();
+            let mut fut = Box::pin(lumen_preview_impl(
+                photo.to_string_lossy().to_string(),
+                Some(1600),
+                Some(false),
+                None,
+                db.clone(),
+                lumen::LumenRuntime::new(),
+            ));
+            let first_poll_pending = std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(fut.as_mut().poll(cx).is_pending())
+            })
+            .await;
+            let first_poll_elapsed = t0.elapsed();
+
+            assert!(
+                first_poll_pending,
+                "SQLite 锁被占用时首次 poll 必须立即让出"
+            );
+            assert!(
+                first_poll_elapsed < Duration::from_millis(50),
+                "首次 poll 不应阻塞调用线程，实际耗时 {:?}",
+                first_poll_elapsed
+            );
+
+            let sibling = tokio::spawn(async { 42usize });
+            assert_eq!(sibling.await.unwrap(), 42, "同线程兄弟任务必须能正常推进");
+
+            stop.store(true, Ordering::Release);
+            let res = fut.await.expect("释放锁后预览命令应正常返回");
+            assert!(res.preview_path.is_none());
+        });
+
+        holder.join().expect("持锁线程退出");
+        let _ = fs::remove_dir_all(&root);
     }
 }

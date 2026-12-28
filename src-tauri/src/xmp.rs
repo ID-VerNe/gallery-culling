@@ -1198,13 +1198,15 @@ pub fn update_xmp_tone(
     write_xmp_preserving(image_path, &meta)
 }
 
-/// Update lens metadata (lens model, focal length, aperture) in XMP, preserving rating & flag
-pub fn update_xmp_metadata(
+/// Update lens metadata (lens model, focal length, aperture) in XMP, preserving rating & flag,
+/// and return both the written sidecar path and the updated metadata so batch callers avoid
+/// re-reading the file from disk.
+pub fn update_xmp_metadata_returning(
     image_path: &Path,
     lens_model: Option<&str>,
     focal_length: Option<&str>,
     aperture: Option<&str>,
-) -> Result<PathBuf, String> {
+) -> Result<(PathBuf, XmpMetadata), String> {
     let (_xmp_path, mut meta) = read_sidecar(image_path);
     if let Some(l) = lens_model {
         meta.lens_model = Some(l.to_string());
@@ -1215,7 +1217,19 @@ pub fn update_xmp_metadata(
     if let Some(a) = aperture {
         meta.aperture = Some(a.to_string());
     }
-    write_xmp_preserving(image_path, &meta)
+    let written = write_xmp_preserving(image_path, &meta)?;
+    Ok((written, meta))
+}
+
+/// Update lens metadata (lens model, focal length, aperture) in XMP, preserving rating & flag
+pub fn update_xmp_metadata(
+    image_path: &Path,
+    lens_model: Option<&str>,
+    focal_length: Option<&str>,
+    aperture: Option<&str>,
+) -> Result<PathBuf, String> {
+    update_xmp_metadata_returning(image_path, lens_model, focal_length, aperture)
+        .map(|(path, _)| path)
 }
 
 /// 旧约定：`xmp:Label` → flag。**只用于读历史文件**。

@@ -18,7 +18,7 @@ use crate::lumen;
 use crate::xmp;
 use crate::xmp::read_xmp_full;
 
-use super::{blocking, blocking_value, lumen_exe, AppState};
+use super::{blocking, lumen_exe, AppState};
 
 /// 统一调色写入：**一条命令，两个落点**。
 ///
@@ -37,88 +37,73 @@ pub async fn apply_tone_cmd(
     tone: ToneAdjustments,
     write_lumen: Option<bool>,
 ) -> Result<ToneWriteReport, String> {
-    let settings = state.db.load_settings()?;
-    let path = PathBuf::from(&file_path);
-
-    // 1) XMP（同步 IO、必做）。挪进阻塞线程池，避免同步文件写入阻塞 async 执行器。
-    //    tone 的 6 个分量是 f32（Copy），先取出再 move 进闭包，保证 tone 后续仍可用。
-    let (exposure, highlights, shadows, temperature, tint, contrast) = (
-        tone.exposure,
-        tone.highlights,
-        tone.shadows,
-        tone.temperature,
-        tone.tint,
-        tone.contrast,
-    );
-    blocking("调色写入任务异常", move || {
-        crate::xmp::update_xmp_tone(
-            &path,
-            Some(exposure),
-            Some(highlights),
-            Some(shadows),
-            Some(temperature),
-            Some(tint),
-            Some(contrast),
-        )
-    })
-    .await?;
-    let mut report = ToneWriteReport {
-        xmp_written: true,
-        ..Default::default()
-    };
-
-    // 用户主动选择「只写 XMP」：不是异常，静默返回（批量默认走这条）。
-    // 必须排在引擎可用性检查**之前** —— 否则批量默认模式会为每张照片
-    // 攒一条「引擎未启用」，前端汇总时变成 N 条同义提示。
-    if write_lumen == Some(false) {
-        return Ok(report);
-    }
-    if !settings.lumen_enabled {
-        report
-            .warnings
-            .push("LUMEN RAW 引擎未启用：只写入了 XMP，预览仍用 CSS 滤镜。".to_string());
-        return Ok(report);
-    }
-    let exe = match lumen::find_lumen_cli(&settings.lumen_cli_path) {
-        Some(e) => e,
-        None => {
-            report
-                .warnings
-                .push("未找到 lumen-cli：只写入了 XMP。".to_string());
-            return Ok(report);
-        }
-    };
+    let db = state.db.clone();
     let runtime = state.lumen.clone();
 
-    // 2) lumen：apply + save 必须同进程（编辑态是 session 态）
-    let applied = blocking("调色写入任务异常", move || {
-        let changes = lumen::tone_to_recipe(&tone);
-        let applied = runtime.apply_recipe(&exe, &file_path, &changes);
-        let applied = match applied {
-            Ok(v) => v,
-            Err(e) => {
-                return Err(format!("应用 LUMEN RAW 调色失败: {}", e));
+    blocking("调色写入任务异常", move || {
+        let settings = db.load_settings()?;
+        let path = PathBuf::from(&file_path);
+
+        // 1) XMP（同步 IO、必做）。挪进阻塞线程池，避免同步文件写入阻塞 async 执行器。
+        crate::xmp::update_xmp_tone(
+            &path,
+            Some(tone.exposure),
+            Some(tone.highlights),
+            Some(tone.shadows),
+            Some(tone.temperature),
+            Some(tone.tint),
+            Some(tone.contrast),
+        )?;
+        let mut report = ToneWriteReport {
+            xmp_written: true,
+            ..Default::default()
+        };
+
+        // 用户主动选择「只写 XMP」：不是异常，静默返回（批量默认走这条）。
+        // 必须排在引擎可用性检查**之前** —— 否则批量默认模式会为每张照片
+        // 攒一条「引擎未启用」，前端汇总时变成 N 条同义提示。
+        if write_lumen == Some(false) {
+            return Ok::<_, String>(report);
+        }
+        if !settings.lumen_enabled {
+            report
+                .warnings
+                .push("LUMEN RAW 引擎未启用：只写入了 XMP，预览仍用 CSS 滤镜。".to_string());
+            return Ok(report);
+        }
+        let exe = match lumen::find_lumen_cli(&settings.lumen_cli_path) {
+            Some(e) => e,
+            None => {
+                report
+                    .warnings
+                    .push("未找到 lumen-cli：只写入了 XMP。".to_string());
+                return Ok(report);
             }
         };
-        // 落盘：不 save_project 的话调色下次就消失（session 不持久）
-        let project = runtime
-            .save_project(&exe, &file_path)
-            .map_err(|e| format!("保存 LUMEN RAW 工程失败: {}", e))?;
-        Ok::<_, String>((applied, project))
-    })
-    .await;
 
-    match applied {
-        Ok((_state, project)) => {
-            report.lumen_applied = true;
-            report.project_path = Some(project);
+        // 2) lumen：apply + save 必须同进程（编辑态是 session 态）
+        let changes = lumen::tone_to_recipe(&tone);
+        let applied = match runtime.apply_recipe(&exe, &file_path, &changes) {
+            Ok(v) => runtime
+                .save_project(&exe, &file_path)
+                .map(|project| (v, project))
+                .map_err(|e| format!("保存 LUMEN RAW 工程失败: {}", e)),
+            Err(e) => Err(format!("应用 LUMEN RAW 调色失败: {}", e)),
+        };
+
+        match applied {
+            Ok((_state, project)) => {
+                report.lumen_applied = true;
+                report.project_path = Some(project);
+            }
+            Err(e) => {
+                // XMP 已写成功 —— 不回滚，只如实报告
+                report.warnings.push(e);
+            }
         }
-        Err(e) => {
-            // XMP 已写成功 —— 不回滚，只如实报告
-            report.warnings.push(e);
-        }
-    }
-    Ok(report)
+        Ok(report)
+    })
+    .await
 }
 
 /// 统一调色读取：XMP（互操作真值）+ lumen 工程（渲染真值），并报告是否分歧。
@@ -127,39 +112,41 @@ pub async fn get_tone_state_cmd(
     state: State<'_, AppState>,
     file_path: String,
 ) -> Result<ToneState, String> {
-    let settings = state.db.load_settings()?;
-    let path = PathBuf::from(&file_path);
-    let xmp_tone = read_xmp_tone(&xmp::get_xmp_path(&path));
-
-    let mut result = ToneState {
-        tone: xmp_tone.clone(),
-        xmp_tone,
-        ..Default::default()
-    };
-
-    let Some(exe) = lumen_exe(&settings) else {
-        return Ok(result); // 不可用 → 零请求，沿用 XMP 读回的状态
-    };
+    let db = state.db.clone();
     let runtime = state.lumen.clone();
-    let lumen_tone = blocking_value("读取调色状态任务异常", move || {
-        runtime.read_project_tone(&exe, &file_path)
-    })
-    .await?;
 
-    match lumen_tone {
-        Some(t) => {
-            result.divergent = lumen::LumenRuntime::tone_diverges(&result.xmp_tone, &t);
-            // 引擎可用时以 lumen 为准（它决定实际渲染），分歧另行提示
-            result.tone = t.clone();
-            result.lumen_tone = Some(t);
-            result.lumen_available = true;
+    blocking("读取调色状态任务异常", move || {
+        let settings = db.load_settings()?;
+        let path = PathBuf::from(&file_path);
+        let xmp_tone = read_xmp_tone(&xmp::get_xmp_path(&path));
+
+        let mut result = ToneState {
+            tone: xmp_tone.clone(),
+            xmp_tone,
+            ..Default::default()
+        };
+
+        let Some(exe) = lumen_exe(&settings) else {
+            return Ok::<_, String>(result); // 不可用 → 零请求，沿用 XMP 读回的状态
+        };
+        let lumen_tone = runtime.read_project_tone(&exe, &file_path);
+
+        match lumen_tone {
+            Some(t) => {
+                result.divergent = lumen::LumenRuntime::tone_diverges(&result.xmp_tone, &t);
+                // 引擎可用时以 lumen 为准（它决定实际渲染），分歧另行提示
+                result.tone = t.clone();
+                result.lumen_tone = Some(t);
+                result.lumen_available = true;
+            }
+            None => {
+                // 没有 .lumen 工程 → 引擎是"在的但这张没调过色"，仍算可用
+                result.lumen_available = true;
+            }
         }
-        None => {
-            // 没有 .lumen 工程 → 引擎是"在的但这张没调过色"，仍算可用
-            result.lumen_available = true;
-        }
-    }
-    Ok(result)
+        Ok(result)
+    })
+    .await
 }
 
 /// 从 XMP 读回六滑杆（缺失按 0，与滑杆零点一致）。
