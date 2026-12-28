@@ -140,9 +140,13 @@ export interface ExportValidationInput {
   targetFolder: string;
   targetIsSourceDir: boolean;
   candidateCount: number;
+  /** 预计落盘文件数；copy/move 模式下为 0 时阻断提交（如只勾 RAW 但目录全是 JPG）。 */
+  expectedFileCount?: number;
+  /** 命名或子目录模板的前端校验错误。 */
+  templateError?: string | null;
   includeRaw: boolean;
   includeJpg: boolean;
-  /** 只有成片模式关心；复制模式传什么都不影响结果。 */
+  /** 只有成片模式关心；复制/移动模式传什么都不影响结果。 */
   lumenAvailable: boolean;
   lumenDetail?: string;
 }
@@ -159,11 +163,19 @@ export function buildValidationMessage(input: ExportValidationInput): string | n
   if (input.targetIsSourceDir) {
     return '导出目标不能是源照片所在目录，请另选一个目标文件夹';
   }
+  if (input.templateError) {
+    return input.templateError;
+  }
   if (input.candidateCount === 0) {
     return '当前导出范围内没有照片，请先给照片打星或标记保留。';
   }
-  if (input.mode === 'copy' && !input.includeRaw && !input.includeJpg) {
-    return '请至少勾选一种要复制的文件类型。';
+  if ((input.mode === 'copy' || input.mode === 'move') && !input.includeRaw && !input.includeJpg) {
+    return input.mode === 'move'
+      ? '请至少勾选一种要移动的文件类型。'
+      : '请至少勾选一种要复制的文件类型。';
+  }
+  if ((input.mode === 'copy' || input.mode === 'move') && input.expectedFileCount === 0) {
+    return '当前候选照片不包含所勾选的文件类型，预计导出 0 个文件，请调整勾选或导出范围。';
   }
   if (input.mode === 'render' && !input.lumenAvailable) {
     return `LUMEN RAW 引擎不可用：${

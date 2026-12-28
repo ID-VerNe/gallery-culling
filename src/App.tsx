@@ -8,7 +8,7 @@ import { BeforeAfterViewport } from './components/BeforeAfterViewport';
 import { SplitCompareViewport } from './components/SplitCompareViewport';
 import { TonalAdjuster } from './components/TonalAdjuster';
 import { BottomBar } from './components/BottomBar';
-import { BatchExportModal } from './components/BatchExportModal';
+import { BatchExportModal, type MovedFilesInfo } from './components/BatchExportModal';
 import { SettingsModal } from './components/SettingsModal';
 import { MetadataEditorModal } from './components/MetadataEditorModal';
 import { ShortcutHelpModal } from './components/ShortcutHelpModal';
@@ -201,6 +201,73 @@ function AppShell() {
       setGroups((prev) => prev.map((g) => (g.id === id ? { ...g, ...patch } : g)));
     },
     [],
+  );
+
+  /** 批量导出「原片移动」提交成功后，从当前网格集合中移除已移走的文件/照片组。 */
+  const handleFilesMoved = useCallback(
+    ({ movedGroups, includeRaw, includeJpg, outcome }: MovedFilesInfo) => {
+      const movedIds = new Set(movedGroups.map((g) => g.id));
+      const movedPaths =
+        outcome.movedPaths !== undefined ? new Set(outcome.movedPaths) : null;
+      const failedPaths = new Set(outcome.failed.map((f) => f.path));
+      const canFallbackWithoutMovedPaths =
+        movedPaths === null && outcome.skipped === 0;
+      const removedIds = new Set<string>();
+
+      setGroups((prev) => {
+        const next: PhotoGroupInfo[] = [];
+        for (const g of prev) {
+          if (!movedIds.has(g.id)) {
+            next.push(g);
+            continue;
+          }
+          const rawRemoved =
+            includeRaw &&
+            !!g.raw &&
+            (movedPaths !== null
+              ? movedPaths.has(g.raw.path)
+              : canFallbackWithoutMovedPaths && !failedPaths.has(g.raw.path));
+          const jpgRemoved =
+            includeJpg &&
+            !!g.jpg &&
+            (movedPaths !== null
+              ? movedPaths.has(g.jpg.path)
+              : canFallbackWithoutMovedPaths && !failedPaths.has(g.jpg.path));
+          const nextRaw = rawRemoved ? undefined : g.raw;
+          const nextJpg = jpgRemoved ? undefined : g.jpg;
+          if (!nextRaw && !nextJpg) {
+            removedIds.add(g.id);
+            continue;
+          }
+          next.push({
+            ...g,
+            raw: nextRaw,
+            jpg: nextJpg,
+            status: nextRaw && nextJpg ? 'COMPLETE' : nextRaw ? 'RAW_ONLY' : 'JPG_ONLY',
+            hasXmp: nextRaw ? g.hasXmp : false,
+            hasAcr: nextJpg ? g.hasAcr : false,
+          });
+        }
+        return next;
+      });
+
+      if (removedIds.size > 0) {
+        setSelectedIds((prev) => {
+          let changed = false;
+          const next = new Set<string>();
+          for (const id of prev) {
+            if (removedIds.has(id)) {
+              changed = true;
+            } else {
+              next.add(id);
+            }
+          }
+          return changed ? next : prev;
+        });
+        setPinnedId((prev) => (prev && removedIds.has(prev) ? null : prev));
+      }
+    },
+    [setGroups, setSelectedIds],
   );
 
   /**
@@ -1154,6 +1221,8 @@ function AppShell() {
         onError={(m) => toast.error(m)}
         filterMode={filterMode}
         queryParse={queryParse}
+        selectedIds={visibleSelectedIds}
+        onFilesMoved={handleFilesMoved}
       />
 
       {/* Settings Modal */}

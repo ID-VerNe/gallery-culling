@@ -235,3 +235,16 @@ describe('SplitCompareViewport —— 基准键位提示（issue #89）', () => 
     expect(screen.queryByRole('button', { name: /（Q 或 B）/ })).toBeNull();
   });
 });
+
+describe('SplitCompareViewport —— 嵌套子目录徽章展示', () => {
+  it('group.relativeDir 存在时在文件名旁显示子目录徽章，缺失时不渲染', () => {
+    renderSplit({
+      leftGroup: { ...withJpg('IMG_001'), relativeDir: 'Day1/CardA' },
+      rightGroup: withJpg('IMG_002'),
+    });
+
+    const badge = screen.getByText('Day1/CardA');
+    expect(badge).toBeInTheDocument();
+    expect(badge).toHaveAttribute('title', 'Day1/CardA');
+  });
+});

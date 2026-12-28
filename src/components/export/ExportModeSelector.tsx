@@ -10,7 +10,7 @@ import { EXPORT_MODES } from './exportConfig';
 import type { ExportMode } from '../../types';
 
 /** 展示顺序固定，不依赖对象键序（键序在不同引擎/转译下不保证稳定）。 */
-const MODE_ORDER: ExportMode[] = ['copy', 'render'];
+const MODE_ORDER: ExportMode[] = ['copy', 'move', 'render'];
 
 interface ExportModeSelectorProps {
   value: ExportMode;
@@ -25,7 +25,7 @@ export const ExportModeSelector: React.FC<ExportModeSelectorProps> = ({
 }) => (
   <fieldset>
     <legend className="text-white/80 font-medium mb-1.5">导出方式</legend>
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-background-base p-2.5 rounded border border-border-default">
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-background-base p-2.5 rounded border border-border-default">
       {MODE_ORDER.map((mode) => {
         const spec = EXPORT_MODES[mode];
         const inputId = `export-mode-${mode}`;

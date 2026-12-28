@@ -30,11 +30,20 @@ import { matchesFilter } from '../utils/filterMatch';
 import { matchesQuery, type QueryParseResult } from '../utils/queryMatch';
 import {
   DEFAULT_RENDER_QUALITY,
+  DEFAULT_SEQ_PADDING,
+  DEFAULT_SEQ_START,
   DEFAULT_WATERMARK_SIZE,
   RENDER_QUALITY_MAX,
   RENDER_QUALITY_MIN,
   clampQuality,
+  clampSeqPadding,
+  clampSeqStart,
 } from '../components/export/exportConfig';
+import {
+  resolveExportPreviewPath,
+  resolvePreviewSubdir,
+  validateTemplateInput,
+} from '../components/export/exportTemplates';
 import { normalizeDir, parentDirOf } from '../utils/pathNormalize';
 
 /** 无查询时的空解析结果（稳定引用，避免每次渲染新建）。 */
@@ -76,6 +85,8 @@ export interface UseExportFormOptions {
    */
   filterMode?: FilterMode;
   queryParse?: QueryParseResult;
+  /** 宫格当前多选的照片组 ID 集合；打开弹窗时若有有效多选则自动默认切到 `selected` 档。 */
+  selectedIds?: ReadonlySet<string>;
   /**
    * 是否启用派生计算（默认 `true`，保持既有调用方与单测兼容）。
    *
@@ -155,6 +166,20 @@ export interface ExportForm {
   watermarkSize: number;
   setWatermarkSize: (v: number) => void;
 
+  // —— 命名与子目录模板（复制 / 移动 / 成片共用）——
+  filenameTemplate: string;
+  setFilenameTemplate: (v: string) => void;
+  subfolderTemplate: string;
+  setSubfolderTemplate: (v: string) => void;
+  seqStart: number;
+  setSeqStart: (v: number) => void;
+  seqPadding: number;
+  setSeqPadding: (v: number) => void;
+  /** 模板校验错误（路径穿越、非法字符等）。 */
+  templateError: string | null;
+  /** 首张候选照片的实时输出相对路径预览。 */
+  previewPath: string | null;
+
   // —— 派生 ——
   candidates: PhotoGroupInfo[];
   /**
@@ -215,14 +240,25 @@ export function useExportForm({
   lumenDetail,
   filterMode = 'all',
   queryParse,
+  selectedIds,
   enabled = true,
 }: UseExportFormOptions): ExportForm {
+  const hasValidSelection = useMemo(
+    () =>
+      !!selectedIds &&
+      selectedIds.size > 0 &&
+      groups.some((g) => g.flag !== 'reject' && selectedIds.has(g.id)),
+    [groups, selectedIds],
+  );
+
   const [mode, setModeRaw] = useState<ExportMode>('copy');
   const [targetFolder, setTargetFolderRaw] = useState('');
   const [includeRaw, setIncludeRawRaw] = useState(true);
   const [includeJpg, setIncludeJpgRaw] = useState(true);
   const [overwrite, setOverwriteRaw] = useState(false);
-  const [filter, setFilterRaw] = useState<ExportFilterValue>(DEFAULT_EXPORT_FILTER);
+  const [filter, setFilterRaw] = useState<ExportFilterValue>(() =>
+    hasValidSelection ? 'selected' : DEFAULT_EXPORT_FILTER,
+  );
   const [renderFormat, setRenderFormatRaw] = useState<RenderFormat>('jpg');
   const [renderLongEdge, setRenderLongEdgeRaw] = useState(0);
   const [qualityText, setQualityTextRaw] = useState(String(DEFAULT_RENDER_QUALITY));
@@ -231,7 +267,26 @@ export function useExportForm({
   const [watermarkPreset, setWatermarkPresetRaw] =
     useState<WatermarkPresetName>('gallery');
   const [watermarkSize, setWatermarkSizeRaw] = useState(DEFAULT_WATERMARK_SIZE);
+  const [filenameTemplate, setFilenameTemplateRaw] = useState('');
+  const [subfolderTemplate, setSubfolderTemplateRaw] = useState('');
+  const [seqStart, setSeqStartRaw] = useState(DEFAULT_SEQ_START);
+  const [seqPadding, setSeqPaddingRaw] = useState(DEFAULT_SEQ_PADDING);
   const [resetSignal, setResetSignal] = useState(0);
+
+  // 每次弹窗由关 → 开时，如果当前存在非淘汰多选，则自动切到 `selected` 档；
+  // 如果当前处于 `selected` 档但已无有效多选，则回退到默认档。
+  const prevEnabledRef = useRef(enabled);
+  useLayoutEffect(() => {
+    const wasEnabled = prevEnabledRef.current;
+    prevEnabledRef.current = enabled;
+    if (enabled && !wasEnabled) {
+      if (hasValidSelection) {
+        setFilterRaw('selected');
+      } else {
+        setFilterRaw((cur) => (cur === 'selected' ? DEFAULT_EXPORT_FILTER : cur));
+      }
+    }
+  }, [enabled, hasValidSelection]);
 
   const bump = useCallback(() => setResetSignal((n) => n + 1), []);
 
@@ -254,6 +309,16 @@ export function useExportForm({
   const setWatermarkEnabled = useBumpingSetter(setWatermarkEnabledRaw, bump);
   const setWatermarkPreset = useBumpingSetter(setWatermarkPresetRaw, bump);
   const setWatermarkSize = useBumpingSetter(setWatermarkSizeRaw, bump);
+  const setFilenameTemplate = useBumpingSetter(setFilenameTemplateRaw, bump);
+  const setSubfolderTemplate = useBumpingSetter(setSubfolderTemplateRaw, bump);
+  const setSeqStart = useBumpingSetter(
+    useCallback((v: number) => setSeqStartRaw(clampSeqStart(v)), []),
+    bump,
+  );
+  const setSeqPadding = useBumpingSetter(
+    useCallback((v: number) => setSeqPaddingRaw(clampSeqPadding(v)), []),
+    bump,
+  );
 
   /**
    * 上一次 `enabled=true` 提交的派生快照。
@@ -277,8 +342,9 @@ export function useExportForm({
       matchesChips: (g) => matchesFilter(g, filterMode),
       matchesQuery: (g) => matchesQuery(g, parsed.terms),
       queryInvalid: parsed.errors.length > 0,
+      selectedIds,
     };
-  }, [enabled, filterMode, queryParse]);
+  }, [enabled, filterMode, queryParse, selectedIds]);
 
   // `resolveExportFilter` 返回配置表里的常量引用，所以下面这层 useMemo 依赖是稳定的。
   const activeFilter = resolveExportFilter(filter);
@@ -311,7 +377,7 @@ export function useExportForm({
    */
   const expectedFileCount = useMemo(() => {
     if (!enabled) return lastSnapshotRef.current.expectedFileCount;
-    if (mode !== 'copy') return candidates.length;
+    if (mode !== 'copy' && mode !== 'move') return candidates.length;
     return candidates.reduce((n, g) => {
       const raw = includeRaw && g.raw ? 1 : 0;
       const xmp = includeRaw && g.raw && g.hasXmp ? 1 : 0;
@@ -321,21 +387,55 @@ export function useExportForm({
     }, 0);
   }, [enabled, mode, candidates, includeRaw, includeJpg]);
 
+  const templateError = useMemo(
+    () => validateTemplateInput(filenameTemplate, subfolderTemplate),
+    [filenameTemplate, subfolderTemplate],
+  );
+
   /**
-   * 目标目录 = 任一候选的源目录 → 必须拦下（`fs::copy` 同路径会截断原片）。
-   * 用 `some` 早退，且不预先建 Set：候选量级在千张以内，可读性优先。
+   * 目标目录（含有效子目录） = 任一候选的源目录 → 必须拦下（`fs::copy` 同路径会截断原片）。
    */
   const targetIsSourceDir = useMemo(() => {
     if (!enabled) return lastSnapshotRef.current.targetIsSourceDir;
     const target = targetFolder.trim();
     if (!target) return false;
     const normalizedTarget = normalizeDir(target);
-    return candidates.some((g) =>
-      [g.jpg?.path, g.raw?.path].some(
-        (p) => p != null && normalizeDir(parentDirOf(p)) === normalizedTarget,
-      ),
-    );
-  }, [enabled, candidates, targetFolder]);
+    return candidates.some((g) => {
+      const subdir = resolvePreviewSubdir(g, subfolderTemplate, seqStart, seqPadding);
+      const effectiveTarget = subdir
+        ? normalizeDir(`${normalizedTarget}/${subdir}`)
+        : normalizedTarget;
+      return [g.jpg?.path, g.raw?.path].some(
+        (p) => p != null && normalizeDir(parentDirOf(p)) === effectiveTarget,
+      );
+    });
+  }, [enabled, candidates, targetFolder, subfolderTemplate, seqStart, seqPadding]);
+
+  const previewPath = useMemo(() => {
+    const first = candidates[0];
+    if (!first) return null;
+    return resolveExportPreviewPath({
+      group: first,
+      mode,
+      includeRaw,
+      includeJpg,
+      renderFormat,
+      filenameTemplate,
+      subfolderTemplate,
+      seqStart,
+      seqPadding,
+    });
+  }, [
+    candidates,
+    mode,
+    includeRaw,
+    includeJpg,
+    renderFormat,
+    filenameTemplate,
+    subfolderTemplate,
+    seqStart,
+    seqPadding,
+  ]);
 
   // 提交后同步更新快照：确保紧随其后的关闭渲染立即拿到最新计数，同时避免在 render 期间写 ref。
   useLayoutEffect(() => {
@@ -362,6 +462,8 @@ export function useExportForm({
         targetFolder,
         targetIsSourceDir,
         candidateCount: candidates.length,
+        expectedFileCount,
+        templateError,
         includeRaw,
         includeJpg,
         lumenAvailable,
@@ -372,6 +474,8 @@ export function useExportForm({
       targetFolder,
       targetIsSourceDir,
       candidates.length,
+      expectedFileCount,
+      templateError,
       includeRaw,
       includeJpg,
       lumenAvailable,
@@ -428,6 +532,16 @@ export function useExportForm({
     setWatermarkPreset,
     watermarkSize,
     setWatermarkSize,
+    filenameTemplate,
+    setFilenameTemplate,
+    subfolderTemplate,
+    setSubfolderTemplate,
+    seqStart,
+    setSeqStart,
+    seqPadding,
+    setSeqPadding,
+    templateError,
+    previewPath,
     candidates,
     expectedFileCount,
     targetIsSourceDir,

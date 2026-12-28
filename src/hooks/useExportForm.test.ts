@@ -92,6 +92,7 @@ describe('导出范围', () => {
       // D 是 reject + 3 星：星级够但已被淘汰，不得计入
       star3_plus: 1,
       raw_only: 3,
+      selected: 0,
       // 无查询、无 chips 时，「当前筛选结果」等价于「全部非淘汰」
       current_query: 4,
       all: 4,
@@ -547,6 +548,7 @@ describe('enabled 开关（弹窗关闭时跳过派生）', () => {
         pick_only: 0,
         star3_plus: 0,
         raw_only: 0,
+        selected: 0,
         current_query: 0,
         all: 0,
       });
@@ -633,6 +635,7 @@ describe('enabled 开关（弹窗关闭时跳过派生）', () => {
       pick_only: 1, // A
       star3_plus: 2, // B, F
       raw_only: 3, // A, B, C
+      selected: 0,
       current_query: 2, // B, F
       all: 5, // A, B, C, E, F
     });
@@ -727,5 +730,112 @@ describe('enabled 开关（弹窗关闭时跳过派生）', () => {
     } finally {
       spies.forEach((s) => s.mockRestore());
     }
+  });
+});
+
+describe('当前多选范围、零文件阻断、移动模式与模板校验', () => {
+  it('携带非淘汰 selectedIds 打开时自动默认切到 selected 档，并排除淘汰照片', () => {
+    const selectedIds = new Set(['C', 'D']); // C 非淘汰，D 为 reject
+    const { result } = renderHook(() =>
+      useExportForm({
+        groups,
+        lumenAvailable: true,
+        selectedIds,
+      }),
+    );
+
+    expect(result.current.filter).toBe('selected');
+    expect(result.current.countsByFilter.selected).toBe(1);
+    expect(result.current.candidates.map((g) => g.baseName)).toEqual(['C']);
+  });
+
+  it('仅含 JPG 的候选在只勾选 RAW 时 expectedFileCount === 0 并阻断 copy 与 move', () => {
+    const jpgOnly = [mk('E', { flag: 'pick', raw: false })];
+    const { result } = renderHook(() =>
+      useExportForm({ groups: jpgOnly, lumenAvailable: true }),
+    );
+    act(() => {
+      result.current.setTargetFolder('D:/out');
+      result.current.setIncludeRaw(true);
+      result.current.setIncludeJpg(false);
+    });
+
+    expect(result.current.expectedFileCount).toBe(0);
+    expect(result.current.canRun).toBe(false);
+    expect(result.current.validation).toContain('预计导出 0 个文件');
+
+    act(() => result.current.setMode('move'));
+    expect(result.current.canRun).toBe(false);
+    expect(result.current.validation).toContain('预计导出 0 个文件');
+  });
+
+  it('非法模板（.. / 绝对路径）阻断提交；合法模板实时产出预览路径', () => {
+    const nested = [
+      {
+        ...mk('A', { flag: 'pick', rating: 5 }),
+        relativeDir: 'Day1/CardA',
+        label: 'Red',
+        exif: { dateTime: '2026:05:10 12:00:00', cameraModel: 'Nikon Z8' },
+      },
+    ];
+    const { result } = renderHook(() =>
+      useExportForm({ groups: nested, lumenAvailable: true }),
+    );
+    act(() => {
+      result.current.setTargetFolder('D:/out');
+    });
+    // 默认保留 relativeDir
+    expect(result.current.previewPath).toBe('Day1/CardA/A.nef');
+
+    act(() => {
+      result.current.setSubfolderTemplate('../escape');
+    });
+    expect(result.current.templateError).not.toBeNull();
+    expect(result.current.canRun).toBe(false);
+
+    act(() => {
+      result.current.setSubfolderTemplate('{date}/{camera}');
+      result.current.setFilenameTemplate('{original}_{seq}_{rating}_{label}');
+      result.current.setSeqStart(7);
+      result.current.setSeqPadding(3);
+    });
+    expect(result.current.templateError).toBeNull();
+    expect(result.current.canRun).toBe(true);
+    expect(result.current.previewPath).toBe('2026-05-10/Nikon Z8/A_007_5s_Red.nef');
+
+    // 缺省 EXIF / 星级 / 色标时的回退值必须与 Rust 后端完全一致
+    const bare: PhotoGroupInfo[] = [
+      {
+        ...mk('IMG_0401', { flag: 'pick', rating: 0 }),
+        label: '',
+        jpg: { name: 'IMG_0401.jpg', extension: 'jpg', path: 'D:/src/IMG_0401.jpg', size: 1, mtime: 1 },
+        raw: undefined,
+      },
+    ];
+    const { result: bareResult } = renderHook(() =>
+      useExportForm({ groups: bare, lumenAvailable: true }),
+    );
+    act(() => {
+      bareResult.current.setSubfolderTemplate('{date}/{camera}');
+      bareResult.current.setFilenameTemplate('{original}_{rating}_{label}');
+    });
+    expect(bareResult.current.previewPath).toBe('unknown-date/Unknown/IMG_0401_0s_None.jpg');
+  });
+
+  it('嵌套相对子目录与目标目录拼接后命中源目录时拦截 targetIsSourceDir', () => {
+    const nested: PhotoGroupInfo[] = [
+      {
+        ...mk('A', { flag: 'pick' }),
+        relativeDir: 'JPG',
+        jpg: { name: 'A.jpg', extension: 'jpg', path: 'D:/shoot/JPG/A.jpg', size: 1, mtime: 1 },
+        raw: undefined,
+      },
+    ];
+    const { result } = renderHook(() =>
+      useExportForm({ groups: nested, lumenAvailable: true }),
+    );
+    act(() => result.current.setTargetFolder('D:/shoot'));
+    expect(result.current.targetIsSourceDir).toBe(true);
+    expect(result.current.canRun).toBe(false);
   });
 });

@@ -9,6 +9,7 @@ import type {
   BatchMetadataResult,
   CullFlag,
   ExportItem,
+  ExportNamingOptions,
   ExportOutcome,
   FolderProbe,
   FolderScanResult,
@@ -217,13 +218,23 @@ export const api = {
     includeRaw: boolean,
     includeJpg: boolean,
     overwrite = false,
+    options?: {
+      moveFiles?: boolean;
+      naming?: ExportNamingOptions | null;
+    },
   ): Promise<ExportOutcome> => {
+    const hasNaming =
+      options?.naming != null &&
+      (Boolean(options.naming.filenameTemplate?.trim()) ||
+        Boolean(options.naming.subfolderTemplate?.trim()));
     return await invoke<ExportOutcome>('batch_export_cmd', {
       items,
       targetFolder,
       includeRaw,
       includeJpg,
       overwrite,
+      ...(options?.moveFiles ? { moveFiles: true } : {}),
+      ...(hasNaming ? { naming: options!.naming } : {}),
     });
   },
 
@@ -247,7 +258,12 @@ export const api = {
     quality: number,
     overwrite = false,
     watermark?: WatermarkOptions | null,
+    naming?: ExportNamingOptions | null,
   ): Promise<ExportOutcome> => {
+    const hasNaming =
+      naming != null &&
+      (Boolean(naming.filenameTemplate?.trim()) ||
+        Boolean(naming.subfolderTemplate?.trim()));
     return await invoke<ExportOutcome>('batch_render_export_cmd', {
       items,
       targetFolder,
@@ -258,6 +274,7 @@ export const api = {
       quality,
       overwrite,
       ...(watermark != null && watermark.enabled ? { watermark } : {}),
+      ...(hasNaming ? { naming } : {}),
     });
   },
 

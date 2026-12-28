@@ -236,6 +236,42 @@ describe('buildValidationMessage', () => {
   it('复制模式：引擎不可用不影响', () => {
     expect(buildValidationMessage({ ...base, lumenAvailable: false })).toBeNull();
   });
+
+  it('复制/移动模式：expectedFileCount === 0 时阻断提交', () => {
+    expect(
+      buildValidationMessage({ ...base, expectedFileCount: 0 }),
+    ).toContain('预计导出 0 个文件');
+    expect(
+      buildValidationMessage({ ...base, mode: 'move', expectedFileCount: 0 }),
+    ).toContain('预计导出 0 个文件');
+  });
+
+  it('移动模式：类型全不选返回移动文案', () => {
+    expect(
+      buildValidationMessage({
+        ...base,
+        mode: 'move',
+        includeRaw: false,
+        includeJpg: false,
+      }),
+    ).toBe('请至少勾选一种要移动的文件类型。');
+  });
+
+  it('模板校验错误优先于候选/类型检查返回', () => {
+    expect(
+      buildValidationMessage({ ...base, templateError: '子目录模板不能包含 ..' }),
+    ).toBe('子目录模板不能包含 ..');
+  });
+
+  it('移动模式结果文案使用「移动完成 / 已移动」', () => {
+    const r = buildOutcomeMessage({
+      mode: 'move',
+      outcome: outcome({ exported: 2 }),
+      targetFolder: 'D:/moved',
+    });
+    expect(r.message).toBe('移动完成：已移动 2 个。（目标：D:/moved）');
+    expect(r.failed).toBe(false);
+  });
 });
 
 describe('clampQuality', () => {

@@ -1,6 +1,12 @@
 import React, { useId } from 'react';
-import { FolderOpen, Download } from 'lucide-react';
-import { ExportItem, FilterMode, PhotoGroupInfo } from '../types';
+import { FolderOpen, Download, AlertTriangle } from 'lucide-react';
+import {
+  ExportItem,
+  ExportNamingOptions,
+  ExportOutcome,
+  FilterMode,
+  PhotoGroupInfo,
+} from '../types';
 import { api } from '../services/api';
 import { Modal } from './Modal';
 import { TaskProgressBar } from './TaskProgressBar';
@@ -10,6 +16,7 @@ import { useActivity, useTaskMutex } from '../hooks/useTaskMutex';
 import { CopyOptions } from './export/CopyOptions';
 import { RenderOptions } from './export/RenderOptions';
 import { WatermarkOptions } from './export/WatermarkOptions';
+import { NamingOptions } from './export/NamingOptions';
 import { OverwriteToggle } from './export/OverwriteToggle';
 import { ExportModeSelector } from './export/ExportModeSelector';
 import { LumenGateNotice, type LumenGateStatus } from './export/LumenGateNotice';
@@ -17,6 +24,13 @@ import { ExportResultPanel } from './export/ExportResultPanel';
 import { EXPORT_FILTERS } from './export/exportFilters';
 import { EXPORT_MODES, formatUsesWatermark } from './export/exportConfig';
 import type { QueryParseResult } from '../utils/queryMatch';
+
+export interface MovedFilesInfo {
+  movedGroups: PhotoGroupInfo[];
+  includeRaw: boolean;
+  includeJpg: boolean;
+  outcome: ExportOutcome;
+}
 
 interface BatchExportModalProps {
   isOpen: boolean;
@@ -38,6 +52,10 @@ interface BatchExportModalProps {
    */
   filterMode?: FilterMode;
   queryParse?: QueryParseResult;
+  /** 宫格当前多选的照片组 ID 集合。 */
+  selectedIds?: ReadonlySet<string>;
+  /** 移动模式提交成功后通知宿主移除/刷新受影响的网格项。 */
+  onFilesMoved?: (info: MovedFilesInfo) => void;
 }
 
 /**
@@ -60,6 +78,8 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
   onError,
   filterMode,
   queryParse,
+  selectedIds,
+  onFilesMoved,
 }) => {
   /** D8：把错误文案与输入框关联，读屏聚焦输入时也能读到。 */
   const folderErrorId = useId();
@@ -74,6 +94,7 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
     lumenDetail,
     filterMode,
     queryParse,
+    selectedIds,
     enabled: isOpen,
   });
   const run = useExportRun({
@@ -93,35 +114,54 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
   useActivity(activity, isExporting);
   const blockedReason = mutex.blockReason(activity);
   const spec = EXPORT_MODES[form.mode];
-  /** 复制模式下「组」与「文件」不是一回事，只有真的不等时才补一句，避免噪音。 */
+  /** 复制/移动模式下「组」与「文件」不是一回事，只有真的不等时才补一句，避免噪音。 */
   const showFileCount =
-    form.mode === 'copy' && form.expectedFileCount !== form.candidates.length;
+    (form.mode === 'copy' || form.mode === 'move') &&
+    form.expectedFileCount !== form.candidates.length;
 
   const handleExport = async () => {
     // 按钮在 validation / 互斥阻塞时就是 disabled，正常路径走不到这里。
     // 保留这道闸是因为 `run` 一旦发出就是一次真实写盘 —— 宁可多挡一次。
     if (form.validation || blockedReason) return;
 
-    const items: ExportItem[] = form.candidates.map((g) => ({
+    const candidatesSnapshot = form.candidates;
+    const items: ExportItem[] = candidatesSnapshot.map((g) => ({
       baseName: g.baseName,
       jpgPath: g.jpg?.path,
       rawPath: g.raw?.path,
+      ...(g.relativeDir ? { relativeDir: g.relativeDir } : {}),
+      ...(g.exif?.dateTime ? { dateTime: g.exif.dateTime } : {}),
+      ...(g.exif?.cameraModel ? { cameraModel: g.exif.cameraModel } : {}),
+      ...(g.rating > 0 ? { rating: g.rating } : {}),
+      ...(g.label ? { label: g.label } : {}),
     }));
+
+    const hasNaming =
+      form.filenameTemplate.trim().length > 0 ||
+      form.subfolderTemplate.trim().length > 0;
+    const naming: ExportNamingOptions | null = hasNaming
+      ? {
+          ...(form.filenameTemplate.trim()
+            ? { filenameTemplate: form.filenameTemplate.trim() }
+            : {}),
+          ...(form.subfolderTemplate.trim()
+            ? { subfolderTemplate: form.subfolderTemplate.trim() }
+            : {}),
+          seqStart: form.seqStart,
+          seqPadding: form.seqPadding,
+        }
+      : null;
+
+    const isMove = form.mode === 'move';
+    const exportOpts =
+      isMove || naming ? { ...(isMove ? { moveFiles: true } : {}), ...(naming ? { naming } : {}) } : undefined;
 
     // 全组件唯一的模式分叉：调不同的命令，产出同一种 outcome。
     // 之后的进度、取消、结果文案全部共用。
     await run.run({
       invoke:
-        form.mode === 'copy'
+        form.mode === 'render'
           ? () =>
-              api.batchExport(
-                items,
-                form.targetFolder,
-                form.includeRaw,
-                form.includeJpg,
-                form.overwrite,
-              )
-          : () =>
               api.batchRenderExport(
                 items,
                 form.targetFolder,
@@ -139,8 +179,30 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
                       size: form.watermarkSize,
                     }
                   : null,
+                ...(naming ? [naming] : []),
+              )
+          : () =>
+              api.batchExport(
+                items,
+                form.targetFolder,
+                form.includeRaw,
+                form.includeJpg,
+                form.overwrite,
+                ...(exportOpts ? [exportOpts] : []),
               ),
       targetFolder: form.targetFolder,
+      onCompleted: isMove
+        ? (outcome) => {
+            if (outcome.exported > 0) {
+              onFilesMoved?.({
+                movedGroups: candidatesSnapshot,
+                includeRaw: form.includeRaw,
+                includeJpg: form.includeJpg,
+                outcome,
+              });
+            }
+          }
+        : undefined,
     });
   };
 
@@ -163,10 +225,8 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
       isOpen={isOpen}
       onClose={onClose}
       title="批量挑选导出"
-      // E-04：范围档作用于**全部已扫描照片**，与左侧筛选/多选无关。
-      // 不说清楚，用户会以为「我筛出来的那几张」就是导出范围。
-      subtitle="导出范围基于全部已扫描照片，不受左侧筛选与多选影响"
-      maxWidth="max-w-lg"
+      subtitle="按所选范围导出全部已扫描照片，也可直接选择「当前多选」或「当前筛选结果」"
+      maxWidth="max-w-xl"
       // D2：导出进行中拦截关闭路径（X / Esc），配合下方禁用的「关闭」按钮，
       // 避免用户误以为「关闭 = 取消导出」。
       disableClose={isExporting}
@@ -309,14 +369,28 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
       </fieldset>
 
       {/* 4. 模式专属选项：同一位置互换，用户不会看到两套并存 */}
-      {form.mode === 'copy' ? (
-        <CopyOptions
-          includeRaw={form.includeRaw}
-          includeJpg={form.includeJpg}
-          onChangeRaw={form.setIncludeRaw}
-          onChangeJpg={form.setIncludeJpg}
-          disabled={isExporting}
-        />
+      {form.mode === 'copy' || form.mode === 'move' ? (
+        <>
+          {form.mode === 'move' && (
+            <div
+              role="note"
+              className="flex items-start gap-2 rounded border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] leading-snug text-amber-200"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-300" aria-hidden="true" />
+              <span>
+                移动模式将在文件全部成功写入目标目录后删除源目录中的对应文件（含 XMP / ACR 旁车）；若中途取消则源文件全部保留。
+              </span>
+            </div>
+          )}
+          <CopyOptions
+            mode={form.mode}
+            includeRaw={form.includeRaw}
+            includeJpg={form.includeJpg}
+            onChangeRaw={form.setIncludeRaw}
+            onChangeJpg={form.setIncludeJpg}
+            disabled={isExporting}
+          />
+        </>
       ) : (
         <>
           <RenderOptions
@@ -357,14 +431,29 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
         </>
       )}
 
-      {/* 5. 覆盖策略：两种模式共用的修饰项 */}
+      {/* 5. 命名与子目录模板（可选折叠区，复制 / 移动 / 成片共用） */}
+      <NamingOptions
+        filenameTemplate={form.filenameTemplate}
+        subfolderTemplate={form.subfolderTemplate}
+        seqStart={form.seqStart}
+        seqPadding={form.seqPadding}
+        onChangeFilenameTemplate={form.setFilenameTemplate}
+        onChangeSubfolderTemplate={form.setSubfolderTemplate}
+        onChangeSeqStart={form.setSeqStart}
+        onChangeSeqPadding={form.setSeqPadding}
+        templateError={form.templateError}
+        previewPath={form.previewPath}
+        disabled={isExporting}
+      />
+
+      {/* 6. 覆盖策略：所有模式共用的修饰项 */}
       <OverwriteToggle
         checked={form.overwrite}
         onChange={form.setOverwrite}
         disabled={isExporting}
       />
 
-      {/* 6. 进度 + 取消（M-05） */}
+      {/* 7. 进度 + 取消（M-05） + 卡死强制结束（E2） */}
       <TaskProgressBar
         isRunning={isExporting}
         processed={run.progress?.processed ?? 0}
@@ -373,6 +462,8 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
         current={run.progress?.current}
         onCancel={run.cancel}
         cancelRequested={run.cancelRequested}
+        cancelStalled={run.cancelStalled}
+        onForceFinish={run.forceFinish}
         className="bg-background-base border border-border-default rounded p-2.5"
       />
 

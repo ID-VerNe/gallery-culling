@@ -6,6 +6,7 @@
 //! 契约：`ExportOutcome` 的字段名（尤其 `cancelled`）是与前端约定死的，
 //! 改名会静默破坏前端读数。
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,6 +44,7 @@ pub struct ExportFailure {
 
 /// 批量导出结果。**这是与前端约定好的固定契约，字段名不要改。**
 #[derive(Debug, serde::Serialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct ExportOutcome {
     /// 本次真正复制成功的文件数
     pub exported: usize,
@@ -53,6 +55,9 @@ pub struct ExportOutcome {
     /// 是否因用户取消而提前结束（字段名固定为 `cancelled`，勿改成 `canceled`）。
     /// 策略 3 下取消 = 目标目录零新增文件（临时目录被整体删除）。
     pub cancelled: bool,
+    /// 原片移动模式中实际已被删除的源文件路径列表（不含被跳过或删除失败的源文件）。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub moved_paths: Vec<String>,
 }
 
 /// 导出清单里的一项（记录每个源文件的最终处置）。
@@ -188,8 +193,290 @@ pub const EXPORT_MANIFEST_NAME: &str = ".gallery-export.json";
 /// 临时目录前缀：`target/.gallery-export-tmp-<uuid>/`。
 pub const EXPORT_TMP_PREFIX: &str = ".gallery-export-tmp-";
 
+/// 导出命名与子目录模板选项（可选，缺省保持原文件名与源子目录）。
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportNamingOptions {
+    #[serde(default)]
+    pub filename_template: String,
+    #[serde(default)]
+    pub subfolder_template: String,
+    #[serde(default = "default_seq_start")]
+    pub seq_start: u32,
+    #[serde(default = "default_seq_padding")]
+    pub seq_padding: u32,
+}
+
+fn default_seq_start() -> u32 {
+    1
+}
+
+fn default_seq_padding() -> u32 {
+    4
+}
+
+fn has_windows_drive_prefix(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
+fn has_invalid_path_char(s: &str) -> bool {
+    s.chars()
+        .any(|c| matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') || c < '\x20')
+}
+
+/// 校验相对子目录路径（`relative_dir` 或解析后的子目录模板），防路径穿越（CWE-22）。
+///
+/// 仅接受干净的相对 `Component::Normal` 段：拒绝空段、NUL 字节、前后斜杠、
+/// 盘符前缀、`.`、`..` 及非法路径字符。空串返回空 `PathBuf`（表示目标根目录）。
+pub fn validate_relative_dir(rel_dir: &str) -> Result<PathBuf, String> {
+    if rel_dir.is_empty() {
+        return Ok(PathBuf::new());
+    }
+    if rel_dir.contains('\0') {
+        return Err("无效的子目录路径：不能包含空字符".to_string());
+    }
+    if rel_dir.starts_with('/')
+        || rel_dir.starts_with('\\')
+        || rel_dir.ends_with('/')
+        || rel_dir.ends_with('\\')
+    {
+        return Err(format!(
+            "无效的子目录路径「{}」：必须为相对路径且不能以路径分隔符开头或结尾",
+            rel_dir
+        ));
+    }
+
+    let mut clean = PathBuf::new();
+    for seg in rel_dir.split(['/', '\\']) {
+        if seg.is_empty() {
+            return Err(format!("无效的子目录路径「{}」：包含空的路径段", rel_dir));
+        }
+        if matches!(seg, "." | "..") || has_windows_drive_prefix(seg) {
+            return Err(format!(
+                "无效的子目录路径「{}」：不能包含盘符或目录引用（. / ..）",
+                rel_dir
+            ));
+        }
+        if has_invalid_path_char(seg) {
+            return Err(format!("无效的子目录路径「{}」：包含非法路径字符", rel_dir));
+        }
+        let mut components = Path::new(seg).components();
+        match (components.next(), components.next()) {
+            (Some(Component::Normal(_)), None) => clean.push(seg),
+            _ => {
+                return Err(format!(
+                    "无效的子目录路径「{}」：仅允许普通相对目录名",
+                    rel_dir
+                ));
+            }
+        }
+    }
+    Ok(clean)
+}
+
+/// 在暂存开始前校验用户输入的命名模板与子目录模板（CWE-22 防线）。
+pub fn validate_template_inputs(naming: &ExportNamingOptions) -> Result<(), String> {
+    let fname = naming.filename_template.trim();
+    if !fname.is_empty()
+        && (fname.contains('\0')
+            || fname.contains('/')
+            || fname.contains('\\')
+            || fname.contains("..")
+            || has_windows_drive_prefix(fname)
+            || has_invalid_path_char(fname)
+            || matches!(fname, "." | ".."))
+    {
+        return Err(
+            "文件名模板包含非法路径字符或目录引用（如 ..、/、\\、:），请修改后重试".to_string(),
+        );
+    }
+
+    let sub = naming.subfolder_template.trim();
+    if !sub.is_empty() {
+        validate_relative_dir(sub).map_err(|e| format!("子目录模板无效：{}，请修改后重试", e))?;
+    }
+    Ok(())
+}
+
+fn sanitize_token_value(raw: &str, fallback: &str) -> String {
+    let sanitized: String = raw
+        .trim()
+        .chars()
+        .map(|c| {
+            if matches!(
+                c,
+                '/' | '\\' | '\0' | '<' | '>' | ':' | '"' | '|' | '?' | '*'
+            ) || c < '\x20'
+            {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = sanitized.trim_matches(|c| c == '.' || c == ' ');
+    if trimmed.is_empty() || matches!(trimmed, "." | "..") {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn format_date_str(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.len() < 10 {
+        return None;
+    }
+    let prefix = &trimmed[..10];
+    let bytes = prefix.as_bytes();
+    if bytes[0..4].iter().all(|b| b.is_ascii_digit())
+        && matches!(bytes[4], b':' | b'-' | b'/')
+        && bytes[5..7].iter().all(|b| b.is_ascii_digit())
+        && matches!(bytes[7], b':' | b'-' | b'/')
+        && bytes[8..10].iter().all(|b| b.is_ascii_digit())
+    {
+        return Some(format!(
+            "{}-{}-{}",
+            &prefix[0..4],
+            &prefix[5..7],
+            &prefix[8..10]
+        ));
+    }
+    None
+}
+
+fn resolve_date_token(item: &ExportItem) -> String {
+    if let Some(dt) = item.date_time.as_deref().and_then(format_date_str) {
+        return dt;
+    }
+    if let Some(exif) = crate::scanner::read_exif_preferring_jpg(
+        item.jpg_path.as_deref().map(Path::new),
+        item.raw_path.as_deref().map(Path::new),
+    ) {
+        if let Some(dt) = exif.date_time.as_deref().and_then(format_date_str) {
+            return dt;
+        }
+    }
+    "unknown-date".to_string()
+}
+
+fn resolve_camera_token(item: &ExportItem) -> String {
+    if let Some(cam) = item
+        .camera_model
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
+        return sanitize_token_value(cam, "Unknown");
+    }
+    if let Some(exif) = crate::scanner::read_exif_preferring_jpg(
+        item.jpg_path.as_deref().map(Path::new),
+        item.raw_path.as_deref().map(Path::new),
+    ) {
+        if let Some(cam) = exif
+            .camera_model
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            return sanitize_token_value(cam, "Unknown");
+        }
+    }
+    "Unknown".to_string()
+}
+
+fn apply_template_tokens(
+    template: &str,
+    item: &ExportItem,
+    idx: usize,
+    seq_start: u32,
+    seq_padding: u32,
+) -> String {
+    let mut out = template.to_string();
+    if out.contains("{date}") {
+        out = out.replace("{date}", &resolve_date_token(item));
+    }
+    if out.contains("{seq}") {
+        let num = u64::from(seq_start) + idx as u64;
+        let width = seq_padding.clamp(1, 8) as usize;
+        out = out.replace("{seq}", &format!("{:0width$}", num, width = width));
+    }
+    if out.contains("{camera}") {
+        out = out.replace("{camera}", &resolve_camera_token(item));
+    }
+    if out.contains("{original}") {
+        let orig = sanitize_token_value(&item.base_name, "photo");
+        out = out.replace("{original}", &orig);
+    }
+    if out.contains("{rating}") {
+        out = out.replace("{rating}", &format!("{}s", item.rating.unwrap_or(0)));
+    }
+    if out.contains("{label}") {
+        let label = item
+            .label
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| sanitize_token_value(s, "None"))
+            .unwrap_or_else(|| "None".to_string());
+        out = out.replace("{label}", &label);
+    }
+    out
+}
+
+fn resolve_item_sub_dir(
+    item: &ExportItem,
+    idx: usize,
+    naming: Option<&ExportNamingOptions>,
+) -> Result<PathBuf, String> {
+    if let Some(opts) = naming {
+        let sub_tpl = opts.subfolder_template.trim();
+        if !sub_tpl.is_empty() {
+            let resolved =
+                apply_template_tokens(sub_tpl, item, idx, opts.seq_start, opts.seq_padding);
+            return validate_relative_dir(&resolved);
+        }
+    }
+    match item.relative_dir.as_deref() {
+        Some(rel) => validate_relative_dir(rel),
+        None => Ok(PathBuf::new()),
+    }
+}
+
+fn resolve_item_stem(
+    item: &ExportItem,
+    idx: usize,
+    sub_dir: &Path,
+    naming: Option<&ExportNamingOptions>,
+    claimed_stems: &mut HashSet<(PathBuf, String)>,
+) -> Result<Option<String>, String> {
+    let Some(opts) = naming else {
+        return Ok(None);
+    };
+    let tpl = opts.filename_template.trim();
+    if tpl.is_empty() {
+        return Ok(None);
+    }
+    let resolved = apply_template_tokens(tpl, item, idx, opts.seq_start, opts.seq_padding)
+        .trim()
+        .to_string();
+    validate_export_base_name(&resolved)?;
+    if has_invalid_path_char(&resolved) {
+        return Err(format!(
+            "无效的导出文件名「{}」：包含非法路径字符，请检查命名模板后重试",
+            resolved
+        ));
+    }
+    let mut candidate = resolved.clone();
+    let mut suffix = 2usize;
+    while !claimed_stems.insert((sub_dir.to_path_buf(), candidate.to_lowercase())) {
+        candidate = format!("{}_{}", resolved, suffix);
+        suffix += 1;
+    }
+    Ok(Some(candidate))
+}
+
 /// 暂存到临时目录、等待原子搬迁的一个文件。
 struct StagedFile {
+    src: PathBuf,
     tmp: PathBuf,
     dst: PathBuf,
     /// 对应 `manifest` 中那一项的下标，搬迁失败/取消时回写结果。
@@ -201,10 +488,12 @@ struct ExportStaging {
     outcome: ExportOutcome,
     manifest: Vec<ExportManifestItem>,
     staged: Vec<StagedFile>,
+    /// 批次内已占用的目标路径集合（纵深防御：即使出现重复输入也绝不覆盖同一 tmp 路径）。
+    claimed_dsts: HashSet<PathBuf>,
     /// 清单里「成功」那一项的 `result` 取值。
     ///
-    /// 复制用 `copied`、渲染用 `rendered` —— 刻意不复用同一个词：用户在清单里
-    /// 要能一眼看出这批文件是原样拷来的，还是按 `.lumen` 重新渲出来的。
+    /// 复制用 `copied`、移动用 `moved`、渲染用 `rendered` —— 刻意不复用同一个词：
+    /// 用户在清单里要能一眼看出这批文件是原样拷来、移动来，还是按 `.lumen` 重新渲出来的。
     success_result: &'static str,
 }
 
@@ -214,25 +503,30 @@ impl Default for ExportStaging {
             outcome: ExportOutcome::default(),
             manifest: Vec::new(),
             staged: Vec::new(),
+            claimed_dsts: HashSet::new(),
             success_result: "copied",
         }
     }
 }
 
 impl ExportStaging {
-    /// 把一个源文件预备进临时目录（**不碰目标名**）。
+    /// 把一个源文件预备进临时目录（**不碰目标名**，且绝不在 `target_dir` 创建子目录）。
     ///
     /// - 源不存在 → 跳过（沿用既有"只复制存在文件"语义）；
+    /// - 批次内目标路径冲突 → 计入 `failed`（防纵深覆盖）；
     /// - 目标已存在同名文件且 `overwrite == false` → 计入 `skipped`，**不覆盖**
     ///   （保护用户已有文件）；`overwrite == true` 时照常暂存，替换发生在提交阶段；
     /// - `fs::copy` 失败 → 计入 `failed`。
     ///
     /// 注意：`overwrite` 只影响「要不要暂存」，**不影响取消语义** —— 暂存阶段
-    /// 从不碰目标目录里的既有文件，所以取消依然是零污染。
+    /// 从不碰目标目录里的既有文件或子目录，所以取消依然是零污染。
     /// 返回被推入清单的条目下标（`Some`）；源不存在 / 无文件名时没推条目，返回 `None`。
+    #[allow(clippy::too_many_arguments)]
     fn stage(
         &mut self,
         src: &Path,
+        rel_dir: &Path,
+        custom_stem: Option<&str>,
         tmp_dir: &Path,
         target_dir: &Path,
         overwrite: bool,
@@ -240,12 +534,45 @@ impl ExportStaging {
         if !src.exists() {
             return None;
         }
-        let Some(name) = src.file_name() else {
-            return None;
+        let file_name: std::ffi::OsString = match custom_stem {
+            Some(stem) => match src.extension() {
+                Some(ext) => {
+                    let mut os = std::ffi::OsString::from(stem);
+                    os.push(".");
+                    os.push(ext);
+                    os
+                }
+                None => std::ffi::OsString::from(stem),
+            },
+            None => src.file_name()?.to_os_string(),
         };
-        let dst = target_dir.join(name);
+        let dst = if rel_dir.as_os_str().is_empty() {
+            target_dir.join(&file_name)
+        } else {
+            target_dir.join(rel_dir).join(&file_name)
+        };
         let src_str = src.to_string_lossy().to_string();
         let dst_str = dst.to_string_lossy().to_string();
+
+        if !self.claimed_dsts.insert(dst.clone()) {
+            let reason = "目标路径与本批次其他文件冲突，已跳过以防覆盖".to_string();
+            self.outcome.failed.push(ExportFailure {
+                path: src_str.clone(),
+                reason: reason.clone(),
+            });
+            let idx = self.manifest.len();
+            self.manifest.push(ExportManifestItem {
+                src: src_str,
+                dst: dst_str,
+                result: "failed".to_string(),
+                error: Some(reason),
+                watermark: None,
+                warning: None,
+                copied_acr: false,
+            });
+            return Some(idx);
+        }
+
         if dst.exists() && !overwrite {
             self.outcome.skipped += 1;
             let idx = self.manifest.len();
@@ -260,11 +587,37 @@ impl ExportStaging {
             });
             return Some(idx);
         }
-        let tmp = tmp_dir.join(name);
+
+        let tmp = if rel_dir.as_os_str().is_empty() {
+            tmp_dir.join(&file_name)
+        } else {
+            tmp_dir.join(rel_dir).join(&file_name)
+        };
+        if let Some(parent) = tmp.parent() {
+            if let Err(e) = fs::create_dir_all(parent) {
+                self.outcome.failed.push(ExportFailure {
+                    path: src_str.clone(),
+                    reason: e.to_string(),
+                });
+                let idx = self.manifest.len();
+                self.manifest.push(ExportManifestItem {
+                    src: src_str,
+                    dst: dst_str,
+                    result: "failed".to_string(),
+                    error: Some(e.to_string()),
+                    watermark: None,
+                    warning: None,
+                    copied_acr: false,
+                });
+                return Some(idx);
+            }
+        }
+
         match fs::copy(src, &tmp) {
             Ok(_) => {
                 let manifest_idx = self.manifest.len();
                 self.staged.push(StagedFile {
+                    src: src.to_path_buf(),
                     tmp,
                     dst,
                     manifest_idx,
@@ -317,6 +670,7 @@ impl ExportStaging {
     ) {
         let manifest_idx = self.manifest.len();
         self.staged.push(StagedFile {
+            src: src.to_path_buf(),
             tmp: tmp.to_path_buf(),
             dst: dst.to_path_buf(),
             manifest_idx,
@@ -358,11 +712,31 @@ impl ExportStaging {
     /// 覆盖模式下这里会替换目标目录里的同名文件：`fs::rename` 在 Unix 是
     /// `rename(2)`、在 Windows 是带 `MOVEFILE_REPLACE_EXISTING` 的 `MoveFileEx`，
     /// 两者都原子地替换已存在的目标，不会出现「删了旧的、新的还没到」的空窗。
-    fn commit(&mut self) {
+    ///
+    /// 目标子目录仅在此处创建，保证取消时目标目录零新增子目录。
+    /// 若 `move_files == true`，仅在对应文件成功提交到目标路径后才删除原文件（commit-before-delete）。
+    fn commit(&mut self, move_files: bool) {
         let staged = std::mem::take(&mut self.staged);
+        let mut committed_sources: Vec<(PathBuf, usize)> = Vec::new();
         for f in staged {
+            if let Some(parent) = f.dst.parent() {
+                if let Err(e) = fs::create_dir_all(parent) {
+                    self.outcome.failed.push(ExportFailure {
+                        path: f.dst.to_string_lossy().to_string(),
+                        reason: e.to_string(),
+                    });
+                    self.manifest[f.manifest_idx].result = "failed".to_string();
+                    self.manifest[f.manifest_idx].error = Some(e.to_string());
+                    continue;
+                }
+            }
             match fs::rename(&f.tmp, &f.dst) {
-                Ok(_) => self.outcome.exported += 1,
+                Ok(_) => {
+                    self.outcome.exported += 1;
+                    if move_files {
+                        committed_sources.push((f.src, f.manifest_idx));
+                    }
+                }
                 Err(e) => {
                     self.outcome.failed.push(ExportFailure {
                         path: f.dst.to_string_lossy().to_string(),
@@ -370,6 +744,26 @@ impl ExportStaging {
                     });
                     self.manifest[f.manifest_idx].result = "failed".to_string();
                     self.manifest[f.manifest_idx].error = Some(e.to_string());
+                }
+            }
+        }
+
+        if move_files {
+            for (src, manifest_idx) in committed_sources {
+                match fs::remove_file(&src) {
+                    Ok(_) => {
+                        self.outcome
+                            .moved_paths
+                            .push(src.to_string_lossy().to_string());
+                    }
+                    Err(e) => {
+                        let msg = format!("文件已移动到目标目录，但删除源文件失败: {}", e);
+                        self.outcome.failed.push(ExportFailure {
+                            path: src.to_string_lossy().to_string(),
+                            reason: msg.clone(),
+                        });
+                        self.manifest[manifest_idx].warning = Some(msg);
+                    }
                 }
             }
         }
@@ -458,12 +852,27 @@ fn prepare_export_target(
     target_folder: &Path,
     items: &[ExportItem],
     src_order: SrcOrder,
+    naming: Option<&ExportNamingOptions>,
 ) -> Result<PreparedExport, String> {
+    if let Some(opts) = naming {
+        validate_template_inputs(opts)?;
+    }
+
     fs::create_dir_all(target_folder).map_err(|e| format!("创建目标导出目录失败: {}", e))?;
 
     let target_canon =
         fs::canonicalize(target_folder).map_err(|e| format!("无法解析目标导出目录: {}", e))?;
-    for item in items {
+    for (idx, item) in items.iter().enumerate() {
+        let sub_dir = match resolve_item_sub_dir(item, idx, naming) {
+            Ok(dir) => dir,
+            // 单项非法 relative_dir 交由主循环逐项记失败，不在此处阻断整批
+            Err(_) => continue,
+        };
+        let resolved_dst_dir = if sub_dir.as_os_str().is_empty() {
+            target_canon.clone()
+        } else {
+            target_canon.join(&sub_dir)
+        };
         let paths: [&Option<String>; 2] = match src_order {
             SrcOrder::JpgFirst => [&item.jpg_path, &item.raw_path],
             SrcOrder::RawFirst => [&item.raw_path, &item.jpg_path],
@@ -472,7 +881,7 @@ fn prepare_export_target(
             let src = Path::new(src_str);
             if let Some(parent) = src.parent() {
                 if let Ok(parent_canon) = fs::canonicalize(parent) {
-                    if parent_canon == target_canon {
+                    if parent_canon == resolved_dst_dir {
                         return Err(TARGET_IS_SOURCE_MSG.to_string());
                     }
                 }
@@ -502,6 +911,7 @@ fn prepare_export_target(
 fn finalize_export(
     mut staging: ExportStaging,
     cancelled: bool,
+    move_files: bool,
     target_folder: &Path,
     tmp_dir: &Path,
     started_at: u64,
@@ -514,7 +924,7 @@ fn finalize_export(
     on_progress: &mut impl FnMut(usize, usize, &str),
 ) -> ExportOutcome {
     if cancelled {
-        // 取消：删临时目录，目标目录保持原样（零污染）
+        // 取消：删临时目录，目标目录保持原样（零污染），移动模式下源文件也全部保留
         let _ = fs::remove_dir_all(tmp_dir);
         staging.mark_cancelled();
         staging.outcome.cancelled = true;
@@ -535,7 +945,7 @@ fn finalize_export(
 
     // 提交阶段：逐个原子搬迁。到这里视为已提交，不再响应取消 —— rename 是极快的
     // 元数据操作，中途停下反而制造半成品；要么全搬，要么（取消时）一个不搬。
-    staging.commit();
+    staging.commit(move_files);
     let _ = fs::remove_dir_all(tmp_dir);
 
     let status = if staging.outcome.failed.is_empty() {
@@ -576,6 +986,7 @@ fn make_export_progress_emitter(app: tauri::AppHandle) -> impl FnMut(usize, usiz
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn batch_export_cmd(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -584,6 +995,8 @@ pub async fn batch_export_cmd(
     include_raw: bool,
     include_jpg: bool,
     overwrite: Option<bool>,
+    move_files: Option<bool>,
+    naming: Option<ExportNamingOptions>,
 ) -> Result<ExportOutcome, String> {
     // FR-09：导出与渲染共用 `export_cancel`，并发会互相抹掉取消请求。
     let _guard = state
@@ -593,16 +1006,19 @@ pub async fn batch_export_cmd(
     let cancel = state.export_cancel.clone();
     cancel.store(false, Ordering::SeqCst); // 复位上一轮遗留的取消标志
     let app_for_progress = app.clone();
-    // 缺省 false：老前端不传这个键时必须保持「从不覆盖」的旧行为。
+    // 缺省 false：老前端不传这个键时必须保持「从不覆盖」「复制不删源」的旧行为。
     let overwrite = overwrite.unwrap_or(false);
+    let move_files = move_files.unwrap_or(false);
 
     blocking("批量导出任务异常", move || {
-        export_items(
+        export_items_with_options(
             items,
             Path::new(&target_folder),
             include_raw,
             include_jpg,
             overwrite,
+            move_files,
+            naming.as_ref(),
             &cancel,
             make_export_progress_emitter(app_for_progress),
         )
@@ -610,23 +1026,6 @@ pub async fn batch_export_cmd(
     .await
 }
 
-/// 批量导出的**纯实现**（不含 tauri 命令属性，可直接被单测调用）。
-///
-/// 进入复制循环前先做「目标目录 == 任一源文件父目录」的自检：一旦命中即
-/// **整体拒绝**、不复制任何文件。否则 `target_dir` 与源同目录时
-/// `fs::copy(src, dst)` 的 `src == dst` 会让 Rust 标准库**截断源文件**
-/// （Unix 走 O_TRUNC 确定清零；Windows 走 CopyFileEx 可能截断或失败），
-/// 即用户原始 RAW/JPG 被不可逆破坏。
-///
-/// **收尾策略（策略 3：临时目录 + 原子搬迁）**：全部文件先写进
-/// `target/.gallery-export-tmp-<uuid>/`，全部成功后再逐个 `rename` 到 `target/`。
-/// 取消时直接删除临时目录 —— 目标目录零污染，且绝不误删目标目录里本已存在的
-/// 同名用户文件（这正是"取消后删除已复制文件"方案的致命缺陷）。
-///
-/// `overwrite` 为 true 时目标目录里的同名文件会在提交阶段被替换；false（默认）
-/// 时一律计入 `skipped` 且不动旧文件。
-///
-/// `cancel` 为协作式取消标志；`on_progress` 形如 `(processed, total, current)`。
 pub fn export_items(
     items: Vec<ExportItem>,
     target_folder: &Path,
@@ -634,14 +1033,45 @@ pub fn export_items(
     include_jpg: bool,
     overwrite: bool,
     cancel: &AtomicBool,
+    on_progress: impl FnMut(usize, usize, &str),
+) -> Result<ExportOutcome, String> {
+    export_items_with_options(
+        items,
+        target_folder,
+        include_raw,
+        include_jpg,
+        overwrite,
+        false,
+        None,
+        cancel,
+        on_progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn export_items_with_options(
+    items: Vec<ExportItem>,
+    target_folder: &Path,
+    include_raw: bool,
+    include_jpg: bool,
+    overwrite: bool,
+    move_files: bool,
+    naming: Option<&ExportNamingOptions>,
+    cancel: &AtomicBool,
     mut on_progress: impl FnMut(usize, usize, &str),
 ) -> Result<ExportOutcome, String> {
-    let prepared = prepare_export_target(target_folder, &items, SrcOrder::JpgFirst)?;
+    let prepared = prepare_export_target(target_folder, &items, SrcOrder::JpgFirst, naming)?;
     let started_at = prepared.started_at;
     let tmp_dir = prepared.tmp_dir;
 
     let total = items.len();
-    let mut staging = ExportStaging::default();
+    let success_result = if move_files { "moved" } else { "copied" };
+    let manifest_mode = if move_files { "moved" } else { "copy" };
+    let mut staging = ExportStaging {
+        success_result,
+        ..Default::default()
+    };
+    let mut claimed_stems: HashSet<(PathBuf, String)> = HashSet::new();
     let mut cancelled = false;
 
     'outer: for (idx, item) in items.iter().enumerate() {
@@ -652,20 +1082,60 @@ pub fn export_items(
         }
         on_progress(idx, total, item.base_name.as_str());
 
+        let sub_dir = match resolve_item_sub_dir(item, idx, naming) {
+            Ok(dir) => dir,
+            Err(reason) => {
+                let src_label = item
+                    .jpg_path
+                    .as_deref()
+                    .or(item.raw_path.as_deref())
+                    .unwrap_or(&item.base_name);
+                staging.record_failure(Path::new(src_label), Path::new(""), reason);
+                continue;
+            }
+        };
+
+        let custom_stem = match resolve_item_stem(item, idx, &sub_dir, naming, &mut claimed_stems) {
+            Ok(stem) => stem,
+            Err(reason) => {
+                let src_label = item
+                    .jpg_path
+                    .as_deref()
+                    .or(item.raw_path.as_deref())
+                    .unwrap_or(&item.base_name);
+                staging.record_failure(Path::new(src_label), Path::new(""), reason);
+                continue;
+            }
+        };
+
         if include_jpg {
             if let Some(jpg_path_str) = &item.jpg_path {
                 let jpg_src = Path::new(jpg_path_str);
-                let jpg_idx = staging.stage(jpg_src, &tmp_dir, target_folder, overwrite);
+                let jpg_idx = staging.stage(
+                    jpg_src,
+                    &sub_dir,
+                    custom_stem.as_deref(),
+                    &tmp_dir,
+                    target_folder,
+                    overwrite,
+                );
                 // issue #206：`.acr` 是非 RAW 宿主（JPG）的编辑旁车 —— 宿主被导出且
-                // 同名 `.acr` 在盘上时一并复制，命名随宿主；宿主被跳过 / 缺失时不带旁车。
+                // 同名 `.acr` 在盘上时一并复制/移动，命名随宿主；宿主被跳过 / 缺失时不带旁车。
                 // RAW 不认 `.acr`，旁车不挂在 RAW 分支上。
                 let acr_src = jpg_src.with_extension(crate::xmp::ACR_SIDECAR_EXTENSION);
                 if acr_src.exists() {
-                    let host_copied =
-                        jpg_idx.is_some_and(|i| staging.manifest[i].result == "copied");
-                    if host_copied {
+                    let host_exported =
+                        jpg_idx.is_some_and(|i| staging.manifest[i].result == success_result);
+                    if host_exported {
                         staging.manifest[jpg_idx.unwrap()].copied_acr = true;
-                        staging.stage(&acr_src, &tmp_dir, target_folder, overwrite);
+                        staging.stage(
+                            &acr_src,
+                            &sub_dir,
+                            custom_stem.as_deref(),
+                            &tmp_dir,
+                            target_folder,
+                            overwrite,
+                        );
                     }
                     // 检查点②：JPG 旁车复制后
                     if cancel.load(Ordering::SeqCst) {
@@ -685,17 +1155,35 @@ pub fn export_items(
             if let Some(raw_path_str) = &item.raw_path {
                 let src = Path::new(raw_path_str);
                 if src.exists() {
-                    staging.stage(src, &tmp_dir, target_folder, overwrite);
+                    let raw_idx = staging.stage(
+                        src,
+                        &sub_dir,
+                        custom_stem.as_deref(),
+                        &tmp_dir,
+                        target_folder,
+                        overwrite,
+                    );
                     // 检查点③：RAW 复制后
                     if cancel.load(Ordering::SeqCst) {
                         cancelled = true;
                         break 'outer;
                     }
-                    // Also copy matching .xmp if exists（RAW 的旁车只有 .xmp；
+                    // Also copy/move matching .xmp if exists（RAW 的旁车只有 .xmp；
                     // `.acr` 不属于 RAW，旁车在 JPG 分支处理，issue #206）。
                     let xmp_src = src.with_extension("xmp");
                     if xmp_src.exists() {
-                        staging.stage(&xmp_src, &tmp_dir, target_folder, overwrite);
+                        let raw_not_failed =
+                            raw_idx.is_some_and(|i| staging.manifest[i].result != "failed");
+                        if raw_not_failed {
+                            staging.stage(
+                                &xmp_src,
+                                &sub_dir,
+                                custom_stem.as_deref(),
+                                &tmp_dir,
+                                target_folder,
+                                overwrite,
+                            );
+                        }
                         // 检查点④：XMP 复制后
                         if cancel.load(Ordering::SeqCst) {
                             cancelled = true;
@@ -710,10 +1198,11 @@ pub fn export_items(
     Ok(finalize_export(
         staging,
         cancelled,
+        move_files,
         target_folder,
         &tmp_dir,
         started_at,
-        "copy",
+        manifest_mode,
         None,
         include_jpg,
         include_raw,
@@ -814,12 +1303,41 @@ pub fn render_export_items(
     // 水印方案参数**排在后面**：既有调用点只要多加一个 `None`，
     // 不必重排前八个实参（重排是静默错位，编译器看不出来）。
     watermark: Option<WatermarkPlan>,
+    render: impl FnMut(&Path, &Path) -> Result<(), String>,
+    on_progress: impl FnMut(usize, usize, &str),
+) -> Result<ExportOutcome, String> {
+    render_export_items_with_options(
+        items,
+        target_folder,
+        format,
+        quality,
+        long_edge,
+        overwrite,
+        None,
+        cancel,
+        watermark,
+        render,
+        on_progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_export_items_with_options(
+    items: Vec<ExportItem>,
+    target_folder: &Path,
+    format: &str,
+    quality: u8,
+    long_edge: Option<u32>,
+    overwrite: bool,
+    naming: Option<&ExportNamingOptions>,
+    cancel: &AtomicBool,
+    watermark: Option<WatermarkPlan>,
     mut render: impl FnMut(&Path, &Path) -> Result<(), String>,
     mut on_progress: impl FnMut(usize, usize, &str),
 ) -> Result<ExportOutcome, String> {
     // 与复制同款自检（源优先取 RAW，见 `SrcOrder::RawFirst`）：目标 == 源目录
     // 时 output 会落回源目录，同名就可能覆盖原片。命中即整体拒绝 —— 一张都不渲。
-    let prepared = prepare_export_target(target_folder, &items, SrcOrder::RawFirst)?;
+    let prepared = prepare_export_target(target_folder, &items, SrcOrder::RawFirst, naming)?;
     let started_at = prepared.started_at;
     let tmp_dir = prepared.tmp_dir;
 
@@ -828,6 +1346,7 @@ pub fn render_export_items(
         success_result: "rendered",
         ..Default::default()
     };
+    let mut claimed_stems: HashSet<(PathBuf, String)> = HashSet::new();
     let mut cancelled = false;
 
     for (idx, item) in items.iter().enumerate() {
@@ -837,15 +1356,45 @@ pub fn render_export_items(
         }
         on_progress(idx, total, item.base_name.as_str());
 
-        if let Err(reason) = validate_export_base_name(&item.base_name) {
-            let src_label = item
-                .raw_path
-                .as_deref()
-                .or(item.jpg_path.as_deref())
-                .unwrap_or(&item.base_name);
-            staging.record_failure(Path::new(src_label), Path::new(""), reason);
-            continue;
-        }
+        let src_label = item
+            .raw_path
+            .as_deref()
+            .or(item.jpg_path.as_deref())
+            .unwrap_or(&item.base_name);
+
+        let sub_dir = match resolve_item_sub_dir(item, idx, naming) {
+            Ok(dir) => dir,
+            Err(reason) => {
+                staging.record_failure(Path::new(src_label), Path::new(""), reason);
+                continue;
+            }
+        };
+
+        let custom_stem = match resolve_item_stem(item, idx, &sub_dir, naming, &mut claimed_stems) {
+            Ok(stem) => stem,
+            Err(reason) => {
+                staging.record_failure(Path::new(src_label), Path::new(""), reason);
+                continue;
+            }
+        };
+
+        let stem = match custom_stem {
+            Some(s) => s,
+            None => {
+                if let Err(reason) = validate_export_base_name(&item.base_name) {
+                    staging.record_failure(Path::new(src_label), Path::new(""), reason);
+                    continue;
+                }
+                item.base_name.clone()
+            }
+        };
+
+        let file_name = format!("{}.{}", stem, format);
+        let dst = if sub_dir.as_os_str().is_empty() {
+            target_folder.join(&file_name)
+        } else {
+            target_folder.join(&sub_dir).join(&file_name)
+        };
 
         // 源：优先 RAW，其次 JPG。两者都没有 → 如实记失败。
         // 不静默跳过：用户勾了这张却什么都没得到，必须能看见原因。
@@ -855,7 +1404,6 @@ pub fn render_export_items(
             .or(item.jpg_path.as_deref())
             .map(Path::new)
         else {
-            let dst = target_folder.join(format!("{}.{}", item.base_name, format));
             staging.record_failure(
                 Path::new(&item.base_name),
                 &dst,
@@ -863,9 +1411,16 @@ pub fn render_export_items(
             );
             continue;
         };
-        let dst = target_folder.join(format!("{}.{}", item.base_name, format));
         if !src.exists() {
             staging.record_failure(src, &dst, "源文件不存在".to_string());
+            continue;
+        }
+        if !staging.claimed_dsts.insert(dst.clone()) {
+            staging.record_failure(
+                src,
+                &dst,
+                "目标路径与本批次其他文件冲突，已跳过以防覆盖".to_string(),
+            );
             continue;
         }
         // 目标同名且**不覆盖**：计入 skipped 且不调用渲染器 —— 渲染一张注定被
@@ -885,7 +1440,17 @@ pub fn render_export_items(
             continue;
         }
 
-        let tmp = tmp_dir.join(format!("{}.{}", item.base_name, format));
+        let tmp = if sub_dir.as_os_str().is_empty() {
+            tmp_dir.join(&file_name)
+        } else {
+            tmp_dir.join(&sub_dir).join(&file_name)
+        };
+        if let Some(parent) = tmp.parent() {
+            if let Err(e) = fs::create_dir_all(parent) {
+                staging.record_failure(src, &dst, e.to_string());
+                continue;
+            }
+        }
         match render(src, &tmp) {
             Ok(()) => {
                 // 渲染器说成功但没写盘（磁盘满 / 输出被拒）：绝不能算已导出。
@@ -921,6 +1486,7 @@ pub fn render_export_items(
     Ok(finalize_export(
         staging,
         cancelled,
+        false,
         target_folder,
         &tmp_dir,
         started_at,
@@ -1012,6 +1578,7 @@ pub async fn batch_render_export_cmd(
     overwrite: Option<bool>,
     // 边框水印：整个键缺席 = 不加，`enabled=false` = 不加。
     watermark: Option<WatermarkOptions>,
+    naming: Option<ExportNamingOptions>,
 ) -> Result<ExportOutcome, String> {
     // 白名单：UI 只暴露这三种。放行任意扩展名会让渲染器收到它不支持的目标格式，
     // 报错发生在渲染中途而不是调用前。
@@ -1039,13 +1606,14 @@ pub async fn batch_render_export_cmd(
 
     blocking("渲染导出任务异常", move || {
         let plan = resolve_watermark(&format, watermark.as_ref(), quality)?;
-        render_export_items(
+        render_export_items_with_options(
             items,
             Path::new(&target_folder),
             &format,
             quality,
             long_edge,
             overwrite,
+            naming.as_ref(),
             &cancel,
             plan,
             |src, out| {
@@ -1099,6 +1667,7 @@ mod tests {
                 .unwrap_or_default(),
             jpg_path: Some(path.to_string_lossy().to_string()),
             raw_path: None,
+            ..Default::default()
         }
     }
 
@@ -1108,6 +1677,7 @@ mod tests {
             base_name: base_name.to_string(),
             jpg_path: None,
             raw_path: Some(raw.to_string_lossy().to_string()),
+            ..Default::default()
         }
     }
 
@@ -1320,6 +1890,7 @@ mod tests {
             base_name: "IMG_0009".to_string(),
             jpg_path: Some(jpg.to_string_lossy().to_string()),
             raw_path: Some(raw.to_string_lossy().to_string()),
+            ..Default::default()
         }];
         let no_cancel = AtomicBool::new(false);
         let outcome = export_items(items, &dst_dir, true, true, false, &no_cancel, |_, _, _| {})
@@ -1362,6 +1933,7 @@ mod tests {
             base_name: "IMG_0010".to_string(),
             jpg_path: Some(jpg.to_string_lossy().to_string()),
             raw_path: Some(raw.to_string_lossy().to_string()),
+            ..Default::default()
         }];
         let no_cancel = AtomicBool::new(false);
         let outcome = export_items(items, &dst_dir, true, true, false, &no_cancel, |_, _, _| {})
@@ -1446,6 +2018,7 @@ mod tests {
                 base_name: base,
                 jpg_path,
                 raw_path,
+                ..Default::default()
             }];
             let no_cancel = AtomicBool::new(false);
             let outcome = export_items(
@@ -1491,6 +2064,7 @@ mod tests {
             base_name: "IMG_0011".to_string(),
             jpg_path: Some(jpg.to_string_lossy().to_string()),
             raw_path: Some(raw.to_string_lossy().to_string()),
+            ..Default::default()
         }];
         let no_cancel = AtomicBool::new(false);
         let outcome = export_items(items, &dst_dir, true, true, false, &no_cancel, |_, _, _| {})
@@ -1645,6 +2219,7 @@ mod tests {
             base_name: "IMG_2004".to_string(),
             jpg_path: Some(missing_jpg.to_string_lossy().to_string()),
             raw_path: None,
+            ..Default::default()
         }];
         let no_cancel = AtomicBool::new(false);
         let outcome = export_items(
@@ -2114,6 +2689,7 @@ mod tests {
             base_name: "NO_PATH".to_string(),
             jpg_path: None,
             raw_path: None,
+            ..Default::default()
         };
         let outcome = render_export_items(
             vec![no_path],
@@ -2471,69 +3047,81 @@ mod tests {
                 base_name: "../canary-escaped".to_string(),
                 jpg_path: Some(src_photo_str.clone()),
                 raw_path: None,
+                ..Default::default()
             },
             // Case 2: absolute path override
             ExportItem {
                 base_name: work.join("canary-abs").to_string_lossy().to_string(),
                 jpg_path: Some(src_photo_str.clone()),
                 raw_path: None,
+                ..Default::default()
             },
             // Case 3: source-directory guard bypass
             ExportItem {
                 base_name: src_dir.join("photo").to_string_lossy().to_string(),
                 jpg_path: Some(src_photo_str.clone()),
                 raw_path: None,
+                ..Default::default()
             },
             // Subdirectory with `/`
             ExportItem {
                 base_name: "sub/escaped".to_string(),
                 jpg_path: Some(src_photo_str.clone()),
                 raw_path: None,
+                ..Default::default()
             },
             // Subdirectory with `\` (rejected on all platforms)
             ExportItem {
                 base_name: r"sub\escaped".to_string(),
                 jpg_path: Some(src_photo_str.clone()),
                 raw_path: None,
+                ..Default::default()
             },
             // Windows drive prefix (rejected on all platforms)
             ExportItem {
                 base_name: "C:escaped".to_string(),
                 jpg_path: Some(src_photo_str.clone()),
                 raw_path: None,
+                ..Default::default()
             },
             // UNC path (rejected on all platforms)
             ExportItem {
                 base_name: r"\\server\share".to_string(),
                 jpg_path: Some(src_photo_str.clone()),
                 raw_path: None,
+                ..Default::default()
             },
             // Special dot components & empty & NUL
             ExportItem {
                 base_name: ".".to_string(),
                 jpg_path: Some(src_photo_str.clone()),
                 raw_path: None,
+                ..Default::default()
             },
             ExportItem {
                 base_name: "..".to_string(),
                 jpg_path: Some(src_photo_str.clone()),
                 raw_path: None,
+                ..Default::default()
             },
             ExportItem {
                 base_name: String::new(),
                 jpg_path: Some(src_photo_str.clone()),
                 raw_path: None,
+                ..Default::default()
             },
             ExportItem {
                 base_name: "bad\0name".to_string(),
                 jpg_path: Some(src_photo_str.clone()),
                 raw_path: None,
+                ..Default::default()
             },
             // Invalid base_name with no source path must also fail without joining onto target_folder
             ExportItem {
                 base_name: "../no-source-escape".to_string(),
                 jpg_path: None,
                 raw_path: None,
+                ..Default::default()
             },
         ];
 
@@ -2628,6 +3216,693 @@ mod tests {
                 b"RENDERED"
             );
         }
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
+    }
+
+    #[test]
+    fn copy_preserves_nested_relative_dir_without_collisions() {
+        let src_dir = unique_dir("nested_copy_src");
+        let dst_dir = unique_dir("nested_copy_dst");
+
+        let sub1 = src_dir.join("Day1").join("CardA");
+        let sub2 = src_dir.join("Day2").join("CardB");
+        fs::create_dir_all(&sub1).unwrap();
+        fs::create_dir_all(&sub2).unwrap();
+
+        let jpg1 = sub1.join("IMG_0001.jpg");
+        let acr1 = sub1.join("IMG_0001.acr");
+        let raw1 = sub1.join("IMG_0001.NEF");
+        let xmp1 = sub1.join("IMG_0001.xmp");
+        fs::write(&jpg1, b"JPG-DAY1").unwrap();
+        fs::write(&acr1, b"ACR-DAY1").unwrap();
+        fs::write(&raw1, b"RAW-DAY1").unwrap();
+        fs::write(&xmp1, b"XMP-DAY1").unwrap();
+
+        let jpg2 = sub2.join("IMG_0001.jpg");
+        let raw2 = sub2.join("IMG_0001.NEF");
+        let xmp2 = sub2.join("IMG_0001.xmp");
+        fs::write(&jpg2, b"JPG-DAY2").unwrap();
+        fs::write(&raw2, b"RAW-DAY2").unwrap();
+        fs::write(&xmp2, b"XMP-DAY2").unwrap();
+
+        let items = vec![
+            ExportItem {
+                base_name: "IMG_0001".to_string(),
+                jpg_path: Some(jpg1.to_string_lossy().to_string()),
+                raw_path: Some(raw1.to_string_lossy().to_string()),
+                relative_dir: Some("Day1/CardA".to_string()),
+                ..Default::default()
+            },
+            ExportItem {
+                base_name: "IMG_0001".to_string(),
+                jpg_path: Some(jpg2.to_string_lossy().to_string()),
+                raw_path: Some(raw2.to_string_lossy().to_string()),
+                relative_dir: Some("Day2/CardB".to_string()),
+                ..Default::default()
+            },
+        ];
+
+        let no_cancel = AtomicBool::new(false);
+        let outcome = export_items(items, &dst_dir, true, true, false, &no_cancel, |_, _, _| {})
+            .expect("嵌套子目录复制不应报错");
+
+        assert_eq!(outcome.exported, 7);
+        assert!(outcome.failed.is_empty());
+        assert_eq!(
+            fs::read(dst_dir.join("Day1/CardA/IMG_0001.jpg")).unwrap(),
+            b"JPG-DAY1"
+        );
+        assert_eq!(
+            fs::read(dst_dir.join("Day1/CardA/IMG_0001.acr")).unwrap(),
+            b"ACR-DAY1"
+        );
+        assert_eq!(
+            fs::read(dst_dir.join("Day1/CardA/IMG_0001.NEF")).unwrap(),
+            b"RAW-DAY1"
+        );
+        assert_eq!(
+            fs::read(dst_dir.join("Day1/CardA/IMG_0001.xmp")).unwrap(),
+            b"XMP-DAY1"
+        );
+        assert_eq!(
+            fs::read(dst_dir.join("Day2/CardB/IMG_0001.jpg")).unwrap(),
+            b"JPG-DAY2"
+        );
+        assert_eq!(
+            fs::read(dst_dir.join("Day2/CardB/IMG_0001.NEF")).unwrap(),
+            b"RAW-DAY2"
+        );
+        assert_eq!(
+            fs::read(dst_dir.join("Day2/CardB/IMG_0001.xmp")).unwrap(),
+            b"XMP-DAY2"
+        );
+
+        let manifest = read_manifest(&dst_dir);
+        let manifest_items = manifest["items"].as_array().unwrap();
+        assert_eq!(manifest_items.len(), 7);
+        assert!(manifest_items
+            .iter()
+            .any(|it| it["dst"].as_str().unwrap().contains("CardA")));
+        assert!(manifest_items
+            .iter()
+            .any(|it| it["dst"].as_str().unwrap().contains("CardB")));
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
+    }
+
+    #[test]
+    fn render_preserves_nested_relative_dir_without_collisions() {
+        let src_dir = unique_dir("nested_render_src");
+        let dst_dir = unique_dir("nested_render_dst");
+
+        let sub1 = src_dir.join("Day1/CardA");
+        let sub2 = src_dir.join("Day2/CardB");
+        fs::create_dir_all(&sub1).unwrap();
+        fs::create_dir_all(&sub2).unwrap();
+
+        let raw1 = sub1.join("IMG_0001.NEF");
+        let raw2 = sub2.join("IMG_0001.NEF");
+        fs::write(&raw1, b"RAW-1").unwrap();
+        fs::write(&raw2, b"RAW-2").unwrap();
+
+        let items = vec![
+            ExportItem {
+                base_name: "IMG_0001".to_string(),
+                raw_path: Some(raw1.to_string_lossy().to_string()),
+                relative_dir: Some("Day1/CardA".to_string()),
+                ..Default::default()
+            },
+            ExportItem {
+                base_name: "IMG_0001".to_string(),
+                raw_path: Some(raw2.to_string_lossy().to_string()),
+                relative_dir: Some("Day2/CardB".to_string()),
+                ..Default::default()
+            },
+        ];
+
+        let no_cancel = AtomicBool::new(false);
+        let outcome = render_export_items(
+            items,
+            &dst_dir,
+            "jpg",
+            92,
+            None,
+            false,
+            &no_cancel,
+            None,
+            |src, out| {
+                let data = fs::read(src).map_err(|e| e.to_string())?;
+                fs::write(out, data).map_err(|e| e.to_string())
+            },
+            |_, _, _| {},
+        )
+        .expect("嵌套子目录渲染不应报错");
+
+        assert_eq!(outcome.exported, 2);
+        assert!(outcome.failed.is_empty());
+        assert_eq!(
+            fs::read(dst_dir.join("Day1/CardA/IMG_0001.jpg")).unwrap(),
+            b"RAW-1"
+        );
+        assert_eq!(
+            fs::read(dst_dir.join("Day2/CardB/IMG_0001.jpg")).unwrap(),
+            b"RAW-2"
+        );
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
+    }
+
+    #[test]
+    fn cancelling_nested_export_leaves_no_subdirectories_in_target() {
+        let src_dir = unique_dir("nested_cancel_src");
+        let dst_dir = unique_dir("nested_cancel_dst");
+
+        let sub1 = src_dir.join("Day1/CardA");
+        fs::create_dir_all(&sub1).unwrap();
+        let jpg1 = sub1.join("IMG_0001.jpg");
+        let jpg2 = sub1.join("IMG_0002.jpg");
+        fs::write(&jpg1, b"JPG-1").unwrap();
+        fs::write(&jpg2, b"JPG-2").unwrap();
+
+        let items = vec![
+            ExportItem {
+                base_name: "IMG_0001".to_string(),
+                jpg_path: Some(jpg1.to_string_lossy().to_string()),
+                relative_dir: Some("Day1/CardA".to_string()),
+                ..Default::default()
+            },
+            ExportItem {
+                base_name: "IMG_0002".to_string(),
+                jpg_path: Some(jpg2.to_string_lossy().to_string()),
+                relative_dir: Some("Day1/CardA".to_string()),
+                ..Default::default()
+            },
+        ];
+
+        let cancel = AtomicBool::new(false);
+        let outcome = export_items(items, &dst_dir, false, true, false, &cancel, |idx, _, _| {
+            if idx == 1 {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        })
+        .expect("取消不应返回 Err");
+
+        assert!(outcome.cancelled);
+        assert_eq!(outcome.exported, 0);
+        // 目标目录里除了清单文件，不得残留 Day1 子目录或临时目录
+        assert_eq!(
+            dir_entries(&dst_dir),
+            vec![EXPORT_MANIFEST_NAME.to_string()]
+        );
+        assert!(!dst_dir.join("Day1").exists());
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
+    }
+
+    #[test]
+    fn malicious_relative_dir_fails_per_item_without_escaping() {
+        let work = unique_dir("rel_dir_traversal");
+        let src_dir = work.join("src");
+        let dst_dir = work.join("dst");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::create_dir_all(&dst_dir).unwrap();
+
+        let jpg = src_dir.join("IMG_0001.jpg");
+        fs::write(&jpg, b"JPG").unwrap();
+        let jpg_str = jpg.to_string_lossy().to_string();
+
+        let bad_dirs = [
+            "../escaped",
+            "Day1/../../escaped",
+            "/absolute/path",
+            r"\unc\path",
+            "C:drive",
+            "Day1//CardA",
+            "Day1/./CardA",
+            "bad\0dir",
+            "bad:dir",
+        ];
+        let mut items: Vec<ExportItem> = bad_dirs
+            .iter()
+            .map(|rel| ExportItem {
+                base_name: "IMG_0001".to_string(),
+                jpg_path: Some(jpg_str.clone()),
+                relative_dir: Some((*rel).to_string()),
+                ..Default::default()
+            })
+            .collect();
+        // 加一个合法项，确认逐项失败不连坐合法项
+        items.push(ExportItem {
+            base_name: "IMG_0001".to_string(),
+            jpg_path: Some(jpg_str),
+            relative_dir: Some("Safe/Sub".to_string()),
+            ..Default::default()
+        });
+
+        let no_cancel = AtomicBool::new(false);
+        let outcome = export_items(
+            items,
+            &dst_dir,
+            false,
+            true,
+            false,
+            &no_cancel,
+            |_, _, _| {},
+        )
+        .expect("单项非法 relative_dir 应记入 failed");
+
+        assert_eq!(outcome.failed.len(), bad_dirs.len());
+        assert_eq!(outcome.exported, 1);
+        assert!(dst_dir.join("Safe/Sub/IMG_0001.jpg").exists());
+        assert!(!work.join("escaped").exists());
+
+        let _ = fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn prepare_rejects_when_resolved_relative_dir_matches_source_parent() {
+        let root = unique_dir("rel_same_parent");
+        let sub = root.join("Day1");
+        fs::create_dir_all(&sub).unwrap();
+        let jpg = sub.join("IMG_0001.jpg");
+        fs::write(&jpg, b"ORIGINAL").unwrap();
+
+        let items = vec![ExportItem {
+            base_name: "IMG_0001".to_string(),
+            jpg_path: Some(jpg.to_string_lossy().to_string()),
+            relative_dir: Some("Day1".to_string()),
+            ..Default::default()
+        }];
+        let no_cancel = AtomicBool::new(false);
+        let err = export_items(items, &root, false, true, true, &no_cancel, |_, _, _| {})
+            .expect_err("target/Day1 == 源文件父目录时必须整体拒绝");
+
+        assert_eq!(err, TARGET_IS_SOURCE_MSG);
+        assert_eq!(fs::read(&jpg).unwrap(), b"ORIGINAL");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn move_mode_commits_before_deleting_sources_and_supports_sidecars() {
+        let src_dir = unique_dir("move_ok_src");
+        let dst_dir = unique_dir("move_ok_dst");
+
+        let jpg = src_dir.join("IMG_0100.jpg");
+        let acr = src_dir.join("IMG_0100.acr");
+        let raw = src_dir.join("IMG_0100.NEF");
+        let xmp = src_dir.join("IMG_0100.xmp");
+        fs::write(&jpg, b"JPG-100").unwrap();
+        fs::write(&acr, b"ACR-100").unwrap();
+        fs::write(&raw, b"RAW-100").unwrap();
+        fs::write(&xmp, b"XMP-100").unwrap();
+
+        let items = vec![ExportItem {
+            base_name: "IMG_0100".to_string(),
+            jpg_path: Some(jpg.to_string_lossy().to_string()),
+            raw_path: Some(raw.to_string_lossy().to_string()),
+            relative_dir: Some("Archive".to_string()),
+            ..Default::default()
+        }];
+
+        let no_cancel = AtomicBool::new(false);
+        let outcome = export_items_with_options(
+            items,
+            &dst_dir,
+            true,
+            true,
+            false,
+            true,
+            None,
+            &no_cancel,
+            |_, _, _| {},
+        )
+        .expect("移动模式不应报错");
+
+        assert_eq!(outcome.exported, 4);
+        assert!(outcome.failed.is_empty());
+        assert_eq!(
+            fs::read(dst_dir.join("Archive/IMG_0100.jpg")).unwrap(),
+            b"JPG-100"
+        );
+        assert_eq!(
+            fs::read(dst_dir.join("Archive/IMG_0100.acr")).unwrap(),
+            b"ACR-100"
+        );
+        assert_eq!(
+            fs::read(dst_dir.join("Archive/IMG_0100.NEF")).unwrap(),
+            b"RAW-100"
+        );
+        assert_eq!(
+            fs::read(dst_dir.join("Archive/IMG_0100.xmp")).unwrap(),
+            b"XMP-100"
+        );
+
+        // 提交成功后源文件全部移除
+        assert!(!jpg.exists());
+        assert!(!acr.exists());
+        assert!(!raw.exists());
+        assert!(!xmp.exists());
+
+        let manifest = read_manifest(&dst_dir);
+        assert_eq!(manifest["mode"], "moved");
+        assert!(manifest["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|it| it["result"] == "moved"));
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
+    }
+
+    #[test]
+    fn move_mode_cancel_leaves_all_sources_intact_and_target_clean() {
+        let src_dir = unique_dir("move_cancel_src");
+        let dst_dir = unique_dir("move_cancel_dst");
+
+        let jpg1 = src_dir.join("IMG_0201.jpg");
+        let raw1 = src_dir.join("IMG_0201.NEF");
+        let xmp1 = src_dir.join("IMG_0201.xmp");
+        let jpg2 = src_dir.join("IMG_0202.jpg");
+        fs::write(&jpg1, b"JPG-201").unwrap();
+        fs::write(&raw1, b"RAW-201").unwrap();
+        fs::write(&xmp1, b"XMP-201").unwrap();
+        fs::write(&jpg2, b"JPG-202").unwrap();
+
+        let items = vec![
+            ExportItem {
+                base_name: "IMG_0201".to_string(),
+                jpg_path: Some(jpg1.to_string_lossy().to_string()),
+                raw_path: Some(raw1.to_string_lossy().to_string()),
+                ..Default::default()
+            },
+            ExportItem {
+                base_name: "IMG_0202".to_string(),
+                jpg_path: Some(jpg2.to_string_lossy().to_string()),
+                ..Default::default()
+            },
+        ];
+
+        let cancel = AtomicBool::new(false);
+        let outcome = export_items_with_options(
+            items,
+            &dst_dir,
+            true,
+            true,
+            false,
+            true,
+            None,
+            &cancel,
+            |idx, _, _| {
+                if idx == 1 {
+                    cancel.store(true, Ordering::SeqCst);
+                }
+            },
+        )
+        .expect("取消不应报错");
+
+        assert!(outcome.cancelled);
+        assert_eq!(outcome.exported, 0);
+        // 所有源文件必须原样保留
+        assert_eq!(fs::read(&jpg1).unwrap(), b"JPG-201");
+        assert_eq!(fs::read(&raw1).unwrap(), b"RAW-201");
+        assert_eq!(fs::read(&xmp1).unwrap(), b"XMP-201");
+        assert_eq!(fs::read(&jpg2).unwrap(), b"JPG-202");
+        // 目标目录无残留临时目录或文件
+        assert_eq!(
+            dir_entries(&dst_dir),
+            vec![EXPORT_MANIFEST_NAME.to_string()]
+        );
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
+    }
+
+    #[test]
+    fn token_templates_resolve_subfolders_filenames_and_collisions() {
+        let src_dir = unique_dir("tpl_copy_src");
+        let dst_dir = unique_dir("tpl_copy_dst");
+
+        let jpg1 = src_dir.join("DSC_0001.jpg");
+        let raw1 = src_dir.join("DSC_0001.NEF");
+        let xmp1 = src_dir.join("DSC_0001.xmp");
+        let jpg2 = src_dir.join("DSC_0002.jpg");
+        fs::write(&jpg1, b"J1").unwrap();
+        fs::write(&raw1, b"R1").unwrap();
+        fs::write(&xmp1, b"X1").unwrap();
+        fs::write(&jpg2, b"J2").unwrap();
+
+        let items = vec![
+            ExportItem {
+                base_name: "DSC_0001".to_string(),
+                jpg_path: Some(jpg1.to_string_lossy().to_string()),
+                raw_path: Some(raw1.to_string_lossy().to_string()),
+                date_time: Some("2026:05:10 14:20:00".to_string()),
+                camera_model: Some("Nikon Z8 / Body".to_string()),
+                rating: Some(5),
+                label: Some("Red".to_string()),
+                ..Default::default()
+            },
+            ExportItem {
+                base_name: "DSC_0002".to_string(),
+                jpg_path: Some(jpg2.to_string_lossy().to_string()),
+                date_time: Some("2026:05:10 14:25:00".to_string()),
+                camera_model: Some("Nikon Z8 / Body".to_string()),
+                rating: Some(4),
+                label: Some("Blue".to_string()),
+                ..Default::default()
+            },
+        ];
+
+        let naming = ExportNamingOptions {
+            filename_template: "{date}_{seq}_{rating}_{label}".to_string(),
+            subfolder_template: "{date}/{camera}".to_string(),
+            seq_start: 10,
+            seq_padding: 3,
+        };
+        let no_cancel = AtomicBool::new(false);
+        let outcome = export_items_with_options(
+            items.clone(),
+            &dst_dir,
+            true,
+            true,
+            false,
+            false,
+            Some(&naming),
+            &no_cancel,
+            |_, _, _| {},
+        )
+        .expect("模板导出不应报错");
+
+        assert_eq!(outcome.exported, 4);
+        assert!(outcome.failed.is_empty());
+        // camera 中的 `/` 被清洗为 `_`
+        let expected_dir = dst_dir.join("2026-05-10").join("Nikon Z8 _ Body");
+        assert_eq!(
+            fs::read(expected_dir.join("2026-05-10_010_5s_Red.jpg")).unwrap(),
+            b"J1"
+        );
+        assert_eq!(
+            fs::read(expected_dir.join("2026-05-10_010_5s_Red.NEF")).unwrap(),
+            b"R1"
+        );
+        assert_eq!(
+            fs::read(expected_dir.join("2026-05-10_010_5s_Red.xmp")).unwrap(),
+            b"X1"
+        );
+        assert_eq!(
+            fs::read(expected_dir.join("2026-05-10_011_4s_Blue.jpg")).unwrap(),
+            b"J2"
+        );
+
+        // 同名模板碰撞自动去重（_2）+ 渲染模式同样生效
+        let render_dst = unique_dir("tpl_render_dst");
+        let colliding_naming = ExportNamingOptions {
+            filename_template: "{date}".to_string(),
+            subfolder_template: "{date}/{camera}".to_string(),
+            seq_start: 1,
+            seq_padding: 4,
+        };
+        let render_outcome = render_export_items_with_options(
+            items,
+            &render_dst,
+            "jpg",
+            92,
+            None,
+            false,
+            Some(&colliding_naming),
+            &no_cancel,
+            None,
+            fake_render,
+            |_, _, _| {},
+        )
+        .expect("渲染模板导出不应报错");
+
+        assert_eq!(render_outcome.exported, 2);
+        let rdir = render_dst.join("2026-05-10").join("Nikon Z8 _ Body");
+        assert!(rdir.join("2026-05-10.jpg").exists());
+        assert!(rdir.join("2026-05-10_2.jpg").exists());
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
+        let _ = fs::remove_dir_all(&render_dst);
+    }
+
+    #[test]
+    fn malicious_templates_fail_upfront_and_write_no_files() {
+        let src_dir = unique_dir("tpl_bad_src");
+        let dst_dir = unique_dir("tpl_bad_dst");
+
+        let jpg = src_dir.join("IMG_0001.jpg");
+        fs::write(&jpg, b"JPG").unwrap();
+        let items = vec![item_with_jpg(&jpg)];
+        let no_cancel = AtomicBool::new(false);
+
+        let bad_cases = [
+            ExportNamingOptions {
+                filename_template: "../evil".to_string(),
+                ..Default::default()
+            },
+            ExportNamingOptions {
+                filename_template: "a/b".to_string(),
+                ..Default::default()
+            },
+            ExportNamingOptions {
+                subfolder_template: "../escape".to_string(),
+                ..Default::default()
+            },
+            ExportNamingOptions {
+                subfolder_template: "C:evil".to_string(),
+                ..Default::default()
+            },
+        ];
+
+        for bad in &bad_cases {
+            let err = export_items_with_options(
+                items.clone(),
+                &dst_dir,
+                false,
+                true,
+                false,
+                false,
+                Some(bad),
+                &no_cancel,
+                |_, _, _| {},
+            )
+            .expect_err("非法模板必须前置拒绝");
+            assert!(!err.is_empty());
+        }
+        assert!(dir_entries(&dst_dir).is_empty(), "非法模板不得写出任何文件");
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
+    }
+
+    #[test]
+    fn move_mode_records_only_deleted_moved_paths_and_excludes_skipped_files() {
+        let src_dir = unique_dir("move_skip_src");
+        let dst_dir = unique_dir("move_skip_dst");
+
+        let jpg_keep = src_dir.join("IMG_0301.jpg");
+        let jpg_move = src_dir.join("IMG_0302.jpg");
+        fs::write(&jpg_keep, b"SRC-KEEP").unwrap();
+        fs::write(&jpg_move, b"SRC-MOVE").unwrap();
+        // 目标目录已有同名 IMG_0301.jpg，overwrite=false 时应跳过且不删源文件
+        fs::write(dst_dir.join("IMG_0301.jpg"), b"EXISTING-DST").unwrap();
+
+        let items = vec![
+            ExportItem {
+                base_name: "IMG_0301".to_string(),
+                jpg_path: Some(jpg_keep.to_string_lossy().to_string()),
+                ..Default::default()
+            },
+            ExportItem {
+                base_name: "IMG_0302".to_string(),
+                jpg_path: Some(jpg_move.to_string_lossy().to_string()),
+                ..Default::default()
+            },
+        ];
+
+        let no_cancel = AtomicBool::new(false);
+        let outcome = export_items_with_options(
+            items,
+            &dst_dir,
+            false,
+            true,
+            false,
+            true,
+            None,
+            &no_cancel,
+            |_, _, _| {},
+        )
+        .expect("含跳过的移动不应报错");
+
+        assert_eq!(outcome.exported, 1);
+        assert_eq!(outcome.skipped, 1);
+        assert!(outcome.failed.is_empty());
+        assert_eq!(
+            outcome.moved_paths,
+            vec![jpg_move.to_string_lossy().to_string()]
+        );
+        // 被跳过的源文件仍在磁盘上，已移动的源文件已被删除
+        assert!(jpg_keep.exists());
+        assert!(!jpg_move.exists());
+        assert_eq!(
+            fs::read(dst_dir.join("IMG_0301.jpg")).unwrap(),
+            b"EXISTING-DST"
+        );
+        assert_eq!(fs::read(dst_dir.join("IMG_0302.jpg")).unwrap(), b"SRC-MOVE");
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
+    }
+
+    #[test]
+    fn token_templates_fallback_values_match_frontend_preview() {
+        let src_dir = unique_dir("tpl_fallback_src");
+        let dst_dir = unique_dir("tpl_fallback_dst");
+
+        let jpg = src_dir.join("IMG_0401.jpg");
+        fs::write(&jpg, b"J").unwrap();
+        let items = vec![ExportItem {
+            base_name: "IMG_0401".to_string(),
+            jpg_path: Some(jpg.to_string_lossy().to_string()),
+            ..Default::default()
+        }];
+
+        let naming = ExportNamingOptions {
+            filename_template: "{original}_{rating}_{label}".to_string(),
+            subfolder_template: "{date}/{camera}".to_string(),
+            seq_start: 1,
+            seq_padding: 4,
+        };
+        let no_cancel = AtomicBool::new(false);
+        let outcome = export_items_with_options(
+            items,
+            &dst_dir,
+            false,
+            true,
+            false,
+            false,
+            Some(&naming),
+            &no_cancel,
+            |_, _, _| {},
+        )
+        .expect("缺省元数据模板导出不应报错");
+
+        assert_eq!(outcome.exported, 1);
+        assert!(outcome.moved_paths.is_empty());
+        assert!(dst_dir
+            .join("unknown-date")
+            .join("Unknown")
+            .join("IMG_0401_0s_None.jpg")
+            .exists());
 
         let _ = fs::remove_dir_all(&src_dir);
         let _ = fs::remove_dir_all(&dst_dir);
