@@ -1207,7 +1207,7 @@ function AppShell() {
         onError={(m) => toast.error(m)}
         filterMode={filterMode}
         queryParse={queryParse}
-        selectedIds={selectedIds}
+        selectedIds={visibleSelectedIds}
         onFilesMoved={handleFilesMoved}
       />
 
