@@ -1,6 +1,6 @@
 //! 把照片交给外部程序：Photoshop、系统默认程序、回收站。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tauri::State;
 
@@ -106,12 +106,108 @@ where
     }
 }
 
-#[tauri::command]
-pub async fn open_in_photoshop_cmd(
+/// 判断路径字符串是否带有 URI scheme（如 `ms-msdt:`、`http:`、`file:`）。
+///
+/// 允许 Windows 盘符前缀（如 `C:\...`、`C:/...`）、UNC 路径（`\\NAS\...`）、
+/// 扩展长度路径（`\\?\C:\...`）以及路径分隔符之后含冒号的 Unix 文件名。
+fn has_uri_scheme(path: &str) -> bool {
+    let Some(colon_idx) = path.find(':') else {
+        return false;
+    };
+    let prefix = &path[..colon_idx];
+    if prefix.is_empty() || prefix.contains('/') || prefix.contains('\\') {
+        return false;
+    }
+    if prefix.len() == 1 && prefix.as_bytes()[0].is_ascii_alphabetic() {
+        let rest = &path[colon_idx + 1..];
+        return !(rest.starts_with('\\') || rest.starts_with('/'));
+    }
+    let bytes = prefix.as_bytes();
+    bytes[0].is_ascii_alphabetic()
+        && bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+}
+
+/// 剥离 Windows `std::fs::canonicalize` 产出的 `\\?\` 本地盘符前缀，
+/// 避免 `explorer.exe` 或部分外部程序拒绝扩展长度路径。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn strip_windows_verbatim_prefix_str(s: &str) -> Option<&str> {
+    let rest = s.strip_prefix(r"\\?\")?;
+    let bytes = rest.as_bytes();
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+    {
+        Some(rest)
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+fn format_launch_path(canonical: PathBuf) -> PathBuf {
+    if let Some(s) = canonical.to_str() {
+        if let Some(stripped) = strip_windows_verbatim_prefix_str(s) {
+            return PathBuf::from(stripped);
+        }
+        if let Some(unc_rest) = s.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{}", unc_rest));
+        }
+    }
+    canonical
+}
+
+#[cfg(not(windows))]
+fn format_launch_path(canonical: PathBuf) -> PathBuf {
+    canonical
+}
+
+/// 外部程序启动前的照片路径白名单校验：
+/// 1. 拒绝空串、NUL 字节与 URI scheme（如 `ms-msdt:`、`http:`、`file:`）；
+/// 2. `canonicalize` 解析真实目标，拒绝不存在路径与目录；
+/// 3. 对规范化后的最终扩展名做照片格式白名单校验（同时拦截指向非图片目标的符号链接）；
+/// 4. Windows 下在校验完成后剥离 `\\?\` 本地盘符前缀，保证 `explorer.exe` 与外部程序可正常打开。
+pub(crate) fn validate_openable_photo_path(file_path: &str) -> Result<PathBuf, String> {
+    if file_path.contains('\0') {
+        return Err("照片路径包含非法空字节".to_string());
+    }
+    let trimmed = file_path.trim();
+    if trimmed.is_empty() {
+        return Err("照片路径为空".to_string());
+    }
+    if has_uri_scheme(trimmed) {
+        return Err(format!("不支持通过外部程序打开 URI 路径: {}", trimmed));
+    }
+
+    let canonical = std::fs::canonicalize(trimmed)
+        .map_err(|e| format!("无法解析照片路径 ({}): {}", trimmed, e))?;
+    let meta = std::fs::metadata(&canonical)
+        .map_err(|e| format!("无法读取照片文件信息 ({}): {}", canonical.display(), e))?;
+    if !meta.is_file() {
+        return Err(format!("目标不是普通照片文件: {}", canonical.display()));
+    }
+
+    let ext = canonical.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if !crate::scanner::is_supported_photo_extension(ext) {
+        return Err(format!(
+            "不支持通过外部程序打开该文件类型: {}",
+            canonical.display()
+        ));
+    }
+
+    Ok(format_launch_path(canonical))
+}
+
+async fn open_in_photoshop_impl(
     file_path: String,
     custom_ps_path: Option<String>,
-    state: State<'_, AppState>,
+    state: &AppState,
 ) -> Result<bool, String> {
+    let validated = validate_openable_photo_path(&file_path)?;
+    let validated_str = validated.to_string_lossy().into_owned();
+
     let settings = state.db.load_settings().unwrap_or_default();
     let raw_ps_path = custom_ps_path
         .filter(|s| !s.trim().is_empty())
@@ -136,13 +232,13 @@ pub async fn open_in_photoshop_cmd(
     match plan_external_open(&ps_path, elevated, token_available) {
         ExternalLaunch::PhotoshopToken => {
             let token = token_result.expect("token_available=true 时令牌必在");
-            let launch =
-                win32::launch_with_token(token, &ps_path, &file_path).map_err(|e| e.to_string());
-            finish_token_launch(launch, || spawn_photoshop_direct(&ps_path, &file_path))
+            let launch = win32::launch_with_token(token, &ps_path, &validated_str)
+                .map_err(|e| e.to_string());
+            finish_token_launch(launch, || spawn_photoshop_direct(&ps_path, &validated_str))
         }
         ExternalLaunch::PhotoshopDirect => {
             // 非提权宿主直连，继承 Medium —— 现有行为。
-            spawn_photoshop_direct(&ps_path, &file_path)?;
+            spawn_photoshop_direct(&ps_path, &validated_str)?;
             Ok(true)
         }
         ExternalLaunch::PhotoshopDirectFallback => {
@@ -156,25 +252,36 @@ pub async fn open_in_photoshop_cmd(
                 "[external-open] 提权宿主下令牌降权失败（{}），已回落直连：PS 将继承 High IL。",
                 reason
             );
-            spawn_photoshop_direct(&ps_path, &file_path)?;
+            spawn_photoshop_direct(&ps_path, &validated_str)?;
             Ok(true)
         }
         ExternalLaunch::Default => {
             // 回落用 false 区分（前端据此 toast，而非静默）。
-            open_in_default_app_cmd(file_path).await.map(|_| false)
+            open_in_default_app_cmd(validated_str).await.map(|_| false)
         }
     }
 }
 
 #[tauri::command]
+pub async fn open_in_photoshop_cmd(
+    file_path: String,
+    custom_ps_path: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    open_in_photoshop_impl(file_path, custom_ps_path, &state).await
+}
+
+#[tauri::command]
 pub async fn open_in_default_app_cmd(file_path: String) -> Result<bool, String> {
+    let validated = validate_openable_photo_path(&file_path)?;
+
     #[cfg(target_os = "windows")]
     {
         // 只负责用文件的默认关联程序打开；路径作为独立 argv 交给 explorer（& 安全）。
         // 注意：这里**不承诺任何 IL 降权** —— 实测 explorer 不会代为启动指定 exe（#197），
         // 提权宿主下经此路径打开的文件仍可能落在 High IL 进程里。
         crate::proc::silent("explorer.exe")
-            .arg(&file_path)
+            .arg(&validated)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
@@ -184,7 +291,7 @@ pub async fn open_in_default_app_cmd(file_path: String) -> Result<bool, String> 
     #[cfg(target_os = "macos")]
     {
         crate::proc::silent("open")
-            .arg(&file_path)
+            .arg(&validated)
             .spawn()
             .map_err(|e| format!("无法使用系统默认程序打开文件: {}", e))?;
     }
@@ -192,7 +299,7 @@ pub async fn open_in_default_app_cmd(file_path: String) -> Result<bool, String> 
     #[cfg(target_os = "linux")]
     {
         crate::proc::silent("xdg-open")
-            .arg(&file_path)
+            .arg(&validated)
             .spawn()
             .map_err(|e| format!("无法使用系统默认程序打开文件: {}", e))?;
     }
@@ -240,6 +347,21 @@ pub async fn trash_photos_cmd(file_paths: Vec<String>) -> Result<usize, String> 
     .await
 }
 
+async fn open_in_luminar_roundtrip_impl(
+    file_path: String,
+    state: &AppState,
+) -> Result<String, String> {
+    let validated = validate_openable_photo_path(&file_path)?;
+    let settings = state.db.load_settings().unwrap_or_default();
+    let photoshop_path = settings
+        .photoshop_path
+        .trim_matches(|c| c == '"' || c == '\'' || c == ' ')
+        .to_string();
+    let edited_path =
+        crate::luminar::edit_in_luminar(&validated, std::path::Path::new(&photoshop_path)).await?;
+    Ok(edited_path.to_string_lossy().to_string())
+}
+
 /// 在 Luminar AI 里打开照片并等用户编辑完回传路径（roundtrip）。
 ///
 /// 插件协议要求 `photoshop` 后跟宿主 exe 路径；这里从设置库读 `photoshop_path`，
@@ -249,15 +371,7 @@ pub async fn open_in_luminar_roundtrip_cmd(
     file_path: String,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
-    let settings = state.db.load_settings().unwrap_or_default();
-    let photoshop_path = settings
-        .photoshop_path
-        .trim_matches(|c| c == '"' || c == '\'' || c == ' ')
-        .to_string();
-    let path = std::path::PathBuf::from(file_path);
-    let edited_path =
-        crate::luminar::edit_in_luminar(&path, std::path::Path::new(&photoshop_path)).await?;
-    Ok(edited_path.to_string_lossy().to_string())
+    open_in_luminar_roundtrip_impl(file_path, &state).await
 }
 
 /// 提权判定与 Medium 令牌复制降权的 Windows FFI 层（issue #199）。
@@ -756,6 +870,164 @@ mod tests {
             err.contains(missing),
             "错误要带被启动的路径，便于排障：{err}"
         );
+    }
+
+    fn scratch_dir(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "gallery_apps_{}_{}_{}",
+            tag,
+            std::process::id(),
+            nanos
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn validate_openable_photo_path_accepts_supported_photo_files() {
+        let dir = scratch_dir("valid_photos");
+        for name in [
+            "sample.jpg",
+            "DSC0001.ARW",
+            "edited.tif",
+            "edited.TIFF",
+            "pic.png",
+            "pic.webp",
+        ] {
+            let file = dir.join(name);
+            std::fs::write(&file, b"photo").unwrap();
+            let got = super::validate_openable_photo_path(&file.to_string_lossy())
+                .unwrap_or_else(|e| panic!("应放行合法照片 {}: {}", name, e));
+            assert!(got.is_file(), "返回路径应指向存在的普通文件: {:?}", got);
+            #[cfg(windows)]
+            assert!(
+                !got.to_string_lossy().starts_with(r"\\?\"),
+                "Windows 本地盘符路径应剥离 \\\\?\\ 前缀: {:?}",
+                got
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_openable_photo_path_rejects_disallowed_extensions_and_inputs() {
+        let dir = scratch_dir("invalid_photos");
+        for name in [
+            "payload.bat",
+            "tool.exe",
+            "shortcut.lnk",
+            "run.sh",
+            "readme.txt",
+        ] {
+            let file = dir.join(name);
+            std::fs::write(&file, b"inert").unwrap();
+            assert!(
+                super::validate_openable_photo_path(&file.to_string_lossy()).is_err(),
+                "非图片文件必须被拒绝: {}",
+                name
+            );
+        }
+
+        // 不存在的文件
+        let missing = dir.join("missing.jpg");
+        assert!(super::validate_openable_photo_path(&missing.to_string_lossy()).is_err());
+
+        // 目录（即便目录名以 .jpg 结尾）
+        let fake_dir = dir.join("folder.jpg");
+        std::fs::create_dir(&fake_dir).unwrap();
+        assert!(super::validate_openable_photo_path(&fake_dir.to_string_lossy()).is_err());
+
+        // 空串 / 空白 / NUL / URI scheme
+        for bad in [
+            "",
+            "   ",
+            "photo.jpg\0.bat",
+            "ms-msdt:test",
+            "http://example.com/photo.jpg",
+            "https://example.com/photo.jpg",
+            "file:///tmp/photo.jpg",
+        ] {
+            assert!(
+                super::validate_openable_photo_path(bad).is_err(),
+                "非法输入必须被拒绝: {:?}",
+                bad
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn validate_openable_photo_path_rejects_symlink_to_non_image() {
+        let dir = scratch_dir("symlink_reject");
+        let target = dir.join("payload.bat");
+        let link = dir.join("photo.jpg");
+        std::fs::write(&target, b"@echo off\n").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let err = super::validate_openable_photo_path(&link.to_string_lossy())
+            .expect_err("指向非图片文件的符号链接必须被拒绝");
+        assert!(
+            err.contains("不支持"),
+            "错误应指出不支持的文件类型: {}",
+            err
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn uri_scheme_and_windows_verbatim_prefix_helpers_preserve_valid_paths() {
+        assert!(super::has_uri_scheme("ms-msdt:test"));
+        assert!(super::has_uri_scheme("http://example.com/a.jpg"));
+        assert!(super::has_uri_scheme("file:///C:/a.jpg"));
+        assert!(!super::has_uri_scheme(r"C:\Photos\DSC0001.ARW"));
+        assert!(!super::has_uri_scheme("C:/Photos/DSC0001.ARW"));
+        assert!(!super::has_uri_scheme(r"\\NAS\Share\DSC0001.ARW"));
+        assert!(!super::has_uri_scheme(r"\\?\C:\Photos\DSC0001.ARW"));
+        assert!(!super::has_uri_scheme("/tmp/dir/a:b.jpg"));
+
+        assert_eq!(
+            super::strip_windows_verbatim_prefix_str(r"\\?\C:\Photos\DSC0001.ARW"),
+            Some(r"C:\Photos\DSC0001.ARW")
+        );
+        assert_eq!(
+            super::strip_windows_verbatim_prefix_str(r"\\?\UNC\NAS\Share\a.jpg"),
+            None
+        );
+    }
+
+    #[test]
+    fn external_open_commands_reject_bat_without_launching_os_handler() {
+        let dir = scratch_dir("cmd_reject_bat");
+        let bat = dir.join("inert_marker.bat");
+        std::fs::write(&bat, b"@echo off\r\n").unwrap();
+        let target = bat.to_string_lossy().to_string();
+
+        let db = crate::db::Database::open(&dir.join("state.db")).unwrap();
+        let state = super::AppState::new(db);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        let ps_res = rt.block_on(super::open_in_photoshop_impl(target.clone(), None, &state));
+        let direct_res = rt.block_on(super::open_in_default_app_cmd(target.clone()));
+        let luminar_res = rt.block_on(super::open_in_luminar_roundtrip_impl(target, &state));
+
+        assert!(ps_res.is_err(), "open_in_photoshop_cmd 必须拒绝 .bat");
+        assert!(direct_res.is_err(), "open_in_default_app_cmd 必须拒绝 .bat");
+        assert!(
+            luminar_res.is_err(),
+            "open_in_luminar_roundtrip_cmd 必须拒绝 .bat"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// 真机：按「点外部打开」那一步跑一遍，素材与设置都用真实数据。
