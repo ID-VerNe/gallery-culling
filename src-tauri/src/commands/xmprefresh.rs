@@ -636,7 +636,7 @@ mod tests {
 
     /// issue #200：裁决之后回传的 `RefreshItem.retouched` 必须是真的。
     ///
-    /// 三处 `xmp::is_acr_edited(...)` 全是「读完就填」，很容易被后来者简化成
+    /// 三处 `xmp::is_acr_edited_with_pair(...)` 全是「读完就填」，很容易被后来者简化成
     /// 硬编码 `false`（毕竟「裁决不改 ACR」这句话容易被读成「裁决后不需要判」）。
     /// 一旦那样，用户裁决完冲突，界面上的「已修」角标会当场消失，直到下次
     /// 整盘重扫才回来。这条用例把两条裁决路径都钉住。
@@ -709,7 +709,10 @@ mod tests {
             "写盘把 Adobe 的 ACR 痕迹删掉了: {}",
             content
         );
-        assert!(xmp::is_acr_edited(Path::new(&kept)), "写盘后仍应算已修");
+        assert!(
+            xmp::is_acr_edited_with_pair(Path::new(&kept), None),
+            "写盘后仍应算已修"
+        );
 
         // use-external 推进的游标里也要带上
         let sidecar = xmp::get_xmp_path(Path::new(&paths[1]))

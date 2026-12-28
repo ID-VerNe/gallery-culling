@@ -34,21 +34,21 @@ use sha2::{Digest, Sha256};
 use super::PINNED_LUMEN_VERSION;
 
 /// 入库的锁文件，编译期嵌入：运行时不依赖仓库路径，也不会「读不到锁就随便下」。
-pub const ENGINE_LOCK_JSON: &str = include_str!("../../sidecar.lock.json");
+pub(crate) const ENGINE_LOCK_JSON: &str = include_str!("../../sidecar.lock.json");
 
 /// 引擎状态变化事件名。前端 `useLumenEngine` 里的同名常量必须与此一致。
-pub const ENGINE_STATUS_EVENT: &str = "lumen-engine-status";
+pub(crate) const ENGINE_STATUS_EVENT: &str = "lumen-engine-status";
 
 /// 缓存根目录的环境变量覆盖（企业镜像 / e2e 测试口子）。
-pub const CACHE_ROOT_ENV: &str = "GALLERY_ENGINE_CACHE_DIR";
+pub(crate) const CACHE_ROOT_ENV: &str = "GALLERY_ENGINE_CACHE_DIR";
 
 /// 下载地址的环境变量覆盖（企业镜像 / e2e 测试口子）。
-pub const ENGINE_URL_ENV: &str = "GALLERY_ENGINE_URL";
+pub(crate) const ENGINE_URL_ENV: &str = "GALLERY_ENGINE_URL";
 
 /// 引擎下载与校验的进度阶段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum EnginePhase {
+pub(crate) enum EnginePhase {
     /// 尚未检查（缓存未知）
     Missing,
     /// 正在下载 zip
@@ -64,7 +64,7 @@ pub enum EnginePhase {
 /// 前端可见的引擎状态。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct EngineStatus {
+pub(crate) struct EngineStatus {
     pub phase: EnginePhase,
     pub version: String,
     /// 面向用户的中文说明（失败时含下一步）
@@ -88,7 +88,7 @@ impl Default for EngineStatus {
 
 /// 锁文件里 `source` 的下载描述。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EngineSource {
+pub(crate) struct EngineSource {
     pub url: Option<String>,
     pub zip_sha256: Option<String>,
     pub zip_bytes: Option<u64>,
@@ -96,7 +96,7 @@ pub struct EngineSource {
 
 /// 引擎的预期基线（来自入库锁文件）。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EngineSpec {
+pub(crate) struct EngineSpec {
     pub version: String,
     pub source: EngineSource,
     pub exe_sha256: String,
@@ -143,7 +143,7 @@ struct LockDirectory {
 }
 
 /// 解析锁文件文本；结构不合法返回中文原因。
-pub fn parse_engine_spec(json: &str) -> Result<EngineSpec, String> {
+pub(crate) fn parse_engine_spec(json: &str) -> Result<EngineSpec, String> {
     let lock: LockFile =
         serde_json::from_str(json).map_err(|e| format!("sidecar.lock.json 无法解析：{}", e))?;
     if lock.source.kind != "url" && lock.source.kind != "local-path" {
@@ -168,13 +168,13 @@ pub fn parse_engine_spec(json: &str) -> Result<EngineSpec, String> {
 }
 
 /// 编译期锁文件解析后的基线（进程内只解析一次）。
-pub fn pinned_engine_spec() -> &'static EngineSpec {
+pub(crate) fn pinned_engine_spec() -> &'static EngineSpec {
     static SPEC: OnceLock<EngineSpec> = OnceLock::new();
     SPEC.get_or_init(|| parse_engine_spec(ENGINE_LOCK_JSON).expect("sidecar.lock.json 结构异常"))
 }
 
 /// 缓存根目录。`GALLERY_ENGINE_CACHE_DIR` 优先，其次 `LOCALAPPDATA`。
-pub fn cache_root() -> PathBuf {
+pub(crate) fn cache_root() -> PathBuf {
     if let Some(dir) = std::env::var_os(CACHE_ROOT_ENV) {
         let dir = PathBuf::from(dir);
         if !dir.as_os_str().is_empty() {
@@ -188,17 +188,17 @@ pub fn cache_root() -> PathBuf {
 }
 
 /// 某个版本的最终缓存目录。
-pub fn engine_dir(cache_root: &Path, version: &str) -> PathBuf {
+pub(crate) fn engine_dir(cache_root: &Path, version: &str) -> PathBuf {
     cache_root.join(format!("lumen-cli-{}", version))
 }
 
 /// 校验标记文件名。
-pub const VERIFIED_MARK: &str = "verified.json";
+pub(crate) const VERIFIED_MARK: &str = "verified.json";
 
 /// `verified.json` 的内容：只记录「这份缓存是什么」。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct VerifiedMark {
+pub(crate) struct VerifiedMark {
     pub version: String,
     pub file_count: u64,
     pub total_bytes: u64,
@@ -217,14 +217,14 @@ impl VerifiedMark {
 
 /// 目录统计结果（口径见文件头）。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DirStat {
+pub(crate) struct DirStat {
     pub file_count: u64,
     pub total_bytes: u64,
     pub content_sha256: String,
 }
 
 /// 文件 sha256（流式读取，避免把大文件整个读进内存）。
-pub fn sha256_file(path: &Path) -> Result<String, String> {
+pub(crate) fn sha256_file(path: &Path) -> Result<String, String> {
     let mut file =
         fs::File::open(path).map_err(|e| format!("打开 {} 失败：{}", path.display(), e))?;
     let mut hasher = Sha256::new();
@@ -242,7 +242,7 @@ pub fn sha256_file(path: &Path) -> Result<String, String> {
 }
 
 /// 递归统计目录。口径必须与 `scripts/sidecar-lock.mjs` 的 `collectDirectory` 一致。
-pub fn collect_directory(dir: &Path) -> Result<DirStat, String> {
+pub(crate) fn collect_directory(dir: &Path) -> Result<DirStat, String> {
     let mut lines = Vec::new();
     let mut total_bytes = 0u64;
     walk(dir, dir, &mut lines, &mut total_bytes)?;
@@ -295,7 +295,7 @@ fn walk(
 }
 
 /// 目录与基线逐项比对；返回「期望 vs 实际」的问题列表（空数组 = 一致）。
-pub fn compare_directory(spec: &EngineSpec, dir: &Path) -> Result<Vec<String>, String> {
+pub(crate) fn compare_directory(spec: &EngineSpec, dir: &Path) -> Result<Vec<String>, String> {
     let stat = collect_directory(dir)?;
     let mut problems = Vec::new();
     if stat.file_count != spec.file_count {
@@ -338,7 +338,7 @@ pub fn compare_directory(spec: &EngineSpec, dir: &Path) -> Result<Vec<String>, S
 }
 
 /// 缓存是否已可用：`verified.json` 与锁文件基线一致，且目录里确有 exe 与 `_internal/`。
-pub fn cache_ready(cache_root: &Path, spec: &EngineSpec) -> bool {
+pub(crate) fn cache_ready(cache_root: &Path, spec: &EngineSpec) -> bool {
     let dir = engine_dir(cache_root, &spec.version);
     let mark_path = dir.join(VERIFIED_MARK);
     let mark = match fs::read_to_string(&mark_path) {
@@ -352,7 +352,7 @@ pub fn cache_ready(cache_root: &Path, spec: &EngineSpec) -> bool {
 }
 
 /// 下载器接口。生产实现走 reqwest，单测注入 fake，不触碰真实网络。
-pub trait Fetcher {
+pub(crate) trait Fetcher {
     fn fetch(
         &self,
         url: &str,
@@ -362,7 +362,7 @@ pub trait Fetcher {
 }
 
 /// 真实下载器：reqwest blocking，尊重系统代理，超时 10 分钟。
-pub struct HttpFetcher;
+pub(crate) struct HttpFetcher;
 
 impl Fetcher for HttpFetcher {
     fn fetch(
@@ -431,7 +431,7 @@ fn network_error_text(e: &reqwest::Error) -> String {
 
 /// 引擎管理器：单飞 + 状态缓存。
 #[derive(Clone, Default)]
-pub struct EngineManager {
+pub(crate) struct EngineManager {
     inner: Arc<Mutex<EngineInner>>,
 }
 
@@ -463,31 +463,7 @@ impl EngineManager {
         fetcher: &dyn Fetcher,
         on_status: &mut dyn FnMut(&EngineStatus),
     ) -> EngineStatus {
-        {
-            let mut g = match self.inner.lock() {
-                Ok(g) => g,
-                Err(e) => e.into_inner(),
-            };
-            if g.in_flight {
-                return g.status.clone();
-            }
-            g.in_flight = true;
-            if cache_ready(&cache_root(), spec) {
-                let status = ready_status(spec);
-                g.status = status.clone();
-                g.in_flight = false;
-                return status;
-            }
-        }
-
-        let status = self.run_download(spec, fetcher, on_status);
-        let mut g = match self.inner.lock() {
-            Ok(g) => g,
-            Err(e) => e.into_inner(),
-        };
-        g.in_flight = false;
-        g.status = status.clone();
-        status
+        self.ensure_at(&cache_root(), spec, fetcher, on_status)
     }
 
     /// 与 [`Self::ensure`] 相同，但缓存根目录显式传入（单测用，避免改全局环境变量）。
@@ -522,15 +498,6 @@ impl EngineManager {
         g.in_flight = false;
         g.status = status.clone();
         status
-    }
-
-    fn run_download(
-        &self,
-        spec: &EngineSpec,
-        fetcher: &dyn Fetcher,
-        on_status: &mut dyn FnMut(&EngineStatus),
-    ) -> EngineStatus {
-        self.run_download_at(&cache_root(), spec, fetcher, on_status)
     }
 
     fn run_download_at(
@@ -1248,5 +1215,102 @@ mod tests {
         assert_eq!(after.file_count, 3);
         assert_ne!(after.content_sha256, first.content_sha256);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ensure_at_single_flight_returns_status_without_second_download() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc, Barrier,
+        };
+
+        struct BlockingFetcher {
+            started: Arc<Barrier>,
+            release: Arc<Barrier>,
+            calls: Arc<AtomicUsize>,
+            zip_bytes: Vec<u8>,
+        }
+
+        impl Fetcher for BlockingFetcher {
+            fn fetch(
+                &self,
+                _url: &str,
+                dest: &Path,
+                on_progress: &mut dyn FnMut(u64, Option<u64>),
+            ) -> Result<(), String> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                self.started.wait();
+                self.release.wait();
+                fs::write(dest, &self.zip_bytes).map_err(|e| e.to_string())?;
+                on_progress(
+                    self.zip_bytes.len() as u64,
+                    Some(self.zip_bytes.len() as u64),
+                );
+                Ok(())
+            }
+        }
+
+        let root = unique_root("engine_single_flight");
+        let fixture = root.join("fixture");
+        fs::create_dir_all(&fixture).unwrap();
+        let zip_bytes = make_zip(&fixture, "exe-bytes", "dll-bytes");
+        let baseline = root.join("baseline");
+        write_engine(&baseline, "exe-bytes", "dll-bytes");
+
+        let mut spec = spec_with("exe-bytes", "dll-bytes");
+        spec.content_sha256 = collect_directory(&baseline).unwrap().content_sha256;
+        spec.source.zip_sha256 = Some(format!("{:x}", Sha256::digest(&zip_bytes)));
+        spec.source.zip_bytes = Some(zip_bytes.len() as u64);
+
+        let started = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let manager = EngineManager::new();
+
+        let t_manager = manager.clone();
+        let t_root = root.clone();
+        let t_spec = spec.clone();
+        let t_fetcher = BlockingFetcher {
+            started: Arc::clone(&started),
+            release: Arc::clone(&release),
+            calls: Arc::clone(&calls),
+            zip_bytes,
+        };
+
+        let handle = std::thread::spawn(move || {
+            t_manager.ensure_at(&t_root, &t_spec, &t_fetcher, &mut |_| {})
+        });
+
+        started.wait();
+
+        let second_calls = Arc::new(AtomicUsize::new(0));
+        struct PanicFetcher(Arc<AtomicUsize>);
+        impl Fetcher for PanicFetcher {
+            fn fetch(
+                &self,
+                _url: &str,
+                _dest: &Path,
+                _on_progress: &mut dyn FnMut(u64, Option<u64>),
+            ) -> Result<(), String> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                panic!("并发第二调用不得触发下载");
+            }
+        }
+
+        let second_status = manager.ensure_at(
+            &root,
+            &spec,
+            &PanicFetcher(Arc::clone(&second_calls)),
+            &mut |_| {},
+        );
+        assert_eq!(second_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(second_status, manager.status());
+
+        release.wait();
+        let first_status = handle.join().expect("first ensure thread");
+        assert_eq!(first_status.phase, EnginePhase::Ready);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

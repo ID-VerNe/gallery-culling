@@ -6,30 +6,8 @@
 use std::path::{Path, PathBuf};
 
 /// 返回候选路径中第一个真实存在的（顺序即优先级）。
-pub fn first_existing(candidates: &[PathBuf]) -> Option<PathBuf> {
+pub(crate) fn first_existing(candidates: &[PathBuf]) -> Option<PathBuf> {
     candidates.iter().find(|p| p.exists()).cloned()
-}
-
-/// 构建 lumen-cli 候选路径列表（纯函数：环境目录由参数注入）。
-///
-/// 优先级：设置中的显式路径 → 用户目录安装 → 系统目录安装。
-pub fn lumen_candidates(
-    settings_path: &str,
-    local_appdata: &Path,
-    program_files: &Path,
-) -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-    if !settings_path.trim().is_empty() {
-        candidates.push(PathBuf::from(settings_path));
-    }
-    candidates.push(
-        local_appdata
-            .join("Programs")
-            .join("LUMEN RAW")
-            .join("lumen-cli.exe"),
-    );
-    candidates.push(program_files.join("LUMEN RAW").join("lumen-cli.exe"));
-    candidates
 }
 
 /// 在 PATH 中查找可执行文件（Windows `where`，失败视作未找到）。
@@ -56,7 +34,7 @@ pub fn find_lumen_cli(settings_path: &str) -> Option<PathBuf> {
 }
 
 /// [`find_lumen_cli`] 的可注入版本：缓存根目录显式传入，便于单测。
-pub fn find_lumen_cli_in(settings_path: &str, cache_root: &Path) -> Option<PathBuf> {
+pub(crate) fn find_lumen_cli_in(settings_path: &str, cache_root: &Path) -> Option<PathBuf> {
     if !settings_path.trim().is_empty() {
         let explicit = PathBuf::from(settings_path);
         if explicit.exists() {
@@ -77,7 +55,7 @@ pub fn find_lumen_cli_in(settings_path: &str, cache_root: &Path) -> Option<PathB
 /// 运行期缓存的候选路径（纯函数）。
 ///
 /// 目录布局与 `lumen::engine_dir` 必须一致：`<cache_root>/lumen-cli-<version>/lumen-cli.exe`。
-pub fn runtime_candidates(cache_root: &Path, version: &str) -> Vec<PathBuf> {
+pub(crate) fn runtime_candidates(cache_root: &Path, version: &str) -> Vec<PathBuf> {
     vec![cache_root
         .join(format!("lumen-cli-{}", version))
         .join("lumen-cli.exe")]
@@ -89,7 +67,7 @@ pub fn runtime_candidates(cache_root: &Path, version: &str) -> Vec<PathBuf> {
 /// 与 exe 同目录），所以 `binaries/lumen-cli/**` 实际在
 /// `<exe_dir>/binaries/lumen-cli/lumen-cli.exe`（`installer.nsi` 实证）。
 /// `resources/` 两条是其它平台的资源目录布局与历史布局回退。
-pub fn bundled_candidates(exe_dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn bundled_candidates(exe_dir: &Path) -> Vec<PathBuf> {
     vec![
         exe_dir
             .join("binaries")
@@ -145,30 +123,6 @@ fn first_existing_none_when_missing() {
     let a = tmp("nope_a.lnk");
     let b = tmp("nope_b.lnk");
     assert_eq!(first_existing(&[a, b]), None);
-}
-
-// ---- B2 ----
-#[test]
-fn lumen_candidates_settings_path_first() {
-    let explicit = r"C:\custom\lumen-cli.exe";
-    let got = lumen_candidates(explicit, Path::new(r"T:\la"), Path::new(r"T:\pf"));
-    assert_eq!(got.len(), 3);
-    assert_eq!(got[0], PathBuf::from(explicit), "设置路径必须是第一个候选");
-    assert_eq!(
-        got[1],
-        PathBuf::from(r"T:\la\Programs\LUMEN RAW\lumen-cli.exe")
-    );
-    assert_eq!(got[2], PathBuf::from(r"T:\pf\LUMEN RAW\lumen-cli.exe"));
-}
-
-#[test]
-fn lumen_candidates_skips_empty_setting() {
-    let got = lumen_candidates("  ", Path::new(r"T:\la"), Path::new(r"T:\pf"));
-    assert_eq!(got.len(), 2, "空设置路径不应进候选列表");
-    assert_eq!(
-        got[0],
-        PathBuf::from(r"T:\la\Programs\LUMEN RAW\lumen-cli.exe")
-    );
 }
 
 // ---- B3 ----

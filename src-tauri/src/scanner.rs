@@ -324,57 +324,65 @@ fn union_stems<V>(jpg_files: &HashMap<String, V>, raw_files: &HashMap<String, V>
     seen.into_iter().map(|s| s.to_string()).collect()
 }
 
-/// 枚举骨架共用：`read_dir`/`flatten`/取消检查点/`is_file`/扩展名小写提取。
-///
-/// `recursive == false` 时仅遍历根目录一层；`recursive == true` 时受深度上限
-/// `MAX_RECURSIVE_DEPTH` 约束、跳过 `.` 开头的隐藏目录，并通过 `canonicalize`
-/// 集合拦截符号链接环路。每处理一个目录与文件 entry 前均检查 `cancel`。
-fn for_each_photo_file(
-    dir_path: &Path,
-    recursive: bool,
-    cancel: &AtomicBool,
-    mut f: impl FnMut(&fs::DirEntry, &Path, &str, &str),
-) {
-    if !recursive {
-        if let Ok(entries) = fs::read_dir(dir_path) {
-            for entry in entries.flatten() {
-                // 取消检查点：枚举阶段（每处理一个 entry）
-                if cancel.load(Ordering::Relaxed) {
-                    break;
-                }
-                let path = entry.path();
-                if !path.is_file() {
-                    continue;
-                }
-                if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                    let ext_lower = ext.to_lowercase();
-                    f(&entry, &path, &ext_lower, "");
-                }
-            }
+fn count_photo_ext(path: &Path, jpg_count: &mut usize, raw_count: &mut usize) {
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        let ext_lower = ext.to_lowercase();
+        if JPG_EXTENSIONS.contains(&ext_lower.as_str()) {
+            *jpg_count += 1;
+        } else if RAW_EXTENSIONS.contains(&ext_lower.as_str()) {
+            *raw_count += 1;
         }
-        return;
     }
+}
 
+/// 共享的迭代 DFS 递归目录遍历器：强制 `MAX_RECURSIVE_DEPTH`、跳过隐藏目录、
+/// 通过 `canonicalize` 去重防符号链接环路，并支持可选取消标记与可选相对路径追踪。
+fn walk_recursive_entries(
+    root_dir: &Path,
+    root_entries: fs::ReadDir,
+    track_rel_dir: bool,
+    cancel: Option<&AtomicBool>,
+    mut on_dir: impl FnMut(),
+    mut on_file: impl FnMut(&fs::DirEntry, &Path, &str),
+) {
     let mut visited: HashSet<PathBuf> = HashSet::new();
-    if let Ok(canon) = dir_path.canonicalize() {
+    if let Ok(canon) = root_dir.canonicalize() {
         visited.insert(canon);
     }
-    let mut stack: Vec<(PathBuf, String, usize)> = vec![(dir_path.to_path_buf(), String::new(), 0)];
+    let mut stack: Vec<(PathBuf, String, usize)> = Vec::new();
+    let mut current_entries = Some(root_entries);
+    let mut current_rel = String::new();
+    let mut current_depth = 0usize;
 
-    while let Some((current_dir, rel_dir, depth)) = stack.pop() {
-        if cancel.load(Ordering::Relaxed) {
-            break;
+    loop {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return;
         }
-        let Ok(entries) = fs::read_dir(&current_dir) else {
-            continue;
+        let entries = match current_entries.take() {
+            Some(e) => e,
+            None => {
+                let Some((next_dir, next_rel, next_depth)) = stack.pop() else {
+                    break;
+                };
+                if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                    return;
+                }
+                current_rel = next_rel;
+                current_depth = next_depth;
+                let Ok(e) = fs::read_dir(&next_dir) else {
+                    continue;
+                };
+                e
+            }
         };
+
         for entry in entries.flatten() {
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
                 return;
             }
             let path = entry.path();
             if path.is_dir() {
-                if depth >= MAX_RECURSIVE_DEPTH {
+                if current_depth >= MAX_RECURSIVE_DEPTH {
                     continue;
                 }
                 let dir_name = entry.file_name();
@@ -387,24 +395,112 @@ fn for_each_photo_file(
                 if !visited.insert(canon) {
                     continue;
                 }
-                let seg = dir_name.to_string_lossy();
-                let child_rel = if rel_dir.is_empty() {
-                    seg.into_owned()
+                on_dir();
+                let child_rel = if !track_rel_dir {
+                    String::new()
+                } else if current_rel.is_empty() {
+                    dir_name.to_string_lossy().into_owned()
                 } else {
-                    format!("{}/{}", rel_dir, seg)
+                    format!("{}/{}", current_rel, dir_name.to_string_lossy())
                 };
-                stack.push((path, child_rel, depth + 1));
+                stack.push((path, child_rel, current_depth + 1));
                 continue;
             }
             if !path.is_file() {
                 continue;
             }
-            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                let ext_lower = ext.to_lowercase();
-                f(&entry, &path, &ext_lower, &rel_dir);
-            }
+            on_file(&entry, &path, &current_rel);
         }
     }
+}
+
+/// 枚举骨架共用：`read_dir`/`flatten`/取消检查点/`is_file`/扩展名小写提取。
+///
+/// `recursive == false` 时仅遍历根目录一层；`recursive == true` 时受深度上限
+/// `MAX_RECURSIVE_DEPTH` 约束、跳过 `.` 开头的隐藏目录，并通过 `canonicalize`
+/// 集合拦截符号链接环路。每处理一个目录与文件 entry 前均检查 `cancel`。
+fn for_each_photo_file(
+    dir_path: &Path,
+    recursive: bool,
+    cancel: &AtomicBool,
+    mut f: impl FnMut(&fs::DirEntry, &Path, &str, &str),
+) {
+    let Ok(entries) = fs::read_dir(dir_path) else {
+        return;
+    };
+    if !recursive {
+        for entry in entries.flatten() {
+            // 取消检查点：枚举阶段（每处理一个 entry）
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+                let ext_lower = ext.to_lowercase();
+                f(&entry, &path, &ext_lower, "");
+            }
+        }
+        return;
+    }
+
+    walk_recursive_entries(
+        dir_path,
+        entries,
+        true,
+        Some(cancel),
+        || {},
+        |entry, path, rel_dir| {
+            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+                let ext_lower = ext.to_lowercase();
+                f(entry, path, &ext_lower, rel_dir);
+            }
+        },
+    );
+}
+
+fn index_edited_if_candidate(
+    edited_ranked: &mut HashMap<String, (u8, PhotoFileInfo)>,
+    is_edited_ext: bool,
+    rel_dir: &str,
+    entry: &fs::DirEntry,
+    path: &Path,
+    stem: &str,
+    ext_lower: &str,
+) {
+    if is_edited_ext {
+        let stem_lower = stem.to_lowercase();
+        record_edited_candidate(edited_ranked, rel_dir, entry, path, &stem_lower, ext_lower);
+    }
+}
+
+fn insert_scanned_file(
+    map: &mut HashMap<String, ScannedFile>,
+    rel_dir: &str,
+    stem: &str,
+    entry: &fs::DirEntry,
+    path: &Path,
+    ext_lower: &str,
+) {
+    let key = make_group_key(rel_dir, stem);
+    map.insert(
+        key,
+        ScannedFile {
+            info: build_photo_file_info(entry, path, ext_lower),
+            rel_dir: rel_dir.to_string(),
+        },
+    );
+}
+
+fn finalize_edited_map(
+    edited_ranked: HashMap<String, (u8, PhotoFileInfo)>,
+) -> HashMap<String, PhotoFileInfo> {
+    edited_ranked
+        .into_iter()
+        .map(|(k, (_, info))| (k, info))
+        .collect()
 }
 
 /// Scan a directory and collect file info along with an edited-variant index keyed by lowercased base stem.
@@ -429,34 +525,21 @@ fn scan_directory(
             let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
                 return;
             };
-            let stem_lower = stem.to_lowercase();
-            if is_edited_ext {
-                record_edited_candidate(
-                    &mut edited_ranked,
-                    rel_dir,
-                    entry,
-                    path,
-                    &stem_lower,
-                    ext_lower,
-                );
-            }
+            index_edited_if_candidate(
+                &mut edited_ranked,
+                is_edited_ext,
+                rel_dir,
+                entry,
+                path,
+                stem,
+                ext_lower,
+            );
             if is_allowed {
-                let key = make_group_key(rel_dir, stem);
-                map.insert(
-                    key,
-                    ScannedFile {
-                        info: build_photo_file_info(entry, path, ext_lower),
-                        rel_dir: rel_dir.to_string(),
-                    },
-                );
+                insert_scanned_file(&mut map, rel_dir, stem, entry, path, ext_lower);
             }
         },
     );
-    let edited_map = edited_ranked
-        .into_iter()
-        .map(|(k, (_, info))| (k, info))
-        .collect();
-    (map, edited_map)
+    (map, finalize_edited_map(edited_ranked))
 }
 
 /// 由目录项构造 `PhotoFileInfo`；单表扫描与双表扫描共用，避免两套文件名/元数据规则漂移。
@@ -508,42 +591,23 @@ fn scan_directory_dual(
             let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
                 return;
             };
-            let stem_lower = stem.to_lowercase();
-            if is_edited_ext {
-                record_edited_candidate(
-                    &mut edited_ranked,
-                    rel_dir,
-                    entry,
-                    path,
-                    &stem_lower,
-                    ext_lower,
-                );
-            }
-            let key = make_group_key(rel_dir, stem);
+            index_edited_if_candidate(
+                &mut edited_ranked,
+                is_edited_ext,
+                rel_dir,
+                entry,
+                path,
+                stem,
+                ext_lower,
+            );
             if is_jpg {
-                jpg_map.insert(
-                    key,
-                    ScannedFile {
-                        info: build_photo_file_info(entry, path, ext_lower),
-                        rel_dir: rel_dir.to_string(),
-                    },
-                );
+                insert_scanned_file(&mut jpg_map, rel_dir, stem, entry, path, ext_lower);
             } else if is_raw {
-                raw_map.insert(
-                    key,
-                    ScannedFile {
-                        info: build_photo_file_info(entry, path, ext_lower),
-                        rel_dir: rel_dir.to_string(),
-                    },
-                );
+                insert_scanned_file(&mut raw_map, rel_dir, stem, entry, path, ext_lower);
             }
         },
     );
-    let edited_map = edited_ranked
-        .into_iter()
-        .map(|(k, (_, info))| (k, info))
-        .collect();
-    (jpg_map, raw_map, edited_map)
+    (jpg_map, raw_map, finalize_edited_map(edited_ranked))
 }
 
 /// 两个路径是否指向同一个目录。Windows 路径大小写不敏感、`/` 与 `\` 可混用，
@@ -611,79 +675,19 @@ pub fn probe_folder_with_options(folder: &str, recursive: bool) -> Result<Folder
             if !entry_path.is_file() {
                 continue;
             }
-            if let Some(ext) = entry_path.extension().and_then(|e| e.to_str()) {
-                let ext_lower = ext.to_lowercase();
-                if JPG_EXTENSIONS.contains(&ext_lower.as_str()) {
-                    jpg_count += 1;
-                } else if RAW_EXTENSIONS.contains(&ext_lower.as_str()) {
-                    raw_count += 1;
-                }
-            }
+            count_photo_ext(&entry_path, &mut jpg_count, &mut raw_count);
         }
     } else {
-        let mut visited: HashSet<PathBuf> = HashSet::new();
-        if let Ok(canon) = path.canonicalize() {
-            visited.insert(canon);
-        }
-        let mut stack: Vec<(PathBuf, usize)> = Vec::new();
-        for entry in entries.flatten() {
-            let entry_path = entry.path();
-            if entry_path.is_dir() {
-                if is_hidden_dir_name(&entry.file_name()) {
-                    continue;
-                }
-                if let Ok(canon) = entry_path.canonicalize() {
-                    if visited.insert(canon) {
-                        subdir_count += 1;
-                        stack.push((entry_path, 1));
-                    }
-                }
-                continue;
-            }
-            if !entry_path.is_file() {
-                continue;
-            }
-            if let Some(ext) = entry_path.extension().and_then(|e| e.to_str()) {
-                let ext_lower = ext.to_lowercase();
-                if JPG_EXTENSIONS.contains(&ext_lower.as_str()) {
-                    jpg_count += 1;
-                } else if RAW_EXTENSIONS.contains(&ext_lower.as_str()) {
-                    raw_count += 1;
-                }
-            }
-        }
-
-        while let Some((current_dir, depth)) = stack.pop() {
-            let Ok(child_entries) = fs::read_dir(&current_dir) else {
-                continue;
-            };
-            for entry in child_entries.flatten() {
-                let entry_path = entry.path();
-                if entry_path.is_dir() {
-                    if depth >= MAX_RECURSIVE_DEPTH || is_hidden_dir_name(&entry.file_name()) {
-                        continue;
-                    }
-                    if let Ok(canon) = entry_path.canonicalize() {
-                        if visited.insert(canon) {
-                            subdir_count += 1;
-                            stack.push((entry_path, depth + 1));
-                        }
-                    }
-                    continue;
-                }
-                if !entry_path.is_file() {
-                    continue;
-                }
-                if let Some(ext) = entry_path.extension().and_then(|e| e.to_str()) {
-                    let ext_lower = ext.to_lowercase();
-                    if JPG_EXTENSIONS.contains(&ext_lower.as_str()) {
-                        jpg_count += 1;
-                    } else if RAW_EXTENSIONS.contains(&ext_lower.as_str()) {
-                        raw_count += 1;
-                    }
-                }
-            }
-        }
+        walk_recursive_entries(
+            path,
+            entries,
+            false,
+            None,
+            || subdir_count += 1,
+            |_entry, entry_path, _rel_dir| {
+                count_photo_ext(entry_path, &mut jpg_count, &mut raw_count);
+            },
+        );
     }
 
     Ok(FolderProbe {
@@ -3041,5 +3045,47 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn probe_folder_hidden_and_symlink_subdirs_flat_vs_recursive() {
+        let root = unique_dir("probe_hidden_symlink");
+        let target_external = unique_dir("probe_symlink_target");
+        let normal_sub = root.join("day1");
+        let hidden_sub = root.join(".hidden");
+        fs::create_dir_all(&normal_sub).unwrap();
+        fs::create_dir_all(&hidden_sub).unwrap();
+
+        fs::write(root.join("root.jpg"), b"jpg").unwrap();
+        fs::write(normal_sub.join("nested.arw"), b"raw").unwrap();
+        fs::write(hidden_sub.join("secret.jpg"), b"jpg").unwrap();
+        fs::write(target_external.join("linked.arw"), b"raw").unwrap();
+
+        let link_path = root.join("linked_dir");
+        #[cfg(unix)]
+        let symlink_created = std::os::unix::fs::symlink(&target_external, &link_path).is_ok();
+        #[cfg(windows)]
+        let symlink_created =
+            std::os::windows::fs::symlink_dir(&target_external, &link_path).is_ok();
+
+        let flat = probe_folder_with_options(root.to_str().unwrap(), false).unwrap();
+        // Flat mode counts immediate non-symlink directories (including hidden) via entry.file_type().is_dir().
+        assert_eq!(flat.jpg_count, 1);
+        assert_eq!(flat.raw_count, 0);
+        assert_eq!(flat.subdir_count, 2);
+
+        let rec = probe_folder_with_options(root.to_str().unwrap(), true).unwrap();
+        // Recursive mode skips `.hidden`, follows valid symlinks, and counts nested photos.
+        assert_eq!(rec.jpg_count, 1);
+        if symlink_created {
+            assert_eq!(rec.raw_count, 2);
+            assert_eq!(rec.subdir_count, 2);
+        } else {
+            assert_eq!(rec.raw_count, 1);
+            assert_eq!(rec.subdir_count, 1);
+        }
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&target_external);
     }
 }

@@ -142,6 +142,53 @@ pub struct PendingWrite {
     pub updated_at: i64,
 }
 
+const PENDING_XMP_SELECT_COLS: &str = "photo_path, rating, flag, label, jpg_path, updated_at";
+const XMP_CURSOR_SELECT_COLS: &str = "sidecar_path, mtime_ms, rating, flag, label, retouched";
+const UPSERT_XMP_CURSOR_SQL: &str =
+    "INSERT INTO xmp_cursor (sidecar_path, mtime_ms, rating, flag, label, retouched, seen_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+     ON CONFLICT(sidecar_path) DO UPDATE SET
+        mtime_ms = ?2, rating = ?3, flag = ?4, label = ?5, retouched = ?6, seen_at = ?7";
+const DELETE_XMP_CURSOR_SQL: &str = "DELETE FROM xmp_cursor WHERE sidecar_path = ?1";
+
+fn row_to_pending_write(row: &rusqlite::Row<'_>) -> rusqlite::Result<PendingWrite> {
+    Ok(PendingWrite {
+        photo_path: row.get::<_, String>(0)?,
+        rating: row.get::<_, i64>(1)?.max(0) as u8,
+        flag: row.get::<_, String>(2)?,
+        label: row.get::<_, String>(3)?,
+        jpg_path: row.get::<_, Option<String>>(4)?,
+        updated_at: row.get::<_, i64>(5)?,
+    })
+}
+
+fn row_to_xmp_cursor(row: &rusqlite::Row<'_>) -> rusqlite::Result<XmpCursor> {
+    Ok(XmpCursor {
+        sidecar_path: row.get::<_, String>(0)?,
+        mtime_ms: row.get::<_, i64>(1)?,
+        rating: row.get::<_, i64>(2)?.max(0) as u8,
+        flag: row.get::<_, String>(3)?,
+        label: row.get::<_, String>(4)?,
+        retouched: row.get::<_, i64>(5).unwrap_or(0) != 0,
+    })
+}
+
+fn exec_upsert_xmp_cursor(
+    stmt: &mut rusqlite::Statement<'_>,
+    cursor: &XmpCursor,
+    seen_at: i64,
+) -> rusqlite::Result<usize> {
+    stmt.execute(params![
+        cursor.sidecar_path,
+        cursor.mtime_ms,
+        cursor.rating as i64,
+        cursor.flag,
+        cursor.label,
+        cursor.retouched as i64,
+        seen_at
+    ])
+}
+
 impl Clone for Database {
     fn clone(&self) -> Self {
         Self {
@@ -420,21 +467,12 @@ impl Database {
     pub fn list_pending(&self) -> Result<Vec<PendingWrite>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
-            .prepare(
-                "SELECT photo_path, rating, flag, label, jpg_path, updated_at FROM pending_xmp",
-            )
+            .prepare(&format!(
+                "SELECT {PENDING_XMP_SELECT_COLS} FROM pending_xmp"
+            ))
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map([], |row| {
-                Ok(PendingWrite {
-                    photo_path: row.get::<_, String>(0)?,
-                    rating: row.get::<_, i64>(1)?.max(0) as u8,
-                    flag: row.get::<_, String>(2)?,
-                    label: row.get::<_, String>(3)?,
-                    jpg_path: row.get::<_, Option<String>>(4)?,
-                    updated_at: row.get::<_, i64>(5)?,
-                })
-            })
+            .query_map([], row_to_pending_write)
             .map_err(|e| e.to_string())?;
         Ok(rows.flatten().collect())
     }
@@ -446,22 +484,12 @@ impl Database {
     pub fn lookup_pending(&self, photo_path: &str) -> Result<Option<PendingWrite>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
-            .prepare(
-                "SELECT photo_path, rating, flag, label, jpg_path, updated_at
-                 FROM pending_xmp WHERE photo_path = ?1",
-            )
+            .prepare(&format!(
+                "SELECT {PENDING_XMP_SELECT_COLS} FROM pending_xmp WHERE photo_path = ?1"
+            ))
             .map_err(|e| e.to_string())?;
         let mut rows = stmt
-            .query_map(params![photo_path], |row| {
-                Ok(PendingWrite {
-                    photo_path: row.get::<_, String>(0)?,
-                    rating: row.get::<_, i64>(1)?.max(0) as u8,
-                    flag: row.get::<_, String>(2)?,
-                    label: row.get::<_, String>(3)?,
-                    jpg_path: row.get::<_, Option<String>>(4)?,
-                    updated_at: row.get::<_, i64>(5)?,
-                })
-            })
+            .query_map(params![photo_path], row_to_pending_write)
             .map_err(|e| e.to_string())?;
         Ok(rows.next().and_then(|r| r.ok()))
     }
@@ -489,22 +517,11 @@ impl Database {
     /// 记下一次「我看到了什么」（FR-08）。同一侧边栏只保留最新一行。
     pub fn upsert_xmp_cursor(&self, cursor: &XmpCursor) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        conn.execute(
-            "INSERT INTO xmp_cursor (sidecar_path, mtime_ms, rating, flag, label, retouched, seen_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT(sidecar_path) DO UPDATE SET
-                mtime_ms = ?2, rating = ?3, flag = ?4, label = ?5, retouched = ?6, seen_at = ?7",
-            params![
-                cursor.sidecar_path,
-                cursor.mtime_ms,
-                cursor.rating as i64,
-                cursor.flag,
-                cursor.label,
-                cursor.retouched as i64,
-                now_secs()
-            ],
-        )
-        .map_err(|e| format!("记录 XMP 游标失败: {}", e))?;
+        let mut stmt = conn
+            .prepare(UPSERT_XMP_CURSOR_SQL)
+            .map_err(|e| format!("记录 XMP 游标失败: {}", e))?;
+        exec_upsert_xmp_cursor(&mut stmt, cursor, now_secs())
+            .map_err(|e| format!("记录 XMP 游标失败: {}", e))?;
         Ok(())
     }
 
@@ -521,23 +538,14 @@ impl Database {
             .unchecked_transaction()
             .map_err(|e| format!("开启游标事务失败: {}", e))?;
         let now = now_secs();
-        for cursor in cursors {
-            tx.execute(
-                "INSERT INTO xmp_cursor (sidecar_path, mtime_ms, rating, flag, label, retouched, seen_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                 ON CONFLICT(sidecar_path) DO UPDATE SET
-                    mtime_ms = ?2, rating = ?3, flag = ?4, label = ?5, retouched = ?6, seen_at = ?7",
-                params![
-                    cursor.sidecar_path,
-                    cursor.mtime_ms,
-                    cursor.rating as i64,
-                    cursor.flag,
-                    cursor.label,
-                    cursor.retouched as i64,
-                    now
-                ],
-            )
-            .map_err(|e| format!("写入 XMP 游标失败（{}）: {}", cursor.sidecar_path, e))?;
+        {
+            let mut stmt = tx
+                .prepare(UPSERT_XMP_CURSOR_SQL)
+                .map_err(|e| format!("准备写入 XMP 游标语句失败: {}", e))?;
+            for cursor in cursors {
+                exec_upsert_xmp_cursor(&mut stmt, cursor, now)
+                    .map_err(|e| format!("写入 XMP 游标失败（{}）: {}", cursor.sidecar_path, e))?;
+            }
         }
         tx.commit()
             .map_err(|e| format!("提交游标事务失败: {}", e))?;
@@ -548,22 +556,12 @@ impl Database {
     pub fn lookup_xmp_cursor(&self, sidecar_path: &str) -> Result<Option<XmpCursor>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
-            .prepare(
-                "SELECT sidecar_path, mtime_ms, rating, flag, label, retouched
-                 FROM xmp_cursor WHERE sidecar_path = ?1",
-            )
+            .prepare(&format!(
+                "SELECT {XMP_CURSOR_SELECT_COLS} FROM xmp_cursor WHERE sidecar_path = ?1"
+            ))
             .map_err(|e| e.to_string())?;
         let mut rows = stmt
-            .query_map(params![sidecar_path], |row| {
-                Ok(XmpCursor {
-                    sidecar_path: row.get::<_, String>(0)?,
-                    mtime_ms: row.get::<_, i64>(1)?,
-                    rating: row.get::<_, i64>(2)?.max(0) as u8,
-                    flag: row.get::<_, String>(3)?,
-                    label: row.get::<_, String>(4)?,
-                    retouched: row.get::<_, i64>(5).unwrap_or(0) != 0,
-                })
-            })
+            .query_map(params![sidecar_path], row_to_xmp_cursor)
             .map_err(|e| e.to_string())?;
         Ok(rows.next().and_then(|r| r.ok()))
     }
@@ -585,22 +583,14 @@ impl Database {
         for chunk in sidecar_paths.chunks(XMP_CURSOR_LOOKUP_CHUNK_SIZE) {
             let placeholders = vec!["?"; chunk.len()].join(", ");
             let sql = format!(
-                "SELECT sidecar_path, mtime_ms, rating, flag, label, retouched
-                 FROM xmp_cursor WHERE sidecar_path IN ({})",
-                placeholders
+                "SELECT {XMP_CURSOR_SELECT_COLS} FROM xmp_cursor WHERE sidecar_path IN ({placeholders})"
             );
             let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
             let rows = stmt
-                .query_map(params_from_iter(chunk.iter().map(AsRef::as_ref)), |row| {
-                    Ok(XmpCursor {
-                        sidecar_path: row.get::<_, String>(0)?,
-                        mtime_ms: row.get::<_, i64>(1)?,
-                        rating: row.get::<_, i64>(2)?.max(0) as u8,
-                        flag: row.get::<_, String>(3)?,
-                        label: row.get::<_, String>(4)?,
-                        retouched: row.get::<_, i64>(5).unwrap_or(0) != 0,
-                    })
-                })
+                .query_map(
+                    params_from_iter(chunk.iter().map(AsRef::as_ref)),
+                    row_to_xmp_cursor,
+                )
                 .map_err(|e| e.to_string())?;
 
             for row in rows {
@@ -615,11 +605,8 @@ impl Database {
     /// 侧边栏已消失时清掉游标：留着会让每次刷新都重复判一次「外部删除」。
     pub fn delete_xmp_cursor(&self, sidecar_path: &str) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        conn.execute(
-            "DELETE FROM xmp_cursor WHERE sidecar_path = ?1",
-            params![sidecar_path],
-        )
-        .map_err(|e| format!("删除 XMP 游标失败: {}", e))?;
+        conn.execute(DELETE_XMP_CURSOR_SQL, params![sidecar_path])
+            .map_err(|e| format!("删除 XMP 游标失败: {}", e))?;
         Ok(())
     }
 
@@ -667,30 +654,17 @@ impl Database {
         if !cursor_upserts.is_empty() {
             let now = now_secs();
             let mut stmt = tx
-                .prepare(
-                    "INSERT INTO xmp_cursor (sidecar_path, mtime_ms, rating, flag, label, retouched, seen_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                     ON CONFLICT(sidecar_path) DO UPDATE SET
-                        mtime_ms = ?2, rating = ?3, flag = ?4, label = ?5, retouched = ?6, seen_at = ?7",
-                )
+                .prepare(UPSERT_XMP_CURSOR_SQL)
                 .map_err(|e| format!("准备写入 XMP 游标语句失败: {}", e))?;
             for cursor in cursor_upserts {
-                stmt.execute(params![
-                    cursor.sidecar_path,
-                    cursor.mtime_ms,
-                    cursor.rating as i64,
-                    cursor.flag,
-                    cursor.label,
-                    cursor.retouched as i64,
-                    now
-                ])
-                .map_err(|e| format!("写入 XMP 游标失败（{}）: {}", cursor.sidecar_path, e))?;
+                exec_upsert_xmp_cursor(&mut stmt, cursor, now)
+                    .map_err(|e| format!("写入 XMP 游标失败（{}）: {}", cursor.sidecar_path, e))?;
             }
         }
 
         if !cursor_deletes.is_empty() {
             let mut stmt = tx
-                .prepare("DELETE FROM xmp_cursor WHERE sidecar_path = ?1")
+                .prepare(DELETE_XMP_CURSOR_SQL)
                 .map_err(|e| format!("准备删除 XMP 游标语句失败: {}", e))?;
             for sidecar_path in cursor_deletes {
                 stmt.execute(params![sidecar_path])

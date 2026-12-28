@@ -5,10 +5,11 @@
 use serde_json::Value;
 
 use super::transport::LineTransport;
-use super::{LumenError, LEGACY_PROTOCOL_VERSION, PINNED_LUMEN_VERSION, READ_TIMEOUT, rpc_encode};
+use super::transport::rpc_encode;
+use super::{LumenError, LEGACY_PROTOCOL_VERSION, PINNED_LUMEN_VERSION, READ_TIMEOUT};
 
 /// 常驻 MCP 客户端（legacy）：initialize → tools/list → tools/call。
-pub struct McpClient<T: LineTransport> {
+pub(crate) struct McpClient<T: LineTransport> {
     transport: T,
     next_id: i64,
     server_version: Option<String>,
@@ -166,7 +167,6 @@ mod tests {
     use std::sync::Mutex as StdMutex;
     use super::*;
     use crate::lumen::*;
-    use super::super::next_backoff;
 
 // ---- Step 3: scripted 传输层 + MCP 客户端 ----
 
@@ -353,15 +353,6 @@ fn call_tool_missing_text_block_is_protocol() {
         .call_tool("render_preview", &serde_json::json!({}))
         .expect_err("无 text 块应 Err");
     assert!(matches!(err, LumenError::Protocol(_)), "实际: {:?}", err);
-}
-
-#[test]
-fn backoff_doubles_and_caps() {
-    assert_eq!(next_backoff(0), std::time::Duration::from_millis(500));
-    assert_eq!(next_backoff(1), std::time::Duration::from_millis(1000));
-    assert_eq!(next_backoff(2), std::time::Duration::from_millis(2000));
-    assert_eq!(next_backoff(5), std::time::Duration::from_millis(8000));
-    assert_eq!(next_backoff(50), std::time::Duration::from_millis(8000));
 }
 
 }

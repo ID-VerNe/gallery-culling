@@ -9,6 +9,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::SystemTime;
 
 use serde_json::Value;
 use tauri::State;
@@ -158,6 +159,45 @@ pub(crate) async fn probe_lumen_impl(cli_path: Option<String>) -> Result<LumenPr
     .await
 }
 
+fn parse_optional_recipe(recipe: Option<String>, caller: &str) -> Option<Value> {
+    recipe.and_then(|r| match serde_json::from_str(&r) {
+        Ok(v) => Some(v),
+        Err(e) => {
+            eprintln!("{}: recipe JSON 解析失败，已忽略: {}", caller, e);
+            None
+        }
+    })
+}
+
+fn gallery_cache_root() -> PathBuf {
+    get_cache_dir().join("gallery")
+}
+
+fn read_source_and_project_mtimes(src: &Path) -> (Option<SystemTime>, Option<SystemTime>) {
+    let src_mtime = fs::metadata(src).and_then(|m| m.modified()).ok();
+    // 兄弟 .lumen 工程：存在则把其 mtime 纳入缓存键（session 会自动拾取工程）
+    let project = src.with_extension("lumen");
+    let project_mtime = project
+        .exists()
+        .then(|| fs::metadata(&project).and_then(|m| m.modified()).ok())
+        .flatten();
+    (src_mtime, project_mtime)
+}
+
+fn apply_optional_recipe(
+    runtime: &lumen::LumenRuntime,
+    exe: &Path,
+    src: &Path,
+    recipe: Option<&Value>,
+) -> Result<(), LumenError> {
+    if let Some(recipe) = recipe {
+        runtime
+            .apply_recipe(exe, &src.to_string_lossy(), recipe)
+            .map_err(|e| LumenError::Protocol(format!("应用调色参数失败: {}", e)))?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn lumen_preview_impl(
     file_path: String,
     width: Option<u32>,
@@ -167,13 +207,7 @@ pub(crate) async fn lumen_preview_impl(
     runtime: lumen::LumenRuntime,
 ) -> Result<LumenPreviewResult, String> {
     // 坏 JSON 不能让预览整个失败：按"无 recipe"处理，行为退回今天。
-    let recipe: Option<serde_json::Value> = recipe.and_then(|r| match serde_json::from_str(&r) {
-        Ok(v) => Some(v),
-        Err(e) => {
-            eprintln!("lumen_preview_cmd: recipe JSON 解析失败，已忽略: {}", e);
-            None
-        }
-    });
+    let recipe = parse_optional_recipe(recipe, "lumen_preview_cmd");
     // 原图变体不含任何编辑 → 忽略 recipe（避免为原图算两个缓存条目）
     let original = original.unwrap_or(false);
     let recipe = if original { None } else { recipe };
@@ -197,20 +231,14 @@ pub(crate) async fn lumen_preview_impl(
             return Err(format!("原图片文件不存在: {}", file_path));
         }
 
-        let src_mtime = fs::metadata(&src).and_then(|m| m.modified()).ok();
-        // 兄弟 .lumen 工程：存在则把其 mtime 纳入缓存键（session 会自动拾取工程）
-        let project = src.with_extension("lumen");
-        let project_mtime = project
-            .exists()
-            .then(|| fs::metadata(&project).and_then(|m| m.modified()).ok())
-            .flatten();
+        let (src_mtime, project_mtime) = read_source_and_project_mtimes(&src);
 
         let variant = if original {
             PreviewVariant::Original
         } else {
             PreviewVariant::Edited
         };
-        let cache_root = get_cache_dir().join("gallery");
+        let cache_root = gallery_cache_root();
 
         let key = lumen::lumen_cache_key_with_recipe(
             &src,
@@ -235,11 +263,7 @@ pub(crate) async fn lumen_preview_impl(
             // 调色 recipe 必须**先** edit.apply 写进 .lumen 工程再渲染：
             // render.preview 不接受 recipe 参数（真实 sidecar 实测会报
             // "unknown argument(s) for render.preview: recipe"）。
-            if let Some(recipe) = &recipe {
-                runtime
-                    .apply_recipe(&exe, &src.to_string_lossy(), recipe)
-                    .map_err(|e| LumenError::Protocol(format!("应用调色参数失败: {}", e)))?;
-            }
+            apply_optional_recipe(&runtime, &exe, &src, recipe.as_ref())?;
             // A 通道优先（常驻 sidecar，热态省掉每次 ~2s 的解释器冷启动）；
             // 失败时 runtime 内部自动降级到 B 通道单发。
             runtime.render_preview(&exe, args).map(|_| ())
@@ -523,13 +547,7 @@ pub async fn lumen_detail_cmd(
     state: State<'_, AppState>,
 ) -> Result<LumenDetailResult, String> {
     // 坏 JSON 不能让细节整体失败：按「无 recipe」处理（与预览同口径）。
-    let recipe: Option<serde_json::Value> = recipe.and_then(|r| match serde_json::from_str(&r) {
-        Ok(v) => Some(v),
-        Err(e) => {
-            eprintln!("lumen_detail_cmd: recipe JSON 解析失败，已忽略: {}", e);
-            None
-        }
-    });
+    let recipe = parse_optional_recipe(recipe, "lumen_detail_cmd");
 
     let db = state.db.clone();
     let runtime = state.lumen.clone();
@@ -547,18 +565,14 @@ pub async fn lumen_detail_cmd(
         };
 
         let src = PathBuf::from(&file_path);
-        let cache_root = get_cache_dir().join("gallery");
+        let cache_root = gallery_cache_root();
         let recipe_for_render = recipe.clone();
         detail_impl(&src, &cache_root, recipe, &busy, |_tmp, args| {
             // `_tmp` 不用：生产路径由 `run_lumen` 按 `args["output"]` 自己写盘，
             // 只有测试需要往那个路径塞固定字节（用来模拟产物）。
             // 与预览同一条约束：`photo.export` 不接受 recipe 参数，必须先把
             // 调色写进 .lumen 工程再导出，否则细节是「没调过色」的那一版。
-            if let Some(recipe) = &recipe_for_render {
-                runtime
-                    .apply_recipe(&exe, &src.to_string_lossy(), recipe)
-                    .map_err(|e| LumenError::Protocol(format!("应用调色参数失败: {}", e)))?;
-            }
+            apply_optional_recipe(&runtime, &exe, &src, recipe_for_render.as_ref())?;
             lumen::run_lumen(&exe, "photo.export", args).map(|_| ())
         })
     })
@@ -597,13 +611,7 @@ where
     }
     let _guard = DetailBusyGuard(busy);
 
-    let src_mtime = fs::metadata(src).and_then(|m| m.modified()).ok();
-    // 兄弟 .lumen 工程：存在则把 mtime 纳入缓存键（与预览同口径）。
-    let project = src.with_extension("lumen");
-    let project_mtime = project
-        .exists()
-        .then(|| fs::metadata(&project).and_then(|m| m.modified()).ok())
-        .flatten();
+    let (src_mtime, project_mtime) = read_source_and_project_mtimes(src);
 
     let inputs = lumen::DetailCacheInputs {
         lumen_version: PINNED_LUMEN_VERSION,
@@ -979,5 +987,53 @@ mod tests {
 
         holder.join().expect("持锁线程退出");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parse_optional_recipe_handles_valid_invalid_and_none() {
+        let valid = parse_optional_recipe(
+            Some(r#"{"adjustments":{"exposure":0.5}}"#.to_string()),
+            "lumen_preview_cmd",
+        );
+        assert_eq!(
+            valid,
+            Some(serde_json::json!({"adjustments": {"exposure": 0.5}}))
+        );
+        assert_eq!(
+            parse_optional_recipe(Some("{bad json".to_string()), "lumen_detail_cmd"),
+            None
+        );
+        assert_eq!(parse_optional_recipe(None, "lumen_preview_cmd"), None);
+    }
+
+    #[test]
+    fn read_source_and_project_mtimes_tracks_optional_lumen_project() {
+        let dir = scratch("render_mtimes");
+        let src = dir.join("shot.ARW");
+        fs::write(&src, b"raw").unwrap();
+
+        let (src_mtime, project_mtime) = read_source_and_project_mtimes(&src);
+        assert!(src_mtime.is_some());
+        assert!(project_mtime.is_none());
+
+        let project = src.with_extension("lumen");
+        fs::write(&project, b"{}").unwrap();
+        let (src_mtime_after, project_mtime_after) = read_source_and_project_mtimes(&src);
+        assert!(src_mtime_after.is_some());
+        assert!(project_mtime_after.is_some());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn apply_optional_recipe_with_none_is_noop() {
+        let runtime = lumen::LumenRuntime::new();
+        let result = apply_optional_recipe(
+            &runtime,
+            Path::new("nonexistent-lumen-cli"),
+            Path::new("nonexistent.ARW"),
+            None,
+        );
+        assert!(result.is_ok());
     }
 }

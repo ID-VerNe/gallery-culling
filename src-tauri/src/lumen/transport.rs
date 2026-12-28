@@ -13,12 +13,12 @@ use serde_json::Value;
 use super::LumenError;
 
 /// request 的读行超时（预览 60s / 重活 600s / 其他 120s 由上层决定，这里取默认）。
-pub const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+pub(crate) const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// A 通道读写边界（生产实现 = stdin/stdout 线程；测试 = scripted 内存队列）。
 ///
 /// 被测逻辑（RPC 循环）不含真实 IO —— 本 trait 即进程边界。
-pub trait LineTransport: Send {
+pub(crate) trait LineTransport: Send {
     /// 写一行（不含换行；实现负责补 `\n` 并 flush）。
     fn write_line(&self, line: &str) -> Result<(), LumenError>;
     /// 读一行，超时未果 → `Ok(None)`；传输损坏 → `Err`。
@@ -26,7 +26,7 @@ pub trait LineTransport: Send {
 }
 
 /// 编码一行 newline-delimited JSON-RPC 2.0 请求（紧凑，对齐 `mcp.py:97`）。
-pub fn rpc_encode(method: &str, params: &Value, id: i64) -> String {
+pub(crate) fn rpc_encode(method: &str, params: &Value, id: i64) -> String {
     let msg = serde_json::json!({
         "jsonrpc": "2.0",
         "id": id,
@@ -39,22 +39,14 @@ pub fn rpc_encode(method: &str, params: &Value, id: i64) -> String {
     line
 }
 
-/// 崩溃重启退避：0.5s × 2^attempt，封顶 8s。
-pub fn next_backoff(attempt: u32) -> std::time::Duration {
-    const BASE_MS: u64 = 500;
-    const CAP_MS: u64 = 8_000;
-    let shifted = BASE_MS.saturating_mul(1u64 << attempt.min(31));
-    std::time::Duration::from_millis(shifted.min(CAP_MS))
-}
-
 /// 自动重启次数上限（防无限风暴，A 报告 G3）。
-pub const MAX_RESTARTS: u32 = 8;
+pub(crate) const MAX_RESTARTS: u32 = 8;
 
 /// 生产传输层：子进程 stdin（写）/ stdout（读线程 + mpsc）。
 ///
 /// stderr 单独线程丢弃 —— 绝不并入协议流（`mcp.py:205-207` 同理：stdout 只承载协议）。
 #[derive(Debug)]
-pub struct ProcessTransport {
+pub(crate) struct ProcessTransport {
     pub(super) stdin: Mutex<Option<std::process::ChildStdin>>,
     pub(super) incoming: Receiver<Result<String, String>>,
 }
@@ -153,6 +145,8 @@ pub(crate) mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Mutex as StdMutex;
     use super::*;
+    use crate::lumen::cli::run_cli;
+    use crate::lumen::tools::tool_to_command_id;
     use crate::lumen::*;
 // ---- Step 4: 生产传输层 + 监督器（真实子进程） ----
 pub(crate) fn line_echo_fixture() -> PathBuf {

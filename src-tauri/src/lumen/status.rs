@@ -21,7 +21,7 @@ pub struct LumenStatus {
 /// 解析 `lumen-cli --version` 输出（如 `LUMEN RAW 1.6.0`）中的语义版本号。
 ///
 /// 只取首行第一个 `\d+\.\d+\.\d+`；垃圾输出 → None。
-pub fn parse_lumen_version(stdout: &str) -> Option<String> {
+pub(crate) fn parse_lumen_version(stdout: &str) -> Option<String> {
     let line = stdout.lines().next()?;
     let bytes = line.as_bytes();
     let mut i = 0;
@@ -61,7 +61,7 @@ pub fn query_version(exe: &Path) -> Option<String> {
 }
 
 /// 握手状态纯映射：enabled × exe × version(==PINNED) → LumenStatus。
-pub fn lumen_status_from(
+pub(crate) fn lumen_status_from(
     enabled: bool,
     exe_found: Option<PathBuf>,
     version: Option<String>,
@@ -73,7 +73,7 @@ pub fn lumen_status_from(
 ///
 /// issue #68：启动 warm-up 失败时，用户不必打开设置再去猜——状态行直接给出
 /// 失败原因（例如「sidecar 已退出」），而不是只有一句泛化的「版本不匹配」。
-pub fn lumen_status_with_error(
+pub(crate) fn lumen_status_with_error(
     enabled: bool,
     exe_found: Option<PathBuf>,
     version: Option<String>,

@@ -44,7 +44,7 @@ const AI_MODELS: [&str; 4] = [
 ///
 /// AI 能力不在这里判定（见 `AI_MODELS` 的说明）：AI 版与 CPU 版的命令表完全相同。
 /// `ai_present` 由调用方按磁盘事实传入。
-pub fn parse_capabilities(
+pub(crate) fn parse_capabilities(
     commands_json: &Value,
     version: &str,
     ai_present: bool,
@@ -95,7 +95,9 @@ pub fn detect_ai_flavor(exe: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use crate::lumen::mcp::McpClient;
     use crate::lumen::transport::tests::spawn_echo;
+    use crate::lumen::transport::ProcessTransport;
     use super::*;
     use crate::lumen::*;
 // ---- Step 11: 能力探测 ----

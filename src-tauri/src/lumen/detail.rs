@@ -24,17 +24,17 @@ use super::recipe_hash;
 use super::LumenError;
 
 /// 细节 JPEG 质量。报告 §5.4 的实测取样用 95：24MP 产物 3.7–6.0MB。
-pub const DETAIL_QUALITY: u8 = 95;
+pub(crate) const DETAIL_QUALITY: u8 = 95;
 
 /// 细节缓存总上限。按 5MB/张算约 350–500 张（报告 §5.4 / R5 的缓解口径）。
-pub const DETAIL_CACHE_LIMIT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+pub(crate) const DETAIL_CACHE_LIMIT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// 细节缓存键：16 位小写 hex。
 ///
 /// 与预览键的差异是**域前缀 + 不含 width**：细节永远是原生尺寸，没有
 /// 「宽边」这个维度；同时 recipe / 源 mtime / 工程 mtime / 版本都要进键，
 /// 少一个都会让改了色的用户看到上一版细节。
-pub fn detail_cache_key(
+pub(crate) fn detail_cache_key(
     src: &Path,
     lumen_version: &str,
     src_mtime: Option<SystemTime>,
@@ -61,7 +61,7 @@ pub fn detail_cache_key(
 ///
 /// 后缀与预览的 `<key>_<width>[_orig]_lumen.jpg` 必须可区分 —— 淘汰逻辑
 /// 靠它认「哪些文件该算进 2GB 预算」。
-pub fn detail_cache_path(cache_root: &Path, key: &str) -> PathBuf {
+pub(crate) fn detail_cache_path(cache_root: &Path, key: &str) -> PathBuf {
     cache_root
         .join("lumen")
         .join(format!("{}_detail_lumen.jpg", key))
@@ -71,9 +71,9 @@ pub fn detail_cache_path(cache_root: &Path, key: &str) -> PathBuf {
 ///
 /// 报告原文写的是「`long_edge` 用原图长边（上限 20000）」，但省略键等价于
 /// 「不缩放」，既不用先读一遍尺寸，也不会被 schema 的 20000 上限截断。
-pub fn detail_args(photo: &Path, output: &Path) -> Value {
+pub(crate) fn detail_args(photo: &Path, output: &Path) -> Value {
     // 复用导出参数构造：`long_edge=None` 时它**省略键**（发 null 会被拒）。
-    super::build_export_args(
+    super::runtime::build_export_args(
         &photo.to_string_lossy(),
         &output.to_string_lossy(),
         DETAIL_QUALITY,
@@ -83,7 +83,7 @@ pub fn detail_args(photo: &Path, output: &Path) -> Value {
 
 /// 细节缓存键的全部输入（打包以保持签名 ≤7 参数）。
 #[derive(Debug, Clone)]
-pub struct DetailCacheInputs {
+pub(crate) struct DetailCacheInputs {
     pub lumen_version: &'static str,
     pub src_mtime: Option<SystemTime>,
     pub project_mtime: Option<SystemTime>,
@@ -122,7 +122,7 @@ impl DetailCacheInputs {
 /// `render` 是进程边界注入（生产是 `export_photo`，单测是写固定字节）。
 /// 与 `ensure_preview` 同款语义：**失败时最终路径不得存在**，否则下一次
 /// 命中会返回一个 0 字节的坏图。
-pub fn ensure_detail(
+pub(crate) fn ensure_detail(
     src: &Path,
     cache_root: &Path,
     inputs: DetailCacheInputs,
@@ -156,7 +156,7 @@ pub fn ensure_detail(
 
 /// 淘汰结果（诊断用；UI 不展示）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct EvictReport {
+pub(crate) struct EvictReport {
     pub removed: usize,
     pub freed_bytes: u64,
 }
@@ -166,7 +166,7 @@ pub struct EvictReport {
 /// 抽成纯函数是为了让「删谁」能被直接断言，不必真造 2GB 文件。
 /// mtime 相同按路径升序 tie-break —— 没有它，同一秒内写出的多张图在
 /// 不同文件系统枚举顺序下会给出不同结果，测试也就不稳定。
-pub fn plan_eviction(entries: &[(PathBuf, u64, SystemTime)], limit: u64) -> Vec<usize> {
+pub(crate) fn plan_eviction(entries: &[(PathBuf, u64, SystemTime)], limit: u64) -> Vec<usize> {
     let total: u64 = entries.iter().map(|e| e.1).sum();
     if total <= limit {
         return Vec::new();
@@ -199,7 +199,7 @@ pub fn plan_eviction(entries: &[(PathBuf, u64, SystemTime)], limit: u64) -> Vec<
 ///
 /// 删不掉的（正在被 `asset://` 读取、被杀毒软件占着）静默跳过：它仍然占空间，
 /// 但下次淘汰还会再来一次，不需要在这里报错打扰用户。
-pub fn evict_detail_cache(cache_root: &Path, limit: u64) -> EvictReport {
+pub(crate) fn evict_detail_cache(cache_root: &Path, limit: u64) -> EvictReport {
     let dir = cache_root.join("lumen");
     let Ok(read_dir) = std::fs::read_dir(&dir) else {
         return EvictReport::default(); // 目录还没建（从未渲染过细节）
@@ -237,7 +237,7 @@ pub fn evict_detail_cache(cache_root: &Path, limit: u64) -> EvictReport {
 /// 会留下 4–6MB 残file。不认它，这些文件就永远在 2GB 预算之外（预算只统计
 /// 它认识的），越积越多。淘汰只在渲染成功后调用、而渲染是单飞的，所以不会
 /// 删到正在写的那份。
-pub fn is_detail_cache_file(path: &Path) -> bool {
+pub(crate) fn is_detail_cache_file(path: &Path) -> bool {
     path.file_name()
         .and_then(|n| n.to_str())
         .map(|n| n.ends_with("_detail_lumen.jpg") || n.ends_with("_detail_lumen.tmp.jpg"))

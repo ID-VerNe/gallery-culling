@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gallery_culling_lib::lumen::{
-    ensure_preview, exec_and_classify, find_in_path, lumen_cache_key, preview_cache_path,
-    query_version, run_lumen, LumenError, PreviewCacheInputs, PreviewVariant, PINNED_LUMEN_VERSION,
+    ensure_preview, exec_and_classify, find_in_path, preview_cache_path, query_version, run_lumen,
+    LumenError, PreviewCacheInputs, PreviewVariant, PINNED_LUMEN_VERSION,
 };
 use serde_json::Value;
 
@@ -114,14 +114,7 @@ fn e2e_render_preview_produces_jpeg_and_caches() {
     assert_eq!(&head[..3], &[0xFF, 0xD8, 0xFF], "应为合法 JPEG 头");
 
     // 二次调用命中缓存（renderer 不会被调用 → 用会 panic 的闭包证明）
-    let key = lumen_cache_key(
-        &sample,
-        inputs.width,
-        inputs.variant,
-        inputs.lumen_version,
-        inputs.src_mtime,
-        inputs.project_mtime,
-    );
+    let key = inputs.key(&sample);
     assert_eq!(
         preview_cache_path(&cache_root, &key, 1024, PreviewVariant::Edited),
         path
