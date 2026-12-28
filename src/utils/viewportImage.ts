@@ -43,12 +43,18 @@ export function resolveViewportImage(
   lumen: { url: string | null },
   broken: boolean,
   retryToken = 0,
+  preferRaw = false,
+  lumenBroken = false,
 ): ResolvedViewportImage {
   const hasJpg = Boolean(group?.jpg?.path);
   const hasRaw = Boolean(group?.raw?.path);
-  const lumenActive = Boolean(lumen.url && !broken);
   // RAW-only（无 JPG）分组：引擎不可用时不再回落 .NEF 资产 URL（C2，会永久破图）。
   const rawOnly = !hasJpg && hasRaw;
+  const isPaired = hasJpg && hasRaw;
+  // RAW-only 始终走 LUMEN；RAW+JPG 配对仅在用户显式切到 RAW 源（preferRaw）时走 LUMEN，
+  // 渲染中、失败或缓存损坏（lumenBroken）时静默回退到配对 JPG，不展示破图或空占位。
+  const wantsLumen = rawOnly || (isPaired && preferRaw);
+  const lumenActive = Boolean(wantsLumen && lumen.url && !broken && !lumenBroken);
   const legacySrc = group?.jpg?.path
     ? api.toAssetUrl(group.jpg.path)
     : group?.raw?.path
@@ -60,6 +66,8 @@ export function resolveViewportImage(
     ? lumenActive
       ? lumen.url
       : null
+    : lumenActive
+    ? lumen.url
     : legacySrc;
   return {
     src: withRetryToken(baseSrc, retryToken),

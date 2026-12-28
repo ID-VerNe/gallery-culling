@@ -279,4 +279,37 @@ describe('useLumenPreview', () => {
       original: true,
     });
   });
+
+  it('RAW+JPG 配对在 preferRaw=true 时请求 LUMEN RAW 预览，切回 preferRaw=false 时立即清空', async () => {
+    mockInvokeCommand('lumen_preview_cmd', {
+      previewPath: 'C:/cache/a-raw-1600.jpg',
+      width: 1600,
+      original: false,
+      cached: false,
+    });
+    const paired = photo('a', {
+      status: 'COMPLETE',
+      jpg: { name: 'a.jpg', extension: 'jpg', path: 'D:/shoot/a.jpg', size: 1, mtime: 0 },
+    });
+
+    const { result, rerender } = renderHook(
+      ({ preferRaw }: { preferRaw: boolean }) =>
+        useLumenPreview(paired, available, 1600, false, preferRaw),
+      { initialProps: { preferRaw: false } },
+    );
+
+    await Promise.resolve();
+    expect(invokeCount('lumen_preview_cmd')).toBe(0);
+    expect(result.current.url).toBeNull();
+
+    rerender({ preferRaw: true });
+    await waitFor(() =>
+      expect(result.current.url).toBe('asset://localhost/C:/cache/a-raw-1600.jpg'),
+    );
+    expect(invokeCount('lumen_preview_cmd')).toBe(1);
+
+    rerender({ preferRaw: false });
+    expect(result.current.url).toBeNull();
+    expect(result.current.loading).toBe(false);
+  });
 });

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import type { PairSourceMode } from '../types';
 import type { HistogramData } from '../utils/imageAnalysis';
 import type { HistogramStatus } from '../hooks/useHistogramAnalysis';
 
@@ -11,6 +12,8 @@ export interface HistogramPanelProps {
   onToggleShadowClipping?: () => void;
   /** 对比视图中当前被采样的窗格标签（如「左图 · IMG_0001」「原片」）。 */
   measuredPaneLabel?: string;
+  /** 当前直方图与溢出叠加层采样的图像源（JPG / RAW）。 */
+  sourceBadge?: PairSourceMode | null;
 }
 
 const CANVAS_WIDTH = 320;
@@ -92,6 +95,7 @@ export const HistogramPanel: React.FC<HistogramPanelProps> = ({
   onToggleHighlightClipping,
   onToggleShadowClipping,
   measuredPaneLabel,
+  sourceBadge,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -161,18 +165,44 @@ export const HistogramPanel: React.FC<HistogramPanelProps> = ({
       data-testid="histogram-panel"
       className="bg-background-base border border-border-default rounded-xl p-3 flex flex-col gap-2"
     >
-      {measuredPaneLabel && (
-        <div
-          data-testid="histogram-pane-label"
-          className="flex items-center justify-between gap-2 text-[10px] text-white/60"
-        >
-          <span className="shrink-0">当前采样窗格</span>
-          <span
-            className="font-mono text-white/80 truncate"
-            title={measuredPaneLabel}
-          >
-            {measuredPaneLabel}
-          </span>
+      {(measuredPaneLabel || sourceBadge) && (
+        <div className="flex items-center justify-between gap-2 text-[10px] text-white/60">
+          {measuredPaneLabel ? (
+            <div
+              data-testid="histogram-pane-label"
+              className="flex items-center gap-1.5 min-w-0"
+            >
+              <span className="shrink-0">当前采样窗格</span>
+              <span
+                className="font-mono text-white/80 truncate"
+                title={measuredPaneLabel}
+              >
+                {measuredPaneLabel}
+              </span>
+            </div>
+          ) : (
+            <span className="uppercase tracking-wider font-medium text-white/55">
+              直方图
+            </span>
+          )}
+          {sourceBadge && (
+            <span
+              data-testid="histogram-source-badge"
+              data-source={sourceBadge}
+              title={
+                sourceBadge === 'raw'
+                  ? '当前直方图与溢出叠加层采样自 LUMEN RAW 渲染'
+                  : '当前直方图与溢出叠加层采样自 JPG 预览'
+              }
+              className={`shrink-0 px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold leading-none border ${
+                sourceBadge === 'raw'
+                  ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                  : 'bg-white/10 border-white/15 text-white/75'
+              }`}
+            >
+              {sourceBadge === 'raw' ? 'RAW' : 'JPG'}
+            </span>
+          )}
         </div>
       )}
 

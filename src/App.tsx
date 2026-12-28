@@ -55,6 +55,7 @@ import {
 import { selectViewportEmptyState } from './utils/viewportEmptyState';
 import {
   FilterMode,
+  PairSourceMode,
   PhotoGroupInfo,
   RecentFolderEntry,
   SortDirection,
@@ -413,6 +414,8 @@ function AppShell() {
     dismissScanError,
   } = scan;
   const [isHoldOriginal, setIsHoldOriginal] = useState(false);
+  const [pairSourceMode, setPairSourceMode] = useState<PairSourceMode>('jpg');
+  const [previewActiveSource, setPreviewActiveSource] = useState<PairSourceMode | null>(null);
   const [previewImageEl, setPreviewImageEl] = useState<HTMLImageElement | null>(null);
   const [previewLoadToken, setPreviewLoadToken] = useState(0);
   const [compareHistogramSource, setCompareHistogramSource] =
@@ -765,6 +768,8 @@ function AppShell() {
           imageLoadToken: previewLoadToken,
           tone: currentTone,
           paneLabel: undefined,
+          sourceBadge: previewActiveSource,
+          lumenActive: previewActiveSource === 'raw',
         }
       : (compareHistogramSource ?? {
           imgElement: null,
@@ -772,6 +777,8 @@ function AppShell() {
           imageLoadToken: 0,
           tone: currentTone,
           paneLabel: undefined,
+          sourceBadge: null,
+          lumenActive: false,
         });
 
   const { histogram, status: histogramStatus } = useHistogramAnalysis({
@@ -780,6 +787,7 @@ function AppShell() {
     imageLoadToken: activeHistogramSource.imageLoadToken,
     tone: activeHistogramSource.tone,
     isHoldOriginal: external.viewMode === 'split' ? false : isHoldOriginal,
+    lumenActive: activeHistogramSource.lumenActive,
     enabled: tonalPanelVisible,
   });
 
@@ -927,6 +935,24 @@ function AppShell() {
 
   const shortcutPreset = resolveShortcutPreset(settings);
 
+  // 配对照片（RAW+JPG）图像源切换开关：仅在 LUMEN 可用且当前视图含配对照片时启用。
+  const isPairedGroup = (g?: PhotoGroupInfo) => Boolean(g?.jpg?.path && g?.raw?.path);
+  const hasPairedInActiveView =
+    external.viewMode === 'split'
+      ? isPairedGroup(leftCompareGroup) || isPairedGroup(rightCompareGroup)
+      : isPairedGroup(currentGroup);
+  const pairSourceDisabled = !lumenAvailable || !hasPairedInActiveView;
+  const pairSourceDisabledReason = !lumenAvailable
+    ? 'LUMEN RAW 引擎未启用或不可用，无法切换到 RAW 预览'
+    : !currentGroup && external.viewMode !== 'split'
+      ? '当前没有可切换的配对照片'
+      : '仅 RAW+JPG 配对照片支持切换图像源（当前为单 JPG 或单 RAW）';
+
+  const handleTogglePairSource = useCallback(() => {
+    if (pairSourceDisabled) return;
+    setPairSourceMode((prev) => (prev === 'jpg' ? 'raw' : 'jpg'));
+  }, [pairSourceDisabled]);
+
   // Register keyboard shortcuts (left-hand default or Lightroom Classic preset)
   useKeyboardShortcuts({
     onPrev: guardedPrev,
@@ -951,6 +977,7 @@ function AppShell() {
     onToggleBeforeAfter: external.toggleBeforeAfter,
     onToggleTonalPanel: handleToggleTonalPanel,
     onToggleClipping: handleToggleClipping,
+    onTogglePairSource: handleTogglePairSource,
     onToggleOneToOne: handleToggleOneToOne,
     onToggleZoomLock: handleToggleZoomLock,
     onHoldOriginalStart: handleHoldOriginalStart,
@@ -1015,6 +1042,10 @@ function AppShell() {
         onToggleSortDirection={handleSortDirectionToggle}
         viewMode={external.viewMode}
         onViewModeChange={external.setViewMode}
+        pairSourceMode={pairSourceMode}
+        onPairSourceModeChange={setPairSourceMode}
+        pairSourceDisabled={pairSourceDisabled}
+        pairSourceDisabledReason={pairSourceDisabledReason}
         onOpenExportModal={() => setIsExportOpen(true)}
         onOpenSettingsModal={() => setIsSettingsOpen(true)}
         onToggleTonalAdjuster={handleToggleTonalPanel}
@@ -1092,6 +1123,8 @@ function AppShell() {
             showShadowClipping={showShadowClipping}
             oneToOneRef={oneToOneRef}
             zoomLockRef={zoomLockRef}
+            pairSourceMode={pairSourceMode}
+            onActiveSourceChange={setPreviewActiveSource}
           />
         )}
 
@@ -1109,6 +1142,7 @@ function AppShell() {
             showHighlightClipping={showHighlightClipping}
             showShadowClipping={showShadowClipping}
             onHistogramSourceChange={setCompareHistogramSource}
+            pairSourceMode={pairSourceMode}
           />
         )}
 
@@ -1130,6 +1164,7 @@ function AppShell() {
             showShadowClipping={showShadowClipping}
             onHistogramSourceChange={setCompareHistogramSource}
             zoomLockRef={zoomLockRef}
+            pairSourceMode={pairSourceMode}
           />
         )}        {/* Right Sidebar (Thumbnail Grid OR Tonal Adjuster) */}
         {/* PB-13：交叉淡入。容器相对定位，两面绝对叠放，opacity 过渡；退场面板
@@ -1188,6 +1223,7 @@ function AppShell() {
                     histogram={histogram}
                     histogramStatus={histogramStatus}
                     histogramPaneLabel={activeHistogramSource.paneLabel}
+                    histogramSource={activeHistogramSource.sourceBadge}
                     showHighlightClipping={showHighlightClipping}
                     showShadowClipping={showShadowClipping}
                     onToggleHighlightClipping={handleToggleHighlightClipping}

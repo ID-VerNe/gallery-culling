@@ -37,6 +37,8 @@ export type CullFlag = 'none' | 'pick' | 'reject';
  */
 export type ColorLabel = 'Red' | 'Yellow' | 'Green' | 'Blue' | 'Purple';
 export type ViewMode = 'single' | 'split' | 'before_after';
+/** 配对照片（RAW+JPG）的视口图像源模式：默认高速 JPG，按需切到 LUMEN 解码 RAW。 */
+export type PairSourceMode = 'jpg' | 'raw';
 export type SortDirection = 'asc' | 'desc';
 export type SortOrder =
   | 'time_filename'

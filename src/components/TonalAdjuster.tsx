@@ -8,7 +8,7 @@ import {
   Copy,
   X,
 } from 'lucide-react';
-import { ToneAdjustments } from '../types';
+import { PairSourceMode, ToneAdjustments } from '../types';
 import { DEFAULT_TONE } from '../utils/autoTone';
 import { MASK_REGIONS, getMaskRegionLabel } from '../utils/maskRegions';
 import { usePanelInitialFocus } from '../hooks/usePanelInitialFocus';
@@ -87,6 +87,8 @@ interface TonalAdjusterProps {
   histogramStatus?: HistogramStatus;
   /** 对比视图中当前被采样的窗格标签。 */
   histogramPaneLabel?: string;
+  /** 当前直方图采样的图像源（JPG / RAW）。 */
+  histogramSource?: PairSourceMode | null;
   /** 高光溢出叠加层是否开启。 */
   showHighlightClipping?: boolean;
   /** 暗部溢出叠加层是否开启。 */
@@ -125,6 +127,7 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
   histogram = null,
   histogramStatus = 'idle',
   histogramPaneLabel,
+  histogramSource,
   showHighlightClipping = false,
   showShadowClipping = false,
   onToggleHighlightClipping,
@@ -329,6 +332,7 @@ export const TonalAdjuster: React.FC<TonalAdjusterProps> = ({
         histogram={histogram}
         status={histogramStatus}
         measuredPaneLabel={histogramPaneLabel}
+        sourceBadge={histogramSource}
         showHighlightClipping={showHighlightClipping}
         showShadowClipping={showShadowClipping}
         onToggleHighlightClipping={onToggleHighlightClipping}

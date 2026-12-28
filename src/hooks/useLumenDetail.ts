@@ -53,6 +53,7 @@ export function useLumenDetail(
   group: PhotoGroupInfo | undefined,
   status: LumenStatus,
   recipe?: unknown,
+  preferRaw = false,
 ): UseLumenDetailResult {
   const [url, setUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -64,10 +65,10 @@ export function useLumenDetail(
   const hasJpg = Boolean(group?.jpg?.path);
   const available = status.available;
 
-  // 异步回调里必须读**最新**的 group/recipe：闭包会捕获渲染那一刻的旧值，
-  // 快速翻图时就会拿 A 的路径去请求 B。
-  const liveRef = useRef({ rawPath, hasJpg, available, recipe });
-  liveRef.current = { rawPath, hasJpg, available, recipe };
+  // 异步回调里必须读**最新**的 group/recipe/preferRaw：闭包会捕获渲染那一刻的旧值，
+  // 快速翻图或切回 JPG 时就会把陈旧 RAW 帧贴到当前画面上。
+  const liveRef = useRef({ rawPath, hasJpg, available, recipe, preferRaw });
+  liveRef.current = { rawPath, hasJpg, available, recipe, preferRaw };
 
   const urlRef = useRef<string | null>(null);
   /** 排队位置：只留最新一条（不是数组 —— 数组会在翻图时堆成 2 分钟）。 */
@@ -90,9 +91,11 @@ export function useLumenDetail(
     inflightRef.current = job;
     setLoading(true);
 
-    /** 结果只属于「现在正在看的那张」—— 用路径比对而不是全局代际：
-     *  切走再切回同一张时，那次请求的结果仍然是有效的。 */
-    const stillWanted = () => liveRef.current.rawPath === job;
+    /** 结果只属于「现在正在看的那张」且当前仍需要 RAW 细节 —— 用路径比对而不是全局代际：
+     *  切走再切回同一张时，那次请求的结果仍然是有效的；但配对照片切回 JPG 后必须丢弃。 */
+    const stillWanted = () =>
+      liveRef.current.rawPath === job &&
+      (!liveRef.current.hasJpg || liveRef.current.preferRaw);
 
     try {
       const res = await api.getLumenDetail(job, liveRef.current.recipe);
@@ -139,9 +142,22 @@ export function useLumenDetail(
     setLoading(false);
   }, [groupId]);
 
+  // 配对照片切回 JPG 源：立即取消等待并清空已加载的 RAW 细节 URL，
+  // 避免在飞的 RAW 细节返回后覆盖或闪烁回 JPG 视图。
+  useEffect(() => {
+    if (!hasJpg || preferRaw) return;
+    cancelledRef.current = true;
+    pendingRef.current = null;
+    urlRef.current = null;
+    setUrl(null);
+    setFailed(false);
+    setBusy(false);
+    setLoading(false);
+  }, [hasJpg, preferRaw]);
+
   const request = useCallback(() => {
     const live = liveRef.current;
-    if (!live.rawPath || live.hasJpg || !live.available) return;
+    if (!live.rawPath || (live.hasJpg && !live.preferRaw) || !live.available) return;
     if (urlRef.current) return; // 已就绪
 
     // 同一张正在渲染：刚被取消过就**重新认领**这次结果，否则是重复点击。

@@ -1,7 +1,7 @@
 import React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Lock, Sparkles, Wand2 } from 'lucide-react';
-import { PhotoGroupInfo, RecentFolderEntry, ToneAdjustments, LumenStatus } from '../types';
+import { PhotoGroupInfo, RecentFolderEntry, ToneAdjustments, LumenStatus, PairSourceMode } from '../types';
 import { getToneFilterString } from '../utils/autoTone';
 import { isFitScale } from '../utils/viewportZoom';
 import type { ZoomPoint } from '../utils/zoom';
@@ -68,6 +68,10 @@ interface PreviewViewportProps {
   showShadowClipping?: boolean;
   /** 图片 onLoad 完成时通知宿主，以便直方图立即重算。 */
   onImageLoaded?: () => void;
+  /** 配对照片（RAW+JPG）的图像源模式（默认 jpg）。 */
+  pairSourceMode?: PairSourceMode;
+  /** 上报当前实际渲染的图像源（JPG / RAW），用于直方图面板徽标与即时重算。 */
+  onActiveSourceChange?: (source: PairSourceMode | null) => void;
 }
 
 /** Everything the viewports need to render a meaningful empty state. */
@@ -98,6 +102,8 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
   showHighlightClipping = false,
   showShadowClipping = false,
   onImageLoaded,
+  pairSourceMode = 'jpg',
+  onActiveSourceChange,
   emptyState = {
     title: '未加载照片',
     description: '请选择存放 JPG 的文件夹用于浏览与选片；RAW 文件夹可选。',
@@ -149,11 +155,19 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
     [onZoomApi],
   );
 
-  // 图片源解析（LUMEN 预览 + 失败 latch + C2 口径，三视口共用）。
-  const image = useViewportImage(group, lumenStatus ?? LUMEN_UNAVAILABLE, lumenPreviewWidth);
+  const preferRaw = pairSourceMode === 'raw';
 
-  // FR-05：RAW-only 的全分辨率细节（按 Z 才请求，6–8 秒/张）。
-  const detail = useLumenDetail(group, lumenStatus ?? LUMEN_UNAVAILABLE);
+  // 图片源解析（LUMEN 预览 + 失败 latch + C2 口径，三视口共用）。
+  const image = useViewportImage(
+    group,
+    lumenStatus ?? LUMEN_UNAVAILABLE,
+    lumenPreviewWidth,
+    false,
+    preferRaw,
+  );
+
+  // FR-05：RAW 全分辨率细节（按 Z 或双击才请求，6–8 秒/张；配对照片仅在 RAW 源下请求）。
+  const detail = useLumenDetail(group, lumenStatus ?? LUMEN_UNAVAILABLE, undefined, preferRaw);
   /**
    * PB-10：上一次按 Z 的落点是 1:1 还是适应（同一个键来回切）。
    *
@@ -224,12 +238,16 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
       const showDetail = (anchorPoint?: ZoomPoint | null) => {
         if (zoomOneToOne(fallback, anchorPoint) !== null) oneToOneModeRef.current = true;
       };
-      if (group?.jpg?.path || detail.url) {
+      const shouldUseLumenDetail =
+        !detail.url &&
+        Boolean(group?.raw?.path) &&
+        (!group?.jpg?.path || (preferRaw && lumenStatus?.available === true));
+      if (!shouldUseLumenDetail) {
         showDetail(anchor);
         return;
       }
       const savedAnchor = anchor === undefined ? zoomGetLastPointer() : anchor;
-      // RAW-only 且还没细节：先请求，等图真正加载完再切（onLoad / effect 里接手）。
+      // RAW-only 或配对照片处于 RAW 模式且还没细节：先请求，等图真正加载完再切（onLoad / effect 里接手）。
       pendingOneToOneRef.current = true;
       wantOneToOneRef.current = true;
       pendingAnchorRef.current = savedAnchor;
@@ -243,7 +261,7 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
       // 等到手的也只是同一个落点。算不出来（预览还没布局）才交给 onLoad。
       showDetail(savedAnchor);
     },
-    [zoomOneToOne, zoomGetLastPointer, group, detail],
+    [zoomOneToOne, zoomGetLastPointer, group, detail, preferRaw, lumenStatus?.available],
   );
 
   const toggleOneToOne = useCallback(() => {
@@ -315,6 +333,14 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
     // 「结果到了」的 effect 在每次复位后重跑。
   }, [detail.url, zoomOneToOne]);
 
+  // 配对照片切回 JPG 源：立即取消等待中的 RAW 1:1 细节意图，避免陈旧结果回弹缩放。
+  useEffect(() => {
+    if (!group?.jpg?.path || preferRaw) return;
+    pendingOneToOneRef.current = false;
+    wantOneToOneRef.current = false;
+    pendingAnchorRef.current = null;
+  }, [group?.jpg?.path, preferRaw]);
+
   useEffect(() => {
     if (!detail.failed) return;
     abandonPendingOneToOne();
@@ -360,9 +386,23 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
   // (that would develop the image twice). 细节图同样是 LUMEN 渲染的成品。
   const usingDetail = Boolean(detail.url);
   const displaySrc = detail.url ?? image.src;
-  const toneFilter = image.lumenActive || usingDetail
+  const isLumenDisplay = image.lumenActive || usingDetail;
+  const activeSource: PairSourceMode | null =
+    !group || !displaySrc ? null : isLumenDisplay ? 'raw' : 'jpg';
+  const toneFilter = isLumenDisplay
     ? 'none'
     : getToneFilterString(isHoldOriginal ? undefined : tone);
+
+  useEffect(() => {
+    onActiveSourceChange?.(activeSource);
+  }, [onActiveSourceChange, activeSource]);
+
+  useEffect(
+    () => () => {
+      onActiveSourceChange?.(null);
+    },
+    [onActiveSourceChange],
+  );
 
   if (!group) {
     return <ViewportEmptyStateView emptyState={emptyState} />;
@@ -506,10 +546,40 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
         transition={zoom.transition}
       />
 
-      {/* 左上角状态角标：缩放已锁定（仅锁定且已放大时显示）、已精修（issue #200）与「含成品」并排成竖列。
+      {/* 左上角状态角标：图像源（JPG / RAW）、缩放已锁定、已精修与「含成品」并排成竖列。
           共用一个定位容器，避免各自 absolute 抢同一个坐标。 */}
-      {(group.retouched || group.edited || (zoom.zoomLocked && !isFitScale(zoom.scale))) && (
+      {(activeSource || group.retouched || group.edited || (zoom.zoomLocked && !isFitScale(zoom.scale))) && (
         <div className="absolute top-3 left-3 flex flex-col items-start gap-1 pointer-events-none">
+          {activeSource && (
+            <div
+              data-testid="viewport-source-badge"
+              data-source={activeSource}
+              role="status"
+              className={`backdrop-blur-md px-2 py-0.5 rounded-md font-mono text-[11px] font-medium flex items-center gap-1.5 border ${
+                activeSource === 'raw'
+                  ? 'bg-background-base/85 border-amber-500/50 text-amber-300'
+                  : 'bg-background-base/85 border-border-default text-white/80'
+              }`}
+              title={
+                activeSource === 'raw'
+                  ? usingDetail
+                    ? '当前显示 LUMEN RAW 1:1 全分辨率细节'
+                    : '当前显示 LUMEN RAW 解码预览'
+                  : '当前显示 JPG 预览'
+              }
+            >
+              {activeSource === 'raw' && (
+                <span className="w-1.5 h-1.5 rounded-[9999px] bg-amber-400" aria-hidden="true" />
+              )}
+              <span>
+                {activeSource === 'raw'
+                  ? usingDetail
+                    ? 'RAW · LUMEN · 1:1'
+                    : 'RAW · LUMEN'
+                  : 'JPG'}
+              </span>
+            </div>
+          )}
           {zoom.zoomLocked && !isFitScale(zoom.scale) && (
             <div
               data-testid="zoom-lock-badge"

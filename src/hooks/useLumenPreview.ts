@@ -30,6 +30,7 @@ export const useLumenPreview = (
   status: LumenStatus,
   width = 1600,
   original = false,
+  preferRaw = false,
 ): UseLumenPreviewResult => {
   const [url, setUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -45,13 +46,13 @@ export const useLumenPreview = (
   const attemptKey = groupId ? `${groupId}:${variant}` : undefined;
 
   useEffect(() => {
-    // 切图或切换变体：立即作废旧结果
+    // 切图、切换变体或切回 JPG：立即作废旧结果
     setUrl(null);
     setFailed(false);
     setLoading(false);
 
     if (!groupId || !attemptKey) return;
-    if (hasJpg) return; // JPG 优先（速度优先，选片心智不变）
+    if (hasJpg && !preferRaw) return; // 默认 JPG 优先（速度优先，选片心智不变）
     if (!available || !rawPath) return; // 引擎不可用 → 静默降级
 
     const attempts = attemptsRef.current;
@@ -85,7 +86,7 @@ export const useLumenPreview = (
     return () => {
       cancelled = true;
     };
-  }, [groupId, attemptKey, hasJpg, available, rawPath, width, original, retryToken]);
+  }, [groupId, attemptKey, hasJpg, preferRaw, available, rawPath, width, original, retryToken]);
 
   const retry = useCallback(() => {
     if (attemptKey) attemptsRef.current.delete(attemptKey);

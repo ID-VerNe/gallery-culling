@@ -42,32 +42,51 @@ export function useViewportImage(
   lumenStatus: LumenStatus,
   width = 1600,
   original = false,
+  preferRaw = false,
 ): ViewportImage {
-  const lumen = useLumenPreview(group, lumenStatus, width, original);
+  const lumen = useLumenPreview(group, lumenStatus, width, original, preferRaw);
   const [broken, setBroken] = useState(false);
+  const [lumenBroken, setLumenBroken] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
 
-  // 换图或切换原片/成品变体时复位 latch 与重试令牌：旧失败记录不作数。
+  const isPaired = Boolean(group?.jpg?.path && group?.raw?.path);
+
+  // 换图、切换原片/成品变体或切换 JPG/RAW 源时复位 latch 与重试令牌：旧失败记录不作数。
   useEffect(() => {
     setBroken(false);
+    setLumenBroken(false);
     setRetryToken(0);
-  }, [group?.id, original]);
+  }, [group?.id, original, preferRaw]);
 
-  const resolved = resolveViewportImage(group, lumen, broken, retryToken);
-  const { rawOnly } = resolved;
+  const resolved = resolveViewportImage(
+    group,
+    lumen,
+    broken,
+    retryToken,
+    preferRaw,
+    lumenBroken,
+  );
+  const { rawOnly, lumenActive } = resolved;
   const lumenRetry = lumen.retry;
 
   const markBroken = useCallback(() => {
+    // 配对照片在 RAW 模式下若 LUMEN 预览图加载失败，先静默回落到配对 JPG，
+    // 只有配对 JPG 自身也加载失败时才进入 broken 占位。
+    if (isPaired && preferRaw && lumenActive) {
+      setLumenBroken(true);
+      return;
+    }
     setBroken(true);
-  }, []);
+  }, [isPaired, preferRaw, lumenActive]);
 
   const retry = useCallback(() => {
     setBroken(false);
+    setLumenBroken(false);
     setRetryToken((n) => n + 1);
-    if (rawOnly) {
+    if (rawOnly || (isPaired && preferRaw)) {
       lumenRetry();
     }
-  }, [rawOnly, lumenRetry]);
+  }, [rawOnly, isPaired, preferRaw, lumenRetry]);
 
   return {
     ...resolved,

@@ -11,7 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
-import { PhotoGroupInfo, ToneAdjustments, LumenStatus } from '../types';
+import { PhotoGroupInfo, ToneAdjustments, LumenStatus, PairSourceMode } from '../types';
 import { getToneFilterString } from '../utils/autoTone';
 import { useViewportImage, type ViewportImage } from '../hooks/useViewportImage';
 import { useDualZoomPan } from '../hooks/useDualZoomPan';
@@ -48,6 +48,8 @@ interface SplitCompareViewportProps {
   onHistogramSourceChange?: (source: ActiveHistogramSource | null) => void;
   /** 锁定缩放的触发通道：视口把 toggleZoomLock 注册进此 ref，供全局快捷键转发。 */
   zoomLockRef?: React.MutableRefObject<() => void>;
+  /** 配对照片（RAW+JPG）的图像源模式（默认 jpg）。 */
+  pairSourceMode?: PairSourceMode;
 }
 
 /** 窗格级 LUMEN 渲染宽边（与单图视图一致）。 */
@@ -72,6 +74,7 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
   showShadowClipping = false,
   onHistogramSourceChange,
   zoomLockRef,
+  pairSourceMode = 'jpg',
 }) => {
   // 缩放/平移机器（联动/独立、绝对系拖拽、命中光标缩放、夹紧、分栏换图复位/锁定缩放）。
   // 分栏传入 [leftId, rightId]：推进未钉住候选图时绝不冲掉已钉住基准栏的缩放与平移。
@@ -112,13 +115,22 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
   }, []);
 
   // 两个窗格各自的图片源（LUMEN 预览 + 失败 latch + C2 口径，三视口共用；
-  // 有 JPG 时 hook 内短路 → 零请求、零额外成本）。
+  // 有 JPG 且处于 JPG 模式时 hook 内短路 → 零请求、零额外成本）。
   // 在组件体调两次再传进 renderPane —— 守 hook 规则（不在循环/条件里调 hook）。
-  const leftImage = useViewportImage(leftGroup, lumenStatus ?? LUMEN_UNAVAILABLE, LUMEN_PANE_WIDTH);
+  const preferRaw = pairSourceMode === 'raw';
+  const leftImage = useViewportImage(
+    leftGroup,
+    lumenStatus ?? LUMEN_UNAVAILABLE,
+    LUMEN_PANE_WIDTH,
+    false,
+    preferRaw,
+  );
   const rightImage = useViewportImage(
     rightGroup,
     lumenStatus ?? LUMEN_UNAVAILABLE,
     LUMEN_PANE_WIDTH,
+    false,
+    preferRaw,
   );
 
   // 翻页/钉基准后，把焦点指向「当前会变的那一侧」，
@@ -139,7 +151,10 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
     const activeImgEl = isLeftActive ? leftImgEl : rightImgEl;
     const activeLoadToken = isLeftActive ? leftLoadToken : rightLoadToken;
     const activeTone = isLeftActive ? leftTone : rightTone;
+    const activeImage = isLeftActive ? leftImage : rightImage;
     const sideLabel = isLeftActive ? '左图' : '右图';
+    const activeSource: PairSourceMode | null =
+      activeGroup && activeImage.src ? (activeImage.lumenActive ? 'raw' : 'jpg') : null;
 
     onHistogramSourceChange({
       imgElement: activeGroup ? activeImgEl : null,
@@ -147,6 +162,8 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
       imageLoadToken: activeLoadToken,
       tone: activeTone,
       paneLabel: activeGroup ? `${sideLabel} · ${activeGroup.baseName}` : sideLabel,
+      sourceBadge: activeSource,
+      lumenActive: activeImage.lumenActive,
     });
   }, [
     onHistogramSourceChange,
@@ -159,6 +176,10 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
     rightLoadToken,
     leftTone,
     rightTone,
+    leftImage.lumenActive,
+    rightImage.lumenActive,
+    leftImage.src,
+    rightImage.src,
   ]);
 
   useEffect(
@@ -298,6 +319,19 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
           <div className="flex items-center gap-2 select-none flex-wrap min-w-0">
             <div className="bg-background-base/85 backdrop-blur px-3 py-1.5 rounded-md text-xs text-white flex items-center gap-2 border border-border-default select-text pointer-events-auto min-w-0 max-w-full">
               <span className="font-mono font-medium truncate">{group.baseName}</span>
+              {image.src && (
+                <span
+                  data-testid={`split-source-badge-${pane}`}
+                  data-source={image.lumenActive ? 'raw' : 'jpg'}
+                  className={`shrink-0 px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold leading-none border ${
+                    image.lumenActive
+                      ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                      : 'bg-white/10 border-white/15 text-white/75'
+                  }`}
+                >
+                  {image.lumenActive ? 'RAW' : 'JPG'}
+                </span>
+              )}
               {group.relativeDir && (
                 <span
                   className="px-1.5 py-0.5 rounded bg-white/10 border border-border-default font-mono text-[10px] leading-tight text-white/70 truncate max-w-[160px]"

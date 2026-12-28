@@ -69,6 +69,7 @@ describe('键位目录（issue #51 / #61）', () => {
       'zoom-lock': 'Shift + Z',
       'hold-original': 'V（按住）',
       'clipping-overlay': 'J',
+      'pair-source': 'Shift + R',
       'base-left': 'Q',
       'base-right': 'Shift + Q',
       'base-toggle': 'B',

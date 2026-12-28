@@ -104,4 +104,30 @@ describe('HistogramPanel', () => {
 
     expect(screen.getByTestId('histogram-pane-label')).toHaveTextContent('左图 · IMG_0001');
   });
+
+  it('renders active RAW and JPG source badges clearly', () => {
+    const { rerender } = render(
+      <HistogramPanel
+        histogram={makeHistogram(0.4, 0.1)}
+        status="ready"
+        sourceBadge="raw"
+      />,
+    );
+
+    const rawBadge = screen.getByTestId('histogram-source-badge');
+    expect(rawBadge).toHaveTextContent('RAW');
+    expect(rawBadge).toHaveAttribute('data-source', 'raw');
+
+    rerender(
+      <HistogramPanel
+        histogram={makeHistogram(0.4, 0.1)}
+        status="ready"
+        sourceBadge="jpg"
+      />,
+    );
+
+    const jpgBadge = screen.getByTestId('histogram-source-badge');
+    expect(jpgBadge).toHaveTextContent('JPG');
+    expect(jpgBadge).toHaveAttribute('data-source', 'jpg');
+  });
 });

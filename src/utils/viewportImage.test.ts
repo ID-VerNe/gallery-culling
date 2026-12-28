@@ -102,4 +102,48 @@ describe('resolveViewportImage', () => {
     );
     expect(r2.src).toBe('asset://localhost/a.NEF.preview?v=2&retry=3');
   });
+
+  it('RAW+JPG 配对 + preferRaw=true + LUMEN 命中 → 渲染 LUMEN RAW 预览且 lumenActive=true', () => {
+    const r = resolveViewportImage(
+      rawPlusJpg('a'),
+      { url: 'asset://localhost/a.NEF.preview' },
+      false,
+      0,
+      true,
+    );
+    expect(r.src).toBe('asset://localhost/a.NEF.preview');
+    expect(r.rawOnly).toBe(false);
+    expect(r.lumenActive).toBe(true);
+  });
+
+  it('RAW+JPG 配对 + preferRaw=true + LUMEN 未命中或失败 → 静默回退配对 JPG 且 lumenActive=false', () => {
+    const rNull = resolveViewportImage(rawPlusJpg('a'), NO_LUMEN, false, 0, true);
+    expect(rNull.src).toBe('asset://localhost/D:/shoot/a.jpg');
+    expect(rNull.rawOnly).toBe(false);
+    expect(rNull.lumenActive).toBe(false);
+
+    const rLumenBroken = resolveViewportImage(
+      rawPlusJpg('a'),
+      { url: 'asset://localhost/a.NEF.preview' },
+      false,
+      0,
+      true,
+      true,
+    );
+    expect(rLumenBroken.src).toBe('asset://localhost/D:/shoot/a.jpg');
+    expect(rLumenBroken.rawOnly).toBe(false);
+    expect(rLumenBroken.lumenActive).toBe(false);
+  });
+
+  it('RAW+JPG 配对 + preferRaw=false（默认）即使传入 lumen url 也保持 JPG 且 lumenActive=false', () => {
+    const r = resolveViewportImage(
+      rawPlusJpg('a'),
+      { url: 'asset://localhost/a.NEF.preview' },
+      false,
+      0,
+      false,
+    );
+    expect(r.src).toBe('asset://localhost/D:/shoot/a.jpg');
+    expect(r.lumenActive).toBe(false);
+  });
 });
