@@ -120,12 +120,14 @@ describe('PreviewViewport —— RAW+JPG 图像源切换与 1:1 细节', () => {
       />,
     );
 
-    await waitFor(() => expect(invokeCount('lumen_preview_cmd')).toBe(1));
+    await waitFor(() => {
+      expect(invokeCount('lumen_preview_cmd')).toBe(1);
+      expect(onActiveSourceChange).toHaveBeenLastCalledWith('jpg');
+    });
     const img = container.querySelector('img') as HTMLImageElement;
     expect(img.src).toContain('D:/shoot/pair1.jpg');
     expect(img.dataset.lumenActive).toBeUndefined();
     expect(screen.getByTestId('viewport-source-badge')).toHaveTextContent('JPG');
-    expect(onActiveSourceChange).toHaveBeenLastCalledWith('jpg');
   });
 
   it('RAW 模式下按 Z 触发全分辨率 1:1 RAW 细节；切回 JPG 取消等待并不被陈旧 RAW 帧覆盖', async () => {
