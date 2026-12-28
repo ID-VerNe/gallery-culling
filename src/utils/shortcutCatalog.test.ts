@@ -66,6 +66,7 @@ describe('键位目录（issue #51 / #61）', () => {
       'before-after': 'T',
       tone: 'E',
       'zoom-1to1': 'Z',
+      'zoom-lock': 'Shift + Z',
       'hold-original': 'V（按住）',
       'clipping-overlay': 'J',
       'base-left': 'Q',

@@ -76,6 +76,8 @@ interface KeyboardShortcutsProps {
    * 更早的位置 return，这里天然只收「无修饰键的 z」。
    */
   onToggleOneToOne?: () => void;
+  /** 锁定 / 解锁缩放开关，绑定 `Shift + Z`（切换照片时保持当前缩放与平移）。 */
+  onToggleZoomLock?: () => void;
   onHoldOriginalStart?: () => void;
   onHoldOriginalEnd?: () => void;
   onFocusSearch?: () => void;
@@ -124,6 +126,7 @@ export function useKeyboardShortcuts({
   onToggleTonalPanel,
   onToggleClipping,
   onToggleOneToOne,
+  onToggleZoomLock,
   onHoldOriginalStart,
   onHoldOriginalEnd,
   onFocusSearch,
@@ -435,11 +438,17 @@ export function useKeyboardShortcuts({
           }
           break;
 
-        // 1:1 细节开关 (Z)。与 Ctrl+Z 撤销只差一个修饰键 —— 那两条已在
-        // 更早的分支 return，这里到不了带修饰键的 z。
+        // 1:1 细节开关 (Z) / 锁定缩放开关 (Shift+Z)。与 Ctrl+Z / Ctrl+Shift+Z 只差
+        // Ctrl/Cmd 修饰键 —— 那两条已在更早的分支 return，这里只收无 Ctrl/Cmd/Alt 的 z。
         case 'z':
         case 'Z':
-          if (onToggleOneToOne) {
+          if (e.shiftKey) {
+            if (e.repeat) break;
+            if (onToggleZoomLock) {
+              e.preventDefault();
+              onToggleZoomLock();
+            }
+          } else if (onToggleOneToOne) {
             e.preventDefault();
             onToggleOneToOne();
           }
@@ -601,6 +610,7 @@ export function useKeyboardShortcuts({
     onToggleTonalPanel,
     onToggleClipping,
     onToggleOneToOne,
+    onToggleZoomLock,
     onHoldOriginalStart,
     onHoldOriginalEnd,
     onFocusSearch,

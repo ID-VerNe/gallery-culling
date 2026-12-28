@@ -864,6 +864,8 @@ function AppShell() {
   // 就说不清 `Z` 该切哪个）。
   const oneToOneRef = useRef<() => void>(() => {});
   const handleToggleOneToOne = useCallback(() => oneToOneRef.current(), []);
+  const zoomLockRef = useRef<() => void>(() => {});
+  const handleToggleZoomLock = useCallback(() => zoomLockRef.current(), []);
 
   /**
    * 状态栏缩放组（issue #62）：单图视口把缩放面交给外部订阅 store，
@@ -950,6 +952,7 @@ function AppShell() {
     onToggleTonalPanel: handleToggleTonalPanel,
     onToggleClipping: handleToggleClipping,
     onToggleOneToOne: handleToggleOneToOne,
+    onToggleZoomLock: handleToggleZoomLock,
     onHoldOriginalStart: handleHoldOriginalStart,
     onHoldOriginalEnd: handleHoldOriginalEnd,
     onFocusSearch: handleFocusSearch,
@@ -1088,6 +1091,7 @@ function AppShell() {
             showHighlightClipping={showHighlightClipping}
             showShadowClipping={showShadowClipping}
             oneToOneRef={oneToOneRef}
+            zoomLockRef={zoomLockRef}
           />
         )}
 
@@ -1125,6 +1129,7 @@ function AppShell() {
             showHighlightClipping={showHighlightClipping}
             showShadowClipping={showShadowClipping}
             onHistogramSourceChange={setCompareHistogramSource}
+            zoomLockRef={zoomLockRef}
           />
         )}        {/* Right Sidebar (Thumbnail Grid OR Tonal Adjuster) */}
         {/* PB-13：交叉淡入。容器相对定位，两面绝对叠放，opacity 过渡；退场面板

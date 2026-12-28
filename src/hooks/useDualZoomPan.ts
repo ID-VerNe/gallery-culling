@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { zoomAtPoint } from '../utils/zoom';
+import { zoomAtPoint, zoomToScaleAtPoint } from '../utils/zoom';
 import {
   ZOOM_MIN,
   ZOOM_MAX,
@@ -37,7 +37,7 @@ export interface PaneBind {
   onPointerDown: (e: React.PointerEvent) => void;
   onPointerMove: (e: React.PointerEvent) => void;
   onPointerUp: (e: React.PointerEvent) => void;
-  onDoubleClick: () => void;
+  onDoubleClick: (e: React.MouseEvent) => void;
 }
 
 /** useDualZoomPan 的全部对外面。 */
@@ -52,6 +52,11 @@ export interface DualZoomPan<P extends string> {
   /** 联动开关（Split 的 syncZoom / BeforeAfter 的 syncLock）。 */
   sync: boolean;
   toggleSync: () => void;
+  /** 锁定缩放开关（默认关闭：换图复位该栏；开启后换图保留 scale/pos 并按新图边界重夹紧）。 */
+  zoomLocked: boolean;
+  toggleZoomLock: () => void;
+  /** 图片加载完成时重夹紧平移量，避免切换宽高比不同的照片露出空白边。 */
+  reclampPane: (pane: P) => void;
   /** 独立模式下手势与 ± 的作用栏。 */
   activePane: P;
   focusPane: (pane: P) => void;
@@ -69,28 +74,33 @@ export interface DualZoomPan<P extends string> {
  *
  * 两个组件的这套机器在抽取前逐行同构（只差栏名 left/right 与
  * before/after），连注释都一致。收拢后的不变量：
- *  - **联动**：两栏写同一组 scale/pos；滚轮以悬停栏的 rect 为锚点，
+ *  - **联动**：两栏写同一组 scale/pos；滚轮/双击以悬停栏的 rect 为锚点，
  *    拖拽夹到两栏公共边界；
  *  - **独立**：滚轮/拖拽/双击/± 只作用于 activePane；
  *  - **绝对系拖拽**：抓取偏移存 ref，不受 React 批处理影响；
- *  - **换图复位**（F-03）。
+ *  - **分栏换图复位 / 锁定缩放**（F-03）：Split 传两栏各自的 `[leftId, rightId]`，
+ *    切换未钉住的候选图不会把已钉住的基准栏复位；开启锁定缩放后换图保留 scale/pos 并重夹紧。
  *
  * `panes` 必须是模块级常量（如 `['left', 'right'] as const`）—— 第一栏是
- * 联动模式的基准。`resetKey` 变化即视为换图：Split 传两栏 id 的组合，
- * BeforeAfter 传单栏 id。`initialActivePane` 是独立模式的默认作用栏
+ * 联动模式的基准。`resetKey` 支持单键（BeforeAfter 传单栏 id）或双键元组
+ * （Split 传 `[leftId, rightId]`）。`initialActivePane` 是独立模式的默认作用栏
  * （BeforeAfter 传第二栏 —— 它的调色结果在右侧）。
  */
 export function useDualZoomPan<P extends string>(
   panes: readonly [P, P],
-  resetKey: string | undefined,
+  resetKey: string | undefined | readonly [string | undefined, string | undefined],
   initialActivePane: P = panes[0],
 ): DualZoomPan<P> {
+  const firstResetKey = Array.isArray(resetKey) ? resetKey[0] : resetKey;
+  const secondResetKey = Array.isArray(resetKey) ? resetKey[1] : resetKey;
+
   const [first, setFirst] = useState<PaneState>(INIT_PANE);
   const [second, setSecond] = useState<PaneState>(INIT_PANE);
   const [isDragging, setIsDragging] = useState(false);
   // 动效通道（PB-1）：两栏共用一条 —— 联动变化本就同步，分开只会分叉。
   const [transition, setTransition] = useState(SETTLE);
   const [sync, setSync] = useState(true);
+  const [zoomLocked, setZoomLocked] = useState(false);
   const [activePane, setActivePane] = useState<P>(initialActivePane);
 
   // 绝对系抓取偏移：拖动期间恒定，存 ref（理由同 useZoomPan）。
@@ -99,6 +109,16 @@ export function useDualZoomPan<P extends string>(
   const imgEls = useRef<Record<P, HTMLImageElement | null>>(
     {} as Record<P, HTMLImageElement | null>,
   );
+  const firstRef = useRef(first);
+  firstRef.current = first;
+  const secondRef = useRef(second);
+  secondRef.current = second;
+  const syncRef = useRef(sync);
+  syncRef.current = sync;
+  const zoomLockedRef = useRef(zoomLocked);
+  zoomLockedRef.current = zoomLocked;
+  const firstMountedRef = useRef(false);
+  const secondMountedRef = useRef(false);
 
   const isFirst = (p: P) => panes[0] === p;
   const get = (p: P): PaneState => (isFirst(p) ? first : second);
@@ -148,11 +168,73 @@ export function useDualZoomPan<P extends string>(
       setTransition,
     });
 
+  const reclampPane = useCallback(
+    (p: P) => {
+      const f = firstRef.current;
+      const s = secondRef.current;
+      if (syncRef.current && Math.abs(f.scale - s.scale) < 0.001) {
+        const clampedFirst = clampToPanePair(
+          paneEls.current[panes[0]],
+          imgEls.current[panes[0]],
+          f.scale,
+          paneEls.current[panes[1]],
+          imgEls.current[panes[1]],
+          s.scale,
+          f.pos,
+        );
+        const clampedSecond = clampToPanePair(
+          paneEls.current[panes[0]],
+          imgEls.current[panes[0]],
+          f.scale,
+          paneEls.current[panes[1]],
+          imgEls.current[panes[1]],
+          s.scale,
+          s.pos,
+        );
+        if (clampedFirst.x !== f.pos.x || clampedFirst.y !== f.pos.y) {
+          setFirst((prev) => ({ ...prev, pos: clampedFirst }));
+        }
+        if (clampedSecond.x !== s.pos.x || clampedSecond.y !== s.pos.y) {
+          setSecond((prev) => ({ ...prev, pos: clampedSecond }));
+        }
+        return;
+      }
+      setPane(p, (prev) => {
+        const clamped = clampToPane(paneEls.current[p], imgEls.current[p], prev.pos, prev.scale);
+        return clamped.x === prev.pos.x && clamped.y === prev.pos.y
+          ? prev
+          : { ...prev, pos: clamped };
+      });
+    },
+    [panes, setPane],
+  );
+
+  // 分栏换图：仅复位/重夹紧发生变化的栏，切换未钉住候选图时绝不冲掉已钉住基准栏的缩放与平移。
   useEffect(() => {
+    if (!firstMountedRef.current) {
+      firstMountedRef.current = true;
+      return;
+    }
     clearForNewImage();
+    if (zoomLockedRef.current) {
+      reclampPane(panes[0]);
+      return;
+    }
     setFirst(INIT_PANE);
+  }, [firstResetKey, clearForNewImage, reclampPane, panes]);
+
+  useEffect(() => {
+    if (!secondMountedRef.current) {
+      secondMountedRef.current = true;
+      return;
+    }
+    clearForNewImage();
+    if (zoomLockedRef.current) {
+      reclampPane(panes[1]);
+      return;
+    }
     setSecond(INIT_PANE);
-  }, [resetKey, clearForNewImage]);
+  }, [secondResetKey, clearForNewImage, reclampPane, panes]);
 
   const zoomBy = useCallback(
     (factor: number) => {
@@ -182,6 +264,15 @@ export function useDualZoomPan<P extends string>(
     cancelInertia();
     setSync((v) => !v);
   }, [cancelInertia]);
+
+  const toggleZoomLock = useCallback(() => {
+    setZoomLocked((v) => {
+      const next = !v;
+      zoomLockedRef.current = next;
+      return next;
+    });
+  }, []);
+
   const focusPane = useCallback((p: P) => setActivePane(p), []);
 
   const handleWheel = (p: P, e: React.WheelEvent) => {
@@ -254,12 +345,38 @@ export function useDualZoomPan<P extends string>(
     finishPointerUp(e.clientX, e.clientY, current);
   };
 
-  const handleDoubleClick = (p: P) => {
+  const handleDoubleClick = (p: P, e: React.MouseEvent) => {
     cancelInertia();
     setTransition(SETTLE);
     setActivePane(p);
-    const targetScale = isFitScale(get(p).scale) ? DOUBLE_CLICK_SCALE : 1;
-    const next: PaneState = { scale: targetScale, pos: ORIGIN };
+    const anchor = get(p);
+    const targetScale = isFitScale(anchor.scale) ? DOUBLE_CLICK_SCALE : 1;
+    let nextPos: Vec2 = ORIGIN;
+    if (!isFitScale(targetScale)) {
+      const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const zoomed = zoomToScaleAtPoint(
+          e,
+          rect,
+          anchor.scale,
+          anchor.pos,
+          targetScale,
+          { min: ZOOM_MIN, max: ZOOM_MAX },
+        );
+        nextPos = sync
+          ? clampToPanePair(
+              paneEls.current[panes[0]],
+              imgEls.current[panes[0]],
+              zoomed.scale,
+              paneEls.current[panes[1]],
+              imgEls.current[panes[1]],
+              zoomed.scale,
+              zoomed.pos,
+            )
+          : clampToPane(paneEls.current[p], imgEls.current[p], zoomed.pos, zoomed.scale);
+      }
+    }
+    const next: PaneState = { scale: targetScale, pos: nextPos };
     if (sync) {
       setFirst(next);
       setSecond(next);
@@ -276,7 +393,7 @@ export function useDualZoomPan<P extends string>(
     onPointerDown: (e) => handlePointerDown(p, e),
     onPointerMove: handlePointerMove,
     onPointerUp: handlePointerUp,
-    onDoubleClick: () => handleDoubleClick(p),
+    onDoubleClick: (e) => handleDoubleClick(p, e),
   });
 
   const imgRef = (p: P) => (el: HTMLImageElement | null) => {
@@ -294,6 +411,9 @@ export function useDualZoomPan<P extends string>(
     transition,
     sync,
     toggleSync,
+    zoomLocked,
+    toggleZoomLock,
+    reclampPane,
     activePane,
     focusPane,
     effectiveScale: sync ? first.scale : get(activePane).scale,

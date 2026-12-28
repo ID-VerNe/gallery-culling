@@ -12,10 +12,12 @@ import { DEFAULT_TONE } from './autoTone';
 const g = (id: string): PhotoGroupInfo =>
   makeGroup(id, { baseName: id.toUpperCase(), tone: { ...DEFAULT_TONE } });
 
-const zoom = (scale: number): PreviewZoomApi => ({
+const zoom = (scale: number, zoomLocked = false): PreviewZoomApi => ({
   scale,
   zoomBy: vi.fn(),
   reset: vi.fn(),
+  zoomLocked,
+  toggleZoomLock: vi.fn(),
 });
 
 describe('selectStatusZoom', () => {
@@ -50,6 +52,16 @@ describe('selectStatusZoom', () => {
     expect(z.zoomBy).toHaveBeenCalledWith(1 / 1.25);
     out!.onReset();
     expect(z.reset).toHaveBeenCalledTimes(1);
+    expect(out!.zoomLocked).toBe(false);
+    out!.onToggleZoomLock?.();
+    expect(z.toggleZoomLock).toHaveBeenCalledTimes(1);
+
+    const lockedOut = selectStatusZoom({
+      viewMode: 'single',
+      currentGroup: g('a'),
+      previewZoom: zoom(2.5, true),
+    });
+    expect(lockedOut!.zoomLocked).toBe(true);
   });
 
   it('缩放到最小/最大档 → atMin/atMax 置位', () => {

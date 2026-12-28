@@ -6,12 +6,14 @@ import {
   Eye,
   HardDrive,
   Keyboard,
+  Lock,
   Pin,
   Redo2,
   Search,
   Sliders,
   Star,
   Undo2,
+  Unlock,
   X,
   ZoomIn,
   ZoomOut,
@@ -24,6 +26,7 @@ import {
   SHORTCUT_PRESET_LABELS,
   SHORTCUT_PRESET_SHORT_LABELS,
   findShortcut,
+  formatShortcutKeys,
 } from '../utils/shortcutCatalog';
 import { LABEL_NAMES, isColorLabel } from '../utils/labels';
 import type { PreviewZoomStore } from '../utils/previewZoomStore';
@@ -66,6 +69,8 @@ export interface StatusZoom {
   onZoomOut: () => void;
   onZoomIn: () => void;
   onReset: () => void;
+  zoomLocked?: boolean;
+  onToggleZoomLock?: () => void;
 }
 
 interface BottomBarProps {
@@ -260,6 +265,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
           zoomStore={zoomStore}
           viewMode={viewMode}
           currentGroup={currentGroup}
+          shortcutPreset={shortcutPreset}
         />
 
         {clippingActive && (
@@ -421,6 +427,7 @@ export interface BottomBarZoomControlsProps {
   zoomStore?: PreviewZoomStore;
   viewMode?: ViewMode;
   currentGroup?: PhotoGroupInfo;
+  shortcutPreset?: ShortcutPreset;
 }
 
 export const BottomBarZoomControls: React.FC<BottomBarZoomControlsProps> = ({
@@ -428,6 +435,7 @@ export const BottomBarZoomControls: React.FC<BottomBarZoomControlsProps> = ({
   zoomStore,
   viewMode,
   currentGroup,
+  shortcutPreset = DEFAULT_SHORTCUT_PRESET,
 }) => {
   const previewZoom = useSyncExternalStore(
     zoomStore ? zoomStore.subscribe : NOOP_SUBSCRIBE,
@@ -446,6 +454,9 @@ export const BottomBarZoomControls: React.FC<BottomBarZoomControlsProps> = ({
       : undefined);
 
   if (!resolvedZoom) return null;
+
+  const zoomLockKeys = formatShortcutKeys('zoom-lock', shortcutPreset);
+  const zoomLocked = Boolean(resolvedZoom.zoomLocked);
 
   return (
     <div className="hidden xl:flex items-center gap-1" role="group" aria-label="缩放控制">
@@ -482,6 +493,31 @@ export const BottomBarZoomControls: React.FC<BottomBarZoomControlsProps> = ({
       >
         <Maximize className="w-3.5 h-3.5" aria-hidden="true" />
       </button>
+      {resolvedZoom.onToggleZoomLock && (
+        <button
+          type="button"
+          onClick={resolvedZoom.onToggleZoomLock}
+          className={`focus-ring flex items-center gap-1 h-6 px-1.5 rounded text-[11px] font-medium transition-colors ${
+            zoomLocked
+              ? 'bg-amber-500 text-black font-semibold'
+              : 'text-white/70 hover:text-white hover:bg-white/10'
+          }`}
+          title={
+            zoomLocked
+              ? `已锁定缩放：切换照片时保持当前缩放与平移（快捷键 ${zoomLockKeys}）`
+              : `锁定缩放：切换照片时保持当前缩放与平移（快捷键 ${zoomLockKeys}）`
+          }
+          aria-label="锁定缩放"
+          aria-pressed={zoomLocked}
+        >
+          {zoomLocked ? (
+            <Lock className="w-3 h-3 shrink-0" aria-hidden="true" />
+          ) : (
+            <Unlock className="w-3 h-3 shrink-0" aria-hidden="true" />
+          )}
+          <span className="pb-[1px] hidden 2xl:inline whitespace-nowrap">锁定缩放</span>
+        </button>
+      )}
     </div>
   );
 };

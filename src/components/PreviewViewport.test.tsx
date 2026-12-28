@@ -786,3 +786,233 @@ describe('PreviewViewport —— 快捷键预设提示跟随上下文', () => {
     expect(screen.getByText('正在查看原片（松开 \\ 或 V 键恢复）')).toBeInTheDocument();
   });
 });
+
+describe('PreviewViewport —— 锁定缩放与光标锚定 1:1 放大镜', () => {
+  const g1 = makeGroup('burst-1', { jpg: jpgFile('burst-1', 'D:/shoot') });
+  const g2 = makeGroup('burst-2', { jpg: jpgFile('burst-2', 'D:/shoot') });
+  const g3 = makeGroup('burst-3', { jpg: jpgFile('burst-3', 'D:/shoot') });
+
+  function readTransform(el: HTMLElement): { scale: number; x: number; y: number } {
+    const m = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)\s*scale\(([\d.]+)\)/.exec(
+      el.style.transform || '',
+    );
+    if (!m) return { scale: 1, x: 0, y: 0 };
+    return { x: parseFloat(m[1]), y: parseFloat(m[2]), scale: parseFloat(m[3]) };
+  }
+
+  it('开启锁定缩放后换图保留缩放与平移，切到更窄竖图 onLoad 时按新图边界重夹紧', () => {
+    const zoomLockRef = { current: () => {} } as React.MutableRefObject<() => void>;
+    const { container, rerender } = render(
+      <PreviewViewport
+        group={g1}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        zoomLockRef={zoomLockRef}
+      />,
+    );
+    const host = container.firstElementChild as HTMLElement;
+    const img = container.querySelector('img') as HTMLImageElement;
+
+    // 默认未锁定，不显示角标
+    expect(screen.queryByTestId('zoom-lock-badge')).toBeNull();
+
+    // 开启锁定缩放（仍为适应态时仍不显示角标）
+    act(() => zoomLockRef.current());
+    expect(screen.queryByTestId('zoom-lock-badge')).toBeNull();
+
+    // 双击偏心位置 (800, 300) → scale=2.5, pos=(-300, 150)，此时锁定且已放大 → 显示角标
+    fireEvent.doubleClick(host, { clientX: 800, clientY: 300 });
+    expect(readTransform(img)).toMatchObject({ scale: 2.5, x: -300, y: 150 });
+    expect(screen.getByTestId('zoom-lock-badge')).toHaveTextContent('缩放已锁定');
+
+    // 切换到第 2 张图：保留 scale 与 pos
+    rerender(
+      <PreviewViewport
+        group={g2}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        zoomLockRef={zoomLockRef}
+      />,
+    );
+    const img2 = container.querySelector('img') as HTMLImageElement;
+    expect(readTransform(img2)).toMatchObject({ scale: 2.5, x: -300, y: 150 });
+
+    // 模拟切到竖图：容器 1200×800，图片显示宽仅 500px → scale=2.5 时最大水平平移 (500*2.5-1200)/2 = 25px
+    Object.defineProperty(host, 'clientWidth', { value: 1200, configurable: true });
+    Object.defineProperty(host, 'clientHeight', { value: 800, configurable: true });
+    Object.defineProperty(img2, 'offsetWidth', { value: 500, configurable: true });
+    Object.defineProperty(img2, 'offsetHeight', { value: 800, configurable: true });
+    fireEvent.load(img2);
+    expect(readTransform(img2)).toMatchObject({ scale: 2.5, x: -25, y: 150 });
+  });
+
+  it('锁定状态下按 Z 退出 1:1 或点击重置回到适应窗口，不破坏后续锁定换图', () => {
+    const oneToOneRef = { current: () => {} } as React.MutableRefObject<() => void>;
+    const zoomLockRef = { current: () => {} } as React.MutableRefObject<() => void>;
+    const apiRef: { current: import('./PreviewViewport').PreviewZoomApi | null } = {
+      current: null,
+    };
+
+    const { container, rerender } = render(
+      <PreviewViewport
+        group={g1}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        oneToOneRef={oneToOneRef}
+        zoomLockRef={zoomLockRef}
+        onZoomApi={(api) => {
+          apiRef.current = api;
+        }}
+      />,
+    );
+    const img = container.querySelector('img') as HTMLImageElement;
+    Object.defineProperty(img, 'naturalWidth', { value: 6000, configurable: true });
+    Object.defineProperty(img, 'offsetWidth', { value: 1200, configurable: true });
+
+    act(() => zoomLockRef.current());
+    expect(apiRef.current?.zoomLocked).toBe(true);
+
+    // 按 Z 进入 1:1，切到 g2 后再按 Z 应直接退出回适应
+    act(() => oneToOneRef.current());
+    expect(readTransform(img).scale).toBe(5);
+
+    rerender(
+      <PreviewViewport
+        group={g2}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        oneToOneRef={oneToOneRef}
+        zoomLockRef={zoomLockRef}
+        onZoomApi={(api) => {
+          apiRef.current = api;
+        }}
+      />,
+    );
+    expect(readTransform(img).scale).toBe(5);
+
+    act(() => oneToOneRef.current());
+    expect(readTransform(img)).toMatchObject({ scale: 1, x: 0, y: 0 });
+    expect(screen.queryByTestId('zoom-lock-badge')).toBeNull();
+    expect(apiRef.current?.zoomLocked).toBe(true);
+
+    // 再次放大并切到 g3：锁定仍生效
+    act(() => oneToOneRef.current());
+    expect(readTransform(img).scale).toBe(5);
+    rerender(
+      <PreviewViewport
+        group={g3}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        oneToOneRef={oneToOneRef}
+        zoomLockRef={zoomLockRef}
+        onZoomApi={(api) => {
+          apiRef.current = api;
+        }}
+      />,
+    );
+    expect(readTransform(img).scale).toBe(5);
+
+    // 调用 reset() 回到适应且保持 zoomLocked=true
+    act(() => apiRef.current?.reset());
+    expect(readTransform(img)).toMatchObject({ scale: 1, x: 0, y: 0 });
+    expect(apiRef.current?.zoomLocked).toBe(true);
+  });
+
+  it('键盘按 Z 锚定视口内最近指针坐标，指针离开视口后回落画面中心', () => {
+    const oneToOneRef = { current: () => {} } as React.MutableRefObject<() => void>;
+    const { container } = render(
+      <PreviewViewport
+        group={g1}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        oneToOneRef={oneToOneRef}
+      />,
+    );
+    const host = container.firstElementChild as HTMLElement;
+    const img = container.querySelector('img') as HTMLImageElement;
+    Object.defineProperty(img, 'naturalWidth', { value: 3600, configurable: true });
+    Object.defineProperty(img, 'offsetWidth', { value: 1200, configurable: true });
+
+    // 指针移到 (800, 300) 后按 Z：scale=3, d=(200, -100) ⇒ pos′=(-400, 200)
+    fireEvent.pointerMove(host, { clientX: 800, clientY: 300 });
+    act(() => oneToOneRef.current());
+    expect(readTransform(img)).toMatchObject({ scale: 3, x: -400, y: 200 });
+
+    // 退出 1:1，指针离开视口后再按 Z → 回落中心 (0, 0)
+    act(() => oneToOneRef.current());
+    fireEvent.pointerLeave(host);
+    act(() => oneToOneRef.current());
+    expect(readTransform(img)).toMatchObject({ scale: 3, x: 0, y: 0 });
+  });
+
+  it('RAW-only 组异步 1:1 细节加载完成后应用双击时暂存的指针锚点', async () => {
+    const rawOnlyGroup = makeGroup('raw-anchor', {
+      status: 'RAW_ONLY',
+      raw: rawFile('raw-anchor', 'ARW', 'D:/shoot'),
+      jpg: undefined,
+    });
+    const availableStatus: LumenStatus = {
+      available: true,
+      enabled: true,
+      pinnedVersion: '1.6.0',
+      foundVersion: '1.6.0',
+      detail: 'ok',
+    };
+    let resolveDetail: ((value: unknown) => void) | undefined;
+    mockInvokeCommand('lumen_preview_cmd', {
+      previewPath: 'D:/shoot/raw-anchor.preview.jpg',
+      width: 1600,
+      original: false,
+      cached: false,
+    });
+    setInvokeHandler((cmd) => {
+      if (cmd === 'lumen_preview_cmd') {
+        return {
+          previewPath: 'D:/shoot/raw-anchor.preview.jpg',
+          width: 1600,
+          original: false,
+          cached: false,
+        };
+      }
+      if (cmd === 'lumen_detail_cmd') {
+        return new Promise((resolve) => {
+          resolveDetail = resolve;
+        });
+      }
+      return null;
+    });
+
+    const { container } = render(
+      <PreviewViewport
+        group={rawOnlyGroup}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        lumenStatus={availableStatus}
+      />,
+    );
+
+    const img = await waitFor(() => {
+      const el = container.querySelector('img') as HTMLImageElement | null;
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const host = container.firstElementChild as HTMLElement;
+    // 预览尚未报告 naturalWidth（0）→ 双击暂存锚点 (800, 300) 并先落到 2.5x
+    Object.defineProperty(img, 'naturalWidth', { value: 0, configurable: true });
+    Object.defineProperty(img, 'offsetWidth', { value: 1200, configurable: true });
+
+    fireEvent.doubleClick(host, { clientX: 800, clientY: 300 });
+    expect(readTransform(img)).toMatchObject({ scale: 2.5, x: -300, y: 150 });
+
+    // 细节图到达：设置真实 6000px 宽度 → scale=5，同一图像点仍锚定在 (800, 300)
+    // d=(200, -100), k=5/1 ⇒ pos′=(-800, 400)
+    Object.defineProperty(img, 'naturalWidth', { value: 6000, configurable: true });
+    await act(async () => {
+      resolveDetail?.({ detailPath: 'D:/shoot/raw-anchor.detail.jpg', cached: false });
+    });
+
+    await waitFor(() => {
+      expect(readTransform(img)).toMatchObject({ scale: 5, x: -800, y: 400 });
+    });
+  });
+});

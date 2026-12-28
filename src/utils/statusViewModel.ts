@@ -32,6 +32,8 @@ export function selectStatusZoom(input: SelectStatusZoomInput): StatusZoom | und
     onZoomOut: () => previewZoom.zoomBy(1 / ZOOM_STEP),
     onZoomIn: () => previewZoom.zoomBy(ZOOM_STEP),
     onReset: previewZoom.reset,
+    zoomLocked: previewZoom.zoomLocked,
+    onToggleZoomLock: previewZoom.toggleZoomLock,
   };
 }
 

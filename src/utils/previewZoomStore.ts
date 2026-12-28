@@ -26,7 +26,9 @@ export function createPreviewZoomStore(): PreviewZoomStore {
         next !== null &&
         current.scale === next.scale &&
         current.zoomBy === next.zoomBy &&
-        current.reset === next.reset)
+        current.reset === next.reset &&
+        current.zoomLocked === next.zoomLocked &&
+        current.toggleZoomLock === next.toggleZoomLock)
     ) {
       return;
     }

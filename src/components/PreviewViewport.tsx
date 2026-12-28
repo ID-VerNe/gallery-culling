@@ -1,9 +1,10 @@
 import React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Sparkles, Wand2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lock, Sparkles, Wand2 } from 'lucide-react';
 import { PhotoGroupInfo, RecentFolderEntry, ToneAdjustments, LumenStatus } from '../types';
 import { getToneFilterString } from '../utils/autoTone';
 import { isFitScale } from '../utils/viewportZoom';
+import type { ZoomPoint } from '../utils/zoom';
 import { useZoomPan } from '../hooks/useZoomPan';
 import { useViewportImage } from '../hooks/useViewportImage';
 import { useLumenDetail } from '../hooks/useLumenDetail';
@@ -29,6 +30,8 @@ export interface PreviewZoomApi {
   scale: number;
   zoomBy: (factor: number) => void;
   reset: () => void;
+  zoomLocked: boolean;
+  toggleZoomLock: () => void;
 }
 
 interface PreviewViewportProps {
@@ -57,6 +60,8 @@ interface PreviewViewportProps {
    * 对照各有一份，`Z` 该切哪个就说不清了）。
    */
   oneToOneRef?: React.MutableRefObject<() => void>;
+  /** 锁定缩放的触发通道：视口把 toggleZoomLock 注册进此 ref，供全局快捷键转发。 */
+  zoomLockRef?: React.MutableRefObject<() => void>;
   /** 是否显示高光溢出警告（红色遮罩）。 */
   showHighlightClipping?: boolean;
   /** 是否显示暗部溢出警告（蓝色遮罩）。 */
@@ -89,6 +94,7 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
   lumenStatus,
   lumenPreviewWidth = 1600,
   oneToOneRef,
+  zoomLockRef,
   showHighlightClipping = false,
   showShadowClipping = false,
   onImageLoaded,
@@ -101,8 +107,11 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
   const shortcutPreset = useShortcutPreset();
   const prevKeys = formatShortcutKeys('prev', shortcutPreset);
   const nextKeys = formatShortcutKeys('next', shortcutPreset);
+  const zoomLockKeys = formatShortcutKeys('zoom-lock', shortcutPreset);
   const holdReleaseHint = formatHoldOriginalReleaseHint(shortcutPreset);
   const zoom = useZoomPan(group?.id, onImageElement);
+  const zoomLockedRef = useRef(zoom.zoomLocked);
+  zoomLockedRef.current = zoom.zoomLocked;
   const imgElRef = useRef<HTMLImageElement | null>(null);
   const [imgLoadToken, setImgLoadToken] = useState(0);
 
@@ -121,8 +130,14 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
    * 前后对照根本没有这条缩放组，残影会让「点不动」看起来像 bug。
    */
   const zoomApi = useMemo<PreviewZoomApi>(
-    () => ({ scale: zoom.scale, zoomBy: zoom.zoomBy, reset: zoom.reset }),
-    [zoom.scale, zoom.zoomBy, zoom.reset],
+    () => ({
+      scale: zoom.scale,
+      zoomBy: zoom.zoomBy,
+      reset: zoom.reset,
+      zoomLocked: zoom.zoomLocked,
+      toggleZoomLock: zoom.toggleZoomLock,
+    }),
+    [zoom.scale, zoom.zoomBy, zoom.reset, zoom.zoomLocked, zoom.toggleZoomLock],
   );
   useEffect(() => {
     onZoomApi?.(zoomApi);
@@ -170,6 +185,8 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
    * 按 Z 却会当成「再进一次 1:1」。
    */
   const wantOneToOneRef = useRef(false);
+  /** RAW-only 1:1 细节异步加载期间暂存的指针锚点，结果到达后套用。 */
+  const pendingAnchorRef = useRef<ZoomPoint | null>(null);
 
   // 等图期间「撤销进 1:1」的唯一出口：取消（按钮与再按 Z 都落到这里）、
   // 判失败。
@@ -184,12 +201,15 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
   const zoomReset = zoom.reset;
   const zoomOneToOne = zoom.oneToOne;
   const zoomLeave = zoom.setOneToOneLeaveListener;
+  const zoomToggleLock = zoom.toggleZoomLock;
+  const zoomGetLastPointer = zoom.getLastPointer;
 
   const abandonPendingOneToOne = useCallback(() => {
     if (oneToOneModeRef.current) zoomReset();
     oneToOneModeRef.current = false;
     pendingOneToOneRef.current = false;
     wantOneToOneRef.current = false;
+    pendingAnchorRef.current = null;
   }, [zoomReset]);
 
   /**
@@ -197,19 +217,22 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
    * JPG 分组原图就是全分辨率，不需要（也不该）花 6–8 秒渲染。
    *
    * `fallback` 只在算不出 1:1（预览还没布局）时兜底，见 `zoom.oneToOne`。
+   * `anchor` 为双击事件坐标；省略时走视口内最近指针位置，否则回落画面中心。
    */
   const enterOneToOne = useCallback(
-    (fallback?: number) => {
-      const showDetail = () => {
-        if (zoomOneToOne(fallback) !== null) oneToOneModeRef.current = true;
+    (fallback?: number, anchor?: ZoomPoint | null) => {
+      const showDetail = (anchorPoint?: ZoomPoint | null) => {
+        if (zoomOneToOne(fallback, anchorPoint) !== null) oneToOneModeRef.current = true;
       };
       if (group?.jpg?.path || detail.url) {
-        showDetail();
+        showDetail(anchor);
         return;
       }
-      // RAW-only 且还没细节：先请求，等图真正加载完再切（onLoad 里接手）。
+      const savedAnchor = anchor === undefined ? zoomGetLastPointer() : anchor;
+      // RAW-only 且还没细节：先请求，等图真正加载完再切（onLoad / effect 里接手）。
       pendingOneToOneRef.current = true;
       wantOneToOneRef.current = true;
+      pendingAnchorRef.current = savedAnchor;
       // 先请求**再**结算落点：`detail.request()` 是同步的，取消后马上再按 Z
       // 会让 hook 重新认领在飞的那张 —— 复用它上面已经拿到的一次 setLoading
       // 重渲染。顺序反过来的话，这一帧的渲染可能带着 cancel() 留下的
@@ -218,9 +241,9 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
       // 一张照片可能早就被别处请求过（缓存在飞）。这时 onLoad 也会来，
       // 但不能把「这一帧什么都不做」当成默认 —— 算得出落点就先切过去，
       // 等到手的也只是同一个落点。算不出来（预览还没布局）才交给 onLoad。
-      showDetail();
+      showDetail(savedAnchor);
     },
-    [zoomOneToOne, group, detail],
+    [zoomOneToOne, zoomGetLastPointer, group, detail],
   );
 
   const toggleOneToOne = useCallback(() => {
@@ -231,6 +254,7 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
       // 却在 6–8 秒后自己放大。
       pendingOneToOneRef.current = false;
       wantOneToOneRef.current = false;
+      pendingAnchorRef.current = null;
       zoomReset();
       oneToOneModeRef.current = false;
       return;
@@ -243,7 +267,7 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
     }
 
     enterOneToOne();
-  }, [enterOneToOne, abandonPendingOneToOne]);
+  }, [enterOneToOne, abandonPendingOneToOne, zoomReset]);
 
   // 任何非 Z 的离开 1:1 都会让模式打回适应，否则下一次按 Z 会复位到一个
   // 用户早就离开的画面；等图的请求同样作废。
@@ -252,16 +276,19 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
       oneToOneModeRef.current = false;
       pendingOneToOneRef.current = false;
       wantOneToOneRef.current = false;
+      pendingAnchorRef.current = null;
     });
   }, [zoomLeave]);
 
-  // 换图：`resetKey` 变化已经把画面复位了（并在离开 1:1 的监听里清掉了
-  // 等图标志），这里只补模式位。不能调 `abandonPendingOneToOne`：它会顺手
-  // `zoom.reset()`，等于在复位效果里再 set 一次同样的值，多一轮渲染。
+  // 换图：未锁定缩放时 `resetKey` 变化已经复位画面并清模式位；锁定缩放时保留
+  // 1:1 模式位，让下一张按 Z 仍能回适应，但清掉上一张未完成的细节请求。
   useEffect(() => {
-    oneToOneModeRef.current = false;
+    if (!zoomLockedRef.current) {
+      oneToOneModeRef.current = false;
+    }
     pendingOneToOneRef.current = false;
     wantOneToOneRef.current = false;
+    pendingAnchorRef.current = null;
   }, [group?.id]);
 
 
@@ -271,7 +298,7 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
   // pending，图到了却停在适应。
   useEffect(() => {
     if (!wantOneToOneRef.current || !detail.url) return;
-    const land = zoomOneToOne();
+    const land = zoomOneToOne(undefined, pendingAnchorRef.current);
     if (land === null) return;
     // 落点已经结算，这里**只**清两个等图标志，绝不能走
     // `abandonPendingOneToOne` —— 它见到模式为真就会 `zoom.reset()`，等于
@@ -282,6 +309,7 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
     oneToOneModeRef.current = true;
     pendingOneToOneRef.current = false;
     wantOneToOneRef.current = false;
+    pendingAnchorRef.current = null;
     // 刻意不依赖 `abandonPendingOneToOne`：它的身份随 `zoom` 变化，而
     // `zoom.reset()` 会换掉 `zoom.scale` 的对象身份 —— 依赖它等于让这个
     // 「结果到了」的 effect 在每次复位后重跑。
@@ -302,19 +330,31 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
     };
   }, [oneToOneRef, toggleOneToOne]);
 
+  // 把锁定缩放 toggle 注册给全局快捷键（Shift + Z）。
+  useEffect(() => {
+    if (!zoomLockRef) return;
+    zoomLockRef.current = zoomToggleLock;
+    return () => {
+      zoomLockRef.current = () => {};
+    };
+  }, [zoomLockRef, zoomToggleLock]);
+
   // 双击与 Z 同构：适应 → 1:1（必要时先请求细节），1:1 → 适应。落点走同一组
   // 入口，读数才一致；否则双击在 RAW 上会跳到一个「适应 × 2.5」的假放大。
   // 算不出 1:1（预览还没布局）时退到「适应 × DOUBLE_CLICK_SCALE」，仍是放大。
   const zoomDoubleClickScale = zoom.bind.doubleClickScale;
-  const handleDoubleClick = useCallback(() => {
-    const target = zoomDoubleClickScale();
-    if (isFitScale(target)) {
-      zoom.reset();
-      oneToOneModeRef.current = false;
-      return;
-    }
-    enterOneToOne(target);
-  }, [zoomDoubleClickScale, zoom, enterOneToOne]);
+  const handleDoubleClick = useCallback(
+    (e: React.MouseEvent) => {
+      const target = zoomDoubleClickScale();
+      if (isFitScale(target)) {
+        zoom.reset();
+        oneToOneModeRef.current = false;
+        return;
+      }
+      enterOneToOne(target, { clientX: e.clientX, clientY: e.clientY });
+    },
+    [zoomDoubleClickScale, zoom, enterOneToOne],
+  );
 
   // A LUMEN render is already tone-mapped: never stack the CSS tone filter on it
   // (that would develop the image twice). 细节图同样是 LUMEN 渲染的成品。
@@ -359,6 +399,7 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
       onPointerMove={zoom.bind.onPointerMove}
       onPointerUp={zoom.bind.onPointerUp}
       onPointerCancel={zoom.bind.onPointerUp}
+      onPointerLeave={zoom.bind.onPointerLeave}
       onDoubleClick={handleDoubleClick}
       className={`relative flex-1 bg-background-base overflow-hidden flex items-center justify-center select-none ${
         zoom.isDragging ? 'cursor-grabbing' : 'cursor-grab'
@@ -427,9 +468,14 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
             // 结果到达的 effect 已经先试过一次（缓存命中时比布局早），到这里
             // 只剩「那次没算出来」与「还没到」两种。两条路径共用同一个出口，
             // 否则 onLoad 不来的那一次会让 pending 永远挂住。
-            if (!pendingOneToOneRef.current) return;
-            abandonPendingOneToOne();
-            if (zoom.oneToOne() !== null) oneToOneModeRef.current = true;
+            if (pendingOneToOneRef.current) {
+              const savedAnchor = pendingAnchorRef.current;
+              abandonPendingOneToOne();
+              if (zoom.oneToOne(undefined, savedAnchor) !== null) oneToOneModeRef.current = true;
+              return;
+            }
+            // 锁定缩放下切换横竖图 / 不同宽高比照片时，图片加载完成后立即重夹紧平移量。
+            zoom.reclamp();
           }}
           onError={() => {
             // 细节图加载失败（缓存被删/写坏）与预览图加载失败是两条路径：
@@ -460,11 +506,21 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
         transition={zoom.transition}
       />
 
-      {/* 左上角状态角标：已精修（issue #200）与「含成品」并排成竖列。
-          两者都是「这张图被外部工具动过」的事实，同时成立时必须都看得见，
-          所以共用一个定位容器，而不是各自 absolute 抢同一个坐标。 */}
-      {(group.retouched || group.edited) && (
+      {/* 左上角状态角标：缩放已锁定（仅锁定且已放大时显示）、已精修（issue #200）与「含成品」并排成竖列。
+          共用一个定位容器，避免各自 absolute 抢同一个坐标。 */}
+      {(group.retouched || group.edited || (zoom.zoomLocked && !isFitScale(zoom.scale))) && (
         <div className="absolute top-3 left-3 flex flex-col items-start gap-1 pointer-events-none">
+          {zoom.zoomLocked && !isFitScale(zoom.scale) && (
+            <div
+              data-testid="zoom-lock-badge"
+              role="status"
+              className="bg-background-base/85 border border-amber-500/40 text-amber-300 backdrop-blur-md px-2 py-1 rounded-md text-[11px] font-medium flex items-center gap-1"
+              title={`缩放已锁定：切换照片时保持当前缩放与平移（快捷键 ${zoomLockKeys}）`}
+            >
+              <Lock className="w-3 h-3" aria-hidden="true" />
+              <span>缩放已锁定</span>
+            </div>
+          )}
           {group.retouched && (
             <div
               className="bg-amber-400 text-black px-2 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 shadow-sm"

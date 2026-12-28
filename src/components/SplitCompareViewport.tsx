@@ -3,6 +3,8 @@ import {
   Columns2,
   Link,
   Unlink,
+  Lock,
+  Unlock,
   Pin,
   ArrowLeftRight,
   Sparkles,
@@ -44,6 +46,8 @@ interface SplitCompareViewportProps {
   showShadowClipping?: boolean;
   /** 上报当前激活窗格的直方图采样源（跟随左/右窗格聚焦与基准切换）。 */
   onHistogramSourceChange?: (source: ActiveHistogramSource | null) => void;
+  /** 锁定缩放的触发通道：视口把 toggleZoomLock 注册进此 ref，供全局快捷键转发。 */
+  zoomLockRef?: React.MutableRefObject<() => void>;
 }
 
 /** 窗格级 LUMEN 渲染宽边（与单图视图一致）。 */
@@ -67,13 +71,24 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
   showHighlightClipping = false,
   showShadowClipping = false,
   onHistogramSourceChange,
+  zoomLockRef,
 }) => {
-  // 缩放/平移机器（联动/独立、绝对系拖拽、命中光标缩放、夹紧、换图复位）。
-  // 两栏 id 任一变化都算换图（F-03：不复位会 zoom 进新图的空白里）。
+  // 缩放/平移机器（联动/独立、绝对系拖拽、命中光标缩放、夹紧、分栏换图复位/锁定缩放）。
+  // 分栏传入 [leftId, rightId]：推进未钉住候选图时绝不冲掉已钉住基准栏的缩放与平移。
   const shortcutPreset = useShortcutPreset();
   const prevKeys = formatShortcutKeys('prev', shortcutPreset);
   const nextKeys = formatShortcutKeys('next', shortcutPreset);
-  const zoom = useDualZoomPan(PANES, `${leftGroup?.id ?? ''}|${rightGroup?.id ?? ''}`);
+  const zoomLockKeys = formatShortcutKeys('zoom-lock', shortcutPreset);
+  const zoom = useDualZoomPan(PANES, [leftGroup?.id, rightGroup?.id]);
+  const zoomToggleLock = zoom.toggleZoomLock;
+
+  useEffect(() => {
+    if (!zoomLockRef) return;
+    zoomLockRef.current = zoomToggleLock;
+    return () => {
+      zoomLockRef.current = () => {};
+    };
+  }, [zoomLockRef, zoomToggleLock]);
 
   const zoomImgRefRef = useRef(zoom.imgRef);
   zoomImgRefRef.current = zoom.imgRef;
@@ -205,9 +220,15 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
     const paneImgElRef = isLeft ? leftImgElRef : rightImgElRef;
     const setPaneImgRef = isLeft ? setLeftCombinedRef : setRightCombinedRef;
     const paneLoadToken = isLeft ? leftLoadToken : rightLoadToken;
-    const bumpPaneLoadToken = isLeft
-      ? () => setLeftLoadToken((t) => t + 1)
-      : () => setRightLoadToken((t) => t + 1);
+    const handlePaneImgLoad = isLeft
+      ? () => {
+          setLeftLoadToken((t) => t + 1);
+          zoom.reclampPane('left');
+        }
+      : () => {
+          setRightLoadToken((t) => t + 1);
+          zoom.reclampPane('right');
+        };
 
     return (
       <div
@@ -242,7 +263,7 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
             draggable={false}
             crossOrigin="anonymous"
             data-lumen-active={image.lumenActive ? 'true' : undefined}
-            onLoad={bumpPaneLoadToken}
+            onLoad={handlePaneImgLoad}
             onError={image.markBroken}
             style={{
               transform,
@@ -393,6 +414,31 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
             zoomOutLabel="缩小双图"
             zoomInLabel="放大双图"
           />
+
+          {/* Zoom Lock toggle (warm amber when active, beside Sync Zoom toggle) */}
+          <button
+            type="button"
+            onClick={zoom.toggleZoomLock}
+            className={`focus-ring flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium active:scale-[0.96] press ${
+              zoom.zoomLocked
+                ? 'bg-amber-500 text-black font-semibold shadow-sm'
+                : 'bg-background-surface-hover text-white/70 hover:text-white hover:bg-white/10'
+            }`}
+            title={
+              zoom.zoomLocked
+                ? `已锁定缩放：切换照片时保持当前缩放与平移（快捷键 ${zoomLockKeys}）`
+                : `锁定缩放：切换照片时保持当前缩放与平移（快捷键 ${zoomLockKeys}）`
+            }
+            aria-label="切换锁定缩放"
+            aria-pressed={zoom.zoomLocked}
+          >
+            {zoom.zoomLocked ? (
+              <Lock className="w-3 h-3" aria-hidden="true" />
+            ) : (
+              <Unlock className="w-3 h-3" aria-hidden="true" />
+            )}
+            <span className="pb-[1px] whitespace-nowrap">锁定缩放</span>
+          </button>
 
           {/* Sync Zoom toggle */}
           <button
