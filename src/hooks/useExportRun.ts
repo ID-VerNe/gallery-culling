@@ -45,21 +45,26 @@ export interface ExportRun {
   isRunning: boolean;
   progress: TaskProgress | null;
   cancelRequested: boolean;
+  /** 取消请求是否超时无响应（E2）。 */
+  cancelStalled: boolean;
   /** 结果条内容；`null` 表示无结果或已被输入变更作废。 */
   result: ExportResultView | null;
   /**
    * 执行一次导出。
    *
-   * `invoke` 由调用方提供（复制走 `api.batchExport`，成片走 `api.batchRenderExport`），
+   * `invoke` 由调用方提供（复制/移动走 `api.batchExport`，成片走 `api.batchRenderExport`），
    * 返回统一的 `ExportOutcome`。抛错时按「是否已请求取消」分流：
-   * 取消 → 中性陈述；其他 → 错误提示，绝不伪装成成功。
+   * 取消 → 中性陈述；其他 → 错误提示 + 弹窗内结果条，绝不伪装成成功。
    */
   run: (args: {
     invoke: () => Promise<ExportOutcome>;
     targetFolder: string;
+    onCompleted?: (outcome: ExportOutcome) => void;
   }) => Promise<void>;
   /** 请求取消。命令失败会提示但不抛给调用方。 */
   cancel: () => Promise<void>;
+  /** 取消超时无响应时强制解除前端运行态锁，允许关闭弹窗或重试。 */
+  forceFinish: () => void;
 }
 
 export function useExportRun({
@@ -72,6 +77,7 @@ export function useExportRun({
     progress,
     isRunning,
     cancelRequested,
+    cancelStalled,
     start,
     finish,
     cancel: cancelTask,
@@ -90,7 +96,15 @@ export function useExportRun({
   }, [resetSignal]);
 
   const run = useCallback(
-    async ({ invoke, targetFolder }: { invoke: () => Promise<ExportOutcome>; targetFolder: string }) => {
+    async ({
+      invoke,
+      targetFolder,
+      onCompleted,
+    }: {
+      invoke: () => Promise<ExportOutcome>;
+      targetFolder: string;
+      onCompleted?: (outcome: ExportOutcome) => void;
+    }) => {
       start();
       setResult(null);
       try {
@@ -104,6 +118,9 @@ export function useExportRun({
         });
         // 取消时 `toast` 为 null：结果条已经把话说全，不再弹一次。
         if (built.toast?.kind === 'error') callbacks.current.onError?.(built.toast.text);
+        if (!outcome.cancelled) {
+          onCompleted?.(outcome);
+        }
       } catch (err) {
         // 用 getter 读最新值：这里读 `cancelRequested` 状态会是陈旧闭包。
         if (isCancelRequested()) {
@@ -119,7 +136,14 @@ export function useExportRun({
             folder: built.folder,
           });
         } else {
-          callbacks.current.onError?.(`导出出错：${String(err)}`);
+          const errorText = `导出出错：${String(err)}`;
+          setResult({
+            message: errorText,
+            failed: true,
+            failures: [],
+            folder: targetFolder,
+          });
+          callbacks.current.onError?.(errorText);
         }
       } finally {
         finish();
@@ -136,5 +160,24 @@ export function useExportRun({
     }
   }, [cancelTask]);
 
-  return { isRunning, progress, cancelRequested, result, run, cancel };
+  const forceFinish = useCallback(() => {
+    finish();
+    setResult({
+      message: '已强制结束导出等待（后台任务可能仍在运行），请检查目标目录。',
+      failed: true,
+      failures: [],
+      folder: '',
+    });
+  }, [finish]);
+
+  return {
+    isRunning,
+    progress,
+    cancelRequested,
+    cancelStalled,
+    result,
+    run,
+    cancel,
+    forceFinish,
+  };
 }

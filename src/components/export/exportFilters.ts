@@ -12,6 +12,7 @@ export type ExportFilterValue =
   | 'pick_only'
   | 'star3_plus'
   | 'raw_only'
+  | 'selected'
   | 'current_query'
   | 'all';
 
@@ -29,6 +30,8 @@ export interface ExportFilterContext {
   matchesQuery: (g: PhotoGroupInfo) => boolean;
   /** 查询语法是否有错误 —— 有错时 `current_query` 一律不命中。 */
   queryInvalid: boolean;
+  /** 宫格当前多选的照片组 ID 集合，供 `selected` 档使用。 */
+  selectedIds?: ReadonlySet<string>;
 }
 
 export interface ExportFilterSpec {
@@ -79,6 +82,12 @@ export const EXPORT_FILTERS: ReadonlyArray<ExportFilterSpec> = [
      * 带 JPG 的组，而计数明明把她们算进来了。
      */
     test: (g) => g.flag !== 'reject' && !!g.raw,
+  },
+  {
+    value: 'selected',
+    label: '当前多选',
+    /** 仍然排除淘汰：即使在多选集合里，明确淘汰的照片也不能被导出。 */
+    test: (g, ctx) => g.flag !== 'reject' && (ctx.selectedIds?.has(g.id) ?? false),
   },
   {
     value: 'current_query',

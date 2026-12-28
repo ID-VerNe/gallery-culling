@@ -282,15 +282,38 @@ export interface ExportItem {
   baseName: string;
   jpgPath?: string;
   rawPath?: string;
+  /** 递归扫描时的相对子目录路径（如 `"Day1/CardA"`）；平铺扫描时省略。 */
+  relativeDir?: string;
+  /** EXIF 拍摄日期时间（用于 `{date}` 模板令牌）。 */
+  dateTime?: string;
+  /** EXIF 相机型号（用于 `{camera}` 模板令牌）。 */
+  cameraModel?: string;
+  /** 照片星级 0..5（用于 `{rating}` 模板令牌）。 */
+  rating?: number;
+  /** 照片色标（用于 `{label}` 模板令牌）。 */
+  label?: string;
 }
 
 /**
  * 导出内容模式。
  *
- * - `copy`：现有行为，复制 RAW / JPG 原文件；
+ * - `copy`：复制 RAW / JPG 原文件；
+ * - `move`：提交完成后移除源文件（commit-before-delete）；
  * - `render`：由 LUMEN RAW 按每张照片的 `.lumen` 工程渲染成片。
  */
-export type ExportMode = 'copy' | 'render';
+export type ExportMode = 'copy' | 'move' | 'render';
+
+/** 批量导出的命名与子目录模板选项（与 Rust `ExportNamingOptions` 对齐）。 */
+export interface ExportNamingOptions {
+  /** 文件名主干模板（不含扩展名），为空时沿用原文件名 `baseName`。 */
+  filenameTemplate?: string;
+  /** 子目录模板（`/` 分隔），为空时沿用 `relativeDir`。 */
+  subfolderTemplate?: string;
+  /** `{seq}` 起始编号（默认 1）。 */
+  seqStart?: number;
+  /** `{seq}` 补零位数（1–8，默认 4）。 */
+  seqPadding?: number;
+}
 
 /** 成片输出格式（对应 LUMEN `photo.export` 支持的扩展名子集）。 */
 export type RenderFormat = 'jpg' | 'tif' | 'dng';

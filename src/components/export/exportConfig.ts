@@ -58,6 +58,21 @@ export const EXPORT_MODES: Record<ExportMode, ExportModeSpec> = {
     estimateVerb: '预计导出',
     estimateUnit: '组照片',
   },
+  move: {
+    label: '原片移动',
+    description: '移动 RAW / JPG 并移除源文件',
+    action: '开始移动',
+    running: '移动中…',
+    progressLabel: '正在移动照片',
+    unit: '个',
+    exportedVerb: '已移动',
+    successTitle: '移动完成',
+    partialTitle: '移动未完全成功',
+    skipNote: '目标已存在同名文件',
+    cancelObject: '任何文件',
+    estimateVerb: '预计移动',
+    estimateUnit: '组照片',
+  },
   render: {
     label: '调色成片',
     description: '按 .lumen 调色渲染成片',
@@ -139,4 +154,33 @@ export const DEFAULT_WATERMARK_SIZE = 14;
  */
 export function formatUsesWatermark(format: RenderFormat): boolean {
   return format === 'jpg';
+}
+
+/** 可点击插入的命名 / 子目录模板令牌列表，与后端 `export.rs` 逐字对齐。 */
+export const NAMING_TOKENS: ReadonlyArray<{
+  token: string;
+  label: string;
+  hint: string;
+}> = [
+  { token: '{date}', label: '日期', hint: '拍摄日期 YYYY-MM-DD' },
+  { token: '{seq}', label: '序号', hint: '按起始值与补零位数递增' },
+  { token: '{camera}', label: '机型', hint: 'EXIF 相机型号' },
+  { token: '{original}', label: '原名', hint: '原始文件名主干' },
+  { token: '{rating}', label: '星级', hint: '例如 5s' },
+  { token: '{label}', label: '色标', hint: '例如 Red / Blue' },
+];
+
+export const DEFAULT_SEQ_START = 1;
+export const DEFAULT_SEQ_PADDING = 4;
+export const SEQ_PADDING_MIN = 1;
+export const SEQ_PADDING_MAX = 8;
+
+export function clampSeqStart(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_SEQ_START;
+  return Math.max(0, Math.round(value));
+}
+
+export function clampSeqPadding(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_SEQ_PADDING;
+  return Math.min(SEQ_PADDING_MAX, Math.max(SEQ_PADDING_MIN, Math.round(value)));
 }

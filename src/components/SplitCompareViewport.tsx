@@ -186,6 +186,14 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
         <div className="absolute top-3 left-3 flex items-center gap-2 select-none pointer-events-auto flex-wrap max-w-[calc(100%-1.5rem)]">
           <div className="bg-background-base/85 backdrop-blur px-3 py-1.5 rounded-md text-xs text-white flex items-center gap-2 border border-border-default select-text">
             <span className="font-mono font-medium">{group.baseName}</span>
+            {group.relativeDir && (
+              <span
+                className="px-1.5 py-0.5 rounded bg-white/10 border border-border-default font-mono text-[10px] leading-tight text-white/70 truncate max-w-[160px]"
+                title={group.relativeDir}
+              >
+                {group.relativeDir}
+              </span>
+            )}
             {group.exif && (
               <span className="text-[11px] text-white/70 font-mono tabular-nums">
                 {[

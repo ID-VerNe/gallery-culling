@@ -13,6 +13,9 @@ import { BatchExportModal } from './BatchExportModal';
 import { EXPORT_FILTERS } from './export/exportFilters';
 import { TaskMutexProvider } from '../hooks/useTaskMutex';
 import { parseQuery } from '../utils/queryMatch';
+import { api } from '../services/api';
+import * as taskApi from '../services/taskApi';
+import type { ExportOutcome } from '../types';
 import {
   emitMockEvent,
   invokeCount,
@@ -237,5 +240,138 @@ describe('BatchExportModal —— 关闭态跳过派生与退场稳定', () => {
     expect(screen.getByLabelText('目标导出目录')).toHaveValue('D:/out');
     expect(screen.getByLabelText(/调色成片/)).toBeChecked();
     expect(screen.getByLabelText(/已保留或已打星/).closest('label')).toHaveTextContent('(2)');
+  });
+});
+
+describe('BatchExportModal —— 子目录保留、异常恢复、移动模式与模板导出', () => {
+  it('把 relativeDir 与 EXIF 透传到 ExportItem，并在命令 reject 时同时展示弹窗内 alert', async () => {
+    const user = userEvent.setup();
+    const onError = vi.fn();
+    const nestedGroup = makeGroup('g-nested', {
+      baseName: 'IMG_0099',
+      rating: 5,
+      relativeDir: 'Day1/CardA',
+      label: 'Red',
+      exif: { dateTime: '2026:05:10 10:00:00', cameraModel: 'Nikon Z8' },
+    });
+    vi.spyOn(api, 'batchExport').mockRejectedValueOnce(new Error('磁盘已满'));
+
+    render(
+      <BatchExportModal isOpen onClose={vi.fn()} groups={[nestedGroup]} onError={onError} />,
+      { wrapper: TaskMutexProvider },
+    );
+
+    await user.type(screen.getByLabelText('目标导出目录'), 'D:/out');
+    await user.click(screen.getByRole('button', { name: '开始导出' }));
+
+    expect(api.batchExport).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          baseName: 'IMG_0099',
+          relativeDir: 'Day1/CardA',
+          dateTime: '2026:05:10 10:00:00',
+          cameraModel: 'Nikon Z8',
+          rating: 5,
+          label: 'Red',
+        }),
+      ],
+      'D:/out',
+      true,
+      true,
+      false,
+    );
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('导出出错：Error: 磁盘已满');
+    expect(onError).toHaveBeenCalledWith('导出出错：Error: 磁盘已满');
+  });
+
+  it('原片移动模式展示源文件删除警告，传 moveFiles: true，成功后触发 onFilesMoved', async () => {
+    const user = userEvent.setup();
+    const onFilesMoved = vi.fn();
+    const spy = vi.spyOn(api, 'batchExport').mockResolvedValueOnce({
+      exported: 2,
+      skipped: 0,
+      failed: [],
+      cancelled: false,
+    });
+
+    render(
+      <BatchExportModal
+        isOpen
+        onClose={vi.fn()}
+        groups={[group]}
+        selectedIds={new Set([group.id])}
+        onFilesMoved={onFilesMoved}
+      />,
+      { wrapper: TaskMutexProvider },
+    );
+
+    // 有多选时自动默认「当前多选」
+    expect(screen.getByLabelText(/当前多选/)).toBeChecked();
+
+    await user.click(screen.getByLabelText(/原片移动/));
+    expect(screen.getByRole('note')).toHaveTextContent('删除源目录中的对应文件');
+
+    await user.type(screen.getByLabelText('目标导出目录'), 'D:/archive');
+    await user.click(screen.getByRole('button', { name: '开始移动' }));
+
+    expect(spy).toHaveBeenCalledWith(
+      expect.any(Array),
+      'D:/archive',
+      true,
+      true,
+      false,
+      { moveFiles: true },
+    );
+    expect(onFilesMoved).toHaveBeenCalledTimes(1);
+    expect(onFilesMoved).toHaveBeenCalledWith(
+      expect.objectContaining({
+        movedGroups: [group],
+        includeRaw: true,
+        includeJpg: true,
+      }),
+    );
+  });
+
+  it('取消无响应超时后展示「强制结束」按钮，点击可解除弹窗关闭锁', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      let resolveExport!: (v: ExportOutcome) => void;
+      vi.spyOn(api, 'batchExport').mockImplementationOnce(
+        () =>
+          new Promise<ExportOutcome>((r) => {
+            resolveExport = r;
+          }),
+      );
+      vi.spyOn(taskApi, 'cancelTask').mockResolvedValueOnce(undefined);
+
+      render(<BatchExportModal isOpen onClose={vi.fn()} groups={[group]} />, {
+        wrapper: TaskMutexProvider,
+      });
+
+      await user.type(screen.getByLabelText('目标导出目录'), 'D:/out');
+      await user.click(screen.getByRole('button', { name: '开始导出' }));
+
+      expect(screen.getByRole('button', { name: '关闭' })).toBeDisabled();
+      await user.click(screen.getByRole('button', { name: '取消' }));
+
+      await act(async () => {
+        vi.advanceTimersByTime(10_000);
+      });
+
+      const forceBtn = screen.getByRole('button', { name: '强制结束' });
+      await user.click(forceBtn);
+
+      expect(screen.getByRole('button', { name: '关闭' })).not.toBeDisabled();
+      expect(screen.getByRole('alert')).toHaveTextContent('已强制结束导出等待');
+
+      // 释放挂起的 promise 避免测试泄漏
+      await act(async () => {
+        resolveExport({ exported: 0, skipped: 0, failed: [], cancelled: true });
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

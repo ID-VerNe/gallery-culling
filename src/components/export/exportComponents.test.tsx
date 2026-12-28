@@ -16,6 +16,7 @@ import { OverwriteToggle } from './OverwriteToggle';
 import { RenderOptions } from './RenderOptions';
 import { WatermarkOptions } from './WatermarkOptions';
 import { LumenGateNotice } from './LumenGateNotice';
+import { NamingOptions } from './NamingOptions';
 
 describe('ExportResultPanel', () => {
   const base = { message: 'x', failed: false, failures: [], folder: 'D:/out' };
@@ -149,9 +150,15 @@ describe('ExportModeSelector', () => {
     expect(onChange).toHaveBeenCalledWith('render');
   });
 
-  it('disabled 时两个选项都不可点', () => {
-    render(<ExportModeSelector value="copy" onChange={vi.fn()} disabled />);
+  it('disabled 时三个选项都不可点，且支持切换到原片移动', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<ExportModeSelector value="copy" onChange={onChange} />);
+    fireEvent.click(screen.getByLabelText(/原片移动/));
+    expect(onChange).toHaveBeenCalledWith('move');
+
+    rerender(<ExportModeSelector value="copy" onChange={vi.fn()} disabled />);
     expect(screen.getByLabelText(/原片复制/)).toBeDisabled();
+    expect(screen.getByLabelText(/原片移动/)).toBeDisabled();
     expect(screen.getByLabelText(/调色成片/)).toBeDisabled();
   });
 });
@@ -386,5 +393,55 @@ describe('LumenGateNotice', () => {
     expect(screen.queryByRole('status')).toBeNull();
     // 进度条独占 aria-live="polite"，这里绝不能抢
     expect(container.querySelector('[aria-live]')).toBeNull();
+  });
+});
+
+describe('NamingOptions', () => {
+  it('默认折叠，展开后支持点击令牌芯片插入并展示实时预览与错误', () => {
+    const onChangeFilename = vi.fn();
+    const onChangeSubfolder = vi.fn();
+    const { rerender } = render(
+      <NamingOptions
+        filenameTemplate=""
+        subfolderTemplate=""
+        seqStart={1}
+        seqPadding={4}
+        onChangeFilenameTemplate={onChangeFilename}
+        onChangeSubfolderTemplate={onChangeSubfolder}
+        onChangeSeqStart={vi.fn()}
+        onChangeSeqPadding={vi.fn()}
+        templateError={null}
+        previewPath="Day1/IMG_0001.NEF"
+      />,
+    );
+
+    expect(screen.queryByLabelText(/文件名模板/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /命名与子目录模板/ }));
+    expect(screen.getByText('Day1/IMG_0001.NEF')).toBeInTheDocument();
+
+    // 默认焦点在文件名模板，点击 {date} 插入到文件名模板
+    fireEvent.click(screen.getByRole('button', { name: '{date}' }));
+    expect(onChangeFilename).toHaveBeenCalledWith('{date}');
+
+    // 聚焦子目录模板后点击 {camera} 插入到子目录模板
+    fireEvent.focus(screen.getByLabelText(/子目录模板/));
+    fireEvent.click(screen.getByRole('button', { name: '{camera}' }));
+    expect(onChangeSubfolder).toHaveBeenCalledWith('{camera}');
+
+    rerender(
+      <NamingOptions
+        filenameTemplate=".."
+        subfolderTemplate=""
+        seqStart={1}
+        seqPadding={4}
+        onChangeFilenameTemplate={onChangeFilename}
+        onChangeSubfolderTemplate={onChangeSubfolder}
+        onChangeSeqStart={vi.fn()}
+        onChangeSeqPadding={vi.fn()}
+        templateError="文件名模板不能包含 .."
+        previewPath="Day1/IMG_0001.NEF"
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('文件名模板不能包含 ..');
   });
 });
