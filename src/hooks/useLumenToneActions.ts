@@ -1,7 +1,8 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { api } from '../services/api';
 import { useToast } from '../components/Toast';
 import { groupPath } from '../utils/groupPath';
+import { getMaskRegionLabel } from '../utils/maskRegions';
 import type { PhotoGroupInfo, ToneAdjustments } from '../types';
 
 /**
@@ -34,6 +35,12 @@ export function useLumenToneActions(opts: {
     onDivergentChange,
   } = opts;
   const toast = useToast();
+
+  /** 当前正在查看的照片 id 与两类异步请求序号：切图后丢弃迟到的 UI 写回。 */
+  const currentGroupIdRef = useRef<string | undefined>(currentGroup?.id);
+  currentGroupIdRef.current = currentGroup?.id;
+  const presetSeqRef = useRef(0);
+  const maskSeqRef = useRef(0);
 
   /**
    * 打开调色面板时读回统一状态：生效值 + XMP 真值 + lumen 工程真值 + 是否分歧。
@@ -75,12 +82,19 @@ export function useLumenToneActions(opts: {
       if (!currentGroup) return false;
       const targetPath = groupPath(currentGroup);
       if (!targetPath) return false;
+      const photoId = currentGroup.id;
+      const seq = ++presetSeqRef.current;
       try {
         await api.applyLumenPreset(targetPath, name, 100);
         const st = await api.getToneState(targetPath);
-        onGroupsPatched(currentGroup.id, { tone: st.tone });
-        onToneChange(st.tone);
-        onDivergentChange(st.divergent);
+        // 磁盘基线始终按原照片 id 回写；UI 态仅在仍停留在原照片且未过期时更新。
+        onGroupsPatched(photoId, { tone: st.tone });
+        const isStillCurrent =
+          currentGroupIdRef.current === photoId && presetSeqRef.current === seq;
+        if (isStillCurrent) {
+          onToneChange(st.tone);
+          onDivergentChange(st.divergent);
+        }
         toast.success(`已应用预设「${name}」。`);
         return true;
       } catch (err) {
@@ -98,9 +112,9 @@ export function useLumenToneActions(opts: {
       if (!currentGroup) return;
       const targetPath = groupPath(currentGroup);
       if (!targetPath) return;
-      // 后端拒绝（引擎未启用 / 非 GPU 版 / 区域非法）会走到这里。原实现没有
-      // try/catch，Promise 拒绝变成 unhandled rejection：用户看不到任何提示，
-      // 面板也停在半开状态。
+      const photoId = currentGroup.id;
+      const seq = ++maskSeqRef.current;
+      const regionLabel = getMaskRegionLabel(region);
       try {
         const result = await api.applyLumenMask(targetPath, region, {
           exposure: 0,
@@ -111,13 +125,16 @@ export function useLumenToneActions(opts: {
           saturation: 0,
           temperature: 0,
         });
-        onMasksLoaded(result.masks);
+        if (currentGroupIdRef.current === photoId && maskSeqRef.current === seq) {
+          onMasksLoaded(result.masks);
+        }
         toast.success(
-          `已套用「${region}」蒙版（${(result.elapsedMs / 1000).toFixed(1)}s）。`,
+          `已套用「${regionLabel}」蒙版（${(result.elapsedMs / 1000).toFixed(1)}s）。`,
         );
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
         toast.error(`蒙版应用失败：${reason}。请确认使用 GPU 版 LUMEN RAW。`);
+        throw err;
       }
     },
     [currentGroup, toast, onMasksLoaded],

@@ -234,6 +234,47 @@ describe('useToneBatch —— 失败隔离与报告', () => {
     expect(result.current.toneBatchWarnings).toHaveLength(1);
     expect(result.current.toneBatchWarnings![0]).toContain('超时');
   });
+
+  it('50 张目标返回相同 LUMEN 警告时，toast 报告 50 张受影响而非 1 张', async () => {
+    const targets = Array.from({ length: 50 }, (_, i) => group(`P${i + 1}`));
+    const source = group('S');
+    const toastInfos: string[] = [];
+    const { ToastProvider } = await import('../components/Toast');
+    const { render, screen } = await import('@testing-library/react');
+    const React = await import('react');
+
+    mockInvokeCommand('apply_tone_cmd', {
+      xmpWritten: true,
+      lumenApplied: false,
+      projectPath: null,
+      warnings: ['LUMEN 引擎未启用'],
+    });
+
+    let trigger!: () => Promise<void>;
+    function Harness() {
+      const batch = useToneBatch({
+        filteredGroups: [source, ...targets],
+        selectedIds: new Set(['S', ...targets.map((g) => g.id)]),
+        sourceGroup: source,
+        tone: TONE,
+        onGroupPatched: () => {},
+        onToneDiscarded: () => {},
+      });
+      trigger = () => batch.runApplyTone({ writeLumen: true });
+      return React.createElement('div', { 'data-testid': 'count' }, String(batch.toneTargetCount));
+    }
+
+    render(React.createElement(ToastProvider, null, React.createElement(Harness)));
+    expect(screen.getByTestId('count')).toHaveTextContent('50');
+
+    await act(async () => {
+      await trigger();
+    });
+
+    const toastEl = await screen.findByText(/50 张的 LUMEN 工程未更新/);
+    toastInfos.push(toastEl.textContent ?? '');
+    expect(toastInfos[0]).toContain('50 张的 LUMEN 工程未更新（XMP 已写入）：LUMEN 引擎未启用（50 张）');
+  });
 });
 
 describe('useToneBatch —— 取消与重入', () => {

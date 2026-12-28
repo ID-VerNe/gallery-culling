@@ -38,14 +38,16 @@ export function useAppliedPreset({
    */
   const [appliedPreset, setAppliedPreset] = useState<string | null>(null);
   const [pendingPreset, setPendingPreset] = useState<string | null>(null);
-  /** 上一次渲染的 photoId：换照片的同一帧就清掉 appliedPreset（免闪一帧旧名）。 */
+  /** 连续套用的序号：迟到的旧结果不许覆盖新选择（与 Bug B 同类：异步结果不得翻转用户最新动作）。 */
+  const applySeqRef = useRef(0);
+  /** 上一次渲染的 photoId：换照片的同一帧就清掉 appliedPreset / pendingPreset 并推进序号（免闪旧名或迟到写回）。 */
   const [presetPhotoId, setPresetPhotoId] = useState(photoId);
   if (presetPhotoId !== photoId) {
     setPresetPhotoId(photoId);
     setAppliedPreset(null);
+    setPendingPreset(null);
+    applySeqRef.current += 1;
   }
-  /** 连续套用的序号：迟到的旧结果不许覆盖新选择（与 Bug B 同类：异步结果不得翻转用户最新动作）。 */
-  const applySeqRef = useRef(0);
 
   const requestPreset = (name: string) => {
     setPendingPreset(name);

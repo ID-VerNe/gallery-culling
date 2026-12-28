@@ -69,15 +69,6 @@ export function useToneEditing(opts: {
    */
   const tonalPanelVisible = showTonalPanel && !!currentGroup;
 
-  const handleToggleTonalPanel = useCallback(() => {
-    // A13：记下打开前的焦点元素，关闭面板时归还焦点，键盘用户不会"迷路"。
-    if (!showTonalPanel) {
-      const ae = document.activeElement;
-      if (ae instanceof HTMLElement) tonalTriggerRef.current = ae;
-    }
-    setShowTonalPanel((prev) => !prev);
-  }, [showTonalPanel]);
-
   const currentTone = currentGroup
     ? toneMap[currentGroup.id] || currentGroup.tone || DEFAULT_TONE
     : undefined;
@@ -219,6 +210,17 @@ export function useToneEditing(opts: {
   const closeTonePanel = useCallback(() => {
     guardToneLeave(() => setShowTonalPanel(false));
   }, [guardToneLeave]);
+
+  const handleToggleTonalPanel = useCallback(() => {
+    if (showTonalPanel) {
+      closeTonePanel();
+      return;
+    }
+    // A13：记下打开前的焦点元素，关闭面板时归还焦点，键盘用户不会"迷路"。
+    const ae = document.activeElement;
+    if (ae instanceof HTMLElement) tonalTriggerRef.current = ae;
+    setShowTonalPanel(true);
+  }, [showTonalPanel, closeTonePanel]);
 
   /** 手动保存：清掉待自动保存任务，立即写当前值（不新增第二个入口）。 */
   const handleSaveTone = useCallback(async () => {

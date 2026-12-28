@@ -165,7 +165,7 @@ export function useBatchOps(opts: {
 
   const pendingBatchSummary = useMemo(() => {
     if (!pendingBatch) return '';
-    const count = selectedIds.size;
+    const count = filteredGroups.filter((g) => selectedIds.has(g.id)).length;
     if (pendingBatch.kind === 'rate') {
       return `将 ${count} 张照片的星级设为 ${pendingBatch.value} 星`;
     }
@@ -176,7 +176,7 @@ export function useBatchOps(opts: {
       return `将 ${count} 张照片的色标设为「${LABEL_NAMES[pendingBatch.value]}」`;
     }
     return `清除 ${count} 张照片的星级与旗标`;
-  }, [pendingBatch, selectedIds]);
+  }, [pendingBatch, filteredGroups, selectedIds]);
 
   return {
     batchProgress,

@@ -50,6 +50,7 @@ import {
 } from './utils/previewZoomStore';
 import { selectViewportEmptyState } from './utils/viewportEmptyState';
 import {
+  FilterMode,
   PhotoGroupInfo,
   RecentFolderEntry,
   SortDirection,
@@ -139,11 +140,11 @@ function AppShell() {
     currentGroup,
     filterMode,
     queryParse,
-    selectedIds,
+    visibleSelectedIds,
     gridSearch,
     gridSearchOpen,
     gridSearchFocusToken,
-    handleFilterChange,
+    handleFilterChange: applyFilterChange,
     reorderGroups,
     handlePrev: selectPrev,
     handleNext: selectNext,
@@ -211,7 +212,7 @@ function AppShell() {
   const rating = useRatingFlagSync({
     currentGroup,
     onGroupPatched: patchGroup,
-    selectedCount: selectedIds.size,
+    selectedCount: visibleSelectedIds.size,
   });
   const {
     unsyncedIds,
@@ -256,8 +257,8 @@ function AppShell() {
   }, [xmpRefresh.refreshNow]);
 
   const batch = useBatchOps({
-    filteredGroups,
-    selectedIds,
+    filteredGroups: visibleGroups,
+    selectedIds: visibleSelectedIds,
     onGroupPatched: patchGroup,
     markSynced,
     markUnsynced,
@@ -485,12 +486,12 @@ function AppShell() {
   const sidebarFade = useSidebarCrossFade(sidebarActive);
 
   /**
-   * FR-07：把当前面板的 6 个调色参数套用到其余选中照片。
-   * 目标 = 选中 ∩ 当前筛选 − 源本身；进度与取消都在这里。
+   * FR-07：把当前面板的 6 个调色参数套用到其余可见选中照片。
+   * 目标 = 可见选中 ∩ 当前可见列表 − 源本身；进度与取消都在这里。
    */
   const toneBatch = useToneBatch({
-    filteredGroups,
-    selectedIds,
+    filteredGroups: visibleGroups,
+    selectedIds: visibleSelectedIds,
     sourceGroup: currentGroup,
     tone: currentTone,
     onGroupPatched: patchGroup,
@@ -566,12 +567,12 @@ function AppShell() {
   const [isLrcatOpen, setIsLrcatOpen] = useState(false);
 
   /**
-   * 保存范围：有多选就存选中，否则存当前筛选 —— 范围写在按钮上，不让用户猜。
+   * 保存范围：有可见多选就存可见选中，否则存当前筛选 —— 范围写在按钮上，不让用户猜。
    */
-  const albumSaveScope: AlbumSaveScope = selectedIds.size > 0 ? 'selected' : 'filtered';
+  const albumSaveScope: AlbumSaveScope = visibleSelectedIds.size > 0 ? 'selected' : 'filtered';
   const albumSaveGroups =
     albumSaveScope === 'selected'
-      ? filteredGroups.filter((g) => selectedIds.has(g.id))
+      ? visibleGroups.filter((g) => visibleSelectedIds.has(g.id))
       : filteredGroups;
   /** 默认存到「当前目录旁边」，这样照片都在 album 目录下、相对路径生效。 */
   const albumDefaultPath = jpgFolder.trim()
@@ -728,11 +729,20 @@ function AppShell() {
   );
 
   const handleFocusSearch = useCallback(() => {
-    // The grid has to be mounted for the field to exist.
-    setShowTonalPanel(false);
-    setGridSearchOpen(true);
-    setGridSearchFocusToken((t) => t + 1);
-  }, [setShowTonalPanel]);
+    guardToneLeave(() => {
+      // The grid has to be mounted for the field to exist.
+      setShowTonalPanel(false);
+      setGridSearchOpen(true);
+      setGridSearchFocusToken((t) => t + 1);
+    });
+  }, [guardToneLeave, setShowTonalPanel, setGridSearchOpen, setGridSearchFocusToken]);
+
+  const handleFilterChange = useCallback(
+    (m: FilterMode) => {
+      guardToneLeave(() => applyFilterChange(m));
+    },
+    [guardToneLeave, applyFilterChange],
+  );
 
   // FR-05：`Z` = 1:1 细节。缩放状态属于视口，App 只做键位 → 视口的转发，
   // 因此用 ref 通道（而不是把 zoom 提到 App：双栏/前后对照各有一份，提上来
@@ -751,8 +761,8 @@ function AppShell() {
   const previewZoomStore = previewZoomStoreRef.current;
 
   const handleFilterReset = useCallback(() => {
-    setFilterMode('all');
-  }, [setFilterMode]);
+    guardToneLeave(() => setFilterMode('all'));
+  }, [guardToneLeave, setFilterMode]);
 
   const handleSearchOpenChange = useCallback(
     (open: boolean) => {
@@ -843,11 +853,11 @@ function AppShell() {
         totalCount: groups.length,
         filteredCount: filteredGroups.length,
         onBrowseAuto: handleBrowseAuto,
-        onShowAll: () => setFilterMode('all'),
+        onShowAll: () => guardToneLeave(() => setFilterMode('all')),
         recentFolders,
         onSelectRecentFolder: handleSelectRecentFolder,
       }),
-    [groups.length, filteredGroups.length, handleBrowseAuto, recentFolders, handleSelectRecentFolder],
+    [groups.length, filteredGroups.length, handleBrowseAuto, guardToneLeave, setFilterMode, recentFolders, handleSelectRecentFolder],
   );
 
   return (
@@ -1043,7 +1053,7 @@ function AppShell() {
                     autoSaveEnabled={isToneAutoSaveEnabled(settings)}
                     autoSaveStatus={autoSaveStatus}
                     autoSaveError={autoSaveError}
-                    selectedCount={selectedIds.size}
+                    toneTargetCount={toneBatch.toneTargetCount}
                     onApplyToSelected={({ writeLumen }) =>
                       void toneBatch.runApplyTone({ writeLumen })
                     }
@@ -1087,7 +1097,7 @@ function AppShell() {
                   totalLoaded={filteredGroups.length}
                   candidateId={rightCompareGroup?.id}
                   /* B1：多选（Ctrl/Shift 点选、Ctrl+A、方向键重置为单选） */
-                  selectedIds={selectedIds}
+                  selectedIds={visibleSelectedIds}
                   onSelectionChange={setSelectedIds}
                   /* B6：写盘失败的照片显示持久"未同步"角标 + 点击重试 */
                   unsyncedIds={unsyncedIds}
@@ -1180,7 +1190,7 @@ function AppShell() {
         onClose={() => setIsAlbumOpen(false)}
         totalCount={groups.length}
         filteredCount={filteredGroups.length}
-        selectedCount={selectedIds.size}
+        selectedCount={visibleSelectedIds.size}
         saveScope={albumSaveScope}
         albumPath={album.path}
         saving={album.saving}
