@@ -99,6 +99,7 @@ const RAW_EXTENSIONS: &[&str] = &[
     "arw", "cr2", "cr3", "nef", "dng", "orf", "rw2", "raf", "pef", "sr2", "srf", "x3f",
 ];
 const JPG_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp"];
+const EDITED_TIFF_EXTENSIONS: &[&str] = &["tif", "tiff"];
 
 /// 扩展名是不是 RAW。**唯一一份**扩展名表就在上面 —— 选片集（`album.rs`）等
 /// 别处要判「这张是原片还是成品」时调这里，不要再抄一份常量。
@@ -106,6 +107,19 @@ pub(crate) fn is_raw_extension(ext: &str) -> bool {
     RAW_EXTENSIONS
         .iter()
         .any(|x| x.eq_ignore_ascii_case(ext.trim_start_matches('.')))
+}
+
+/// 扩展名是不是本应用支持打开/解析的照片格式（RAW / 常规图 / 精修 TIFF）。
+///
+/// 扫描、选片集解析（`album.rs`）与外部程序启动校验（`commands/apps.rs`）
+/// 共享这唯一一份白名单。
+pub(crate) fn is_supported_photo_extension(ext: &str) -> bool {
+    let trimmed = ext.trim_start_matches('.');
+    RAW_EXTENSIONS
+        .iter()
+        .chain(JPG_EXTENSIONS.iter())
+        .chain(EDITED_TIFF_EXTENSIONS.iter())
+        .any(|x| x.eq_ignore_ascii_case(trimmed))
 }
 
 /// 按固定 12 级优先级解析已编辑变体文件名（stem 与 ext 均已小写化）。
