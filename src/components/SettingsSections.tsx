@@ -3,6 +3,8 @@ import { CheckCircle2, FolderOpen, Zap } from 'lucide-react';
 import { probeLumen, pickLumenCliPath } from '../services/lumenApi';
 import { DEFAULT_THUMBNAIL_WIDTH } from '../types';
 import type { AppSettings, LumenCapabilities, LumenStatus, ShortcutPreset } from '../types';
+import { useNumericDraft } from '../hooks/useNumericDraft';
+import { useFieldA11y } from './FormA11y';
 
 /**
  * 设置弹窗的三个领域区块（FE-10：SettingsModal 拆 section）。
@@ -169,97 +171,108 @@ export const EditorPathSection: React.FC<{
   photoshopPath: string;
   onChange: (value: string) => void;
   onBrowse: () => void;
-}> = ({ photoshopPath, onChange, onBrowse }) => (
-  <>
-        {/* Photoshop Path */}
-        <div className="flex flex-col gap-1.5">
-          <label
-            htmlFor="settings-photoshop-path"
-            className="text-white/80 font-medium cursor-pointer"
+}> = ({ photoshopPath, onChange, onBrowse }) => {
+  const field = useFieldA11y({ hasHint: true });
+  return (
+    <>
+      {/* Photoshop Path */}
+      <div className="flex flex-col gap-1.5">
+        <label
+          htmlFor="settings-photoshop-path"
+          className="text-white/80 font-medium cursor-pointer"
+        >
+          Photoshop 可执行程序路径
+        </label>
+        <div className="flex items-center gap-2">
+          <input
+            id="settings-photoshop-path"
+            type="text"
+            value={photoshopPath}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder="例如 C:\\Program Files\\Adobe\\Photoshop.exe"
+            {...field.inputProps}
+            className="focus-ring flex-1 min-w-0 bg-background-base border border-border-default rounded-md px-3 py-1.5 text-white outline-none font-mono text-[11px] focus:border-white/40"
+          />
+          <button
+            onClick={onBrowse}
+            className="focus-ring px-3 py-1.5 bg-background-surface-hover hover:bg-white/10 active:scale-[0.96] text-white rounded-md flex items-center gap-1 press shrink-0"
+            title="选择 Photoshop 路径"
+            aria-label="选择 Photoshop 路径"
           >
-            Photoshop 可执行程序路径
-          </label>
-          <div className="flex items-center gap-2">
-            <input
-              id="settings-photoshop-path"
-              type="text"
-              value={photoshopPath}
-              onChange={(e) => onChange(e.target.value)}
-              placeholder="例如 C:\\Program Files\\Adobe\\Photoshop.exe"
-              className="focus-ring flex-1 min-w-0 bg-background-base border border-border-default rounded-md px-3 py-1.5 text-white outline-none font-mono text-[11px] focus:border-white/40"
-            />
-            <button
-              onClick={onBrowse}
-              className="focus-ring px-3 py-1.5 bg-background-surface-hover hover:bg-white/10 active:scale-[0.96] text-white rounded-md flex items-center gap-1 press shrink-0"
-              title="选择 Photoshop 路径"
-              aria-label="选择 Photoshop 路径"
-            >
-              <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
-          <p className="text-[10px] leading-[1.5] text-white/60">
-            用于快捷键 W 或点击“外部打开”时直接通过 Photoshop 打开对应相机 RAW
-            文件。留空则使用系统默认程序。
-          </p>
+            <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
         </div>
-  </>
-);
+        <p id={field.hintId} className="text-[10px] leading-[1.5] text-white/60">
+          用于快捷键 W 或点击“外部打开”时直接通过 Photoshop 打开对应相机 RAW
+          文件。留空则使用系统默认程序。
+        </p>
+      </div>
+    </>
+  );
+};
 
 export const ThumbnailSection: React.FC<{
   width: number;
   onChange: (value: number) => void;
-}> = ({ width, onChange }) => {
-  /** D9：缩略图宽度越界时的失焦提示。原先提在父组件，实际只有本区块用。 */
-  const [hint, setHint] = useState<string | null>(null);
+  /** Optional ref so parent SettingsModal can commit any pending draft on Save. */
+  commitRef?: React.MutableRefObject<(() => number) | null>;
+}> = ({ width, onChange, commitRef }) => {
+  const draft = useNumericDraft({
+    value: width,
+    min: 100,
+    max: 600,
+    fallback: DEFAULT_THUMBNAIL_WIDTH,
+    onChange,
+    formatNotice: (clamped, rawTrimmed) =>
+      rawTrimmed === ''
+        ? `已恢复默认尺寸 ${clamped} px（允许 100-600 px）。`
+        : `已调整到允许范围 100-600 px（你输入的是 ${rawTrimmed}）。`,
+  });
 
-  /** D9：失焦时夹取到合法范围 [100,600] 并给出提示，避免越界值静默保留。 */
-  const commit = () => {
-    const clamped = Math.min(600, Math.max(100, width));
-    if (clamped !== width) {
-      onChange(clamped);
-      setHint(`已调整到允许范围 100-600 px（你输入的是 ${width}）。`);
-    } else {
-      setHint(null);
-    }
-  };
+  if (commitRef) {
+    commitRef.current = draft.commit;
+  }
+
+  const field = useFieldA11y({
+    hasHint: true,
+    hasStatus: draft.notice !== null,
+  });
 
   return (
-  <>
-        {/* Thumbnail Width */}
-        <div className="flex flex-col gap-1.5">
-          <label
-            htmlFor="settings-thumbnail-width"
-            className="text-white/80 font-medium cursor-pointer"
-          >
-            缩略图默认生成尺寸（宽度像素）
-          </label>
-          <div className="flex items-center gap-3">
-            <input
-              id="settings-thumbnail-width"
-              type="number"
-              min={100}
-              max={600}
-              step={50}
-              value={width}
-              onChange={(e) => {
-                setHint(null);
-                onChange(parseInt(e.target.value, 10) || DEFAULT_THUMBNAIL_WIDTH);
-              }}
-              onBlur={commit}
-              className="focus-ring w-28 bg-background-base border border-border-default rounded-md px-3 py-1.5 text-white outline-none font-mono text-[11px] focus:border-white/40"
-            />
-            <span className="text-[11px] text-white/60">100 – 600 px</span>
-          </div>
-          {hint && (
-            <p className="text-[10px] leading-[1.5] text-amber-200/80" role="status">
-              {hint}
-            </p>
-          )}
-          <p className="text-[10px] leading-[1.5] text-white/60">
-            数值越大越清晰，首次扫描时生成越慢。
-          </p>
+    <>
+      {/* Thumbnail Width */}
+      <div className="flex flex-col gap-1.5">
+        <label
+          htmlFor="settings-thumbnail-width"
+          className="text-white/80 font-medium cursor-pointer"
+        >
+          缩略图默认生成尺寸（宽度像素）
+        </label>
+        <div className="flex items-center gap-3">
+          <input
+            id="settings-thumbnail-width"
+            type="number"
+            min={100}
+            max={600}
+            step={50}
+            value={draft.text}
+            onChange={(e) => draft.setText(e.target.value)}
+            onBlur={() => draft.commit()}
+            {...field.inputProps}
+            className="focus-ring w-28 bg-background-base border border-border-default rounded-md px-3 py-1.5 text-white outline-none font-mono text-[11px] focus:border-white/40"
+          />
+          <span className="text-[11px] text-white/60">100 – 600 px</span>
         </div>
-  </>
+        {draft.notice && (
+          <p id={field.statusId} className="text-[10px] leading-[1.5] text-amber-200/80" role="status">
+            {draft.notice}
+          </p>
+        )}
+        <p id={field.hintId} className="text-[10px] leading-[1.5] text-white/60">
+          数值越大越清晰，首次扫描时生成越慢。
+        </p>
+      </div>
+    </>
   );
 };
 
@@ -304,6 +317,14 @@ export const LumenSettingsSection: React.FC<{
   const [probe, setProbe] = useState<{ ok: boolean; text: string } | null>(null);
   const [isProbing, setIsProbing] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+  const pathField = useFieldA11y({ hasHint: true });
+  const aiWarningVisible = Boolean(
+    settings.lumenExpectAi &&
+      effectiveSavedLumenEnabled &&
+      capabilities &&
+      !capabilities.aiMasks,
+  );
+  const aiField = useFieldA11y({ hasHint: true, hasStatus: aiWarningVisible });
   const setSettings = (next: AppSettings) => {
     onChange(next);
   };
@@ -392,6 +413,7 @@ export const LumenSettingsSection: React.FC<{
                 setProbe(null);
               }}
               placeholder="留空 = 自动查找已安装的 LUMEN RAW"
+              {...pathField.inputProps}
               className="focus-ring flex-1 min-w-0 bg-background-base border border-border-default rounded-md px-3 py-1.5 text-white outline-none font-mono text-[11px] focus:border-white/40"
             />
             <button
@@ -404,6 +426,7 @@ export const LumenSettingsSection: React.FC<{
             </button>
           </div>
           <p
+            id={pathField.hintId}
             className="text-[10px] leading-[1.5] text-white/60"
             title="RAW 预览会通过 LUMEN RAW 解码并应用显影曲线；引擎不可用时自动回退到相机内嵌预览，不影响选片。"
           >
@@ -464,21 +487,21 @@ export const LumenSettingsSection: React.FC<{
                 onChange={(e) =>
                   setSettings({ ...settings, lumenExpectAi: e.target.checked })
                 }
+                {...aiField.inputProps}
                 className="focus-ring w-4 h-4 accent-white disabled:opacity-40"
               />
               我指向的是 GPU / AI 版（启用 AI 蒙版）
             </label>
             <p
+              id={aiField.hintId}
               className="text-[10px] leading-[1.5] text-white/60"
               title="勾选后若当前路径是 CPU 版，这里会直接提示，不会让你在保存调色时才发现。"
             >
               AI 蒙版需要带 onnxruntime 与模型的构建（体积约 487MB）。
             </p>
-            {settings.lumenExpectAi &&
-              effectiveSavedLumenEnabled &&
-              capabilities &&
-              !capabilities.aiMasks && (
+            {aiWarningVisible && (
               <p
+                id={aiField.statusId}
                 role="status"
                 className="text-[10px] leading-[1.5] text-amber-200/80 rounded-md border border-amber-200/25 px-2 py-1.5"
               >

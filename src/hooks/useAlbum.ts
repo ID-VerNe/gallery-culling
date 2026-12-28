@@ -29,6 +29,8 @@ export interface UseAlbumOptions {
    * 用户点一下保存就把真实调色覆盖成 0。
    */
   onLoaded: (load: AlbumLoad, albumPath: string) => void;
+  /** When true, route operation errors to `error` state for in-dialog display instead of global toast.error. */
+  inlineErrors?: boolean;
 }
 
 export interface AlbumApi {
@@ -38,6 +40,8 @@ export interface AlbumApi {
   opening: boolean;
   /** 上一次打开留下的缺失报告；`null` = 没有（或已关闭）。 */
   report: AlbumOpenResult | null;
+  /** Latest in-dialog error message from save/open operations. */
+  error: string | null;
   /**
    * 存为选片集。返回是否真的写盘了（取消 / 被互斥挡住 / 没有照片 → false）。
    * 成功后**不改 `path`**：用户此刻看的仍是原来的目录，把他标成「正在看选片集」
@@ -50,11 +54,12 @@ export interface AlbumApi {
    */
   open: () => Promise<AlbumOpenResult | null>;
   dismissReport: () => void;
+  dismissError: () => void;
   /** 换数据源（扫描）时清掉选片集身份。 */
   clear: () => void;
 }
 
-export function useAlbum({ onLoaded }: UseAlbumOptions): AlbumApi {
+export function useAlbum({ onLoaded, inlineErrors = false }: UseAlbumOptions): AlbumApi {
   const toast = useToast();
   const mutex = useTaskMutex();
 
@@ -62,6 +67,15 @@ export function useAlbum({ onLoaded }: UseAlbumOptions): AlbumApi {
   const [saving, setSaving] = useState(false);
   const [opening, setOpening] = useState(false);
   const [report, setReport] = useState<AlbumOpenResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const reportError = useCallback(
+    (msg: string) => {
+      setError(msg);
+      if (!inlineErrors) toast.error(msg);
+    },
+    [inlineErrors, toast],
+  );
 
   /** 重入保护：文件对话框是模态的，但连点两下仍可能排两次。 */
   const busyRef = useRef(false);
@@ -81,11 +95,12 @@ export function useAlbum({ onLoaded }: UseAlbumOptions): AlbumApi {
         return false;
       }
 
+      setError(null);
       let target: string | null;
       try {
         target = await api.selectAlbumSavePath(defaultPath);
       } catch (err) {
-        toast.error(`无法打开保存对话框：${String(err)}`);
+        reportError(`无法打开保存对话框：${String(err)}`);
         return false;
       }
       // 取消不是错误 —— 静默返回。
@@ -101,7 +116,7 @@ export function useAlbum({ onLoaded }: UseAlbumOptions): AlbumApi {
         return true;
       } catch (err) {
         console.error('save_album_cmd failed:', err);
-        toast.error(`保存选片集失败：${String(err)}`);
+        reportError(`保存选片集失败：${String(err)}`);
         return false;
       } finally {
         release();
@@ -109,7 +124,7 @@ export function useAlbum({ onLoaded }: UseAlbumOptions): AlbumApi {
         setSaving(false);
       }
     },
-    [mutex, toast],
+    [mutex, reportError, toast],
   );
 
   const open = useCallback(async (): Promise<AlbumOpenResult | null> => {
@@ -119,12 +134,13 @@ export function useAlbum({ onLoaded }: UseAlbumOptions): AlbumApi {
       return null;
     }
 
+    setError(null);
     let target: string | null;
     try {
       // 上一次打开的目录作为起点：连着开同一个项目的几本选片集是常态。
       target = await api.selectAlbumOpenPath(path ?? undefined);
     } catch (err) {
-      toast.error(`无法打开文件对话框：${String(err)}`);
+      reportError(`无法打开文件对话框：${String(err)}`);
       return null;
     }
     if (!target) return null;
@@ -151,21 +167,23 @@ export function useAlbum({ onLoaded }: UseAlbumOptions): AlbumApi {
     } catch (err) {
       // 失败**不动**当前集合：用户手上的照片不该因为一次打不开的选片集消失。
       console.error('open_album_cmd failed:', err);
-      toast.error(`打开选片集失败：${String(err)}`);
+      reportError(`打开选片集失败：${String(err)}`);
       return null;
     } finally {
       release();
       busyRef.current = false;
       setOpening(false);
     }
-  }, [mutex, path, toast]);
+  }, [mutex, path, reportError, toast]);
 
   const dismissReport = useCallback(() => setReport(null), []);
+  const dismissError = useCallback(() => setError(null), []);
 
   const clear = useCallback(() => {
     setPath(null);
     setReport(null);
+    setError(null);
   }, []);
 
-  return { path, saving, opening, report, saveAs, open, dismissReport, clear };
+  return { path, saving, opening, report, error, saveAs, open, dismissReport, dismissError, clear };
 }

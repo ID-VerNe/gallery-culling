@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Keyboard } from 'lucide-react';
-import { Modal } from './Modal';
+import { Modal, ModalFooterButton } from './Modal';
 import type { ShortcutPreset } from '../types';
 // 键位表单一归属：帮助弹窗与底栏速查都引用 `src/utils/shortcutCatalog.ts`（issue #51）。
 import {
@@ -60,12 +60,9 @@ export const ShortcutHelpModal: React.FC<ShortcutHelpModalProps> = ({
       maxWidth="max-w-2xl"
       icon={<Keyboard className="w-4 h-4 text-white/70" aria-hidden="true" />}
       footer={
-        <button
-          onClick={onClose}
-          className="focus-ring px-3.5 py-1.5 rounded-md bg-white hover:bg-white/90 text-black active:scale-[0.96] font-medium transition-transform shadow-sm"
-        >
+        <ModalFooterButton variant="primary" onClick={onClose}>
           知道了
-        </button>
+        </ModalFooterButton>
       }
     >
       <div className="mb-4">

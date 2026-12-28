@@ -1,4 +1,4 @@
-import React, { createContext, useContext } from 'react';
+import React, { createContext, useContext, useEffect } from 'react';
 import { AlertCircle, CheckCircle2, Info } from 'lucide-react';
 import { useToastQueue } from '../hooks/useToastQueue';
 import { ToastRegion } from './ToastViewport';
@@ -19,12 +19,18 @@ export interface ToastApi {
   success: (message: string) => void;
   error: (message: string) => void;
   info: (message: string) => void;
+  /** Dismisses the newest active error toast; returns true if one was dismissed. */
+  dismissLatestError?: () => boolean;
+  /** Returns true if at least one persistent error toast is currently active. */
+  hasActiveErrors?: () => boolean;
 }
 
 const ToastContext = createContext<ToastApi>({
   success: () => {},
   error: () => {},
   info: () => {},
+  dismissLatestError: () => false,
+  hasActiveErrors: () => false,
 });
 
 /**
@@ -100,7 +106,22 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({
   // FE-04：队列（状态/去重/截断/定时器）抽到 useToastQueue，渲染抽到
   // ToastRegion。Provider 现在只做胶水 —— 不持有任何队列状态，
   // toastsRef 那套影子 state 也随之变成 hook 的私事。
-  const { toasts, dismiss, api } = useToastQueue();
+  const { toasts, dismiss, dismissLatestError, api } = useToastQueue();
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key !== 'Escape') return;
+      // When a modal dialog is open, Modal.tsx owns Escape priority (error toast -> inline alert -> modal).
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (dismissLatestError()) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [dismissLatestError]);
 
   return (
     <ToastContext.Provider value={api}>

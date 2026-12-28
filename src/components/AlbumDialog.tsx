@@ -13,7 +13,7 @@
  */
 import React from 'react';
 import { FolderPlus, FolderOpen, AlertTriangle, BookMarked } from 'lucide-react';
-import { Modal } from './Modal';
+import { Modal, ModalFooterButton } from './Modal';
 import { fileNameOf } from '../utils/pathNormalize';
 import type { AlbumOpenResult } from '../types';
 
@@ -36,6 +36,9 @@ interface AlbumDialogProps {
   opening: boolean;
   /** 上一次打开的缺失报告（null = 没有）。 */
   report: AlbumOpenResult | null;
+  /** Optional in-dialog error message from save/open failures. */
+  error?: string | null;
+  onDismissError?: () => void;
   onSave: () => void;
   onOpen: () => void;
   onDismissReport: () => void;
@@ -59,6 +62,8 @@ export const AlbumDialog: React.FC<AlbumDialogProps> = ({
   saving,
   opening,
   report,
+  error,
+  onDismissError,
   onSave,
   onOpen,
   onDismissReport,
@@ -76,14 +81,16 @@ export const AlbumDialog: React.FC<AlbumDialogProps> = ({
       icon={<BookMarked className="w-4 h-4" aria-hidden="true" />}
       maxWidth="max-w-xl"
       disableClose={busy}
+      alert={error}
+      onDismissAlert={onDismissError}
       footer={
-        <button
+        <ModalFooterButton
+          variant="secondary"
           onClick={onClose}
           disabled={busy}
-          className="focus-ring px-3 py-1.5 text-white/80 hover:text-white bg-background-surface-hover hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed rounded-md text-sm"
         >
           关闭
-        </button>
+        </ModalFooterButton>
       }
     >
       <div className="space-y-4 text-sm text-white/80">

@@ -51,6 +51,8 @@ export interface UseLrcatImportOptions {
   markSynced?: (id: string) => void;
   /** 单张写盘失败时打上「未同步」角标。 */
   markUnsynced?: (id: string) => void;
+  /** When true, route operation errors to `error` state for in-dialog display instead of global toast.error. */
+  inlineErrors?: boolean;
 }
 
 export interface LrcatApi {
@@ -63,12 +65,15 @@ export interface LrcatApi {
   progress: LrcatProgress | null;
   failures: LrcatFailure[] | null;
   cancelling: boolean;
+  /** Latest in-dialog error message from read/apply failures. */
+  error: string | null;
   /** 选文件 + 读 + 匹配。返回是否读到了东西（取消 / 失败 → false）。 */
   pick: () => Promise<boolean>;
   /** 按「覆盖与否」写盘，返回真正写入的张数。 */
   apply: (overwrite: boolean) => Promise<number>;
   cancel: () => void;
   dismiss: () => void;
+  dismissError: () => void;
 }
 
 export function useLrcatImport({
@@ -77,6 +82,7 @@ export function useLrcatImport({
   pushCommand,
   markSynced,
   markUnsynced,
+  inlineErrors = false,
 }: UseLrcatImportOptions): LrcatApi {
   const toast = useToast();
   const mutex = useTaskMutex();
@@ -88,6 +94,15 @@ export function useLrcatImport({
   const [progress, setProgress] = useState<LrcatProgress | null>(null);
   const [failures, setFailures] = useState<LrcatFailure[] | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const reportError = useCallback(
+    (msg: string) => {
+      setError(msg);
+      if (!inlineErrors) toast.error(msg);
+    },
+    [inlineErrors, toast],
+  );
 
   /** 重入保护：读与写各自挡连点。 */
   const busyRef = useRef(false);
@@ -114,11 +129,12 @@ export function useLrcatImport({
       return false;
     }
 
+    setError(null);
     let target: string | null;
     try {
       target = await api.selectLrcatPath(lastPathRef.current ?? undefined);
     } catch (err) {
-      toast.error(`无法打开文件对话框：${String(err)}`);
+      reportError(`无法打开文件对话框：${String(err)}`);
       return false;
     }
     if (!target) return false;
@@ -151,13 +167,13 @@ export function useLrcatImport({
       return true;
     } catch (err) {
       console.error('read_lrcat_cmd failed:', err);
-      toast.error(`读取 Lightroom 目录失败：${String(err)}`);
+      reportError(`读取 Lightroom 目录失败：${String(err)}`);
       return false;
     } finally {
       busyRef.current = false;
       setReading(false);
     }
-  }, [toast]);
+  }, [reportError, toast]);
 
   const apply = useCallback(
     async (overwrite: boolean): Promise<number> => {
@@ -184,6 +200,7 @@ export function useLrcatImport({
       setApplying(true);
       setCancelling(false);
       setFailures(null);
+      setError(null);
       setProgress({ processed: 0, total: writes.length });
       const release = mutex.begin('batch-write');
 
@@ -275,7 +292,7 @@ export function useLrcatImport({
           );
         }
         setFailures(failed);
-        toast.error(`导入完成：写入 ${written} 张，失败 ${failed.length} 张。`);
+        reportError(`导入完成：写入 ${written} 张，失败 ${failed.length} 张。`);
       } else if (cancelledRef.current) {
         if (succeededIds.size > 0) {
           setPlan((prev) =>
@@ -296,7 +313,7 @@ export function useLrcatImport({
       }
       return written;
     },
-    [mutex, plan, toast],
+    [mutex, plan, reportError, toast],
   );
 
   const cancel = useCallback(() => {
@@ -305,11 +322,14 @@ export function useLrcatImport({
     setCancelling(true);
   }, [applying]);
 
+  const dismissError = useCallback(() => setError(null), []);
+
   const dismiss = useCallback(() => {
     if (applying) return;
     setReport(null);
     setPlan(null);
     setFailures(null);
+    setError(null);
   }, [applying]);
 
   return {
@@ -320,9 +340,11 @@ export function useLrcatImport({
     progress,
     failures,
     cancelling,
+    error,
     pick,
     apply,
     cancel,
     dismiss,
+    dismissError,
   };
 }

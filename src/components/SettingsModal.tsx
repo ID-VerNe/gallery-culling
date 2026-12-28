@@ -13,7 +13,7 @@ import { AppSettings, LumenCapabilities, LumenStatus } from '../types';
 import { api } from '../services/api';
 import { resolveShortcutPreset } from '../utils/shortcutCatalog';
 import { open } from '@tauri-apps/plugin-dialog';
-import { Modal } from './Modal';
+import { Modal, ModalFooterButton } from './Modal';
 import { ConfirmDialog } from './ConfirmDialog';
 
 interface SettingsModalProps {
@@ -67,10 +67,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [confirmOpen, setConfirmOpen] = useState(false);
   /** D3：读取设置失败的原始错误；非 null 时渲染错误态 + 「重试」。 */
   const [loadError, setLoadError] = useState<string | null>(null);
+  /** In-dialog error banner for save or sync failures. */
+  const [modalAlert, setModalAlert] = useState<string | null>(null);
+  /** Commits any pending thumbnail width draft before saving. */
+  const thumbnailCommitRef = useRef<(() => number) | null>(null);
 
   /** 读取设置：成功 → 载入表单；失败 → 记录错误，交由 UI 渲染「重试」。 */
   const loadSettings = () => {
     setLoadError(null);
+    setModalAlert(null);
     setSettings(null);
     api
       .getSettings()
@@ -104,10 +109,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     );
 
   /**
-   * 所有关闭路径（取消 / X / Esc）都走这里：脏则先确认，未脏直接关。
+   * 所有关闭路径（取消 / X / Esc）都走这里：保存中禁止关闭，脏则先确认，未脏直接关。
    * 保存成功那条路不经此处——`handleSave` 自己调用 `onClose`。
    */
   const requestClose = () => {
+    if (isSaving) return;
     if (isDirty) setConfirmOpen(true);
     else onClose();
   };
@@ -126,13 +132,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleSave = async () => {
     if (!settings) return;
+    setModalAlert(null);
+    const committedWidth = thumbnailCommitRef.current?.() ?? settings.thumbnailWidth;
+    const toSave: AppSettings =
+      committedWidth !== settings.thumbnailWidth
+        ? { ...settings, thumbnailWidth: committedWidth }
+        : settings;
     setIsSaving(true);
     try {
-      await api.saveSettings(settings);
-      onSettingsSaved(settings);
+      await api.saveSettings(toSave);
+      onSettingsSaved(toSave);
       onClose();
     } catch (e) {
-      onError?.(`保存设置失败：${String(e)}`);
+      const msg = `保存设置失败：${String(e)}`;
+      setModalAlert(msg);
+      onError?.(msg);
     } finally {
       setIsSaving(false);
     }
@@ -163,22 +177,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       title="设置"
       maxWidth="max-w-2xl"
       icon={<Settings className="w-4 h-4" aria-hidden="true" />}
+      disableClose={isSaving}
+      alert={modalAlert}
+      onDismissAlert={() => setModalAlert(null)}
+      isReady={loadError !== null || settings !== null}
+      focusKey={loadError !== null ? 'error' : settings !== null ? 'ready' : 'loading'}
       footer={
         <>
-          <button
+          <ModalFooterButton
+            variant="secondary"
             onClick={requestClose}
-            className="focus-ring px-3.5 py-1.5 rounded-md bg-background-surface-hover hover:bg-white/10 active:scale-[0.96] text-white/80 press"
+            disabled={isSaving}
           >
             取消
-          </button>
-          <button
+          </ModalFooterButton>
+          <ModalFooterButton
+            variant="primary"
             onClick={handleSave}
             disabled={isSaving || !settings}
-            className="focus-ring flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-white/90 text-black active:scale-[0.96] disabled:bg-white/10 disabled:text-white/40 disabled:cursor-not-allowed rounded-md font-medium transition-transform shadow-sm"
           >
             <Save className="w-3.5 h-3.5" aria-hidden="true" />
             <span>{isSaving ? '保存中…' : '保存设置'}</span>
-          </button>
+          </ModalFooterButton>
         </>
       }
     >
@@ -225,7 +245,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             capabilities={capabilities}
             effectiveSavedLumenEnabled={effectiveSavedLumenEnabled}
             onSync={onSyncRatings ? () => onSyncRatings('') : undefined}
-            onReport={onError}
+            onReport={(msg) => {
+              if (msg.includes('失败')) setModalAlert(msg);
+              onError?.(msg);
+            }}
             lumenStatusDisplay={lumenStatusDisplay}
             showLumenStatusRow={showLumenStatusRow}
           />
@@ -233,6 +256,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <ThumbnailSection
             width={settings.thumbnailWidth}
             onChange={(v) => setSettings({ ...settings, thumbnailWidth: v })}
+            commitRef={thumbnailCommitRef}
           />
 
           <ToneAutoSaveSection

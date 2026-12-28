@@ -623,6 +623,7 @@ function AppShell() {
    * 不在视图里的文件上（与重扫同一个理由）。
    */
   const album = useAlbum({
+    inlineErrors: true,
     onLoaded: (load) => {
       setGroups(load.groups);
       // 调色基线必须一起灌：少了它面板显示全 0，一点保存就把真实调色覆盖成 0。
@@ -652,6 +653,7 @@ function AppShell() {
     pushCommand,
     markSynced,
     markUnsynced,
+    inlineErrors: true,
   });
   lrcatDismissRef.current = lrcat.dismiss;
   const [isLrcatOpen, setIsLrcatOpen] = useState(false);
@@ -1241,7 +1243,6 @@ function AppShell() {
         lumenStatus={toLumenGateStatus(lumenStatus)}
         lumenDetail={lumenStatus.detail}
         onOpenSettings={() => setIsSettingsOpen(true)}
-        onError={(m) => toast.error(m)}
         filterMode={filterMode}
         queryParse={queryParse}
         selectedIds={visibleSelectedIds}
@@ -1253,7 +1254,6 @@ function AppShell() {
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
         onSettingsSaved={applySettings}
-        onError={(m) => toast.error(m)}
         lumenStatus={lumenStatus}
         capabilities={lumen.caps}
         onSyncRatings={lumenAvailable ? lumen.syncRatings : undefined}
@@ -1273,13 +1273,15 @@ function AppShell() {
         filteredGroups={filteredGroups}
         allGroups={groups}
         onMetadataUpdated={handleMetadataUpdated}
-        onError={(m) => toast.error(m)}
       />
 
       {/* FR-10：选片集（存为 / 打开 / 缺失报告） */}
       <AlbumDialog
         isOpen={isAlbumOpen}
-        onClose={() => setIsAlbumOpen(false)}
+        onClose={() => {
+          setIsAlbumOpen(false);
+          album.dismissError();
+        }}
         totalCount={groups.length}
         filteredCount={filteredGroups.length}
         selectedCount={visibleSelectedIds.size}
@@ -1288,6 +1290,8 @@ function AppShell() {
         saving={album.saving}
         opening={album.opening}
         report={album.report}
+        error={album.error}
+        onDismissError={album.dismissError}
         onSave={() =>
           void album.saveAs(toAlbumItems(albumSaveGroups), albumDefaultPath)
         }
@@ -1308,6 +1312,8 @@ function AppShell() {
         progress={lrcat.progress}
         failures={lrcat.failures}
         cancelling={lrcat.cancelling}
+        error={lrcat.error}
+        onDismissError={lrcat.dismissError}
         onPick={() => void lrcat.pick()}
         onApply={(overwrite) => void lrcat.apply(overwrite)}
         onCancel={lrcat.cancel}

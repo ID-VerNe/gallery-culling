@@ -14,7 +14,7 @@
  */
 import React, { useRef } from 'react';
 import { Download } from 'lucide-react';
-import { Modal } from './Modal';
+import { Modal, ModalFooterButton } from './Modal';
 
 export type UpdatePhase = 'idle' | 'downloading' | 'installing' | 'failed';
 
@@ -74,31 +74,29 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
       footer={
         <>
           {failed && (
-            <button
-              type="button"
+            <ModalFooterButton
+              variant="ghost"
               onClick={onOpenReleasePage}
-              className="focus-ring mr-auto px-2 py-1.5 rounded-md text-white/70 hover:text-white hover:bg-white/10 active:scale-[0.96] transition-transform"
+              className="mr-auto"
             >
               打开发布页
-            </button>
+            </ModalFooterButton>
           )}
-          <button
+          <ModalFooterButton
             ref={laterRef}
-            type="button"
+            variant="secondary"
             onClick={onLater}
             disabled={busy}
-            className="focus-ring px-3.5 py-1.5 rounded-md bg-background-surface-hover hover:bg-white/10 active:scale-[0.96] text-white/80 transition-transform disabled:opacity-40 disabled:cursor-not-allowed"
           >
             本次暂不更新
-          </button>
-          <button
-            type="button"
+          </ModalFooterButton>
+          <ModalFooterButton
+            variant="primary"
             onClick={failed ? onRetry : onInstall}
             disabled={busy}
-            className="focus-ring px-3.5 py-1.5 rounded-md bg-white hover:bg-white/90 text-black active:scale-[0.96] font-medium transition-transform shadow-sm disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {failed ? '重试下载' : '下载并安装'}
-          </button>
+          </ModalFooterButton>
         </>
       }
     >

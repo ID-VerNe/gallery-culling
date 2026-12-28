@@ -56,6 +56,7 @@ export const WatermarkOptions: React.FC<WatermarkOptionsProps> = ({
             checked={enabled}
             onChange={(e) => onChangeEnabled(e.target.checked)}
             disabled={disabled}
+            aria-describedby={enabled ? hintId : undefined}
             className="accent-white"
           />
           <span className="text-white/80">给成片加底边水印</span>

@@ -17,6 +17,7 @@ import {
 } from './exportConfig';
 import { buildJpegSourceWarning } from './exportMessages';
 import type { RenderFormat } from '../../types';
+import { RadioFieldset } from '../FormA11y';
 
 interface RenderOptionsProps {
   format: RenderFormat;
@@ -69,8 +70,12 @@ export const RenderOptions: React.FC<RenderOptionsProps> = ({
       <legend className="text-white/80 font-medium mb-1.5">成片设置</legend>
       <div className="flex flex-col gap-2.5 bg-background-base p-2.5 rounded border border-border-default">
         {/* 格式：三种足够覆盖摄影出片，PNG 不进入 UI */}
-        <div className="flex flex-col gap-1.5">
-          <span className="text-white/70 text-[11px]">输出格式</span>
+        <RadioFieldset
+          legend="输出格式"
+          disabled={disabled}
+          className="flex flex-col gap-1.5"
+          legendClassName="text-white/70 text-[11px] mb-1.5"
+        >
           <div className="flex flex-wrap items-center gap-3">
             {RENDER_FORMATS.map((f) => (
               <label
@@ -92,7 +97,7 @@ export const RenderOptions: React.FC<RenderOptionsProps> = ({
               </label>
             ))}
           </div>
-        </div>
+        </RadioFieldset>
 
         <div className="flex flex-col sm:flex-row gap-2.5">
           {/* 长边：0 = 原始尺寸，不缩放 */}
