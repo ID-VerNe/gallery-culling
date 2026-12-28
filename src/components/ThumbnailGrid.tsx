@@ -413,6 +413,7 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
               placeholder="筛选：rating>=3 label:red -flag:reject"
               aria-label="按查询条件筛选照片"
               aria-describedby="grid-query-hint"
+              aria-invalid={queryErrors.length > 0 ? true : undefined}
               className="focus-ring bg-transparent border-none outline-none text-white w-full min-w-0 text-[11px]"
             />
             {searchQuery && (

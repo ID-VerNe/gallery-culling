@@ -14,7 +14,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Database } from 'lucide-react';
-import { Modal } from './Modal';
+import { Modal, ModalFooterButton } from './Modal';
 import { fileNameOf } from '../utils/pathNormalize';
 import { selectLrcatWrites } from '../utils/lrcatMatch';
 import type { LrcatPlan } from '../utils/lrcatMatch';
@@ -31,6 +31,9 @@ interface LrcatDialogProps {
   progress: LrcatProgress | null;
   failures: LrcatFailure[] | null;
   cancelling: boolean;
+  /** Optional in-dialog error message from read/apply failures. */
+  error?: string | null;
+  onDismissError?: () => void;
   onPick: () => void;
   onApply: (overwrite: boolean) => void;
   onCancel: () => void;
@@ -52,6 +55,8 @@ export const LrcatDialog: React.FC<LrcatDialogProps> = ({
   progress,
   failures,
   cancelling,
+  error,
+  onDismissError,
   onPick,
   onApply,
   onCancel,
@@ -81,40 +86,42 @@ export const LrcatDialog: React.FC<LrcatDialogProps> = ({
       icon={<Database className="w-4 h-4" aria-hidden="true" />}
       maxWidth="max-w-xl"
       disableClose={busy}
+      alert={error}
+      onDismissAlert={onDismissError}
       footer={
         <div className="flex items-center gap-2 w-full">
-          <button
+          <ModalFooterButton
+            variant="secondary"
             onClick={onPick}
             disabled={busy}
-            className="focus-ring px-3 py-1.5 text-white/80 hover:text-white bg-background-surface-hover hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed rounded-md text-sm"
           >
             {reading ? '读取中…' : report ? '换一个目录…' : '选择目录…'}
-          </button>
+          </ModalFooterButton>
           <div className="ml-auto flex items-center gap-2">
             {applying && (
-              <button
+              <ModalFooterButton
+                variant="secondary"
                 onClick={onCancel}
                 disabled={cancelling}
-                className="focus-ring px-3 py-1.5 text-white/80 hover:text-white bg-background-surface-hover hover:bg-white/10 disabled:opacity-40 rounded-md text-sm"
               >
                 {cancelling ? '取消中…' : '取消'}
-              </button>
+              </ModalFooterButton>
             )}
-            <button
+            <ModalFooterButton
+              variant="secondary"
               onClick={onClose}
               disabled={busy}
-              className="focus-ring px-3 py-1.5 text-white/80 hover:text-white bg-background-surface-hover hover:bg-white/10 disabled:opacity-40 rounded-md text-sm"
             >
               关闭
-            </button>
-            <button
+            </ModalFooterButton>
+            <ModalFooterButton
+              variant="primary"
               onClick={() => onApply(overwrite)}
               disabled={busy || writeCount === 0}
-              className="focus-ring px-3 py-1.5 bg-white text-black hover:bg-white/90 disabled:bg-white/10 disabled:text-white/40 disabled:cursor-not-allowed rounded-md text-sm font-medium"
               aria-label={`导入 ${writeCount} 张`}
             >
               {applying ? '导入中…' : `导入 ${writeCount} 张`}
-            </button>
+            </ModalFooterButton>
           </div>
         </div>
       }

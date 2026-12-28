@@ -7,6 +7,7 @@ import {
   type LensPresetDraft,
 } from '../utils/lensPresets';
 import type { LensPreset } from '../types';
+import { useFieldA11y } from './FormA11y';
 
 interface LensPresetPanelProps {
   isOpen: boolean;
@@ -43,6 +44,7 @@ export const LensPresetPanel: React.FC<LensPresetPanelProps> = ({
   const presetNameId = useId();
   const presetFocalId = useId();
   const presetApertureId = useId();
+  const nameField = useFieldA11y({ hasError: presetError !== null });
 
   const {
     presets,
@@ -214,7 +216,7 @@ export const LensPresetPanel: React.FC<LensPresetPanelProps> = ({
             </ul>
           )}
 
-          <form onSubmit={handlePresetSubmit} className="space-y-2">
+          <form onSubmit={handlePresetSubmit} noValidate className="space-y-2">
             <div>
               <label
                 htmlFor={presetNameId}
@@ -225,11 +227,14 @@ export const LensPresetPanel: React.FC<LensPresetPanelProps> = ({
               <input
                 id={presetNameId}
                 type="text"
+                required
                 value={presetDraft.name}
-                onChange={(e) =>
-                  setPresetDraft((draft) => ({ ...draft, name: e.target.value }))
-                }
+                onChange={(e) => {
+                  setPresetDraft((draft) => ({ ...draft, name: e.target.value }));
+                  if (presetError) setPresetError(null);
+                }}
                 placeholder="例如: Voigtlander VM 21mm F3.5"
+                {...nameField.inputProps}
                 className="focus-ring w-full bg-background-input border border-white/15 rounded-lg px-3 py-1.5 text-white font-mono placeholder-gray-500 focus:border-white/40 text-[11px]"
               />
             </div>
@@ -274,7 +279,7 @@ export const LensPresetPanel: React.FC<LensPresetPanelProps> = ({
             </div>
 
             {presetError && (
-              <p role="alert" className="text-[11px] text-rose-300 leading-snug">
+              <p id={nameField.errorId} role="alert" className="text-[11px] text-rose-300 leading-snug">
                 {presetError}
               </p>
             )}

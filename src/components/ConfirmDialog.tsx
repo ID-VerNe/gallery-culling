@@ -1,5 +1,5 @@
 import React from 'react';
-import { Modal } from './Modal';
+import { Modal, ModalFooterButton } from './Modal';
 
 interface ConfirmDialogProps {
   isOpen: boolean;
@@ -56,27 +56,23 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       disableClose={busy}
       footer={
         <>
-          <button
+          <ModalFooterButton
+            variant="secondary"
             onClick={onClose}
             disabled={busy}
-            className="focus-ring px-3.5 py-1.5 rounded-md bg-background-surface-hover hover:bg-white/10 active:scale-[0.96] text-white/80 transition-transform disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {cancelLabel}
-          </button>
-          <button
+          </ModalFooterButton>
+          <ModalFooterButton
+            variant={destructive ? 'destructive' : 'primary'}
             onClick={() => {
               onConfirm();
               if (closeOnConfirm) onClose();
             }}
             disabled={busy}
-            className={`focus-ring px-3.5 py-1.5 rounded-md active:scale-[0.96] font-medium transition-transform shadow-sm disabled:opacity-60 disabled:cursor-not-allowed ${
-              destructive
-                ? 'bg-rose-500 hover:bg-rose-400 text-white'
-                : 'bg-white hover:bg-white/90 text-black'
-            }`}
           >
             {busy ? busyLabel ?? '处理中…' : confirmLabel}
-          </button>
+          </ModalFooterButton>
         </>
       }
     >

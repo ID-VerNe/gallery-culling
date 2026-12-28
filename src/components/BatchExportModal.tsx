@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { FolderOpen, Download, AlertTriangle } from 'lucide-react';
 import {
   ExportItem,
@@ -8,7 +8,7 @@ import {
   PhotoGroupInfo,
 } from '../types';
 import { api } from '../services/api';
-import { Modal } from './Modal';
+import { Modal, ModalFooterButton } from './Modal';
 import { TaskProgressBar } from './TaskProgressBar';
 import { useExportForm } from '../hooks/useExportForm';
 import { useExportRun } from '../hooks/useExportRun';
@@ -85,6 +85,9 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
   const folderErrorId = useId();
   /** 阻断原因的常驻展示位（footer 左侧）。 */
   const validationId = useId();
+  /** In-dialog error alert for open-folder or cancel failures. */
+  const [modalAlert, setModalAlert] = useState<string | null>(null);
+  const resultActionRef = useRef<HTMLButtonElement | null>(null);
 
   // 探测中按「可用」放行（乐观）：用户此刻多半还在填目录，真不可用时后端会逐项计入 failed。
   const lumenAvailable = lumenStatus !== 'unavailable';
@@ -100,10 +103,18 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
   const run = useExportRun({
     mode: form.mode,
     resetSignal: form.resetSignal,
-    onError,
+    onError: (msg) => {
+      if (msg.startsWith('取消')) setModalAlert(msg);
+      onError?.(msg);
+    },
   });
 
+  useEffect(() => {
+    setModalAlert(null);
+  }, [isOpen, form.resetSignal]);
+
   const isExporting = run.isRunning;
+  const focusPhase = isExporting ? 'busy' : run.result ? 'result' : 'idle';
   /**
    * FR-09：导出/渲染接进全局互斥表。
    * 复制与渲染在后端是两个命令、两种资源（渲染还要占 LUMEN 进程），
@@ -213,10 +224,13 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
    * 用户可能在导出完成后改了输入框，那时该打开的是真的产生了文件的那个。
    */
   const handleOpenFolder = async (folder: string) => {
+    setModalAlert(null);
     try {
       await api.openFolder(folder);
     } catch (e) {
-      onError?.(`无法打开导出目录：${String(e)}`);
+      const msg = `无法打开导出目录：${String(e)}`;
+      setModalAlert(msg);
+      onError?.(msg);
     }
   };
 
@@ -230,6 +244,10 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
       // D2：导出进行中拦截关闭路径（X / Esc），配合下方禁用的「关闭」按钮，
       // 避免用户误以为「关闭 = 取消导出」。
       disableClose={isExporting}
+      alert={modalAlert}
+      onDismissAlert={() => setModalAlert(null)}
+      focusKey={focusPhase}
+      initialFocusRef={run.result ? resultActionRef : undefined}
       icon={<Download className="w-4 h-4" aria-hidden="true" />}
       footer={
         <>
@@ -274,22 +292,22 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
               </>
             )}
           </div>
-          <button
+          <ModalFooterButton
+            variant="secondary"
             onClick={onClose}
             disabled={isExporting}
-            className="focus-ring px-3.5 py-1.5 rounded-md bg-background-surface-hover hover:bg-white/10 active:scale-[0.96] text-white/80 press disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-background-surface-hover"
           >
             关闭
-          </button>
-          <button
+          </ModalFooterButton>
+          <ModalFooterButton
+            variant="primary"
             onClick={handleExport}
             disabled={isExporting || !form.canRun || !!blockedReason}
             aria-describedby={form.validation || blockedReason ? validationId : undefined}
-            className="focus-ring flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-white/90 text-black active:scale-[0.96] disabled:bg-white/10 disabled:text-white/40 disabled:cursor-not-allowed rounded-md font-medium transition-transform shadow-sm"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             <span>{isExporting ? spec.running : spec.action}</span>
-          </button>
+          </ModalFooterButton>
         </>
       }
     >
@@ -468,7 +486,11 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
       />
 
       {/* 7. 结果：成功走绿色 status，部分失败走琥珀色 alert（必须立即知晓） */}
-      <ExportResultPanel result={run.result} onOpenFolder={handleOpenFolder} />
+      <ExportResultPanel
+        result={run.result}
+        onOpenFolder={handleOpenFolder}
+        actionRef={resultActionRef}
+      />
     </Modal>
   );
 };

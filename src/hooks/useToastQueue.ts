@@ -65,6 +65,26 @@ export const useToastQueue = () => {
       [clearTimer, commit],
     );
 
+    /** Dismisses the newest active error toast; returns true if one was dismissed. */
+    const dismissLatestError = useCallback((): boolean => {
+      const list = toastsRef.current;
+      for (let i = list.length - 1; i >= 0; i -= 1) {
+        if (list[i].variant === 'error') {
+          const targetId = list[i].id;
+          commit(list.filter((t) => t.id !== targetId));
+          clearTimer(targetId);
+          return true;
+        }
+      }
+      return false;
+    }, [clearTimer, commit]);
+
+    /** Returns true if at least one persistent error toast is currently active. */
+    const hasActiveErrors = useCallback(
+      (): boolean => toastsRef.current.some((t) => t.variant === 'error'),
+      [],
+    );
+
     const push = useCallback(
       (message: string, variant: ToastVariant) => {
         const now = Date.now();
@@ -122,8 +142,10 @@ export const useToastQueue = () => {
         success: (message: string) => push(message, 'success'),
         error: (message: string) => push(message, 'error'),
         info: (message: string) => push(message, 'info'),
+        dismissLatestError,
+        hasActiveErrors,
       }),
-      [push],
+      [push, dismissLatestError, hasActiveErrors],
     );
 
     useEffect(
@@ -135,5 +157,5 @@ export const useToastQueue = () => {
     );
 
 
-  return { toasts, dismiss, push, api };
+  return { toasts, dismiss, dismissLatestError, hasActiveErrors, push, api };
 };

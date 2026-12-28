@@ -35,10 +35,10 @@ import {
   DEFAULT_WATERMARK_SIZE,
   RENDER_QUALITY_MAX,
   RENDER_QUALITY_MIN,
-  clampQuality,
   clampSeqPadding,
   clampSeqStart,
 } from '../components/export/exportConfig';
+import { useNumericDraft } from './useNumericDraft';
 import {
   resolveExportPreviewPath,
   resolvePreviewSubdir,
@@ -261,8 +261,12 @@ export function useExportForm({
   );
   const [renderFormat, setRenderFormatRaw] = useState<RenderFormat>('jpg');
   const [renderLongEdge, setRenderLongEdgeRaw] = useState(0);
-  const [qualityText, setQualityTextRaw] = useState(String(DEFAULT_RENDER_QUALITY));
-  const [qualityNotice, setQualityNotice] = useState<string | null>(null);
+  const qualityDraft = useNumericDraft({
+    value: DEFAULT_RENDER_QUALITY,
+    min: RENDER_QUALITY_MIN,
+    max: RENDER_QUALITY_MAX,
+    fallback: DEFAULT_RENDER_QUALITY,
+  });
   const [watermarkEnabled, setWatermarkEnabledRaw] = useState(false);
   const [watermarkPreset, setWatermarkPresetRaw] =
     useState<WatermarkPresetName>('gallery');
@@ -299,13 +303,7 @@ export function useExportForm({
   const setRenderFormat = useBumpingSetter(setRenderFormatRaw, bump);
   const setRenderLongEdge = useBumpingSetter(setRenderLongEdgeRaw, bump);
   /** 键入即清掉上一条规整说明 —— 那句话只对「刚刚那一次失焦」成立。 */
-  const setQualityText = useBumpingSetter(
-    useCallback((v: string) => {
-      setQualityTextRaw(v);
-      setQualityNotice(null);
-    }, []),
-    bump,
-  );
+  const setQualityText = useBumpingSetter(qualityDraft.setText, bump);
   const setWatermarkEnabled = useBumpingSetter(setWatermarkEnabledRaw, bump);
   const setWatermarkPreset = useBumpingSetter(setWatermarkPresetRaw, bump);
   const setWatermarkSize = useBumpingSetter(setWatermarkSizeRaw, bump);
@@ -449,11 +447,9 @@ export function useExportForm({
     };
   }, [enabled, candidates, countsByFilter, jpgOnlyCount, expectedFileCount, targetIsSourceDir]);
 
-  /** 空串 / 纯空白回落到默认值；其余交给 `clampQuality` 夹到 50–100。 */
-  const quality =
-    qualityText.trim() === ''
-      ? DEFAULT_RENDER_QUALITY
-      : clampQuality(Number(qualityText));
+  const quality = qualityDraft.numericValue;
+  const qualityText = qualityDraft.text;
+  const qualityNotice = qualityDraft.notice;
 
   const validation = useMemo(
     () =>
@@ -489,18 +485,9 @@ export function useExportForm({
     if (selected) setTargetFolder(selected);
   }, [targetFolder, setTargetFolder]);
 
-  // 依赖 `quality`：每次夹取结果变化，commit 都要写回最新值。
   const commitQuality = useCallback(() => {
-    const normalized = String(quality);
-    setQualityTextRaw(normalized);
-    // 只有真的改了才算「规整」。原样提交不弹提示 —— 每次都弹等于没弹。
-    const unchanged = qualityText.trim() !== '' && normalized === qualityText.trim();
-    setQualityNotice(
-      unchanged
-        ? null
-        : `已调整为 ${quality}（允许 ${RENDER_QUALITY_MIN}–${RENDER_QUALITY_MAX}）`,
-    );
-  }, [quality, qualityText]);
+    qualityDraft.commit();
+  }, [qualityDraft.commit]);
 
   return {
     mode,

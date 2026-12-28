@@ -10,9 +10,9 @@
  * 动作，默认丢掉它比默认保留它更伤人。但默认值不等于替用户决定：不点「应用」
  * 就一个字节都不写，取消/关窗都只是关掉。
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
-import { Modal } from './Modal';
+import { Modal, ModalFooterButton } from './Modal';
 import { isColorLabel, LABEL_DOT_CLASS, labelName } from '../utils/labels';
 import { fileNameOf } from '../utils/pathNormalize';
 import type {
@@ -76,6 +76,11 @@ export const XmpConflictDialog: React.FC<XmpConflictDialogProps> = ({
   onApply,
 }) => {
   const [selection, setSelection] = useState<Record<string, XmpConflictAction>>({});
+  const lastConflictsRef = useRef<XmpRefreshConflict[]>(conflicts);
+  if (conflicts.length > 0) {
+    lastConflictsRef.current = conflicts;
+  }
+  const visibleConflicts = conflicts.length > 0 ? conflicts : lastConflictsRef.current;
 
   /**
    * 选择在**关闭时**清空，而不是打开时重置。
@@ -106,15 +111,13 @@ export const XmpConflictDialog: React.FC<XmpConflictDialogProps> = ({
 
   const setAll = (action: XmpConflictAction) => {
     const next: Record<string, XmpConflictAction> = {};
-    for (const c of conflicts) next[rowKey(c)] = action;
+    for (const c of visibleConflicts) next[rowKey(c)] = action;
     setSelection(next);
   };
 
-  if (!isOpen || conflicts.length === 0) return null;
-
   return (
     <Modal
-      isOpen={isOpen}
+      isOpen={isOpen && conflicts.length > 0}
       onClose={onCancel}
       title="XMP 已被其他程序修改"
       maxWidth="max-w-2xl"
@@ -127,22 +130,22 @@ export const XmpConflictDialog: React.FC<XmpConflictDialogProps> = ({
       footer={
         <>
           <span className="mr-auto text-[11px] text-white/50">
-            {conflicts.length} 张待裁决
+            {visibleConflicts.length} 张待裁决
           </span>
-          <button
+          <ModalFooterButton
+            variant="secondary"
             onClick={onCancel}
             disabled={busy}
-            className="focus-ring px-3.5 py-1.5 rounded-md bg-background-surface-hover hover:bg-white/10 active:scale-[0.96] text-white/80 transition-transform disabled:opacity-40 disabled:cursor-not-allowed"
           >
             取消
-          </button>
-          <button
+          </ModalFooterButton>
+          <ModalFooterButton
+            variant="primary"
             onClick={() => onApply(choices)}
             disabled={busy}
-            className="focus-ring px-3.5 py-1.5 rounded-md bg-white hover:bg-white/90 active:scale-[0.96] text-black font-medium shadow-sm transition-transform disabled:opacity-60 disabled:cursor-not-allowed"
           >
-            {busy ? '处理中…' : `应用 ${conflicts.length} 张`}
-          </button>
+            {busy ? '处理中…' : `应用 ${visibleConflicts.length} 张`}
+          </ModalFooterButton>
         </>
       }
     >
@@ -166,7 +169,7 @@ export const XmpConflictDialog: React.FC<XmpConflictDialogProps> = ({
       </div>
 
       <ul className="flex flex-col gap-2">
-        {conflicts.map((c) => {
+        {visibleConflicts.map((c) => {
           const name = fileNameOf(c.path);
           const action = actionOf(c);
           return (

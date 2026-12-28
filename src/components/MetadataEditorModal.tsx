@@ -1,13 +1,14 @@
-import React, { useState, useEffect, useId } from 'react';
+import React, { useState, useEffect, useId, useRef } from 'react';
 import { Sliders, CheckCircle2, AlertTriangle, Info, RotateCcw } from 'lucide-react';
 import { BatchMetadataResult, PhotoGroupInfo } from '../types';
 import { api } from '../services/api';
-import { Modal } from './Modal';
+import { Modal, ModalFooterButton } from './Modal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { LensPresetPanel } from './LensPresetPanel';
 import { TaskProgressBar } from './TaskProgressBar';
 import { useActivity, useTaskMutex } from '../hooks/useTaskMutex';
 import { useTaskProgress } from '../hooks/useTaskProgress';
+import { useFieldA11y } from './FormA11y';
 
 interface MetadataEditorModalProps {
   isOpen: boolean;
@@ -54,6 +55,13 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
   const [activeTotal, setActiveTotal] = useState(0);
   const [lastOutcome, setLastOutcome] = useState<MetadataBatchOutcomeView | null>(null);
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
+  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
+  const [modalAlert, setModalAlert] = useState<string | null>(null);
+  const [fieldsTouched, setFieldsTouched] = useState(false);
+
+  const initialValuesRef = useRef({ lensModel: '', focalLength: '', aperture: '' });
+  const retryBtnRef = useRef<HTMLButtonElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const metadataTask = useTaskProgress('metadata');
   const isSaving = metadataTask.isRunning;
@@ -68,15 +76,52 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
   const apertureId = useId();
   const blockedId = useId();
 
-  // Initialize values from current group when opened
+  // Initialize values from current group when opened, and always reset syncScope to 'current'.
   useEffect(() => {
-    if (isOpen && currentGroup) {
-      setLensModel(currentGroup.exif?.lensModel || '');
-      setFocalLength(currentGroup.exif?.focalLength || '');
-      setAperture(currentGroup.exif?.aperture || '');
+    if (isOpen) {
+      const nextLens = currentGroup?.exif?.lensModel || '';
+      const nextFocal = currentGroup?.exif?.focalLength || '';
+      const nextAperture = currentGroup?.exif?.aperture || '';
+      setLensModel(nextLens);
+      setFocalLength(nextFocal);
+      setAperture(nextAperture);
+      initialValuesRef.current = {
+        lensModel: nextLens,
+        focalLength: nextFocal,
+        aperture: nextAperture,
+      };
+      setSyncScope('current');
       setLastOutcome(null);
+      setModalAlert(null);
+      setFieldsTouched(false);
+      setDiscardConfirmOpen(false);
+    } else {
+      setSyncScope('current');
+      setModalAlert(null);
+      setFieldsTouched(false);
+      setDiscardConfirmOpen(false);
     }
   }, [isOpen, currentGroup]);
+
+  const allFieldsEmpty = !lensModel.trim() && !focalLength.trim() && !aperture.trim();
+  const showEmptyError = allFieldsEmpty && fieldsTouched;
+  const fieldsA11y = useFieldA11y({ hasHint: true, hasError: showEmptyError });
+
+  const isDirty =
+    lensModel.trim() !== initialValuesRef.current.lensModel.trim() ||
+    focalLength.trim() !== initialValuesRef.current.focalLength.trim() ||
+    aperture.trim() !== initialValuesRef.current.aperture.trim();
+
+  const requestClose = () => {
+    if (isSaving) return;
+    if (isDirty) setDiscardConfirmOpen(true);
+    else onClose();
+  };
+
+  const reportModalError = (msg: string) => {
+    setModalAlert(msg);
+    onError?.(msg);
+  };
 
   const targetGroups =
     syncScope === 'current'
@@ -97,6 +142,7 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
     setLensModel(preset.name);
     setFocalLength(preset.focal);
     setAperture(preset.aperture);
+    setFieldsTouched(true);
   };
 
   /** 真正落盘的写操作。只在「1 张」、「二次确认通过」或「重试失败项」时调用。 */
@@ -110,7 +156,7 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
         .filter((p): p is string => Boolean(p));
 
     if (filePaths.length === 0) {
-      onError?.('没有可更新的目标照片，请先扫描文件夹。');
+      reportModalError('没有可更新的目标照片，请先扫描文件夹。');
       return;
     }
 
@@ -138,6 +184,7 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
 
     setActiveTotal(filePaths.length);
     setLastOutcome(null);
+    setModalAlert(null);
     metadataTask.start();
 
     try {
@@ -160,10 +207,17 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
       if (succeededIds.length > 0) {
         onMetadataUpdated(succeededIds, trimmedLens, trimmedFocal, trimmedAperture);
       }
+      if (result.failed.length === 0 && !result.cancelled && succeededIds.length > 0) {
+        initialValuesRef.current = {
+          lensModel: trimmedLens,
+          focalLength: trimmedFocal,
+          aperture: trimmedAperture,
+        };
+      }
 
       setLastOutcome({ result, scopeLabel });
     } catch (err) {
-      onError?.(`同步元数据失败：${String(err)}`);
+      reportModalError(`同步元数据失败：${String(err)}`);
     } finally {
       metadataTask.finish();
     }
@@ -172,11 +226,12 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
   const handleSave = () => {
     if (blockedReason) return;
     if (targetGroups.length === 0) {
-      onError?.('没有可更新的目标照片，请先扫描文件夹。');
+      reportModalError('没有可更新的目标照片，请先扫描文件夹。');
       return;
     }
-    if (!lensModel.trim() && !focalLength.trim() && !aperture.trim()) {
-      onError?.('请至少填写一项镜头信息：镜头型号、焦段或光圈值。');
+    if (allFieldsEmpty) {
+      setFieldsTouched(true);
+      reportModalError('请至少填写一项镜头信息：镜头型号、焦段或光圈值。');
       return;
     }
 
@@ -192,7 +247,7 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
     try {
       await metadataTask.cancel();
     } catch (err) {
-      onError?.(`取消元数据写入失败：${String(err)}`);
+      reportModalError(`取消元数据写入失败：${String(err)}`);
     }
   };
 
@@ -224,6 +279,7 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs">{summary}</span>
               <button
+                ref={retryBtnRef}
                 type="button"
                 onClick={handleRetryFailed}
                 disabled={isSaving || !!blockedReason}
@@ -280,15 +336,27 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
     );
   };
 
+  const focusPhase = isSaving ? 'busy' : lastOutcome ? 'result' : 'idle';
+
   return (
     <>
     <Modal
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={requestClose}
       title="镜头元数据批量编辑"
       maxWidth="max-w-lg"
       // D6：写盘进行中禁用 X / Esc，避免误关后失去写入反馈。
       disableClose={isSaving}
+      alert={modalAlert}
+      onDismissAlert={() => setModalAlert(null)}
+      focusKey={focusPhase}
+      initialFocusRef={
+        lastOutcome
+          ? lastOutcome.result.failed.length > 0
+            ? retryBtnRef
+            : closeBtnRef
+          : undefined
+      }
       icon={<Sliders className="w-4 h-4" aria-hidden="true" />}
       footer={
         <>
@@ -312,29 +380,30 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
               </>
             )}
           </div>
-          <button
-            onClick={onClose}
+          <ModalFooterButton
+            ref={closeBtnRef}
+            variant="secondary"
+            onClick={requestClose}
             disabled={isSaving}
-            className="focus-ring px-4 py-2 text-xs font-medium text-white/80 hover:text-white bg-white/10 hover:bg-white/20 rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white/10 disabled:hover:text-white/80"
           >
             {lastOutcome ? '关闭' : '取消'}
-          </button>
-          <button
+          </ModalFooterButton>
+          <ModalFooterButton
+            variant="primary"
             onClick={handleSave}
-            disabled={isSaving || targetGroups.length === 0 || !!blockedReason}
+            disabled={isSaving || targetGroups.length === 0 || allFieldsEmpty || !!blockedReason}
             aria-describedby={!isSaving && blockedReason ? blockedId : undefined}
-            className="focus-ring px-5 py-2 text-xs font-medium bg-white hover:bg-white/90 text-black active:scale-95 disabled:opacity-40 disabled:pointer-events-none rounded-md transition-transform shadow-md"
           >
             {/* D7：批量写 XMP 可能上千张，至少给出待写张数。 */}
             {isSaving
               ? `正在写入 ${activeTotal || targetGroups.length} 张…`
               : `确认并同步「${scopeLabel}」`}
-          </button>
+          </ModalFooterButton>
         </>
       }
     >
       {/* 镜头快捷预设：由用户自己维护（ADR-013），存在 settings.lens_presets */}
-      <LensPresetPanel isOpen={isOpen} onError={onError} onApply={handleApplyPreset} />
+      <LensPresetPanel isOpen={isOpen} onError={reportModalError} onApply={handleApplyPreset} />
 
       {/* Form fields */}
       <fieldset
@@ -342,6 +411,9 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
         className="space-y-3.5 bg-background-header p-4 rounded-xl border border-border-default disabled:opacity-60"
       >
         <legend className="sr-only">镜头元数据</legend>
+        <p id={fieldsA11y.hintId} className="text-[11px] leading-snug text-white/60">
+          请至少填写以下任意一项（镜头型号、焦段或光圈值）。
+        </p>
         <div>
           <label htmlFor={lensId} className="block text-white/80 font-medium mb-1">
             镜头型号
@@ -350,8 +422,12 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
             id={lensId}
             type="text"
             value={lensModel}
-            onChange={(e) => setLensModel(e.target.value)}
+            onChange={(e) => {
+              setLensModel(e.target.value);
+              setFieldsTouched(true);
+            }}
             placeholder="例如: Voigtlander APO-LANTHAR 50mm F2"
+            {...fieldsA11y.inputProps}
             className="focus-ring w-full bg-background-input border border-white/15 rounded-lg px-3 py-2 text-white font-mono placeholder-gray-500 focus:border-white/40 text-xs"
           />
         </div>
@@ -369,8 +445,12 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
               type="text"
               inputMode="text"
               value={focalLength}
-              onChange={(e) => setFocalLength(e.target.value)}
+              onChange={(e) => {
+                setFocalLength(e.target.value);
+                setFieldsTouched(true);
+              }}
               placeholder="例如: 50mm 或 35mm"
+              {...fieldsA11y.inputProps}
               className="focus-ring w-full bg-background-input border border-white/15 rounded-lg px-3 py-2 text-white font-mono placeholder-gray-500 focus:border-white/40 text-xs"
             />
           </div>
@@ -386,12 +466,22 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
               type="text"
               inputMode="text"
               value={aperture}
-              onChange={(e) => setAperture(e.target.value)}
+              onChange={(e) => {
+                setAperture(e.target.value);
+                setFieldsTouched(true);
+              }}
               placeholder="例如: f/2.0 或 f/1.4"
+              {...fieldsA11y.inputProps}
               className="focus-ring w-full bg-background-input border border-white/15 rounded-lg px-3 py-2 text-white font-mono placeholder-gray-500 focus:border-white/40 text-xs"
             />
           </div>
         </div>
+
+        {showEmptyError && (
+          <p id={fieldsA11y.errorId} role="alert" className="text-[11px] leading-snug text-rose-300">
+            请至少填写一项镜头信息：镜头型号、焦段或光圈值。
+          </p>
+        )}
       </fieldset>
 
       {/* Sync Scope Selection */}
@@ -497,6 +587,17 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
       message={`这会重写 ${targetGroups.length} 个 XMP 侧边栏里的镜头型号 / 焦段 / 光圈，且无法撤销。建议改用「仅当前照片」或「当前筛选集」缩小范围。`}
       confirmLabel={`仍然覆盖 ${targetGroups.length} 张`}
       cancelLabel="返回"
+    />
+
+    <ConfirmDialog
+      isOpen={discardConfirmOpen}
+      onClose={() => setDiscardConfirmOpen(false)}
+      onConfirm={onClose}
+      title="放弃未保存的镜头元数据？"
+      message="你对镜头信息所做的修改尚未同步。放弃这些更改并关闭？"
+      confirmLabel="放弃更改"
+      cancelLabel="继续编辑"
+      destructive
     />
     </>
   );

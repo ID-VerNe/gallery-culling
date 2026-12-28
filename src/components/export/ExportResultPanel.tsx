@@ -32,6 +32,8 @@ interface ExportResultPanelProps {
   result: ExportResultView | null;
   /** 打开结果所在目录；不传则不渲染按钮。 */
   onOpenFolder?: (folder: string) => void;
+  /** Optional ref for focusing the primary post-export action when result appears. */
+  actionRef?: React.RefObject<HTMLButtonElement | null>;
 }
 
 /** 失败明细的展开区：只在正文被截断时出现（3 条以内正文已经说全）。 */
@@ -63,11 +65,13 @@ const FailureDetails: React.FC<{ failures: ExportFailure[] }> = ({ failures }) =
 export const ExportResultPanel: React.FC<ExportResultPanelProps> = ({
   result,
   onOpenFolder,
+  actionRef,
 }) => {
   if (!result) return null;
 
   const openButton = onOpenFolder ? (
     <button
+      ref={actionRef}
       type="button"
       onClick={() => onOpenFolder(result.folder)}
       className="focus-ring shrink-0 self-center flex items-center gap-1 px-2 py-1 rounded-md bg-white/10 hover:bg-white/15 active:scale-[0.96] text-white/80 press text-[11px]"

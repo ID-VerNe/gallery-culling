@@ -1,6 +1,36 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { AlertCircle, X } from 'lucide-react';
 import { prefersReducedMotion } from '../utils/reducedMotion';
+import { useToast } from './Toast';
+
+export type ModalFooterButtonVariant = 'primary' | 'secondary' | 'destructive' | 'ghost';
+
+export interface ModalFooterButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: ModalFooterButtonVariant;
+}
+
+const FOOTER_BUTTON_VARIANTS: Record<ModalFooterButtonVariant, string> = {
+  primary:
+    'bg-white text-black font-semibold hover:bg-neutral-200 disabled:opacity-40 disabled:cursor-not-allowed',
+  secondary:
+    'border border-border-default bg-background-surface text-white/80 hover:bg-background-surface-hover hover:text-white disabled:opacity-40 disabled:cursor-not-allowed',
+  destructive:
+    'bg-rose-600 text-white font-semibold hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed',
+  ghost:
+    'text-white/75 hover:bg-background-surface-hover hover:text-white disabled:opacity-40 disabled:cursor-not-allowed',
+};
+
+export const ModalFooterButton = React.forwardRef<HTMLButtonElement, ModalFooterButtonProps>(
+  ({ variant = 'secondary', type = 'button', className = '', ...props }, ref) => (
+    <button
+      ref={ref}
+      type={type}
+      className={`focus-ring press active:scale-[0.98] inline-flex items-center justify-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs ${FOOTER_BUTTON_VARIANTS[variant]} ${className}`.trim()}
+      {...props}
+    />
+  ),
+);
+ModalFooterButton.displayName = 'ModalFooterButton';
 
 interface ModalProps {
   isOpen: boolean;
@@ -9,6 +39,10 @@ interface ModalProps {
   title: React.ReactNode;
   /** Optional line under the title, e.g. what the dialog will do. */
   subtitle?: React.ReactNode;
+  /** Optional dismissible inline error banner rendered inside the dialog above the scrollable body. */
+  alert?: string | null;
+  /** Called when the user dismisses the inline alert via its close button or Escape. */
+  onDismissAlert?: () => void;
   children: React.ReactNode;
   /** Sticky footer, usually the cancel/confirm pair. */
   footer?: React.ReactNode;
@@ -19,10 +53,19 @@ interface ModalProps {
   initialFocusRef?: React.RefObject<HTMLElement | null>;
   /** 关闭期间（长任务进行中）禁用 X 与 Esc，避免误关丢失进度与反馈。 */
   disableClose?: boolean;
+  /** Defers initial focus until async dialog content finishes loading (defaults to true). */
+  isReady?: boolean;
+  /** Re-runs focus targeting when the modal transitions between internal phases (e.g. idle -> busy -> result). */
+  focusKey?: string | number;
 }
 
 const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+
+const isElementDisabled = (el: HTMLElement): boolean =>
+  el.hasAttribute('disabled') ||
+  (el as HTMLButtonElement).disabled === true ||
+  el.matches(':disabled');
 
 /**
  * 退场窗口（ms，issue #41 · PB-12）。与 CSS `duration-150` 配对。
@@ -70,19 +113,25 @@ export const Modal: React.FC<ModalProps> = ({
   onClose,
   title,
   subtitle,
+  alert,
+  onDismissAlert,
   children,
   footer,
   maxWidth = 'max-w-lg',
   icon,
   initialFocusRef,
   disableClose = false,
+  isReady = true,
+  focusKey,
 }) => {
+  const toast = useToast();
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
   /** 每次打开周期只执行一次初始聚焦，避免重渲染抢走用户当前焦点，且允许退场中重开再次聚焦。 */
   const hasFocusedThisOpenRef = useRef(false);
+  const lastFocusKeyRef = useRef<string | number | undefined>(undefined);
   /** 本实例在弹窗栈中的标识。 */
   const instanceRef = useRef<symbol | null>(null);
 
@@ -198,47 +247,92 @@ export const Modal: React.FC<ModalProps> = ({
     };
   }, [isOpen]);
 
-  // Move initial focus into the dialog once both `isOpen` and `mounted` are true.
-  useEffect(() => {
-    if (!isOpen) {
-      hasFocusedThisOpenRef.current = false;
-      return;
-    }
-    if (!mounted || hasFocusedThisOpenRef.current) return;
-
+  const focusDialogTarget = useCallback(() => {
     const panel = panelRef.current;
     if (!panel) return;
-
-    hasFocusedThisOpenRef.current = true;
 
     // D5：优先聚焦显式 ref；否则跳过 header 关闭按钮（DOM 序在 body 输入之前，
     // 否则打开设置/导出时焦点会落在右上角 X），聚焦 body 内首个可聚焦元素。
     const focusableIn = (root: HTMLElement | null): HTMLElement[] =>
       Array.from(root?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []).filter(
-        (el) => !el.hasAttribute('data-modal-close'),
+        (el) => !el.hasAttribute('data-modal-close') && !isElementDisabled(el),
       );
     const explicit = initialFocusRef?.current;
     const explicitTarget =
-      explicit && !explicit.hasAttribute('disabled') ? explicit : null;
+      explicit && panel.contains(explicit) && !isElementDisabled(explicit) ? explicit : null;
     const target =
       explicitTarget ??
       focusableIn(bodyRef.current)[0] ??
       focusableIn(panel)[0] ??
       panel;
     target.focus();
-  }, [isOpen, mounted, initialFocusRef]);
+  }, [initialFocusRef]);
+
+  // Move initial focus into the dialog once `isOpen`, `mounted`, and `isReady` are true,
+  // and re-target focus whenever `focusKey` transitions to a new phase.
+  useEffect(() => {
+    if (!isOpen) {
+      hasFocusedThisOpenRef.current = false;
+      lastFocusKeyRef.current = undefined;
+      return;
+    }
+    if (!mounted || !isReady) return;
+
+    const keyChanged = hasFocusedThisOpenRef.current && lastFocusKeyRef.current !== focusKey;
+    if (hasFocusedThisOpenRef.current && !keyChanged) return;
+
+    hasFocusedThisOpenRef.current = true;
+    lastFocusKeyRef.current = focusKey;
+    focusDialogTarget();
+  }, [isOpen, mounted, isReady, focusKey, focusDialogTarget]);
+
+  // Reclaim focus if the currently focused element inside the topmost dialog is removed or disabled.
+  useEffect(() => {
+    if (!isOpen || !mounted || exiting || !isReady) return;
+    const panel = panelRef.current;
+    if (!panel || typeof MutationObserver === 'undefined') return;
+
+    const observer = new MutationObserver(() => {
+      const me = instanceRef.current;
+      if (me === null || modalStack[modalStack.length - 1] !== me) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (!active || active === document.body || !panel.contains(active) || isElementDisabled(active)) {
+        focusDialogTarget();
+      }
+    });
+
+    observer.observe(panel, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['disabled', 'hidden', 'aria-hidden'],
+    });
+    return () => observer.disconnect();
+  }, [isOpen, mounted, exiting, isReady, focusDialogTarget]);
 
   // Escape to dismiss + Tab trap.
   useEffect(() => {
     if (!isOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      // IME guard: never intercept Escape while a CJK composition candidate menu is active.
+      if (e.isComposing || e.keyCode === 229) return;
+
       // D1：只有栈顶 Modal 处理键盘，嵌套场景下 Esc 只关最上层。
       const me = instanceRef.current;
       if (me === null || modalStack[modalStack.length - 1] !== me) return;
 
       if (e.key === 'Escape') {
         e.stopPropagation();
+        if (toast.dismissLatestError?.()) {
+          e.preventDefault();
+          return;
+        }
+        if (alert && onDismissAlert) {
+          e.preventDefault();
+          onDismissAlert();
+          return;
+        }
         if (!disableClose) onClose();
         return;
       }
@@ -250,7 +344,11 @@ export const Modal: React.FC<ModalProps> = ({
 
       const focusable = Array.from(
         panel.querySelectorAll<HTMLElement>(FOCUSABLE),
-      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+      ).filter(
+        (el) =>
+          !isElementDisabled(el) &&
+          (el.offsetParent !== null || el === document.activeElement),
+      );
       if (focusable.length === 0) {
         e.preventDefault();
         panel.focus();
@@ -273,13 +371,13 @@ export const Modal: React.FC<ModalProps> = ({
     // Capture phase so the trap wins over the app-level shortcut handler.
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [isOpen, onClose, disableClose]);
+  }, [isOpen, onClose, disableClose, toast, alert, onDismissAlert]);
 
   if (!mounted) return null;
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-center justify-center p-4 transition-opacity duration-200 ease-out ${shown ? 'opacity-100' : 'opacity-0'}`}
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 transition-opacity duration-150 ease-out ${shown ? 'opacity-100' : 'opacity-0'}`}
     >
       {/* Scrim. Non-interactive: dismissal is Escape / Cancel / X only, so a
           stray click never discards a half-filled form. */}
@@ -307,7 +405,7 @@ export const Modal: React.FC<ModalProps> = ({
         data-exiting={exiting ? 'true' : undefined}
         aria-hidden={exiting ? 'true' : undefined}
         // D4：限制面板高度，使 body 内部滚动生效、footer 主按钮始终可达。
-        className={`relative bg-background-panel border border-border-default rounded-xl w-full ${maxWidth} max-h-[calc(100vh-2rem)] shadow-2xl flex flex-col overflow-hidden text-white text-xs outline-none transition-transform duration-200 ease-out ${shown ? 'scale-100' : 'scale-95'}`}
+        className={`relative bg-background-panel border border-border-default rounded-xl w-full ${maxWidth} max-h-[calc(100vh-2rem)] shadow-2xl flex flex-col overflow-hidden text-white text-xs focus-ring transition-transform duration-150 ease-out ${shown ? 'scale-100' : 'scale-95'}`}
       >
         {/* Header */}
         <div className="h-12 border-b border-border-default px-4 flex items-center justify-between bg-background-header shrink-0">
@@ -337,8 +435,29 @@ export const Modal: React.FC<ModalProps> = ({
           </p>
         )}
 
+        {alert && (
+          <div
+            role="alert"
+            aria-live="assertive"
+            className="mx-4 mt-3 px-3 py-2 rounded-lg border border-rose-500/40 bg-rose-950/80 text-rose-100 text-xs flex items-start gap-2 shrink-0"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" aria-hidden="true" />
+            <span className="flex-1 min-w-0 break-words leading-snug">{alert}</span>
+            {onDismissAlert && (
+              <button
+                type="button"
+                onClick={onDismissAlert}
+                className="focus-ring press active:scale-[0.96] text-rose-200/70 hover:text-rose-100 p-0.5 rounded hover:bg-rose-500/20 shrink-0"
+                aria-label="关闭错误提示"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Body：min-h-0 让面板触顶 max-h 后内部滚动生效（D4）。 */}
-        <div ref={bodyRef} className="p-4 flex flex-col gap-4 overflow-y-auto min-h-0">
+        <div ref={bodyRef} className="p-4 scroll-pb-4 flex flex-col gap-4 overflow-y-auto min-h-0">
           {children}
         </div>
 
