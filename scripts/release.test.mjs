@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  assertCiTagRelease,
   assertE2eUiPassed,
   decideAssetUpload,
   decideOriginManifest,
@@ -24,15 +25,19 @@ import {
   main,
   parseArgs,
   publishRelease,
+  resolveSigningKey,
   runE2eUiGate,
   selectReleaseForTag,
   sha256File,
+  SIGNING_KEY_ENV,
+  SIGNING_KEY_PASSWORD_ENV,
   stabilizePubDate,
   summarizePublish,
   TAURI_BUILD_ARGS,
   validateCommitSha,
   validateReleaseId,
   validateRepo,
+  validateTagRelease,
   validateVersion,
 } from './release.mjs';
 
@@ -1355,5 +1360,239 @@ describe('main —— --publish 全链', () => {
     const { exec, calls } = stubExec();
     expect(() => publishRelease({ exec, version: 'bad version' })).toThrow(/非法版本号/);
     expect(calls).toEqual([]);
+  });
+});
+
+describe('resolveSigningKey —— CI env 私钥优先、本地 updater.key 兜底（issue #314）', () => {
+  function makeKeyDir({ withFile = true } = {}) {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-key-'));
+    if (withFile) fs.writeFileSync(path.join(rootDir, 'updater.key'), 'FILE-KEY', 'utf8');
+    return rootDir;
+  }
+
+  it('env 非空即用 env（即使本地也有 updater.key）', () => {
+    const rootDir = makeKeyDir();
+    try {
+      expect(resolveSigningKey({ rootDir, env: { [SIGNING_KEY_ENV]: 'ENV-KEY' } })).toEqual({
+        key: 'ENV-KEY',
+        source: 'env',
+      });
+    } finally {
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('env 缺省或只有空白时回退本地 updater.key', () => {
+    const rootDir = makeKeyDir();
+    try {
+      expect(resolveSigningKey({ rootDir, env: {} })).toEqual({ key: 'FILE-KEY', source: 'file' });
+      expect(resolveSigningKey({ rootDir, env: { [SIGNING_KEY_ENV]: '   ' } })).toEqual({
+        key: 'FILE-KEY',
+        source: 'file',
+      });
+    } finally {
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('两者都没有 → missing + 空串，不抛错', () => {
+    const rootDir = makeKeyDir({ withFile: false });
+    try {
+      expect(resolveSigningKey({ rootDir, env: {} })).toEqual({ key: '', source: 'missing' });
+    } finally {
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('validateTagRelease —— CI tag 名与版本、master HEAD 必须一致（issue #314）', () => {
+  const sha = 'abc1234567890abc1234567890abc1234567890a';
+
+  it('tag = v<version> 且指向 HEAD → 通过', () => {
+    expect(
+      validateTagRelease({ tag: 'v2.0.20', version: '2.0.20', tagSha: sha, headSha: sha }),
+    ).toEqual({ ok: true, tag: 'v2.0.20' });
+  });
+
+  it('tag 与 tauri.conf.json 版本不一致 → 中止并提示先 bump 版本', () => {
+    expect(() =>
+      validateTagRelease({ tag: 'v2.0.21', version: '2.0.20', tagSha: sha, headSha: sha }),
+    ).toThrow(/不一致/);
+    expect(() =>
+      validateTagRelease({ tag: 'v2.0.21', version: '2.0.20', tagSha: sha, headSha: sha }),
+    ).toThrow(/bump/);
+  });
+
+  it('tag 不指向 master HEAD 或读不到 SHA → 中止', () => {
+    expect(() =>
+      validateTagRelease({
+        tag: 'v2.0.20',
+        version: '2.0.20',
+        tagSha: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef',
+        headSha: sha,
+      }),
+    ).toThrow(/master HEAD/);
+    expect(() =>
+      validateTagRelease({ tag: 'v2.0.20', version: '2.0.20', tagSha: '', headSha: sha }),
+    ).toThrow(/master HEAD/);
+  });
+});
+
+describe('assertCiTagRelease —— 仅 GitHub Actions tag 推送触发校验（issue #314）', () => {
+  const ciTagEnv = {
+    GITHUB_ACTIONS: 'true',
+    GITHUB_REF_TYPE: 'tag',
+    GITHUB_REF_NAME: 'v9.9.9',
+  };
+  const sha = 'abc1234567890abc1234567890abc1234567890a';
+
+  it('非 Actions 或非 tag（workflow_dispatch 分支）跳过，不发任何 git 调用', () => {
+    const calls = [];
+    const exec = (...args) => {
+      calls.push(args);
+      return '';
+    };
+    expect(assertCiTagRelease({ rootDir: '.', exec, env: {}, version: '9.9.9' }).skipped).toBe(
+      true,
+    );
+    expect(
+      assertCiTagRelease({
+        rootDir: '.',
+        exec,
+        env: { ...ciTagEnv, GITHUB_REF_TYPE: 'branch' },
+        version: '9.9.9',
+      }).skipped,
+    ).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  it('Actions tag 推送：比 refs/tags/<tag>^{commit} 与 HEAD，一致则通过', () => {
+    const calls = [];
+    const exec = (file, args, opts) => {
+      calls.push({ file, args, opts });
+      return `${sha}\n`;
+    };
+    const result = assertCiTagRelease({
+      rootDir: 'C:/repo',
+      exec,
+      env: ciTagEnv,
+      version: '9.9.9',
+    });
+    expect(result).toEqual({ skipped: false, tag: 'v9.9.9', sha });
+    expect(calls.map((c) => [c.file, c.args])).toEqual([
+      ['git', ['rev-parse', 'refs/tags/v9.9.9^{commit}']],
+      ['git', ['rev-parse', 'HEAD']],
+    ]);
+    expect(calls.every((c) => c.opts.shell === false)).toBe(true);
+  });
+
+  it('tag 指向别的提交 → 抛错，不静默放行', () => {
+    let n = 0;
+    const exec = () => (n++ === 0 ? 'deadbeef0000\n' : `${sha}\n`);
+    expect(() =>
+      assertCiTagRelease({ rootDir: 'C:/repo', exec, env: ciTagEnv, version: '9.9.9' }),
+    ).toThrow(/master HEAD/);
+  });
+});
+
+describe('main —— 签名私钥 env 透传与 CI tag 前置校验（issue #314）', () => {
+  function findTauriBuild(calls) {
+    return calls.find(
+      (c) => c.file === 'npm' && Array.isArray(c.args) && c.args[1] === 'tauri' && c.args[2] === 'build',
+    );
+  }
+
+  it('干净检出（无 updater.key）时把 env 私钥/密码透传给 tauri build，不再被空串覆盖', async () => {
+    const { rootDir } = makeReleaseFixture();
+    try {
+      fs.rmSync(path.join(rootDir, 'updater.key'), { force: true });
+      const { exec, calls } = stubExec();
+      await main({
+        rootDir,
+        exec,
+        env: {
+          [SIGNING_KEY_ENV]: 'CI-ENV-KEY',
+          [SIGNING_KEY_PASSWORD_ENV]: 'CI-PASSWORD',
+        },
+      });
+      const build = findTauriBuild(calls);
+      expect(build).toBeTruthy();
+      expect(build.opts.env[SIGNING_KEY_ENV]).toBe('CI-ENV-KEY');
+      expect(build.opts.env[SIGNING_KEY_PASSWORD_ENV]).toBe('CI-PASSWORD');
+    } finally {
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('本地无 env 时仍读取 updater.key（密码缺省为空串）', async () => {
+    const { rootDir } = makeReleaseFixture();
+    try {
+      const { exec, calls } = stubExec();
+      await main({ rootDir, exec, env: {} });
+      const build = findTauriBuild(calls);
+      expect(build).toBeTruthy();
+      expect(build.opts.env[SIGNING_KEY_ENV]).toBe('FAKE-KEY');
+      expect(build.opts.env[SIGNING_KEY_PASSWORD_ENV]).toBe('');
+    } finally {
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('CI tag 指向非 HEAD 提交 → 在 e2e 与构建之前中止', async () => {
+    const { rootDir } = makeReleaseFixture();
+    try {
+      const calls = [];
+      const exec = (file, args) => {
+        calls.push({ file, args });
+        if (file === 'git') {
+          return args[1] === 'HEAD'
+            ? 'abc1234567890abc1234567890abc1234567890a\n'
+            : 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n';
+        }
+        return '';
+      };
+      await expect(
+        main({
+          rootDir,
+          exec,
+          env: {
+            GITHUB_ACTIONS: 'true',
+            GITHUB_REF_TYPE: 'tag',
+            GITHUB_REF_NAME: 'v9.9.9',
+          },
+        }),
+      ).rejects.toThrow(/master HEAD/);
+      expect(calls.some((c) => c.file === 'npm')).toBe(false);
+      expect(fs.existsSync(path.join(rootDir, 'updater.json'))).toBe(false);
+    } finally {
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('release workflow —— 自动发版契约（issue #314）', () => {
+  const workflowPath = path.join(process.cwd(), '.github', 'workflows', 'release.yml');
+
+  it('存在且由 tag 推送 + workflow_dispatch 触发，并具备写权限', () => {
+    expect(fs.existsSync(workflowPath)).toBe(true);
+    const yml = fs.readFileSync(workflowPath, 'utf8');
+    expect(yml).toMatch(/on:\s*\n\s*push:\s*\n\s*tags:\s*\n\s*-\s*'v\*'/);
+    expect(yml).toMatch(/workflow_dispatch:/);
+    expect(yml).toMatch(/permissions:\s*\n\s*contents:\s*write/);
+    // 不照抄 abdm-rs 的 push main 自动发版：不允许分支推送触发。
+    expect(yml).not.toMatch(/branches:/);
+    expect(yml).not.toMatch(/schedule:/);
+  });
+
+  it('检出 master（避开 detached HEAD）+ 传入 secret 私钥 + 走 release.mjs --publish', () => {
+    const yml = fs.readFileSync(workflowPath, 'utf8');
+    expect(yml).toMatch(/ref:\s*master/);
+    expect(yml).toMatch(/fetch-depth:\s*0/);
+    expect(yml).toMatch(/fetch-tags:\s*true/);
+    expect(yml).toMatch(/TAURI_SIGNING_PRIVATE_KEY:\s*\$\{\{\s*secrets\.TAURI_SIGNING_PRIVATE_KEY\s*\}\}/);
+    expect(yml).toMatch(/node scripts\/release\.mjs --publish/);
+    expect(yml).toMatch(/dry_run/);
+    // 不允许在 CI 里跳过真窗口 e2e 闸门。
+    expect(yml).not.toMatch(/SKIP_E2E/);
   });
 });
