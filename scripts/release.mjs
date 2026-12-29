@@ -28,7 +28,7 @@ const COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/i;
 
 export function validateVersion(version) {
   if (typeof version !== 'string' || !SEMVER_RE.test(version)) {
-    throw new Error(`❌ 非法版本号 ${JSON.stringify(version)}：必须符合严格 semver（如 2.0.20）。`);
+    throw new Error(`❌ 非法版本号 ${JSON.stringify(version)}：必须符合严格 semver（时间戳版本如 2026.1229.1205，不得有前导零）。`);
   }
   return version;
 }
@@ -280,7 +280,7 @@ export function decideOriginManifest({ originUpdater, freshUpdater, tag }) {
     throw new Error(
       `❌ origin/master 的 updater.json 已发布 ${tag}，但本次重建的签名与已发布清单不一致：不能把新清单推到 master。\n` +
         '原因：重建产物不可逐字节复现，签名会变；已发出的 tag / Release 资产必须保持同一份签名。\n' +
-        '下一步：为本次构建 bump 版本号后重发（本次没有 push 任何东西）。',
+        '下一步：换一个新的时间戳版本重发（release-version.mjs 会避开已占用分钟；本次没有 push 任何东西）。',
     );
   }
   return { action: 'skip' };

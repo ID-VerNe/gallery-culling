@@ -187,46 +187,30 @@ npm run parity                             # CI 等价复跑：在被推送 sha 
 - **逐个 `git add <file>`**，禁止 `git add .` / `-A` / 目录批量；提交前跑 `npm run gates`（见红线 1），push 前确认 `git status` 干净。
 - Commit message 里**禁止** `Co-Authored-By:` 行——`.githooks/commit-msg` 会直接拦下；同一钩子也校验首行格式。
 
-### 发布流程（v2.0.1/v2.0.3 实证；issue #314 起由 GitHub Actions 自动发版）
+### 发布流程（issue #314 / #328：push master 自动计算时间戳版本并发布）
 
-> **自动发版（推荐，issue #314）**：在 `master` 上 bump 版本并 push 后，给该提交打 annotated tag 并推送即可（tag 名必须 = `v<tauri.conf.json 版本>` 且指向 master HEAD；tag 注解默认作为更新弹窗文案）：
-> ```powershell
-> git tag -a v2.0.21 -m "本次修复 ..."; git push origin v2.0.21
-> ```
-> `.github/workflows/release.yml` 在 `windows-latest` 上执行 `node scripts/release.mjs --publish`：真窗口 e2e → 构建签名（私钥来自仓库 secret `TAURI_SIGNING_PRIVATE_KEY` = 本地 `updater.key` 的内容；CI 无 `updater.key` 文件）→ 幂等 tag / Release / 只传 NSIS setup.exe / digest 与 latest 复核 → 最后提交并 push `updater.json` 到 master。也可 `gh workflow run release.yml` 手动触发（`-f dry_run=true` 只演练 e2e+构建+签名、不发布不推清单；`-f notes="..."` 覆盖文案）。不照抄 abdm-rs 的「push main 自动算时间戳版本」：本仓 updater 按 semver 比较、发版攒批带 notes，版本号仍手工 bump。
+> **自动发版（主路径，学 abdm-rs）**：合并 PR 到 `master`（或直接 push master）即触发 `.github/workflows/release.yml`；**不再手工 bump 版本号，也不再推 `v*` tag 触发**。
 >
-> 本地 `node scripts/release.mjs --publish` 仍可用（优先读 env `TAURI_SIGNING_PRIVATE_KEY`，否则读本地 `updater.key`）。
+> - **版本号格式**：UTC+8 时间戳 `yyyy.MMdd.HHmm`，三段都**去前导零**（如 `2026.1229.1205` / `2026.105.905` / `2026.101.0`）；`v<version>` tag 已存在则按分钟 +1 直到空闲。不要改成 abdm-rs 的零填充秒级 `yyyy.MMdd.HHmmss`：Tauri 用 `semver::Version` 解析 `tauri.conf.json` 与 `updater.json`（禁止前导零），且 Windows PE 版本资源每段仅 16 位（`patch > 65535` 会溢出），所以这里用分钟精度（每段 ≤ 65535、严格 semver、整数值随时间单调，旧版本 `2.0.21` → 时间戳版本仍可升级）。
+> - **workflow 步骤**：`npm ci` 后运行 `node scripts/release-version.mjs --apply --github-output $env:GITHUB_OUTPUT` 计算并写入 `package.json`、`package-lock.json`（两处根版本）、`src-tauri/tauri.conf.json`（**只写 runner 工作区，不提交回 master**；仓库保留上次时间戳基线供本地构建与 `check-version-sync`，`Cargo.toml` lib 版本恒 `1.0.0` 不跟随）；随后复用 `node scripts/release.mjs --publish`：真窗口 e2e → 签名构建（私钥来自仓库 secret `TAURI_SIGNING_PRIVATE_KEY` = 本地 `updater.key` 的内容）→ 幂等 tag / REST draft Release / **只传 NSIS setup.exe** / digest 与 latest 复核 → **最后**提交并 push `updater.json` 到 master（老客户端读 master 的 raw 地址，先发 Release 再推清单以消除 404 空窗）。`GITHUB_TOKEN` 推送的 `updater.json` 提交不会再次触发本 workflow。
+> - **发版说明**：`workflow_dispatch` 的 `notes` 优先；否则由 `git log <上个 tag>..HEAD`（排除 merge 与 updater 回写提交）自动生成 `## 更新内容`；再空用 `release.mjs` 默认文案。
+> - **手动触发**：`gh workflow run release.yml` 可手动跑同一链路（`-f dry_run=true` 只演练 e2e+构建+签名、不发布不推清单；`-f notes="..."` 覆盖文案；`SKIP_E2E=1` 只允许在明确留痕时用，CI 工作流不设置）。
+>
+> 本地只构建不发布：`node scripts/release.mjs`（不带 `--publish`）；本地 `node scripts/release.mjs --publish` 仍可用（优先读 env `TAURI_SIGNING_PRIVATE_KEY`，否则读本地 `updater.key`），但要求目标版本提交已在 `origin/master`——而 push master 本身已触发 CI，所以优先看 Actions 结果，不要在本地与 CI 抢着发同一版本。
 
 > **发版前 sidecar 校验（issue #75）**：主安装包已不再打包 `lumen-cli`（改为运行时下载）；若本地 `src-tauri/binaries/lumen-cli/` 存在产物，`node scripts/prepare-sidecar.mjs` 必须打印「与锁文件一致」，不一致时**禁止发版**（避免把旧引擎误带入本地对照）；若本地无产物则脚本自动跳过放行。
 
-1. 版本号改两处：`package.json` + `src-tauri/tauri.conf.json`（`Cargo.toml` 的 lib 版本恒为 1.0.0，**不跟随**）。版本约定 `vX.Y.Z`。
-2. bump 提交并 push。
-3. **发版前必跑真窗口 e2e**：`scripts/release.mjs` 会先跑 `npm run e2e:ui`（ui-contract），**红则中止**、不产出 `updater.json`；确需跳过只能用 `SKIP_E2E=1` 并在发布输出留痕。
-4. 签名构建 + 发布后半段（thin LTO 首编约 12 分钟）。**推荐一条命令跑完**（`--publish`，issue #83）：
-   ```powershell
-   $env:RELEASE_NOTES = Get-Content notes.txt -Raw
-   node scripts/release.mjs --publish
-   ```
-   构建之后自动接续：校验 `master` 分支与 `updater.json` 版本/远端签名 → 确认目标提交已在 `origin/master` 并打 annotated tag 推送 → REST 建 draft Release（`gh release create` 在本项目的 GraphQL 会返回 EOF）→ **只传 NSIS setup.exe**（MSI 不传）→ 置为已发布（`draft=false`）→ 核对资产 digest 与 `releases/latest` → **最后**提交 `updater.json`（仓库根，tracked）并 push `origin/master`（**老客户端读 master 的 raw 地址，安装包已公开并复核通过后再推清单，消除 404 空窗**）。末尾打印结构化终态：
-   ```
-   version=vX.Y.Z / tag=vX.Y.Z -> <sha> / release=<url> / asset=<name> size=<bytes>
-   digest=sha256:<hex> match=yes|no / latest=vX.Y.Z match=yes|no / status=PUBLISHED|FAILED
-   ```
-   **失败即非 0 退出**并打印 `stage=<步骤>`（`release` / `asset` / `publish` / `verify` 任一阶段失败都不会把 `updater.json` 推到 `origin/master`）；**只允许在 `master` 分支执行**（tag 打在 HEAD、清单必须进 master，其它分支直接中止）。幂等——重跑会按既有 tag / Release / 资产 digest / `origin/master` 清单签名跳过已完成步骤（清单除 `pub_date` 外没变化时沿用旧 `pub_date`）。但构建产物不可逐字节复现：**重建产物的签名或 digest 与已发布版本不一致时，脚本在推送 `updater.json` 前即中止、不 push 任何东西**——这种情况请 bump 版本号重发，而不是硬重跑。
-   `RELEASE_NOTES` 会写进 `updater.json` 的 `notes`（客户端更新弹窗文案），缺省为「🚀 应用有新版本发布啦！」。不带 `--publish` 时行为与历史一致（只构建），收尾打印手工步骤。
-5. 手工退路（`--publish` 不可用时逐条执行；签名私钥 `updater.key` 为 gitignored，**务必先发 Release 再推 `updater.json`**）：
-   - 确认版本提交已 push 到 `origin/master`，给该提交打 annotated tag，message = 版本号：
-     ```powershell
-     git tag -a v2.0.3 -m "v2.0.3"; git push origin v2.0.3
-     ```
-   - 建 draft Release、上传资产（**只传 NSIS setup.exe**，走 REST，别用 `gh release create`）并置为已发布：
-     ```powershell
-     $rel = gh api -X POST repos/ID-VerNe/gallery-culling/releases -f tag_name=v2.0.3 -f name=v2.0.3 -f body="$(Get-Content release-notes.md -Raw)" -F draft=true -F prerelease=false | ConvertFrom-Json
-     gh release upload v2.0.3 "src-tauri/target/release/bundle/nsis/gallery-culling_2.0.3_x64-setup.exe"
-     gh api -X PATCH "repos/ID-VerNe/gallery-culling/releases/$($rel.id)" -F draft=false
-     ```
-   - 核对 `gh api repos/ID-VerNe/gallery-culling/releases/latest` 已指向本版本且资产 digest 与本地一致。
-   - **最后**提交 `updater.json` 并 push 到 `master`（老客户端读 `master` 的 raw 地址，推上去即触发更新弹窗）。
+**发布脚本细节**：
+
+- **发版前必跑真窗口 e2e**：`scripts/release.mjs` 会先跑 `npm run e2e:ui`（ui-contract），**红则中止**、不产出 `updater.json`；确需跳过只能用 `SKIP_E2E=1` 并在发布输出留痕。
+- 签名构建 + 发布后半段（thin LTO 首编约 12 分钟）：自动发版/workflow 已封装；手工执行时先 `node scripts/release-version.mjs --apply` 写入时间戳版本并提交 push，再在 master 上跑 `node scripts/release.mjs --publish`（`RELEASE_NOTES` 会写进 `updater.json` 的 `notes`，缺省为「🚀 应用有新版本发布啦！」；不带 `--publish` 只构建）。
+- 构建之后自动接续：校验 `master` 分支与 `updater.json` 版本/远端签名 → 确认目标提交已在 `origin/master` 并打 annotated tag 推送 → REST 建 draft Release（`gh release create` 在本项目的 GraphQL 会返回 EOF）→ **只传 NSIS setup.exe**（MSI 不传）→ 置为已发布（`draft=false`）→ 核对资产 digest 与 `releases/latest` → **最后**提交 `updater.json`（仓库根，tracked）并 push `origin/master`。末尾打印结构化终态：
+  ```
+  version=<timestamp> / tag=v<timestamp> -> <sha> / release=<url> / asset=<name> size=<bytes>
+  digest=sha256:<hex> match=yes|no / latest=v<timestamp> match=yes|no / status=PUBLISHED|FAILED
+  ```
+  **失败即非 0 退出**并打印 `stage=<步骤>`（`release` / `asset` / `publish` / `verify` 任一阶段失败都不会把 `updater.json` 推到 `origin/master`）；**只允许在 `master` 分支执行**（tag 打在 HEAD、清单必须进 master，其它分支直接中止）。幂等——重跑会按既有 tag / Release / 资产 digest / `origin/master` 清单签名跳过已完成步骤（清单除 `pub_date` 外没变化时沿用旧 `pub_date`）。但构建产物不可逐字节复现：**重建产物的签名或 digest 与已发布版本不一致时，脚本在推送 `updater.json` 前即中止、不 push 任何东西**——这种情况请用新的时间戳版本重发（`release-version.mjs` 会避开已占用分钟），而不是硬重跑。
+- 手工退路（Actions 不可用）：签名私钥 `updater.key` 为 gitignored；手工建 Release 时 tag/文件名必须与当次时间戳版本一致（`v<version>`、`gallery-culling_<version>_x64-setup.exe`），**务必先发 Release 再推 `updater.json`**；发布后核对 `releases/latest` 指向与资产 digest。
 
 ## 6. 文档索引
 
@@ -248,6 +232,7 @@ npm run parity                             # CI 等价复跑：在被推送 sha 
 | `docs/PIPELINE.md` | 协作管线规范指针（权威源见 `PIPELINE_HOME/PIPELINE.md`） |
 | `docs/lumen-benchmark-2026-10-18.md` | 与 LUMEN 的 26 项能力对照矩阵（含「读法」与 10-19 更新行） |
 | `src-tauri/sidecar.lock.json` | `lumen-cli` 运行时下载引擎包与本地对照产物的版本/哈希锁文件（issue #73 / #75） |
+| `scripts/release-version.mjs` | 自动发版时间戳版本号（UTC+8 `yyyy.MMdd.HHmm` 去前导零；issue #328）的计算与三份 JSON 四处版本写入 |
 | `.handoffs/` | 交接文档 |
 | `e2e/README.md` | 真窗口 e2e 应用内驱动说明（`e2e/run-inapp.mjs` 全场景与断言期望表） |
 
