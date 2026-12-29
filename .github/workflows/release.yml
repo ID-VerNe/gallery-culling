@@ -1,0 +1,123 @@
+name: 自动发版
+
+# issue #314：学 abdm-rs 的「CI 自动构建 → 签名 → 建 Release → 传资产」形态，
+# 但保留本仓的 semver 攒批发版节奏与 Tauri updater 契约：
+# - 推 `v*` tag（tag 名必须 = v<tauri.conf.json 版本>，且指向 master 当前 HEAD）自动发版；
+# - workflow_dispatch：手动跑同一链路；dry_run=true 只演练 e2e + 构建 + 签名（不发布、不推清单）。
+# 发布动作全部复用 `node scripts/release.mjs --publish` 的幂等全链：
+# 真窗口 e2e → 构建签名 → tag 幂等 → REST 建 draft Release → 传 NSIS setup.exe →
+# draft=false → 复核 digest / releases/latest → 最后提交并 push updater.json 到 master。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '只演练（跑 e2e + 构建 + 签名，不建 Release、不推 updater.json）'
+        required: false
+        type: boolean
+        default: false
+      notes:
+        description: '更新弹窗文案（留空时取 annotated tag 注解，再空用脚本默认文案）'
+        required: false
+        type: string
+
+# 推 updater.json 到 master、建 Release / 传资产都要写权限；token 在 workflow 内使用。
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # tag 触发默认是 detached HEAD，而 `--publish` 只允许在 master 上跑；
+          # 统一检出 master，tag 与版本/HEAD 的一致性交给 release.mjs 的 validateTagRelease 校验。
+          ref: master
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: 安装前端依赖
+        run: npm ci
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+
+      - name: 组装发版说明
+        shell: pwsh
+        env:
+          DISPATCH_NOTES: ${{ inputs.notes }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # 版本号来自 tauri.conf.json（bump 走正常 PR，check-version-sync 钉死四处一致）；
+          # 不照抄 abdm-rs 的时间戳版本——Tauri updater 按 semver 比较，发版是攒批带 notes。
+          $conf = Get-Content 'src-tauri/tauri.conf.json' -Raw -Encoding utf8 | ConvertFrom-Json
+          $version = $conf.version
+          "tag=v$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          # 更新弹窗文案优先级：dispatch 输入 > annotated tag 注解 > 空（release.mjs 用默认文案）。
+          $notes = [string]$env:DISPATCH_NOTES
+          if (-not $notes.Trim()) {
+            $tagName = "v$version"
+            $tagRef = git tag --list $tagName
+            if ($tagRef) {
+              $tagNotes = (git tag -l --format='%(contents)' $tagName) -join "`n"
+              # 脚本自建的 annotated tag message 就是 tag 名本身，不当作文案。
+              if ($tagNotes.Trim() -and $tagNotes.Trim() -ne $tagName) { $notes = $tagNotes }
+            }
+          }
+          if ($notes.Trim()) {
+            Set-Content -Path 'release-notes.ci.txt' -Value $notes -Encoding utf8
+            Write-Host "已采用发版说明（$($notes.Length) 字符）"
+          } else {
+            Write-Host '未提供发版说明，使用 release.mjs 默认文案'
+          }
+
+      - name: 配置 git 身份（回写 updater.json 的提交作者）
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+      - name: 构建并发布（scripts/release.mjs）
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          DRY_RUN_INPUT: ${{ inputs.dry_run }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
+            throw '缺少仓库 secret TAURI_SIGNING_PRIVATE_KEY（updater.key 的内容）：无法为更新包签名。'
+          }
+          if (Test-Path 'release-notes.ci.txt') {
+            $env:RELEASE_NOTES = Get-Content -Raw -Encoding utf8 'release-notes.ci.txt'
+          }
+          $isDryRun = ([string]$env:DRY_RUN_INPUT).ToLower() -eq 'true'
+          if ($isDryRun) {
+            Write-Host '🧪 dry_run：只跑 e2e + 构建 + 签名，不建 Release、不回写 updater.json。'
+            node scripts/release.mjs
+          } else {
+            node scripts/release.mjs --publish
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

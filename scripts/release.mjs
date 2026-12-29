@@ -16,6 +16,10 @@ export const TAURI_BUILD_ARGS = ['run', 'tauri', 'build'];
 export const E2E_SKIP_ENV = 'SKIP_E2E';
 /** `--publish`：在构建之后接续「提交 / tag / Release / 资产 / 复核」全链（issue #83）。 */
 export const PUBLISH_FLAG = '--publish';
+/** CI（issue #314）：仓库 secret 注入的签名私钥 / 密码；本地仍可用 gitignored 的 updater.key。 */
+export const SIGNING_KEY_ENV = 'TAURI_SIGNING_PRIVATE_KEY';
+export const SIGNING_KEY_PASSWORD_ENV = 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD';
+export const GITHUB_ACTIONS_ENV = 'GITHUB_ACTIONS';
 
 const SEMVER_RE =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
@@ -50,6 +54,83 @@ export function validateCommitSha(sha, label = 'commitSha') {
     throw new Error(`❌ 非法 ${label} ${JSON.stringify(sha)}：必须为 7-40 位十六进制提交 SHA。`);
   }
   return sha;
+}
+
+/**
+ * 签名私钥来源决策（issue #314）：CI 的干净检出没有 gitignored 的 `updater.key`，
+ * 私钥由仓库 secret 注入的 `TAURI_SIGNING_PRIVATE_KEY` 环境变量提供。
+ *
+ * 口径：
+ * - env 非空 → 用 env（显式配置优先；本地同时有 updater.key 时也以 env 为准）；
+ * - 否则读本地 `updater.key`；
+ * - 都没有 → 空串 + `source: 'missing'`（保留历史「先警告再继续」的提示口径，由调用方打印）。
+ *
+ * 修复前这里只读本地文件，并把空串写进 `TAURI_SIGNING_PRIVATE_KEY` 覆盖 env——
+ * CI 即使配了 secret 也会拿空私钥去构建。
+ */
+export function resolveSigningKey({ rootDir, env = process.env } = {}) {
+  const envKey = String(env?.[SIGNING_KEY_ENV] ?? '').trim();
+  if (envKey) return { key: envKey, source: 'env' };
+  const keyPath = path.join(rootDir, 'updater.key');
+  if (fs.existsSync(keyPath)) {
+    return { key: fs.readFileSync(keyPath, 'utf8'), source: 'file' };
+  }
+  return { key: '', source: 'missing' };
+}
+
+/**
+ * CI tag 触发时的发版前置校验（issue #314）：
+ * - tag 名必须是 `v<tauri.conf.json 的版本>`——否则会拿着旧版本的 conf 重发旧版本；
+ * - tag 必须指向当前检出的 master HEAD——发布只针对 master 最新提交。
+ */
+export function validateTagRelease({ tag, version, tagSha, headSha }) {
+  const expected = `v${version}`;
+  if (tag !== expected) {
+    throw new Error(
+      `❌ tag ${tag || '（空）'} 与 tauri.conf.json 的版本 ${version} 不一致（期望 ${expected}）：` +
+        '先 bump 版本并提交到 master，再给该提交打 tag。',
+    );
+  }
+  if (!tagSha || !headSha || tagSha !== headSha) {
+    const shortTag = tagSha ? String(tagSha).slice(0, 7) : '（未知）';
+    const shortHead = headSha ? String(headSha).slice(0, 7) : '（未知）';
+    throw new Error(
+      `❌ tag ${tag} 指向 ${shortTag}，但 master HEAD 是 ${shortHead}：` +
+        '发布只允许基于 master 最新提交。\n' +
+        '下一步：把版本提交 push 到 master 后重打 tag（或删除远端 tag 后重推）。',
+    );
+  }
+  return { ok: true, tag: expected };
+}
+
+/**
+ * 仅当在 GitHub Actions 且事件是 tag push 时执行 tag/HEAD 校验（issue #314）。
+ *
+ * workflow 统一检出 master（避开 detached HEAD 让 `--publish` 的分支闸门误杀），
+ * 这里补齐「tag 名与版本一致、tag 指向 master HEAD」这一层；本地或 workflow_dispatch 跳过。
+ */
+export function assertCiTagRelease({
+  rootDir,
+  exec = execFileSync,
+  env = process.env,
+  version,
+} = {}) {
+  if (String(env?.[GITHUB_ACTIONS_ENV] || '').toLowerCase() !== 'true') return { skipped: true };
+  if (String(env?.GITHUB_REF_TYPE || '').toLowerCase() !== 'tag') return { skipped: true };
+  const tag = String(env?.GITHUB_REF_NAME || '').trim();
+  const read = (rev) => {
+    try {
+      return String(
+        exec('git', ['rev-parse', rev], { cwd: rootDir, encoding: 'utf8', shell: false }) ?? '',
+      ).trim();
+    } catch {
+      return '';
+    }
+  };
+  const tagSha = read(`refs/tags/${tag}^{commit}`);
+  const headSha = read('HEAD');
+  validateTagRelease({ tag, version, tagSha, headSha });
+  return { skipped: false, tag, sha: headSha };
 }
 
 /**
@@ -620,19 +701,28 @@ export async function main({
   const productName = tauriConf.productName || 'gallery-culling';
   console.log(`📦 当前打包版本: v${version}`);
 
+  // 1.5 CI tag 触发的前置校验（issue #314）：在 e2e / 构建之前失败，别拿错版本或错提交的 tag 白跑几十分钟。
+  const tagCheck = assertCiTagRelease({ rootDir, exec, env, version });
+  if (!tagCheck.skipped) {
+    console.log(`🏷️ CI tag 校验通过：${tagCheck.tag} → ${tagCheck.sha.slice(0, 7)}（master HEAD）`);
+  }
+
   // 2. e2e 闸门：必须在签名构建之前。失败即 throw，updater.json 不落盘、也不打包。
   const e2eGate = runE2eUiGate({ exec, rootDir, env });
 
-  // 3. 检查密钥文件
-  const keyPath = path.join(rootDir, 'updater.key');
-  if (!fs.existsSync(keyPath)) {
-    console.warn('⚠️ 警告: 未找到 updater.key 密钥文件！必须存在私钥才能为更新包签名。');
+  // 3. 检查密钥（issue #314）：CI 用仓库 secret 注入的 TAURI_SIGNING_PRIVATE_KEY，本地仍读 updater.key。
+  const { key: privateKey, source: keySource } = resolveSigningKey({ rootDir, env });
+  if (keySource === 'missing') {
+    console.warn(
+      '⚠️ 警告: 未找到 updater.key 密钥文件，也未提供 TAURI_SIGNING_PRIVATE_KEY 环境变量！必须存在私钥才能为更新包签名。',
+    );
+  } else if (keySource === 'env') {
+    console.log('🔑 使用环境变量 TAURI_SIGNING_PRIVATE_KEY 作为签名私钥。');
   }
 
   // 4. 执行 Tauri 构建 (带签名)
   console.log('🔨 正在执行 Tauri Build 构建应用，这可能需要几分钟...');
-  // 通过环境变量传入私钥内容
-  const privateKey = fs.existsSync(keyPath) ? fs.readFileSync(keyPath, 'utf8') : '';
+  // 通过环境变量传入私钥内容（不能再用空串覆盖调用方注入的 env key）
   // 用 npm 而不是 pnpm：项目已从 pnpm 迁到 npm（仓库里没有 pnpm-lock.yaml），
   // 用 pnpm 会按它自己的解析规则重装一遍依赖，与 node_modules 现状分叉。
   exec('npm', TAURI_BUILD_ARGS, {
@@ -641,7 +731,7 @@ export async function main({
     env: {
       ...env,
       TAURI_SIGNING_PRIVATE_KEY: privateKey,
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '',
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: env[SIGNING_KEY_PASSWORD_ENV] ?? '',
     },
     shell: process.platform === 'win32',
   });

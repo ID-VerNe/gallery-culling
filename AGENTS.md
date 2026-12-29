@@ -187,7 +187,15 @@ npm run parity                             # CI 等价复跑：在被推送 sha 
 - **逐个 `git add <file>`**，禁止 `git add .` / `-A` / 目录批量；提交前跑 `npm run gates`（见红线 1），push 前确认 `git status` 干净。
 - Commit message 里**禁止** `Co-Authored-By:` 行——`.githooks/commit-msg` 会直接拦下；同一钩子也校验首行格式。
 
-### 发布流程（v2.0.1/v2.0.3 实证）
+### 发布流程（v2.0.1/v2.0.3 实证；issue #314 起由 GitHub Actions 自动发版）
+
+> **自动发版（推荐，issue #314）**：在 `master` 上 bump 版本并 push 后，给该提交打 annotated tag 并推送即可（tag 名必须 = `v<tauri.conf.json 版本>` 且指向 master HEAD；tag 注解默认作为更新弹窗文案）：
+> ```powershell
+> git tag -a v2.0.21 -m "本次修复 ..."; git push origin v2.0.21
+> ```
+> `.github/workflows/release.yml` 在 `windows-latest` 上执行 `node scripts/release.mjs --publish`：真窗口 e2e → 构建签名（私钥来自仓库 secret `TAURI_SIGNING_PRIVATE_KEY` = 本地 `updater.key` 的内容；CI 无 `updater.key` 文件）→ 幂等 tag / Release / 只传 NSIS setup.exe / digest 与 latest 复核 → 最后提交并 push `updater.json` 到 master。也可 `gh workflow run release.yml` 手动触发（`-f dry_run=true` 只演练 e2e+构建+签名、不发布不推清单；`-f notes="..."` 覆盖文案）。不照抄 abdm-rs 的「push main 自动算时间戳版本」：本仓 updater 按 semver 比较、发版攒批带 notes，版本号仍手工 bump。
+>
+> 本地 `node scripts/release.mjs --publish` 仍可用（优先读 env `TAURI_SIGNING_PRIVATE_KEY`，否则读本地 `updater.key`）。
 
 > **发版前 sidecar 校验（issue #75）**：主安装包已不再打包 `lumen-cli`（改为运行时下载）；若本地 `src-tauri/binaries/lumen-cli/` 存在产物，`node scripts/prepare-sidecar.mjs` 必须打印「与锁文件一致」，不一致时**禁止发版**（避免把旧引擎误带入本地对照）；若本地无产物则脚本自动跳过放行。
 
