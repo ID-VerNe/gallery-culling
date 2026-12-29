@@ -161,8 +161,11 @@ describe('App —— 扫描会话防抖保存 (N-14b)', () => {
     mockStartup(null);
     const scanBtn = await scanCompleted();
 
-    // 进入对比视图
+    // 进入对比视图（SplitCompareViewport 为懒加载 chunk，fake timers 下显式等待动态 import 落定）
     fireEvent.click(screen.getByRole('button', { name: '双图对比 (快捷键 C)' }));
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
     await flush(1);
 
     // 把左图（DSC_1001）设为基准

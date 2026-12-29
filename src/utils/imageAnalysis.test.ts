@@ -4,10 +4,12 @@ import {
   analyzeImageHistogram,
   computeClippingCanvasSize,
   renderClippingOverlay,
+  resetImageAnalysisCaches,
   writeClippingMaskPixels,
 } from './imageAnalysis';
 
 afterEach(() => {
+  resetImageAnalysisCaches();
   vi.restoreAllMocks();
 });
 
@@ -186,5 +188,161 @@ describe('analyzeImageHistogram & renderClippingOverlay error handling', () => {
     });
     expect(ok).toBe(false);
     expect(clearRect).toHaveBeenCalledWith(0, 0, 100, 100);
+  });
+});
+
+describe('imageAnalysis scratch buffer reuse and shared filtered pixel cache', () => {
+  function makeMockCanvasContext() {
+    let appliedFilter = 'none';
+    const ctx = {
+      set filter(v: string) {
+        appliedFilter = v;
+      },
+      get filter() {
+        return appliedFilter;
+      },
+      drawImage: vi.fn(),
+      getImageData: vi.fn((_x: number, _y: number, w: number, h: number) => ({
+        data: new Uint8ClampedArray(w * h * 4).fill(255),
+        width: w,
+        height: h,
+      })),
+      createImageData: vi.fn((w: number, h: number) => ({
+        data: new Uint8ClampedArray(w * h * 4),
+        width: w,
+        height: h,
+      })),
+      putImageData: vi.fn(),
+      clearRect: vi.fn(),
+    };
+    return ctx;
+  }
+
+  function makeLoadedImage(src: string, width = 400, height = 300): HTMLImageElement {
+    const img = new Image();
+    img.src = src;
+    Object.defineProperty(img, 'complete', { value: true, configurable: true });
+    Object.defineProperty(img, 'naturalWidth', { value: width, configurable: true });
+    Object.defineProperty(img, 'naturalHeight', { value: height, configurable: true });
+    return img;
+  }
+
+  it('reuses scratch canvas and pooled output ImageData across repeated renderClippingOverlay calls', () => {
+    const ctx = makeMockCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      ctx as unknown as CanvasRenderingContext2D,
+    );
+
+    const outCanvasA = document.createElement('canvas');
+    const outCanvasB = document.createElement('canvas');
+    const origCreateElement = document.createElement.bind(document);
+    const createCanvasSpy = vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      return origCreateElement(tagName);
+    });
+
+    const imgLandscape = makeLoadedImage('https://example.com/land.jpg', 400, 300);
+    const imgPortrait = makeLoadedImage('https://example.com/port.jpg', 300, 400);
+
+    // 4 calls across two distinct aspect ratios (simulating dual panes)
+    expect(
+      renderClippingOverlay(outCanvasA, imgLandscape, {
+        showHighlights: true,
+        showShadows: true,
+        toneFilter: 'brightness(1.1)',
+      }),
+    ).toBe(true);
+    expect(
+      renderClippingOverlay(outCanvasB, imgPortrait, {
+        showHighlights: true,
+        showShadows: true,
+        toneFilter: 'brightness(1.1)',
+      }),
+    ).toBe(true);
+    expect(
+      renderClippingOverlay(outCanvasA, imgLandscape, {
+        showHighlights: true,
+        showShadows: false,
+        toneFilter: 'brightness(1.2)',
+      }),
+    ).toBe(true);
+    expect(
+      renderClippingOverlay(outCanvasB, imgPortrait, {
+        showHighlights: false,
+        showShadows: true,
+        toneFilter: 'brightness(1.2)',
+      }),
+    ).toBe(true);
+
+    const createdCanvases = createCanvasSpy.mock.calls.filter(([tag]) => tag === 'canvas').length;
+    // Only 1 module-level clipping scratch canvas created across all 4 redraws
+    expect(createdCanvases).toBe(1);
+    // Only 2 output ImageData buffers allocated (one per distinct dimension), then reused from pool
+    expect(ctx.createImageData).toHaveBeenCalledTimes(2);
+  });
+
+  it('shares cached filtered pixel samples between ClippingOverlayCanvas, BeforeAfter dual panes, and analyzeImageHistogram', () => {
+    const ctx = makeMockCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      ctx as unknown as CanvasRenderingContext2D,
+    );
+
+    const canvasBefore = document.createElement('canvas');
+    const canvasAfter = document.createElement('canvas');
+    const imgBefore = makeLoadedImage('https://example.com/shared.jpg', 400, 300);
+    const imgAfter = makeLoadedImage('https://example.com/shared.jpg', 400, 300);
+
+    // Pane 1 clipping overlay reads pixels once
+    expect(
+      renderClippingOverlay(canvasBefore, imgBefore, {
+        showHighlights: true,
+        showShadows: true,
+        toneFilter: 'none',
+        imageLoadToken: 1,
+      }),
+    ).toBe(true);
+    expect(ctx.getImageData).toHaveBeenCalledTimes(1);
+
+    // Pane 2 clipping overlay with identical src + toneFilter='none' hits cache (0 extra getImageData)
+    expect(
+      renderClippingOverlay(canvasAfter, imgAfter, {
+        showHighlights: true,
+        showShadows: true,
+        toneFilter: 'none',
+        imageLoadToken: 1,
+      }),
+    ).toBe(true);
+    expect(ctx.getImageData).toHaveBeenCalledTimes(1);
+
+    // Live histogram on same src + toneFilter='none' reuses cached clipping pixels via strided sampling
+    const hist = analyzeImageHistogram(imgAfter, {
+      toneFilter: 'none',
+      sampleSize: 64,
+      imageLoadToken: 1,
+    });
+    expect(hist).not.toBeNull();
+    expect(hist!.highlightClipPct).toBe(100);
+    expect(ctx.getImageData).toHaveBeenCalledTimes(1);
+
+    // Changing toneFilter misses cache and performs a fresh readback
+    expect(
+      renderClippingOverlay(canvasAfter, imgAfter, {
+        showHighlights: true,
+        showShadows: true,
+        toneFilter: 'brightness(1.3)',
+        imageLoadToken: 1,
+      }),
+    ).toBe(true);
+    expect(ctx.getImageData).toHaveBeenCalledTimes(2);
+
+    // Changing imageLoadToken on same imgElement invalidates old cached pixels
+    expect(
+      renderClippingOverlay(canvasAfter, imgAfter, {
+        showHighlights: true,
+        showShadows: true,
+        toneFilter: 'brightness(1.3)',
+        imageLoadToken: 2,
+      }),
+    ).toBe(true);
+    expect(ctx.getImageData).toHaveBeenCalledTimes(3);
   });
 });

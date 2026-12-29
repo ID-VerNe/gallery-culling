@@ -373,4 +373,50 @@ describe('性能：10k 组 × 3 词条', () => {
     }
     expect(best).toBeLessThan(50);
   });
+
+  it('WeakMap 缓存复用解析结果，并在不可变替换 PhotoGroupInfo 时反映最新字段', () => {
+    const original = group({
+      id: 'cache_test',
+      baseName: 'IMG_001',
+      label: 'Red',
+      raw: { name: 'IMG_001.ARW', extension: 'ARW', path: 'D:/Card1/IMG_001.ARW', size: 1, mtime: 0 },
+      exif: {
+        iso: 'ISO 1600',
+        aperture: 'f/2.8',
+        shutterSpeed: '1/1000',
+        focalLength: '85mm',
+        cameraMake: 'SONY',
+        cameraModel: 'ILCE-7M4',
+        lensModel: 'FE 85mm F1.4 GM',
+      },
+    });
+
+    const exifQuery = parseQuery('iso>=800 aperture<=2.8 focal>=50 shutter<=1/500');
+    const folderQuery = parseQuery('folder:card1 ext:arw camera:sony lens:85mm label:red');
+
+    // Repeated evaluation hits WeakMap cache with identical results
+    expect(matchesParsedQuery(original, exifQuery)).toBe(true);
+    expect(matchesParsedQuery(original, exifQuery)).toBe(true);
+    expect(matchesParsedQuery(original, folderQuery)).toBe(true);
+    expect(matchesParsedQuery(original, folderQuery)).toBe(true);
+
+    // Immutable replacement produces a new object identity -> WeakMap cache miss -> reflects new values
+    const updated: PhotoGroupInfo = {
+      ...original,
+      label: 'Blue',
+      raw: { name: 'IMG_001.NEF', extension: 'NEF', path: 'D:/Card2/IMG_001.NEF', size: 1, mtime: 0 },
+      exif: {
+        ...original.exif,
+        iso: 'ISO 200',
+        aperture: 'f/8',
+        focalLength: '24mm',
+      },
+    };
+
+    expect(matchesParsedQuery(updated, exifQuery)).toBe(false);
+    expect(matchesParsedQuery(updated, folderQuery)).toBe(false);
+    expect(matchesParsedQuery(updated, parseQuery('iso<=400 folder:card2 ext:nef label:blue'))).toBe(
+      true,
+    );
+  });
 });

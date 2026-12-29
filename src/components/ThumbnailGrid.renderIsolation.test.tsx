@@ -302,7 +302,7 @@ describe('Render isolation: zoom external store & memoized grid', () => {
     expect(document.querySelector('[data-testid="sidebar-tonal"]')).not.toBeNull();
     expect(document.querySelector('[data-testid="sidebar-grid"]')).not.toBeNull();
 
-    const exposureSlider = screen.getByRole('slider', { name: /曝光/ });
+    const exposureSlider = await screen.findByRole('slider', { name: /曝光/ });
 
     renderCounters.reset();
 

@@ -1,23 +1,61 @@
-import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef, lazy, Suspense } from 'react';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { FolderOpen } from 'lucide-react';
 import { TopBar } from './components/TopBar';
 import { ThumbnailGrid } from './components/ThumbnailGrid';
 import { PreviewViewport } from './components/PreviewViewport';
-import { BeforeAfterViewport } from './components/BeforeAfterViewport';
-import { SplitCompareViewport } from './components/SplitCompareViewport';
-import { TonalAdjuster } from './components/TonalAdjuster';
 import { BottomBar } from './components/BottomBar';
 import { PhotoContextMenu } from './components/PhotoContextMenu';
 import { normalizeExternalEditors } from './utils/externalEditors';
-import { BatchExportModal, type MovedFilesInfo } from './components/BatchExportModal';
-import { SettingsModal } from './components/SettingsModal';
-import { MetadataEditorModal } from './components/MetadataEditorModal';
-import { ShortcutHelpModal } from './components/ShortcutHelpModal';
-import { ConfirmDialog } from './components/ConfirmDialog';
-import { XmpConflictDialog } from './components/XmpConflictDialog';
-import { AlbumDialog, type AlbumSaveScope } from './components/AlbumDialog';
-import { LrcatDialog } from './components/LrcatDialog';
+import type { MovedFilesInfo } from './components/BatchExportModal';
+import type { AlbumSaveScope } from './components/AlbumDialog';
+import { applyBatchMetadataUpdate } from './utils/batchMetadataUpdate';
+
+const BeforeAfterViewport = lazy(() =>
+  import('./components/BeforeAfterViewport').then((m) => ({ default: m.BeforeAfterViewport })),
+);
+const SplitCompareViewport = lazy(() =>
+  import('./components/SplitCompareViewport').then((m) => ({ default: m.SplitCompareViewport })),
+);
+const TonalAdjuster = lazy(() =>
+  import('./components/TonalAdjuster').then((m) => ({ default: m.TonalAdjuster })),
+);
+const BatchExportModal = lazy(() =>
+  import('./components/BatchExportModal').then((m) => ({ default: m.BatchExportModal })),
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })),
+);
+const MetadataEditorModal = lazy(() =>
+  import('./components/MetadataEditorModal').then((m) => ({ default: m.MetadataEditorModal })),
+);
+const ShortcutHelpModal = lazy(() =>
+  import('./components/ShortcutHelpModal').then((m) => ({ default: m.ShortcutHelpModal })),
+);
+const ConfirmDialog = lazy(() =>
+  import('./components/ConfirmDialog').then((m) => ({ default: m.ConfirmDialog })),
+);
+const XmpConflictDialog = lazy(() =>
+  import('./components/XmpConflictDialog').then((m) => ({ default: m.XmpConflictDialog })),
+);
+const AlbumDialog = lazy(() =>
+  import('./components/AlbumDialog').then((m) => ({ default: m.AlbumDialog })),
+);
+const LrcatDialog = lazy(() =>
+  import('./components/LrcatDialog').then((m) => ({ default: m.LrcatDialog })),
+);
+
+/**
+ * 首次打开门控：关闭的弹窗启动时不挂载也不拉取 chunk；首次打开后保持挂载，
+ * 以便关闭时完整保留 Modal 内部的 150ms `MODAL_EXIT_MS` 退场淡出过渡。
+ */
+function useHasOpened(isOpen: boolean): boolean {
+  const [opened, setOpened] = useState(isOpen);
+  if (isOpen && !opened) {
+    setOpened(true);
+  }
+  return opened || isOpen;
+}
 import { ToastProvider, useToast } from './components/Toast';
 import { ShortcutPresetProvider } from './contexts/ShortcutPresetContext';
 import { TaskProgressBar } from './components/TaskProgressBar';
@@ -728,12 +766,15 @@ function AppShell() {
 
   /**
    * 保存范围：有可见多选就存可见选中，否则存当前筛选 —— 范围写在按钮上，不让用户猜。
+   * 仅在选片集弹窗打开时才计算目标集合，关闭态返回空数组避免每次渲染 O(N) 扫描。
    */
   const albumSaveScope: AlbumSaveScope = visibleSelectedIds.size > 0 ? 'selected' : 'filtered';
-  const albumSaveGroups =
-    albumSaveScope === 'selected'
+  const albumSaveGroups = useMemo(() => {
+    if (!isAlbumOpen) return [];
+    return albumSaveScope === 'selected'
       ? visibleGroups.filter((g) => visibleSelectedIds.has(g.id))
       : filteredGroups;
+  }, [isAlbumOpen, albumSaveScope, visibleGroups, visibleSelectedIds, filteredGroups]);
   /** 默认存到「当前目录旁边」，这样照片都在 album 目录下、相对路径生效。 */
   const albumDefaultPath = jpgFolder.trim()
     ? `${jpgFolder.trim().replace(/[\/]+$/, '')}.galleryalbum`
@@ -876,21 +917,7 @@ function AppShell() {
       aperture: string,
     ) => {
       setGroups((prev) =>
-        prev.map((g) => {
-          if (targetIds.includes(g.id)) {
-            return {
-              ...g,
-              hasXmp: true,
-              exif: {
-                ...g.exif,
-                lensModel: lensModel || g.exif?.lensModel,
-                focalLength: focalLength || g.exif?.focalLength,
-                aperture: aperture || g.exif?.aperture,
-              },
-            };
-          }
-          return g;
-        }),
+        applyBatchMetadataUpdate(prev, targetIds, lensModel, focalLength, aperture),
       );
     },
     [],
@@ -1065,6 +1092,29 @@ function AppShell() {
     [groups.length, filteredGroups.length, handleBrowseAuto, guardToneLeave, setFilterMode, recentFolders, handleSelectRecentFolder],
   );
 
+  // 只在查询用到相机参数时才统计缺 EXIF 张数；按 groups / queryParse 记忆化，
+  // 避免翻页/调色/多选等无关渲染重复扫描整个集合并分配临时数组。
+  const queryExifMissing = useMemo(() => {
+    if (!usesExifField(queryParse)) return 0;
+    let missing = 0;
+    for (let i = 0; i < groups.length; i++) {
+      if (!groups[i].exif) missing++;
+    }
+    return missing;
+  }, [groups, queryParse]);
+
+  const exportMounted = useHasOpened(isExportOpen);
+  const settingsMounted = useHasOpened(isSettingsOpen);
+  const metadataMounted = useHasOpened(isMetadataOpen);
+  const albumMounted = useHasOpened(isAlbumOpen);
+  const lrcatMounted = useHasOpened(isLrcatOpen);
+  const shortcutHelpMounted = useHasOpened(isShortcutHelpOpen);
+  const pendingBatchMounted = useHasOpened(pendingBatch !== null);
+  const pendingLeaveToneMounted = useHasOpened(pendingLeaveTone !== null);
+  const pendingConflictMounted = useHasOpened(pendingConflict !== null);
+  const xmpConflictMounted = useHasOpened(xmpRefresh.conflicts !== null);
+  const missingRecentMounted = useHasOpened(missingRecentEntry !== null);
+
   return (
     <ShortcutPresetProvider preset={shortcutPreset}>
     <div className="relative flex flex-col h-screen w-screen bg-background-base text-white overflow-hidden antialiased">
@@ -1190,45 +1240,49 @@ function AppShell() {
         )}
 
         {external.viewMode === 'before_after' && (
-          <BeforeAfterViewport
-            group={currentGroup}
-            tone={currentTone}
-            isHoldOriginal={isHoldOriginal}
-            onOpenLuminar={external.openLuminar}
-            onToggleTonalAdjuster={handleToggleTonalPanel}
-            isTonalPanelOpen={tonalPanelVisible}
-            isLuminarRunning={external.isLuminarRunning}
-            emptyState={viewportEmptyState}
-            lumenStatus={lumenStatus}
-            showHighlightClipping={showHighlightClipping}
-            showShadowClipping={showShadowClipping}
-            onHistogramSourceChange={setCompareHistogramSource}
-            pairSourceMode={pairSourceMode}
-            onPhotoContextMenu={handleViewportPhotoContextMenu}
-          />
+          <Suspense fallback={<div className="flex-1 bg-background-base" aria-hidden="true" />}>
+            <BeforeAfterViewport
+              group={currentGroup}
+              tone={currentTone}
+              isHoldOriginal={isHoldOriginal}
+              onOpenLuminar={external.openLuminar}
+              onToggleTonalAdjuster={handleToggleTonalPanel}
+              isTonalPanelOpen={tonalPanelVisible}
+              isLuminarRunning={external.isLuminarRunning}
+              emptyState={viewportEmptyState}
+              lumenStatus={lumenStatus}
+              showHighlightClipping={showHighlightClipping}
+              showShadowClipping={showShadowClipping}
+              onHistogramSourceChange={setCompareHistogramSource}
+              pairSourceMode={pairSourceMode}
+              onPhotoContextMenu={handleViewportPhotoContextMenu}
+            />
+          </Suspense>
         )}
 
         {external.viewMode === 'split' && (
-          <SplitCompareViewport
-            leftGroup={leftCompareGroup}
-            rightGroup={rightCompareGroup}
-            isLeftPinned={isLeftPinned}
-            isRightPinned={isRightPinned}
-            onTogglePinLeft={handleTogglePinLeft}
-            onTogglePinRight={handleTogglePinRight}
-            onSwap={handleSwapCompare}
-            lumenStatus={lumenStatus}
-            getTone={(g) => toneMap[g.id] || g.tone}
-            /* C7：对比视图补翻页入口，与单图一致 */
-            onPrev={guardedPrev}
-            onNext={guardedNext}
-            showHighlightClipping={showHighlightClipping}
-            showShadowClipping={showShadowClipping}
-            onHistogramSourceChange={setCompareHistogramSource}
-            zoomLockRef={zoomLockRef}
-            pairSourceMode={pairSourceMode}
-            onPhotoContextMenu={handleSplitPhotoContextMenu}
-          />
+          <Suspense fallback={<div className="flex-1 bg-background-base" aria-hidden="true" />}>
+            <SplitCompareViewport
+              leftGroup={leftCompareGroup}
+              rightGroup={rightCompareGroup}
+              isLeftPinned={isLeftPinned}
+              isRightPinned={isRightPinned}
+              onTogglePinLeft={handleTogglePinLeft}
+              onTogglePinRight={handleTogglePinRight}
+              onSwap={handleSwapCompare}
+              lumenStatus={lumenStatus}
+              getTone={(g) => toneMap[g.id] || g.tone}
+              /* C7：对比视图补翻页入口，与单图一致 */
+              onPrev={guardedPrev}
+              onNext={guardedNext}
+              showHighlightClipping={showHighlightClipping}
+              showShadowClipping={showShadowClipping}
+              onHistogramSourceChange={setCompareHistogramSource}
+              zoomLockRef={zoomLockRef}
+              pairSourceMode={pairSourceMode}
+              onPhotoContextMenu={handleSplitPhotoContextMenu}
+            />
+          </Suspense>
         )}        {/* Right Sidebar (Thumbnail Grid OR Tonal Adjuster) */}
         {/* PB-13：交叉淡入。容器相对定位，两面绝对叠放，opacity 过渡；退场面板
             在 EXIT_MS 内仍挂载并标 data-exiting，由 useSidebarCrossFade 管理。
@@ -1253,45 +1307,49 @@ function AppShell() {
                   className={layerClass}
                   aria-hidden={isExiting ? 'true' : undefined}
                 >
-                  <TonalAdjuster
-                    tone={currentTone || DEFAULT_TONE}
-                    onChange={handleUserToneChange}
-                    onReset={handleResetTone}
-                    onAuto={handleAutoTone}
-                    autoTonePending={isAutoToning}
-                    onSave={handleSaveTone}
-                    isSaving={isSavingTone}
-                    divergent={toneDivergent}
-                    masks={lumen.masks}
-                    onApplyMask={
-                      lumen.caps?.aiMasks && lumenAvailable
-                        ? handleApplyLumenMask
-                        : undefined
-                    }
-                    lumenPresets={lumen.caps?.presets ?? []}
-                    aiAvailable={lumen.caps?.aiMasks ?? false}
-                    /* 换照片（含箭头键切图，面板不卸载）时重置「已套用预设」显示 */
-                    photoId={currentGroup?.id}
-                    onApplyPreset={lumenAvailable ? handleApplyLumenPreset : undefined}
-                    onClose={closeTonePanel}
-                    dirty={toneDirty}
-                    autoSaveEnabled={isToneAutoSaveEnabled(settings)}
-                    autoSaveStatus={autoSaveStatus}
-                    autoSaveError={autoSaveError}
-                    toneTargetCount={toneBatch.toneTargetCount}
-                    onApplyToSelected={({ writeLumen }) =>
-                      void toneBatch.runApplyTone({ writeLumen })
-                    }
-                    applying={toneBatch.toneBatchProgress !== null}
-                    histogram={histogram}
-                    histogramStatus={histogramStatus}
-                    histogramPaneLabel={activeHistogramSource.paneLabel}
-                    histogramSource={activeHistogramSource.sourceBadge}
-                    showHighlightClipping={showHighlightClipping}
-                    showShadowClipping={showShadowClipping}
-                    onToggleHighlightClipping={handleToggleHighlightClipping}
-                    onToggleShadowClipping={handleToggleShadowClipping}
-                  />
+                  <Suspense
+                    fallback={<div className="h-full w-full bg-background-base" aria-hidden="true" />}
+                  >
+                    <TonalAdjuster
+                      tone={currentTone || DEFAULT_TONE}
+                      onChange={handleUserToneChange}
+                      onReset={handleResetTone}
+                      onAuto={handleAutoTone}
+                      autoTonePending={isAutoToning}
+                      onSave={handleSaveTone}
+                      isSaving={isSavingTone}
+                      divergent={toneDivergent}
+                      masks={lumen.masks}
+                      onApplyMask={
+                        lumen.caps?.aiMasks && lumenAvailable
+                          ? handleApplyLumenMask
+                          : undefined
+                      }
+                      lumenPresets={lumen.caps?.presets ?? []}
+                      aiAvailable={lumen.caps?.aiMasks ?? false}
+                      /* 换照片（含箭头键切图，面板不卸载）时重置「已套用预设」显示 */
+                      photoId={currentGroup?.id}
+                      onApplyPreset={lumenAvailable ? handleApplyLumenPreset : undefined}
+                      onClose={closeTonePanel}
+                      dirty={toneDirty}
+                      autoSaveEnabled={isToneAutoSaveEnabled(settings)}
+                      autoSaveStatus={autoSaveStatus}
+                      autoSaveError={autoSaveError}
+                      toneTargetCount={toneBatch.toneTargetCount}
+                      onApplyToSelected={({ writeLumen }) =>
+                        void toneBatch.runApplyTone({ writeLumen })
+                      }
+                      applying={toneBatch.toneBatchProgress !== null}
+                      histogram={histogram}
+                      histogramStatus={histogramStatus}
+                      histogramPaneLabel={activeHistogramSource.paneLabel}
+                      histogramSource={activeHistogramSource.sourceBadge}
+                      showHighlightClipping={showHighlightClipping}
+                      showShadowClipping={showShadowClipping}
+                      onToggleHighlightClipping={handleToggleHighlightClipping}
+                      onToggleShadowClipping={handleToggleShadowClipping}
+                    />
+                  </Suspense>
                 </div>
               );
             }
@@ -1314,12 +1372,7 @@ function AppShell() {
                   onSearchQueryChange={setGridSearch}
                   onFilterReset={handleFilterReset}
                   queryParse={queryParse}
-                  queryExifMissing={
-                    // 只在查询用到相机参数时才算 —— 否则一打开选片集就先提示
-                    // 「N 张没参数」，与用户当下要做的事无关。正常情况是 0
-                    // （后端读配对 JPG，0.14 ms/张），非 0 才值得说出来。
-                    usesExifField(queryParse) ? groups.filter((g) => !g.exif).length : 0
-                  }
+                  queryExifMissing={queryExifMissing}
                   onSearchOpenChange={handleSearchOpenChange}
                   totalLoaded={filteredGroups.length}
                   candidateId={rightCompareGroup?.id}
@@ -1458,171 +1511,215 @@ function AppShell() {
       />
 
       {/* Batch Export Modal */}
-      <BatchExportModal
-        isOpen={isExportOpen}
-        onClose={() => setIsExportOpen(false)}
-        groups={groups}
-        lumenStatus={toLumenGateStatus(lumenStatus)}
-        lumenDetail={lumenStatus.detail}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-        filterMode={filterMode}
-        queryParse={queryParse}
-        selectedIds={visibleSelectedIds}
-        onFilesMoved={handleFilesMoved}
-      />
+      {exportMounted && (
+        <Suspense fallback={null}>
+          <BatchExportModal
+            isOpen={isExportOpen}
+            onClose={() => setIsExportOpen(false)}
+            groups={groups}
+            lumenStatus={toLumenGateStatus(lumenStatus)}
+            lumenDetail={lumenStatus.detail}
+            onOpenSettings={() => setIsSettingsOpen(true)}
+            filterMode={filterMode}
+            queryParse={queryParse}
+            selectedIds={visibleSelectedIds}
+            onFilesMoved={handleFilesMoved}
+          />
+        </Suspense>
+      )}
 
       {/* Settings Modal */}
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        onSettingsSaved={applySettings}
-        lumenStatus={lumenStatus}
-        capabilities={lumen.caps}
-        onSyncRatings={lumenAvailable ? lumen.syncRatings : undefined}
-        savedLumenEnabled={settings?.lumenEnabled ?? false}
-        currentVersion={currentVersion}
-        updateCheckState={updateCheckState}
-        skippedVersion={skippedVersion}
-        onCheckUpdate={checkNow}
-        onRestoreSkipped={restoreSkipped}
-      />
+      {settingsMounted && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            isOpen={isSettingsOpen}
+            onClose={() => setIsSettingsOpen(false)}
+            onSettingsSaved={applySettings}
+            lumenStatus={lumenStatus}
+            capabilities={lumen.caps}
+            onSyncRatings={lumenAvailable ? lumen.syncRatings : undefined}
+            savedLumenEnabled={settings?.lumenEnabled ?? false}
+            currentVersion={currentVersion}
+            updateCheckState={updateCheckState}
+            skippedVersion={skippedVersion}
+            onCheckUpdate={checkNow}
+            onRestoreSkipped={restoreSkipped}
+          />
+        </Suspense>
+      )}
 
       {/* Manual Lens Metadata Editor Modal */}
-      <MetadataEditorModal
-        isOpen={isMetadataOpen}
-        onClose={() => setIsMetadataOpen(false)}
-        currentGroup={currentGroup}
-        filteredGroups={filteredGroups}
-        allGroups={groups}
-        onMetadataUpdated={handleMetadataUpdated}
-      />
+      {metadataMounted && (
+        <Suspense fallback={null}>
+          <MetadataEditorModal
+            isOpen={isMetadataOpen}
+            onClose={() => setIsMetadataOpen(false)}
+            currentGroup={currentGroup}
+            filteredGroups={filteredGroups}
+            allGroups={groups}
+            onMetadataUpdated={handleMetadataUpdated}
+          />
+        </Suspense>
+      )}
 
       {/* FR-10：选片集（存为 / 打开 / 缺失报告） */}
-      <AlbumDialog
-        isOpen={isAlbumOpen}
-        onClose={() => {
-          setIsAlbumOpen(false);
-          album.dismissError();
-        }}
-        totalCount={groups.length}
-        filteredCount={filteredGroups.length}
-        selectedCount={visibleSelectedIds.size}
-        saveScope={albumSaveScope}
-        albumPath={album.path}
-        saving={album.saving}
-        opening={album.opening}
-        report={album.report}
-        error={album.error}
-        onDismissError={album.dismissError}
-        onSave={() =>
-          void album.saveAs(toAlbumItems(albumSaveGroups), albumDefaultPath)
-        }
-        onOpen={() => void album.open()}
-        onDismissReport={album.dismissReport}
-      />
+      {albumMounted && (
+        <Suspense fallback={null}>
+          <AlbumDialog
+            isOpen={isAlbumOpen}
+            onClose={() => {
+              setIsAlbumOpen(false);
+              album.dismissError();
+            }}
+            totalCount={groups.length}
+            filteredCount={filteredGroups.length}
+            selectedCount={visibleSelectedIds.size}
+            saveScope={albumSaveScope}
+            albumPath={album.path}
+            saving={album.saving}
+            opening={album.opening}
+            report={album.report}
+            error={album.error}
+            onDismissError={album.dismissError}
+            onSave={() =>
+              void album.saveAs(toAlbumItems(albumSaveGroups), albumDefaultPath)
+            }
+            onOpen={() => void album.open()}
+            onDismissReport={album.dismissReport}
+          />
+        </Suspense>
+      )}
 
-      <LrcatDialog
-        isOpen={isLrcatOpen}
-        onClose={() => {
-          setIsLrcatOpen(false);
-          lrcat.dismiss();
-        }}
-        reading={lrcat.reading}
-        applying={lrcat.applying}
-        report={lrcat.report}
-        plan={lrcat.plan}
-        progress={lrcat.progress}
-        failures={lrcat.failures}
-        cancelling={lrcat.cancelling}
-        error={lrcat.error}
-        onDismissError={lrcat.dismissError}
-        onPick={() => void lrcat.pick()}
-        onApply={(overwrite) => void lrcat.apply(overwrite)}
-        onCancel={lrcat.cancel}
-      />
+      {lrcatMounted && (
+        <Suspense fallback={null}>
+          <LrcatDialog
+            isOpen={isLrcatOpen}
+            onClose={() => {
+              setIsLrcatOpen(false);
+              lrcat.dismiss();
+            }}
+            reading={lrcat.reading}
+            applying={lrcat.applying}
+            report={lrcat.report}
+            plan={lrcat.plan}
+            progress={lrcat.progress}
+            failures={lrcat.failures}
+            cancelling={lrcat.cancelling}
+            error={lrcat.error}
+            onDismissError={lrcat.dismissError}
+            onPick={() => void lrcat.pick()}
+            onApply={(overwrite) => void lrcat.apply(overwrite)}
+            onCancel={lrcat.cancel}
+          />
+        </Suspense>
+      )}
 
       {/* Keyboard & mouse reference */}
-      <ShortcutHelpModal
-        isOpen={isShortcutHelpOpen}
-        onClose={() => setIsShortcutHelpOpen(false)}
-        shortcutPreset={shortcutPreset}
-      />
+      {shortcutHelpMounted && (
+        <Suspense fallback={null}>
+          <ShortcutHelpModal
+            isOpen={isShortcutHelpOpen}
+            onClose={() => setIsShortcutHelpOpen(false)}
+            shortcutPreset={shortcutPreset}
+          />
+        </Suspense>
+      )}
 
       {updateDialog}
 
       {/* B1：批量写盘前的确认（≥2 张才进入这里，写盘不可轻易回退） */}
-      <ConfirmDialog
-        isOpen={pendingBatch !== null}
-        onClose={() => setPendingBatch(null)}
-        onConfirm={() => {
-          const action = pendingBatch;
-          setPendingBatch(null);
-          if (action) void runBatch(action);
-        }}
-        title="确认批量修改"
-        message={`${pendingBatchSummary}\n\n改动会立即写入每张照片的 XMP 侧边栏；整批算一步，可以一次撤销（Ctrl+Z）。`}
-        confirmLabel="写入 XMP"
-        cancelLabel="取消"
-        destructive={pendingBatch?.kind === 'clear'}
-      />
+      {pendingBatchMounted && (
+        <Suspense fallback={null}>
+          <ConfirmDialog
+            isOpen={pendingBatch !== null}
+            onClose={() => setPendingBatch(null)}
+            onConfirm={() => {
+              const action = pendingBatch;
+              setPendingBatch(null);
+              if (action) void runBatch(action);
+            }}
+            title="确认批量修改"
+            message={`${pendingBatchSummary}\n\n改动会立即写入每张照片的 XMP 侧边栏；整批算一步，可以一次撤销（Ctrl+Z）。`}
+            confirmLabel="写入 XMP"
+            cancelLabel="取消"
+            destructive={pendingBatch?.kind === 'clear'}
+          />
+        </Suspense>
+      )}
 
       {/* C3：调色未保存时离开（翻页/切换照片/关面板）需要二次确认 */}
-      <ConfirmDialog
-        isOpen={pendingLeaveTone !== null}
-        onClose={() => setPendingLeaveTone(null)}
-        onConfirm={() => {
-          const action = pendingLeaveTone;
-          setPendingLeaveTone(null);
-          action?.run();
-        }}
-        title="调色改动尚未保存"
-        message={
-          '当前照片的调色改动还没有保存到 XMP / 工程，离开后这些改动会丢失。\n\n是否放弃改动并继续？'
-        }
-        confirmLabel="放弃改动"
-        cancelLabel="继续编辑"
-        destructive
-      />
+      {pendingLeaveToneMounted && (
+        <Suspense fallback={null}>
+          <ConfirmDialog
+            isOpen={pendingLeaveTone !== null}
+            onClose={() => setPendingLeaveTone(null)}
+            onConfirm={() => {
+              const action = pendingLeaveTone;
+              setPendingLeaveTone(null);
+              action?.run();
+            }}
+            title="调色改动尚未保存"
+            message={
+              '当前照片的调色改动还没有保存到 XMP / 工程，离开后这些改动会丢失。\n\n是否放弃改动并继续？'
+            }
+            confirmLabel="放弃改动"
+            cancelLabel="继续编辑"
+            destructive
+          />
+        </Suspense>
+      )}
 
       {/* FR-04：撤销/重做前发现磁盘被别的程序改过 —— 不盲目覆盖 */}
-      <ConfirmDialog
-        isOpen={pendingConflict !== null}
-        onClose={dismissConflict}
-        onConfirm={() => void confirmConflict()}
-        title="磁盘内容已被其他程序修改"
-        message={conflictMessage(pendingConflict)}
-        confirmLabel={pendingConflict?.direction === 'redo' ? '仍要重做' : '仍要撤销'}
-        cancelLabel="取消"
-        destructive
-      />
+      {pendingConflictMounted && (
+        <Suspense fallback={null}>
+          <ConfirmDialog
+            isOpen={pendingConflict !== null}
+            onClose={dismissConflict}
+            onConfirm={() => void confirmConflict()}
+            title="磁盘内容已被其他程序修改"
+            message={conflictMessage(pendingConflict)}
+            confirmLabel={pendingConflict?.direction === 'redo' ? '仍要重做' : '仍要撤销'}
+            cancelLabel="取消"
+            destructive
+          />
+        </Suspense>
+      )}
 
       {/* FR-08：外部改了、本地也有未落盘的意图 —— 三选一，不自动覆盖 */}
-      <XmpConflictDialog
-        isOpen={xmpRefresh.conflicts !== null}
-        conflicts={xmpRefresh.conflicts ?? []}
-        busy={xmpRefresh.resolving}
-        onCancel={xmpRefresh.dismissConflicts}
-        onApply={(choices) => void xmpRefresh.resolveConflicts(choices)}
-      />
+      {xmpConflictMounted && (
+        <Suspense fallback={null}>
+          <XmpConflictDialog
+            isOpen={xmpRefresh.conflicts !== null}
+            conflicts={xmpRefresh.conflicts ?? []}
+            busy={xmpRefresh.resolving}
+            onCancel={xmpRefresh.dismissConflicts}
+            onApply={(choices) => void xmpRefresh.resolveConflicts(choices)}
+          />
+        </Suspense>
+      )}
 
       {/* 最近文件夹已不存在时提示移除失效记录 */}
-      <ConfirmDialog
-        isOpen={missingRecentEntry !== null}
-        onClose={() => setMissingRecentEntry(null)}
-        onConfirm={() => {
-          if (missingRecentEntry) removeRecentFolder(missingRecentEntry);
-          setMissingRecentEntry(null);
-        }}
-        title="移除失效的最近文件夹"
-        message={
-          missingRecentEntry
-            ? `文件夹「${missingRecentEntry.label}」（${missingRecentEntry.jpgFolder}）无法访问，可能已被移动或删除。\n\n是否将其从最近文件夹列表中移除？`
-            : ''
-        }
-        confirmLabel="移除记录"
-        cancelLabel="保留"
-        destructive
-      />
+      {missingRecentMounted && (
+        <Suspense fallback={null}>
+          <ConfirmDialog
+            isOpen={missingRecentEntry !== null}
+            onClose={() => setMissingRecentEntry(null)}
+            onConfirm={() => {
+              if (missingRecentEntry) removeRecentFolder(missingRecentEntry);
+              setMissingRecentEntry(null);
+            }}
+            title="移除失效的最近文件夹"
+            message={
+              missingRecentEntry
+                ? `文件夹「${missingRecentEntry.label}」（${missingRecentEntry.jpgFolder}）无法访问，可能已被移动或删除。\n\n是否将其从最近文件夹列表中移除？`
+                : ''
+            }
+            confirmLabel="移除记录"
+            cancelLabel="保留"
+            destructive
+          />
+        </Suspense>
+      )}
 
       {/* 全视口拖放遮罩：拖入悬停时立刻给出明确反馈 */}
       {isDragOver && (

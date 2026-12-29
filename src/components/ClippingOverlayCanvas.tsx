@@ -88,8 +88,8 @@ export const ClippingOverlayCanvas: React.FC<ClippingOverlayCanvasProps> = ({
     return () => ro.disconnect();
   }, [clippingActive, src, imageLoadToken, imgRef, syncOverlaySize]);
 
-  // 渲染高光/暗部溢出画布：切图、加载完成、按住 V 或开关切换时立即重绘；
-  // 连续拖动调色滑杆（仅 toneFilter 变化）时防抖 60ms，保持拖动顺滑。
+  // 渲染高光/暗部溢出画布：切图、加载完成、按住 V 或开关切换时合并到下一动画帧重绘；
+  // 连续拖动调色滑杆（仅 toneFilter 变化）时防抖 60ms 并同样合并进 rAF，保持拖动顺滑。
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!clippingActive || !src) {
@@ -97,7 +97,11 @@ export const ClippingOverlayCanvas: React.FC<ClippingOverlayCanvasProps> = ({
       return;
     }
 
+    let rafId: number | null = null;
+    let timerId: number | null = null;
+
     const renderNow = () => {
+      rafId = null;
       const targetCanvas = canvasRef.current;
       const img = imgRef.current;
       if (!targetCanvas || !img) return;
@@ -106,7 +110,13 @@ export const ClippingOverlayCanvas: React.FC<ClippingOverlayCanvasProps> = ({
         showHighlights,
         showShadows,
         maxDimension,
+        imageLoadToken,
       });
+    };
+
+    const scheduleFrame = () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(renderNow);
     };
 
     const immediateKey = `${photoId ?? ''}|${src}|${imageLoadToken}|${isHoldOriginal ? 'orig' : 'edit'}|${showHighlights ? 'h1' : 'h0'}|${showShadows ? 's1' : 's0'}`;
@@ -114,12 +124,18 @@ export const ClippingOverlayCanvas: React.FC<ClippingOverlayCanvasProps> = ({
     immediateKeyRef.current = immediateKey;
 
     if (isImmediate) {
-      renderNow();
-      return;
+      scheduleFrame();
+    } else {
+      timerId = window.setTimeout(() => {
+        timerId = null;
+        scheduleFrame();
+      }, HISTOGRAM_DEBOUNCE_MS);
     }
 
-    const timer = window.setTimeout(renderNow, HISTOGRAM_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
+    return () => {
+      if (timerId !== null) window.clearTimeout(timerId);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
   }, [
     clippingActive,
     src,

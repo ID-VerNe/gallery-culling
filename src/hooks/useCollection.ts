@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from '../components/Toast';
 import { countByFilter, matchesFilter } from '../utils/filterMatch';
 import { matchesParsedQuery, parseQuery } from '../utils/queryMatch';
@@ -57,22 +57,33 @@ export function useCollection() {
    */
   const queryParse = useMemo(() => parseQuery(gridSearch), [gridSearch]);
 
+  // 延迟宫格筛选计算，保持输入框字符回显与语法提示同步、不卡顿。
+  const deferredGridSearch = useDeferredValue(gridSearch);
+  const deferredQueryParse = useMemo(
+    () => (deferredGridSearch === gridSearch ? queryParse : parseQuery(deferredGridSearch)),
+    [deferredGridSearch, gridSearch, queryParse],
+  );
+
   // Search narrowing applied inside the filtered set.
   //
   // 裸词仍是文件名子串（`parseQuery` 把它变成 name/contains 词条），所以
   // 老用户的 `DSC0` 输入不需要改写就能继续工作。
   const filteredIndices = useMemo(() => {
-    // 只在**既无词条也无错误**时短路（空查询是最常见的路径，省一次 map）。
+    // 只在**既无词条也无错误**时短路（空查询是最常见的路径，省一次遍历）。
     // 有错误时不短路：与短路的行为等价（都是放行全部），但短路会让
     // `matchesParsedQuery` 的错误分支变成死代码 —— 未来改错误策略时没有
-    // 任何测试能守住它。多一次 map 换一条活路径，值得。
-    if (queryParse.terms.length === 0 && queryParse.errors.length === 0) {
+    // 任何测试能守住它。多一次遍历换一条活路径，值得。
+    if (deferredQueryParse.terms.length === 0 && deferredQueryParse.errors.length === 0) {
       return filteredGroups.map((_, i) => i);
     }
-    return filteredGroups
-      .map((g, i) => (matchesParsedQuery(g, queryParse) ? i : -1))
-      .filter((i) => i >= 0);
-  }, [filteredGroups, queryParse]);
+    const indices: number[] = [];
+    for (let i = 0; i < filteredGroups.length; i++) {
+      if (matchesParsedQuery(filteredGroups[i], deferredQueryParse)) {
+        indices.push(i);
+      }
+    }
+    return indices;
+  }, [filteredGroups, deferredQueryParse]);
 
   const visibleGroups = useMemo(
     () => filteredIndices.map((i) => filteredGroups[i]),
@@ -156,7 +167,7 @@ export function useCollection() {
   // Drop a selection that a new search no longer contains onto the first
   // visible item, so the counter and the highlight never disagree.
   useEffect(() => {
-    if (gridSearch.trim() && filteredIndices.length > 0) {
+    if (deferredGridSearch.trim() && filteredIndices.length > 0) {
       setSelectedIndex((prev) =>
         filteredIndices.includes(prev) ? prev : filteredIndices[0],
       );
@@ -167,7 +178,7 @@ export function useCollection() {
         filteredIndices.includes(prev) ? prev : filteredIndices[0],
       );
     }
-  }, [filteredIndices, gridSearch]);
+  }, [filteredIndices, deferredGridSearch]);
 
   const currentGroup = filteredGroups[selectedIndex] || undefined;
 

@@ -110,43 +110,15 @@ interface KeyboardShortcutsProps {
   shortcutPreset?: ShortcutPreset;
 }
 
-export function useKeyboardShortcuts({
-  onPrev,
-  onNext,
-  onRate,
-  onFlag,
-  onLabel,
-  onClear,
-  onOpenExternal,
-  onRevealInFileManager,
-  onToggleCompare,
-  onSwapCompare,
-  onTogglePinReference,
-  onPinLeft,
-  onPinRight,
-  onTogglePinCurrent,
-  onNotify,
-  onOpenMetadataModal,
-  onToggleBeforeAfter,
-  onToggleTonalPanel,
-  onToggleClipping,
-  onTogglePairSource,
-  onToggleOneToOne,
-  onToggleZoomLock,
-  onHoldOriginalStart,
-  onHoldOriginalEnd,
-  onFocusSearch,
-  onOpenShortcutHelp,
-  onOpenExport,
-  onUndo,
-  onRedo,
-  shortcutPreset = 'left_hand',
-}: KeyboardShortcutsProps) {
+export function useKeyboardShortcuts(props: KeyboardShortcutsProps) {
+  /** 最新回调与预设的 ref 镜像：全局监听只在挂载时注册一次，避免 AppShell 每次渲染解绑重绑。 */
+  const propsRef = useRef(props);
+  propsRef.current = props;
+
   /** 按住看原片（`V`，以及 Lightroom 方案下的 `\`）是否处于按住态 —— 供 blur / visibilitychange 复位兜底。 */
   const holdActiveRef = useRef(false);
 
   useEffect(() => {
-    const isLightroom = shortcutPreset === 'lightroom_classic';
     /**
      * True when a modal dialog owns the screen.
      *
@@ -190,6 +162,9 @@ export function useKeyboardShortcuts({
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      const p = propsRef.current;
+      const isLightroom = (p.shortcutPreset ?? 'left_hand') === 'lightroom_classic';
+
       // 1 模态对话框独占屏幕时，任何单键快捷键都失效（防止误改背后的照片）。
       if (isDialogOpen()) return;
 
@@ -208,10 +183,10 @@ export function useKeyboardShortcuts({
         !e.altKey;
       if (isHoldOriginalKey) {
         if (isFormControlOrEditing(el)) return;
-        if (!e.repeat && onHoldOriginalStart) {
+        if (!e.repeat && p.onHoldOriginalStart) {
           e.preventDefault();
           holdActiveRef.current = true;
-          onHoldOriginalStart();
+          p.onHoldOriginalStart();
         }
         return;
       }
@@ -237,9 +212,9 @@ export function useKeyboardShortcuts({
         e.shiftKey &&
         (e.key === 'z' || e.key === 'Z')
       ) {
-        if (onRedo) {
+        if (p.onRedo) {
           e.preventDefault();
-          onRedo();
+          p.onRedo();
         }
         return;
       }
@@ -252,9 +227,9 @@ export function useKeyboardShortcuts({
         !e.altKey &&
         (e.key === 'z' || e.key === 'Z')
       ) {
-        if (onUndo) {
+        if (p.onUndo) {
           e.preventDefault();
-          onUndo();
+          p.onUndo();
         }
         return;
       }
@@ -267,9 +242,9 @@ export function useKeyboardShortcuts({
         !e.altKey &&
         (e.key === 'e' || e.key === 'E')
       ) {
-        if (onOpenExport) {
+        if (p.onOpenExport) {
           e.preventDefault();
-          onOpenExport();
+          p.onOpenExport();
         }
         return;
       }
@@ -282,9 +257,9 @@ export function useKeyboardShortcuts({
         !e.shiftKey &&
         (e.key === 'r' || e.key === 'R')
       ) {
-        if (onRevealInFileManager) {
+        if (p.onRevealInFileManager) {
           e.preventDefault();
-          onRevealInFileManager();
+          p.onRevealInFileManager();
         }
         return;
       }
@@ -295,9 +270,9 @@ export function useKeyboardShortcuts({
       // 6.4 左手色标：Shift+1…5 = 红/黄/绿/蓝/紫（issue #61）。
       //     按物理键位判断（Shift+1 的 e.key 是 `!`）。右手 6–9 / Shift+6 已删除。
       if (e.shiftKey && LABEL_BY_DIGIT_CODE[e.code]) {
-        if (onLabel) {
+        if (p.onLabel) {
           e.preventDefault();
-          onLabel(LABEL_BY_DIGIT_CODE[e.code]);
+          p.onLabel(LABEL_BY_DIGIT_CODE[e.code]);
         }
         return;
       }
@@ -307,9 +282,9 @@ export function useKeyboardShortcuts({
       // 即使调用方没有接线 onFocusSearch，也必须在这里 return；否则 Ctrl+F
       // 会穿过第 6 步例外落进 `case 'f'`，误触「保留」。
       if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
-        if (onFocusSearch) {
+        if (p.onFocusSearch) {
           e.preventDefault();
-          onFocusSearch();
+          p.onFocusSearch();
         }
         return;
       }
@@ -330,13 +305,13 @@ export function useKeyboardShortcuts({
         if (e.repeat) return;
         if (isFocusInsideGrid()) return;
         if (e.shiftKey) {
-          if (onPinRight) {
+          if (p.onPinRight) {
             e.preventDefault();
-            onPinRight();
+            p.onPinRight();
           }
-        } else if (onPinLeft) {
+        } else if (p.onPinLeft) {
           e.preventDefault();
-          onPinLeft();
+          p.onPinLeft();
         }
         return;
       }
@@ -346,27 +321,27 @@ export function useKeyboardShortcuts({
       //       确保裸 R 仍正常走清除星级/旗标，J 仍正常走溢出叠加层。
       if (e.code === 'KeyR' && e.shiftKey) {
         if (e.repeat) return;
-        if (onTogglePairSource) {
+        if (p.onTogglePairSource) {
           e.preventDefault();
-          onTogglePairSource();
+          p.onTogglePairSource();
         }
         return;
       }
 
       // 6.8 F1 打开帮助；Lightroom 方案下额外支持 `?`（Shift+/）。
       if (e.key === 'F1' || (isLightroom && e.key === '?')) {
-        if (onOpenShortcutHelp) {
+        if (p.onOpenShortcutHelp) {
           e.preventDefault();
-          onOpenShortcutHelp();
+          p.onOpenShortcutHelp();
         }
         return;
       }
 
       // 6.9 Lightroom 方案下 `/` 聚焦宫格搜索（位于通用守卫之后，不劫持输入框）。
       if (isLightroom && e.key === '/' && !e.shiftKey) {
-        if (onFocusSearch) {
+        if (p.onFocusSearch) {
           e.preventDefault();
-          onFocusSearch();
+          p.onFocusSearch();
         }
         return;
       }
@@ -376,56 +351,56 @@ export function useKeyboardShortcuts({
         case 'a':
         case 'A':
           e.preventDefault();
-          onPrev();
+          p.onPrev();
           break;
         case 'd':
         case 'D':
           e.preventDefault();
-          onNext();
+          p.onNext();
           break;
         case 'ArrowLeft':
           if (isLightroom && !e.shiftKey) {
             e.preventDefault();
-            onPrev();
+            p.onPrev();
           }
           break;
         case 'ArrowRight':
           if (isLightroom && !e.shiftKey) {
             e.preventDefault();
-            onNext();
+            p.onNext();
           }
           break;
 
         // Rating: 1 to 5
         case '1':
           e.preventDefault();
-          onRate(1);
+          p.onRate(1);
           break;
         case '2':
           e.preventDefault();
-          onRate(2);
+          p.onRate(2);
           break;
         case '3':
           e.preventDefault();
-          onRate(3);
+          p.onRate(3);
           break;
         case '4':
           e.preventDefault();
-          onRate(4);
+          p.onRate(4);
           break;
         case '5':
           e.preventDefault();
-          onRate(5);
+          p.onRate(5);
           break;
         // 清除评级与旗标：默认 R；Lightroom 方案额外支持 U / 0。
         case 'r':
         case 'R':
           e.preventDefault();
           // B2：优先走合并后的单次清除（一次写盘）；未接线时保留旧的双回调。
-          if (onClear) onClear();
+          if (p.onClear) p.onClear();
           else {
-            onRate(0);
-            onFlag('none');
+            p.onRate(0);
+            p.onFlag('none');
           }
           break;
         case 'u':
@@ -433,10 +408,10 @@ export function useKeyboardShortcuts({
         case '0':
           if (isLightroom) {
             e.preventDefault();
-            if (onClear) onClear();
+            if (p.onClear) p.onClear();
             else {
-              onRate(0);
-              onFlag('none');
+              p.onRate(0);
+              p.onFlag('none');
             }
           }
           break;
@@ -445,19 +420,19 @@ export function useKeyboardShortcuts({
         case 'f':
         case 'F':
           e.preventDefault();
-          onFlag('pick');
+          p.onFlag('pick');
           break;
         case 'p':
         case 'P':
           if (isLightroom) {
             e.preventDefault();
-            onFlag('pick');
+            p.onFlag('pick');
           }
           break;
         case 'x':
         case 'X':
           e.preventDefault();
-          onFlag('reject');
+          p.onFlag('reject');
           break;
 
         // Lightroom 方案下的色标键 6-9（红 / 黄 / 绿 / 蓝）；左手方案默认不响应。
@@ -465,9 +440,9 @@ export function useKeyboardShortcuts({
         case '7':
         case '8':
         case '9':
-          if (isLightroom && !e.shiftKey && onLabel) {
+          if (isLightroom && !e.shiftKey && p.onLabel) {
             e.preventDefault();
-            onLabel(LIGHTROOM_LABEL_BY_KEY[e.key]);
+            p.onLabel(LIGHTROOM_LABEL_BY_KEY[e.key]);
           }
           break;
 
@@ -477,13 +452,13 @@ export function useKeyboardShortcuts({
         case 'Z':
           if (e.shiftKey) {
             if (e.repeat) break;
-            if (onToggleZoomLock) {
+            if (p.onToggleZoomLock) {
               e.preventDefault();
-              onToggleZoomLock();
+              p.onToggleZoomLock();
             }
-          } else if (onToggleOneToOne) {
+          } else if (p.onToggleOneToOne) {
             e.preventDefault();
-            onToggleOneToOne();
+            p.onToggleOneToOne();
           }
           break;
 
@@ -491,22 +466,22 @@ export function useKeyboardShortcuts({
         case 'w':
         case 'W':
           e.preventDefault();
-          onOpenExternal();
+          p.onOpenExternal();
           break;
 
         // View mode toggles
         case 'c':
         case 'C':
           e.preventDefault();
-          onToggleCompare();
+          p.onToggleCompare();
           break;
 
         // Compare Swap (S)
         case 's':
         case 'S':
-          if (onSwapCompare) {
+          if (p.onSwapCompare) {
             e.preventDefault();
-            onSwapCompare();
+            p.onSwapCompare();
           }
           break;
 
@@ -517,9 +492,9 @@ export function useKeyboardShortcuts({
         case 'B':
           if (e.repeat) break;
           if (isFocusInsideGrid()) break;
-          if (onTogglePinReference) {
+          if (p.onTogglePinReference) {
             e.preventDefault();
-            onTogglePinReference();
+            p.onTogglePinReference();
           }
           break;
 
@@ -531,22 +506,22 @@ export function useKeyboardShortcuts({
         // `Shift+Q` 仍是"钉右窗格"（见上面的 KeyQ 分支），语义与空格不同。
         case ' ':
           if (isFocusInsideGrid()) break;
-          if (onTogglePinCurrent) {
+          if (p.onTogglePinCurrent) {
             e.preventDefault();
             // SH-03：无论焦点停在宫格、按钮还是链接，失败都不该是静默的。
             // #35：但 no-op（无 currentGroup）并非失败，而是「什么都没发生」，
             // 此时必须闭嘴 —— 否则用户会以为基准变了。
-            const applied = onTogglePinCurrent();
-            if (applied !== false) onNotify?.('已切换对比基准。');
+            const applied = p.onTogglePinCurrent();
+            if (applied !== false) p.onNotify?.('已切换对比基准。');
           }
           break;
 
         // Metadata Editor（issue #61：G 替代右手 M）
         case 'g':
         case 'G':
-          if (onOpenMetadataModal) {
+          if (p.onOpenMetadataModal) {
             e.preventDefault();
-            onOpenMetadataModal();
+            p.onOpenMetadataModal();
           }
           break;
 
@@ -554,18 +529,18 @@ export function useKeyboardShortcuts({
         // 右手 Y 已删除）。
         case 't':
         case 'T':
-          if (onToggleBeforeAfter) {
+          if (p.onToggleBeforeAfter) {
             e.preventDefault();
-            onToggleBeforeAfter();
+            p.onToggleBeforeAfter();
           }
           break;
 
         // Tonal Adjuster Panel Toggle (E)
         case 'e':
         case 'E':
-          if (onToggleTonalPanel) {
+          if (p.onToggleTonalPanel) {
             e.preventDefault();
-            onToggleTonalPanel();
+            p.onToggleTonalPanel();
           }
           break;
 
@@ -573,9 +548,9 @@ export function useKeyboardShortcuts({
         case 'j':
         case 'J':
           if (e.repeat) break;
-          if (onToggleClipping) {
+          if (p.onToggleClipping) {
             e.preventDefault();
-            onToggleClipping();
+            p.onToggleClipping();
           }
           break;
 
@@ -585,6 +560,8 @@ export function useKeyboardShortcuts({
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
+      const p = propsRef.current;
+      const isLightroom = (p.shortcutPreset ?? 'left_hand') === 'lightroom_classic';
       const el = e.target as Element | null;
 
       // 按住 `V` 的复位必须早于 isDialogOpen 守卫（S-03）。按住期间若打开了
@@ -598,7 +575,7 @@ export function useKeyboardShortcuts({
         if (!holdActiveRef.current) return;
         e.preventDefault();
         holdActiveRef.current = false;
-        onHoldOriginalEnd?.();
+        p.onHoldOriginalEnd?.();
         return;
       }
 
@@ -611,7 +588,7 @@ export function useKeyboardShortcuts({
     const resetHold = () => {
       if (!holdActiveRef.current) return;
       holdActiveRef.current = false;
-      onHoldOriginalEnd?.();
+      propsRef.current.onHoldOriginalEnd?.();
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -624,35 +601,5 @@ export function useKeyboardShortcuts({
       window.removeEventListener('blur', resetHold);
       document.removeEventListener('visibilitychange', resetHold);
     };
-  }, [
-    onPrev,
-    onNext,
-    onRate,
-    onFlag,
-    onLabel,
-    onClear,
-    onOpenExternal,
-    onRevealInFileManager,
-    onToggleCompare,
-    onSwapCompare,
-    onTogglePinReference,
-    onPinLeft,
-    onPinRight,
-    onTogglePinCurrent,
-    onOpenMetadataModal,
-    onToggleBeforeAfter,
-    onToggleTonalPanel,
-    onToggleClipping,
-    onTogglePairSource,
-    onToggleOneToOne,
-    onToggleZoomLock,
-    onHoldOriginalStart,
-    onHoldOriginalEnd,
-    onFocusSearch,
-    onOpenShortcutHelp,
-    onOpenExport,
-    onUndo,
-    onRedo,
-    shortcutPreset,
-  ]);
+  }, []);
 }

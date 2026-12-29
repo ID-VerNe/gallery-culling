@@ -30,6 +30,7 @@ export interface HistogramData {
 export interface SampleImageOptions {
   sampleSize?: number;
   toneFilter?: string;
+  imageLoadToken?: number;
 }
 
 export interface ClippingOverlayOptions {
@@ -37,11 +38,133 @@ export interface ClippingOverlayOptions {
   showHighlights: boolean;
   showShadows: boolean;
   maxDimension?: number;
+  imageLoadToken?: number;
+}
+
+interface FilteredPixelCacheEntry {
+  imageData: ImageData;
+  width: number;
+  height: number;
+  kind: 'clipping' | 'histogram';
+}
+
+const MAX_OUTPUT_IMAGE_DATA_POOL = 4;
+const MAX_FILTERED_PIXEL_CACHE = 6;
+
+let histogramScratchCanvas: HTMLCanvasElement | null = null;
+let clippingScratchCanvas: HTMLCanvasElement | null = null;
+const outputImageDataPool = new Map<string, ImageData>();
+const filteredPixelCache = new Map<string, FilteredPixelCacheEntry>();
+let imgLastLoadToken = new WeakMap<HTMLImageElement, number>();
+
+/**
+ * 重置模块级离屏画布、输出 ImageData 池与过滤后像素缓存（供单元测试隔离用例）。
+ */
+export function resetImageAnalysisCaches(): void {
+  histogramScratchCanvas = null;
+  clippingScratchCanvas = null;
+  outputImageDataPool.clear();
+  filteredPixelCache.clear();
+  imgLastLoadToken = new WeakMap<HTMLImageElement, number>();
+}
+
+function normalizeToneFilter(toneFilter: string | undefined): string {
+  return toneFilter && toneFilter !== 'none' ? toneFilter : 'none';
+}
+
+function getHistogramScratchCanvas(size: number): HTMLCanvasElement {
+  if (!histogramScratchCanvas) {
+    histogramScratchCanvas = document.createElement('canvas');
+  }
+  if (histogramScratchCanvas.width !== size) histogramScratchCanvas.width = size;
+  if (histogramScratchCanvas.height !== size) histogramScratchCanvas.height = size;
+  return histogramScratchCanvas;
+}
+
+function getClippingScratchCanvas(width: number, height: number): HTMLCanvasElement {
+  if (!clippingScratchCanvas) {
+    clippingScratchCanvas = document.createElement('canvas');
+  }
+  if (clippingScratchCanvas.width !== width) clippingScratchCanvas.width = width;
+  if (clippingScratchCanvas.height !== height) clippingScratchCanvas.height = height;
+  return clippingScratchCanvas;
+}
+
+function getPooledOutputImageData(
+  outCtx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+): ImageData {
+  const key = `${width}x${height}`;
+  const existing = outputImageDataPool.get(key);
+  if (existing) {
+    outputImageDataPool.delete(key);
+    outputImageDataPool.set(key, existing);
+    return existing;
+  }
+  const created = outCtx.createImageData(width, height);
+  if (created) {
+    if (outputImageDataPool.size >= MAX_OUTPUT_IMAGE_DATA_POOL) {
+      const oldestKey = outputImageDataPool.keys().next().value;
+      if (oldestKey !== undefined) outputImageDataPool.delete(oldestKey);
+    }
+    outputImageDataPool.set(key, created);
+  }
+  return created;
+}
+
+function getFilteredCacheKey(
+  imgElement: HTMLImageElement,
+  toneFilter: string | undefined,
+  imageLoadToken: number | undefined,
+): string | null {
+  const src = imgElement.currentSrc || imgElement.src || '';
+  const nw = imgElement.naturalWidth;
+  const nh = imgElement.naturalHeight;
+  if (!src || nw <= 0 || nh <= 0) {
+    return null;
+  }
+  const effectiveFilter = normalizeToneFilter(toneFilter);
+  const key = `${src}|${nw}x${nh}|${effectiveFilter}`;
+
+  if (imageLoadToken !== undefined) {
+    const prevToken = imgLastLoadToken.get(imgElement);
+    if (prevToken !== undefined && prevToken !== imageLoadToken) {
+      // 同一 <img> 重载完成：清除该源对应的所有旧像素缓存，避免读到陈旧帧。
+      const sourcePrefix = `${src}|`;
+      for (const existingKey of Array.from(filteredPixelCache.keys())) {
+        if (existingKey.startsWith(sourcePrefix)) {
+          filteredPixelCache.delete(existingKey);
+        }
+      }
+    }
+    imgLastLoadToken.set(imgElement, imageLoadToken);
+  }
+
+  return key;
+}
+
+function readFilteredPixelCache(key: string): FilteredPixelCacheEntry | undefined {
+  const entry = filteredPixelCache.get(key);
+  if (!entry) return undefined;
+  filteredPixelCache.delete(key);
+  filteredPixelCache.set(key, entry);
+  return entry;
+}
+
+function writeFilteredPixelCache(key: string, entry: FilteredPixelCacheEntry): void {
+  if (filteredPixelCache.has(key)) {
+    filteredPixelCache.delete(key);
+  } else if (filteredPixelCache.size >= MAX_FILTERED_PIXEL_CACHE) {
+    const oldestKey = filteredPixelCache.keys().next().value;
+    if (oldestKey !== undefined) filteredPixelCache.delete(oldestKey);
+  }
+  filteredPixelCache.set(key, entry);
 }
 
 /**
  * 在受限分辨率的离屏 canvas 上采样图像像素，可选应用 CSS toneFilter。
- * 失败（图未加载 / 无 2d 上下文 / 跨源污染抛 SecurityError）返回 `null`。
+ * 复用模块级离屏画布；失败（图未加载 / 无 2d 上下文 / 跨源污染抛 SecurityError）返回 `null`。
  */
 export function sampleImagePixels(
   imgElement: HTMLImageElement,
@@ -54,22 +177,37 @@ export function sampleImagePixels(
     return null;
   }
 
+  const cacheKey = getFilteredCacheKey(imgElement, toneFilter, options.imageLoadToken);
+  if (cacheKey) {
+    const cached = readFilteredPixelCache(cacheKey);
+    if (cached && cached.width === sampleSize && cached.height === sampleSize) {
+      return cached.imageData;
+    }
+  }
+
   try {
-    const canvas = document.createElement('canvas');
-    canvas.width = sampleSize;
-    canvas.height = sampleSize;
+    const canvas = getHistogramScratchCanvas(sampleSize);
 
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return null;
 
-    if (toneFilter && toneFilter !== 'none') {
-      ctx.filter = toneFilter;
-    } else {
-      ctx.filter = 'none';
+    ctx.filter = normalizeToneFilter(toneFilter);
+    ctx.drawImage(imgElement, 0, 0, sampleSize, sampleSize);
+    const imageData = ctx.getImageData(0, 0, sampleSize, sampleSize);
+
+    if (cacheKey && imageData) {
+      const existing = filteredPixelCache.get(cacheKey);
+      if (!existing || existing.kind !== 'clipping') {
+        writeFilteredPixelCache(cacheKey, {
+          imageData,
+          width: sampleSize,
+          height: sampleSize,
+          kind: 'histogram',
+        });
+      }
     }
 
-    ctx.drawImage(imgElement, 0, 0, sampleSize, sampleSize);
-    return ctx.getImageData(0, 0, sampleSize, sampleSize);
+    return imageData;
   } catch (err) {
     console.warn('Failed to sample image pixels:', err);
     return null;
@@ -78,22 +216,29 @@ export function sampleImagePixels(
 
 /**
  * 纯函数：从 RGBA ImageData 计算 256-bin R / G / B / Rec. 709 亮度直方图及溢出百分比。
+ * 可选 `pixelStride`（默认 1）支持对高分辨率共享溢出缓存进行等步长抽样。
  */
-export function analyzeHistogramFromImageData(imageData: Pick<ImageData, 'data' | 'width' | 'height'>): HistogramData {
+export function analyzeHistogramFromImageData(
+  imageData: Pick<ImageData, 'data' | 'width' | 'height'>,
+  pixelStride = 1,
+): HistogramData {
   const data = imageData.data;
   const rBins = new Uint32Array(256);
   const gBins = new Uint32Array(256);
   const bBins = new Uint32Array(256);
   const lumaBins = new Uint32Array(256);
 
-  const totalPixels = Math.floor(data.length / 4);
+  const stride = Math.max(1, Math.floor(pixelStride));
+  const byteStep = stride * 4;
+  let totalPixels = 0;
   let highlightClipped = 0;
   let shadowClipped = 0;
 
-  for (let i = 0; i < data.length; i += 4) {
+  for (let i = 0; i + 3 < data.length; i += byteStep) {
     const r = data[i];
     const g = data[i + 1];
     const b = data[i + 2];
+    totalPixels++;
 
     rBins[r]++;
     gBins[g]++;
@@ -136,11 +281,27 @@ export function analyzeHistogramFromImageData(imageData: Pick<ImageData, 'data' 
 
 /**
  * 对预览 `<img>` 进行离屏采样并计算 RGB + 亮度直方图。
+ * 当溢出叠加层已为同一图像源与 `toneFilter` 采样过像素时，直接复用缓存并按步长抽样，
+ * 避免重复 GPU `getImageData` 回读。
  */
 export function analyzeImageHistogram(
   imgElement: HTMLImageElement,
   options: SampleImageOptions = {},
 ): HistogramData | null {
+  if (!imgElement) return null;
+
+  const sampleSize = Math.max(1, Math.round(options.sampleSize ?? DEFAULT_HISTOGRAM_SAMPLE_SIZE));
+  const cacheKey = getFilteredCacheKey(imgElement, options.toneFilter, options.imageLoadToken);
+  if (cacheKey) {
+    const cached = readFilteredPixelCache(cacheKey);
+    if (cached) {
+      const targetPixels = sampleSize * sampleSize;
+      const cachedPixels = Math.floor(cached.imageData.data.length / 4);
+      const stride = cachedPixels > targetPixels ? Math.max(1, Math.floor(cachedPixels / targetPixels)) : 1;
+      return analyzeHistogramFromImageData(cached.imageData, stride);
+    }
+  }
+
   const imageData = sampleImagePixels(imgElement, options);
   if (!imageData) return null;
   return analyzeHistogramFromImageData(imageData);
@@ -265,18 +426,36 @@ export function renderClippingOverlay(
   }
 
   try {
-    const scratch = document.createElement('canvas');
-    scratch.width = width;
-    scratch.height = height;
-    const scratchCtx = scratch.getContext('2d', { willReadFrequently: true });
-    if (!scratchCtx) {
-      clearClippingOverlay(canvas);
-      return false;
+    const cacheKey = getFilteredCacheKey(imgElement, toneFilter, options.imageLoadToken);
+    let srcImageData: ImageData | null = null;
+    if (cacheKey) {
+      const cached = readFilteredPixelCache(cacheKey);
+      if (cached && cached.width === width && cached.height === height) {
+        srcImageData = cached.imageData;
+      }
     }
 
-    scratchCtx.filter = toneFilter && toneFilter !== 'none' ? toneFilter : 'none';
-    scratchCtx.drawImage(imgElement, 0, 0, width, height);
-    const srcImageData = scratchCtx.getImageData(0, 0, width, height);
+    if (!srcImageData) {
+      const scratch = getClippingScratchCanvas(width, height);
+      const scratchCtx = scratch.getContext('2d', { willReadFrequently: true });
+      if (!scratchCtx) {
+        clearClippingOverlay(canvas);
+        return false;
+      }
+
+      scratchCtx.filter = normalizeToneFilter(toneFilter);
+      scratchCtx.drawImage(imgElement, 0, 0, width, height);
+      srcImageData = scratchCtx.getImageData(0, 0, width, height);
+
+      if (cacheKey && srcImageData) {
+        writeFilteredPixelCache(cacheKey, {
+          imageData: srcImageData,
+          width,
+          height,
+          kind: 'clipping',
+        });
+      }
+    }
 
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
@@ -284,7 +463,7 @@ export function renderClippingOverlay(
     const outCtx = canvas.getContext('2d');
     if (!outCtx) return false;
 
-    const outImageData = outCtx.createImageData(width, height);
+    const outImageData = getPooledOutputImageData(outCtx, width, height);
     writeClippingMaskPixels(srcImageData.data, outImageData.data, {
       showHighlights,
       showShadows,
