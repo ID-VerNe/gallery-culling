@@ -179,7 +179,6 @@ describe('useFolderScan —— 单目录自动识别', () => {
       totalCount: 3,
       jpgFolder: 'D:/shoot',
       rawFolder: '',
-      isViewerMode: false,
     });
     mockInvokeCommand('load_session_cmd', null);
 

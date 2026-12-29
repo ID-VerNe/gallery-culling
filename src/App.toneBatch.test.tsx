@@ -20,7 +20,6 @@ const scanResult: FolderScanResult = {
   totalCount: 3,
   jpgFolder: 'D:/shoot/JPG',
   rawFolder: 'D:/shoot/RAW',
-  isViewerMode: false,
 };
 
 const toneState: ToneState = {

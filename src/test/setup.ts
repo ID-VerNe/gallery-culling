@@ -107,12 +107,6 @@ const invokeSpy = vi.fn(async (command: string, args?: InvokeArgs) => {
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: invokeSpy,
   convertFileSrc: vi.fn((path: string) => `asset://localhost/${path}`),
-  convertFileSrc_: vi.fn(),
-}));
-
-vi.mock('@tauri-apps/api', () => ({
-  invoke: invokeSpy,
-  convertFileSrc: vi.fn((path: string) => `asset://localhost/${path}`),
 }));
 
 /* -------------------------------------------------------------------------- */

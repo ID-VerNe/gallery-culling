@@ -52,6 +52,19 @@ export function useAppSettings(onFoldersLoaded?: (s: AppSettings) => void) {
     setLumenRefreshToken((t) => t + 1);
   }, []);
 
+  /** 共享的设置更新与持久化逻辑：同步更新 ref/state 并静默捕获落库异常。 */
+  const updateAndPersistSettings = useCallback(
+    (updater: (current: AppSettings) => AppSettings, errorMessage: string) => {
+      const current = settingsRef.current;
+      if (!current) return;
+      const next = updater(current);
+      settingsRef.current = next;
+      setSettings(next);
+      api.saveSettings(next).catch((err) => console.error(errorMessage, err));
+    },
+    [],
+  );
+
   /**
    * 扫描结束后把本次用的目录记为下次默认值，并置顶写入最近文件夹（最多 10 条）。
    *
@@ -60,86 +73,67 @@ export function useAppSettings(onFoldersLoaded?: (s: AppSettings) => void) {
    */
   const persistFolders = useCallback(
     (jpg: string, raw: string, sortOrder: SortOrder, includeSubfolders?: boolean, sortDirection?: SortDirection) => {
-      const current = settingsRef.current;
-      if (!current) return;
-      const next: AppSettings = {
-        ...current,
-        defaultJpgFolder: jpg,
-        defaultRawFolder: raw,
-        sortOrder,
-        ...(includeSubfolders !== undefined ? { includeSubfolders } : {}),
-        ...(sortDirection !== undefined ? { sortDirection } : {}),
-        recentFolders: upsertRecentFolder(current.recentFolders, jpg, raw),
-      };
-      settingsRef.current = next;
-      setSettings(next);
-      api
-        .saveSettings(next)        .catch((err) => console.error('Failed to persist settings:', err));
+      updateAndPersistSettings(
+        (current) => ({
+          ...current,
+          defaultJpgFolder: jpg,
+          defaultRawFolder: raw,
+          sortOrder,
+          ...(includeSubfolders !== undefined ? { includeSubfolders } : {}),
+          ...(sortDirection !== undefined ? { sortDirection } : {}),
+          recentFolders: upsertRecentFolder(current.recentFolders, jpg, raw),
+        }),
+        'Failed to persist settings:',
+      );
     },
-    [],
+    [updateAndPersistSettings],
   );
 
   /** 切换顶栏「包含子目录」开关后立即持久化到 SQLite。 */
   const persistIncludeSubfolders = useCallback(
     (includeSubfolders: boolean) => {
-      const current = settingsRef.current;
-      if (!current) return;
-      const next: AppSettings = { ...current, includeSubfolders };
-      settingsRef.current = next;
-      setSettings(next);
-      api
-        .saveSettings(next)
-        .catch((err) => console.error('Failed to persist includeSubfolders:', err));
+      updateAndPersistSettings(
+        (current) => ({ ...current, includeSubfolders }),
+        'Failed to persist includeSubfolders:',
+      );
     },
-    [],
+    [updateAndPersistSettings],
   );
 
   /** 从最近文件夹历史中移除单条记录并持久化。 */
   const removeRecentFolder = useCallback(
     (entry: Pick<RecentFolderEntry, 'jpgFolder' | 'rawFolder'>) => {
-      const current = settingsRef.current;
-      if (!current) return;
-      const next: AppSettings = {
-        ...current,
-        recentFolders: removeRecentFolderEntry(current.recentFolders, entry),
-      };
-      settingsRef.current = next;
-      setSettings(next);
-      api
-        .saveSettings(next)
-        .catch((err) => console.error('Failed to persist recent folders:', err));
+      updateAndPersistSettings(
+        (current) => ({
+          ...current,
+          recentFolders: removeRecentFolderEntry(current.recentFolders, entry),
+        }),
+        'Failed to persist recent folders:',
+      );
     },
-    [],
+    [updateAndPersistSettings],
   );
 
   /** 清空最近文件夹历史并持久化。 */
   const clearRecentFolders = useCallback(() => {
-    const current = settingsRef.current;
-    if (!current) return;
-    const next: AppSettings = {
-      ...current,
-      recentFolders: [],
-    };
-    settingsRef.current = next;
-    setSettings(next);
-    api
-      .saveSettings(next)
-      .catch((err) => console.error('Failed to clear recent folders:', err));
-  }, []);
+    updateAndPersistSettings(
+      (current) => ({
+        ...current,
+        recentFolders: [],
+      }),
+      'Failed to clear recent folders:',
+    );
+  }, [updateAndPersistSettings]);
 
   /** 切换排序键/升降序时立即持久化，不改目录与最近文件夹。 */
   const persistSortPreference = useCallback(
     (sortOrder: SortOrder, sortDirection: SortDirection) => {
-      const current = settingsRef.current;
-      if (!current) return;
-      const next: AppSettings = { ...current, sortOrder, sortDirection };
-      settingsRef.current = next;
-      setSettings(next);
-      api
-        .saveSettings(next)
-        .catch((err) => console.error('Failed to persist sort preference:', err));
+      updateAndPersistSettings(
+        (current) => ({ ...current, sortOrder, sortDirection }),
+        'Failed to persist sort preference:',
+      );
     },
-    [],
+    [updateAndPersistSettings],
   );
 
   return {

@@ -101,7 +101,6 @@ export interface PhotoGroupInfo {
    */
   retouched: boolean;
   exif?: ExifData;
-  thumbnailPath?: string;
   /** 递归扫描时的相对子目录路径（如 `"Day1/CardA"`）；根目录平铺扫描时缺省。 */
   relativeDir?: string;
 }
@@ -452,7 +451,6 @@ export interface FolderScanResult {
   totalCount: number;
   jpgFolder: string;
   rawFolder: string;
-  isViewerMode: boolean;
 }
 
 /* -------------------------------------------------------------------------- */

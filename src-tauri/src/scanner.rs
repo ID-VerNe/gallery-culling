@@ -942,7 +942,6 @@ fn assemble_group(
         has_acr: group_has_acr,
         retouched,
         exif,
-        thumbnail_path: None,
         relative_dir,
     })
 }
@@ -1201,7 +1200,6 @@ fn scan_folders_inner(
         total_count,
         jpg_folder: jpg_folder.to_string(),
         raw_folder: raw_folder.unwrap_or("").to_string(),
-        is_viewer_mode,
     })
 }
 
@@ -2035,7 +2033,6 @@ mod tests {
 
         assert_eq!(res.total_count, 1);
         assert_eq!(res.groups[0].status, PhotoGroupStatus::Complete);
-        assert!(!res.is_viewer_mode);
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -2065,7 +2062,6 @@ mod tests {
         .expect("单目录扫描应成功");
 
         assert_eq!(res.total_count, 3, "同词干应合成一组，共 3 组");
-        assert!(!res.is_viewer_mode, "目录里有 RAW，不能按纯 JPG 视图处理");
 
         let by_name = |n: &str| {
             res.groups
@@ -2112,7 +2108,6 @@ mod tests {
         )
         .expect("单目录扫描应成功");
 
-        assert!(!res.is_viewer_mode, "纯 RAW 目录不是 JPG 视图");
         assert_eq!(res.total_count, 2);
         for g in &res.groups {
             assert_eq!(g.status, PhotoGroupStatus::RawOnly);

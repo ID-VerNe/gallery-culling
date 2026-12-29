@@ -59,7 +59,7 @@ interface PreviewViewportProps {
    * 只负责把 `Z` 映射过来。缩放状态属于视口，不能提到 App（否则双栏/前后
    * 对照各有一份，`Z` 该切哪个就说不清了）。
    */
-  oneToOneRef?: React.MutableRefObject<() => void>;
+  oneToOneRef?: React.RefObject<() => void>;
   /** 锁定缩放的触发通道：视口把 toggleZoomLock 注册进此 ref，供全局快捷键转发。 */
   zoomLockRef?: React.MutableRefObject<() => void>;
   /** 是否显示高光溢出警告（红色遮罩）。 */

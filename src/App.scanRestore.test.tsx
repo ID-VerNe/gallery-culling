@@ -28,7 +28,6 @@ const scanResult: FolderScanResult = {
   totalCount: allGroups.length,
   jpgFolder: 'D:/shoot/JPG',
   rawFolder: '',
-  isViewerMode: false,
 };
 
 /** 启动 mock；sortOrder 可指定（模拟本机库里保存过的排序），history 为会话索引。 */

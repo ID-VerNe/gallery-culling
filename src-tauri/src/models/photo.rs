@@ -72,7 +72,6 @@ pub struct PhotoGroupInfo {
     #[serde(default)]
     pub retouched: bool,
     pub exif: Option<ExifData>,
-    pub thumbnail_path: Option<String>,
     /// 递归扫描时照片所在的相对子目录路径（如 `"Day1/CardA"`）；根目录平铺扫描时为 `None`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relative_dir: Option<String>,
@@ -85,7 +84,6 @@ pub struct FolderScanResult {
     pub total_count: usize,
     pub jpg_folder: String,
     pub raw_folder: String,
-    pub is_viewer_mode: bool,
 }
 
 /// 单目录内容识别结果（#66）：只决定「这一目录当什么源用」，不参与配对口径。

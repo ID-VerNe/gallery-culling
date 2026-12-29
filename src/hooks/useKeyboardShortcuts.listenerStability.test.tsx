@@ -112,7 +112,6 @@ describe('useKeyboardShortcuts listener stability', () => {
       totalCount: groups.length,
       jpgFolder: 'D:/shoot/JPG',
       rawFolder: '',
-      isViewerMode: false,
     };
     mockInvokeCommand('get_settings_cmd', makeSettings());
     mockInvokeCommand('save_settings_cmd', true);

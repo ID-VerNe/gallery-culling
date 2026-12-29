@@ -1182,7 +1182,6 @@ mod tests {
             has_acr: false,
             retouched: false,
             exif: None,
-            thumbnail_path: None,
             relative_dir: None,
         }
     }

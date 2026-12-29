@@ -61,7 +61,7 @@ export const LensPresetPanel: React.FC<LensPresetPanelProps> = ({
     setPresetError(null);
   };
 
-  const handlePresetSubmit = async (event: React.FormEvent) => {
+  const handlePresetSubmit = async (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     const result = validateLensPresetDraft(presetDraft, presets, editingPresetIndex);
