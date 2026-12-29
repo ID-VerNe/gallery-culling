@@ -1607,3 +1607,11 @@ describe('release workflow —— 自动发版契约（issue #314 / #328）', ()
     expect(yml).not.toMatch(/不照抄 abdm-rs 的时间戳版本/);
   });
 });
+
+describe('tauri 打包目标契约（issue #330）', () => {
+  it('bundle.targets 仅 NSIS——MSI/WiX 的版本 major 上限 255，时间戳年份 2026 会直接打挂发版', () => {
+    const confPath = path.join(process.cwd(), 'src-tauri', 'tauri.conf.json');
+    const conf = JSON.parse(fs.readFileSync(confPath, 'utf8'));
+    expect(conf.bundle.targets).toEqual(['nsis']);
+  });
+});
