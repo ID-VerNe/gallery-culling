@@ -1,11 +1,11 @@
 {
-  "version": "v2.0.20",
-  "notes": "本次修复 Luminar AI 精修「应用」不回传：\n- Luminar 的成果实际写在原图目录；2.0.20 现在优先读取该 TIFF，再生成 JPEG 预览，Apply 后自动进入前后对照。\n- 同时修正插件参数槽与 TIFF 底稿，解决 2.0.19 画布空白、缩放 0% 的问题。\n- 已真机验证：Apply 生成 TIFF + JPG，宫格不新增预览组。\n如仍有异常，请把 Luminar 弹窗截图和原图路径发我。",
-  "pub_date": "2026-12-01T04:33:23.683Z",
+  "version": "v2.0.21",
+  "notes": "本次 2.0.21 带来一批交互、性能与稳定性更新：\n- 视口：新增 RAW / JPEG 源切换（含 1:1 细节与直方图联动）、持久缩放锁与光标锚定 1:1 放大镜；对比模式直方图与高光/暗部溢出同步，并新增 LUMEN 原图预览。\n- 选片与浏览：照片右键菜单、多编辑器打开与系统资源管理器定位；网格支持递归扫描子目录（开关持久化）、窗口拖放打开文件夹与最近文件夹历史、排序方向与扩展元数据排序键。\n- 导出：保留子目录结构、移动模式、选择范围与文件名模板；并行渲染导出提速；启动外部程序前校验照片路径。\n- 性能：扫描与选片集磁盘水合并行化、缩略图冷未命中单次解析 EXIF、前端缩略图 LIFO 队列与取消、前端代码分割与缓存优化。\n- 体验与无障碍：统一弹窗/提示交互与焦点管理、键盘导航与快捷键预设（含 Lightroom Classic 方案）、更清晰的焦点环。\n- 稳定性：撤销、XMP 刷新、lrcat、拖放、预览等多处可靠性修护；元数据批量写入返回结构化结果并支持取消重试。\n- 发版：发布链路迁移到 GitHub Actions 自动构建、签名并回写更新清单。\n如升级后仍遇到异常，请把操作步骤与截图发我。",
+  "pub_date": "2026-12-29T03:49:13.899Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSUk44QnMyVGNzNGhaWG5zZ3pXdk1QOXlJV3N5QSszcXVzQldTaEdBRWNxMHVhTVBodENoTDJJZTZJbmJNbkozaEdTQkRtQzFkQmROQUhES2MwWitiYmo5ZmJ4NzFid1FvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDk5NjAzCWZpbGU6Z2FsbGVyeS1jdWxsaW5nXzIuMC4yMF94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4wLjIwCkQyQ0YwQ0F4S3pPeFBXSzVObkhobU1TRFhBUDNPZEZFd3pyTHVmcGEzeFdqOFZBRjR6SjMwODI2ckpmd0c0WGw0UVUxR3hnV0JYOVdZYS94Q2w5QUF3PT0K",
-      "url": "https://github.com/ID-VerNe/gallery-culling/releases/download/v2.0.20/gallery-culling_2.0.20_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSUk44QnMyVGNzNHVwL1BoWm5SUUNtS3pSUlJ1bW5hR0RYNFQvOXk5cTBkNDJWQnU3VXZvVzVFaWJ6bkFNTVhCaVBvME10SUQ4bFdnMDl1eHM3d2xLOUdHUE5NeWprN0FvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTE2MTUzCWZpbGU6Z2FsbGVyeS1jdWxsaW5nXzIuMC4yMV94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4wLjIxCnhjQXdoSVZadVdmdnFxUWpGVE5GazdIbWZPV09BSTRCZElCNm1ydTgrZE1xUUw5NFdPYkhzYVNweFhiUUkzZTJxQ0ZZUlFaTWkzcW5TWTNZanhCdkFBPT0K",
+      "url": "https://github.com/ID-VerNe/gallery-culling/releases/download/v2.0.21/gallery-culling_2.0.21_x64-setup.exe"
     }
   }
 }
