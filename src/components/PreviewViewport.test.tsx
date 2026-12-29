@@ -215,7 +215,7 @@ describe('PreviewViewport —— 1:1 细节（FR-05）', () => {
   }
 
   function renderWithRef(group: PhotoGroupInfo, status?: LumenStatus) {
-    const ref = { current: () => {} } as React.MutableRefObject<() => void>;
+    const ref = { current: () => {} } as React.RefObject<() => void>;
     const { container } = render(
       <PreviewViewport
         group={group}

@@ -23,7 +23,6 @@ const scanResult: FolderScanResult = {
   totalCount: 1,
   jpgFolder: 'D:/shoot/JPG',
   rawFolder: '',
-  isViewerMode: false,
 };
 
 const lrcatResult: LrcatReadResult = {

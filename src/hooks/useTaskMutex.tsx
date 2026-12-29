@@ -85,7 +85,7 @@ export function TaskMutexProvider({ children }: { children: ReactNode }) {
   );
 
   return (
-    <TaskMutexContext.Provider value={api}>{children}</TaskMutexContext.Provider>
+    <TaskMutexContext value={api}>{children}</TaskMutexContext>
   );
 }
 

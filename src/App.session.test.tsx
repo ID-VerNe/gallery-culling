@@ -35,7 +35,6 @@ const scanResult: FolderScanResult = {
   totalCount: allGroups.length,
   jpgFolder: 'D:/shoot/JPG',
   rawFolder: '',
-  isViewerMode: false,
 };
 
 const toneState: ToneState = {

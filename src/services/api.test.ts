@@ -148,7 +148,6 @@ describe('probeFolder / scanFolders 递归参数透传', () => {
       totalCount: 0,
       jpgFolder: 'D:/shoot',
       rawFolder: '',
-      isViewerMode: true,
     });
   });
 

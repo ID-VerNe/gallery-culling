@@ -29,7 +29,6 @@ const scanResult: FolderScanResult = {
   totalCount: 1,
   jpgFolder: 'D:/shoot/JPG',
   rawFolder: '',
-  isViewerMode: false,
 };
 
 // issue #107：模块级 loader 跨用例存活 — 每用例从空缓存起测。

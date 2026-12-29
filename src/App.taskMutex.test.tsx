@@ -18,7 +18,6 @@ const scanResult: FolderScanResult = {
   totalCount: 3,
   jpgFolder: 'D:/shoot/JPG',
   rawFolder: '',
-  isViewerMode: false,
 };
 
 function mockStartup(overrides: { scan?: unknown } = {}) {

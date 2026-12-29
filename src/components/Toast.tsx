@@ -124,10 +124,10 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [dismissLatestError]);
 
   return (
-    <ToastContext.Provider value={api}>
+    <ToastContext value={api}>
       {children}
       <ToastRegion toasts={toasts} onDismiss={dismiss} />
-    </ToastContext.Provider>
+    </ToastContext>
   );
 };
 

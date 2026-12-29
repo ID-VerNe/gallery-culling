@@ -259,7 +259,6 @@ describe('App 集成 —— 窗口拖放与最近文件夹一键打开', () => {
       totalCount: 1,
       jpgFolder: 'D:/DropShoot',
       rawFolder: 'D:/DropShoot',
-      isViewerMode: false,
     };
     mockInvokeCommand('scan_folders_cmd', scanResult);
 
@@ -426,7 +425,6 @@ describe('App 集成 —— 窗口拖放与最近文件夹一键打开', () => {
       totalCount: 1,
       jpgFolder: 'D:/LoadedShoot',
       rawFolder: 'D:/LoadedShoot',
-      isViewerMode: false,
     });
 
     render(<App />);
