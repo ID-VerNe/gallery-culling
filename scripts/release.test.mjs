@@ -153,6 +153,9 @@ describe('输入校验 —— 非法 version / repo / releaseId / commitSha 在�
   it('validateVersion 只接受严格 semver', () => {
     expect(validateVersion('2.0.20')).toBe('2.0.20');
     expect(validateVersion('2.0.20-rc.1+build.5')).toBe('2.0.20-rc.1+build.5');
+    // issue #328：时间戳版本必须去前导零才是严格 semver。
+    expect(validateVersion('2026.1229.1205')).toBe('2026.1229.1205');
+    expect(() => validateVersion('2026.1229.041205')).toThrow(/非法版本号/);
     expect(() => validateVersion('v2.0.20')).toThrow(/非法版本号/);
     expect(() => validateVersion('2.0.20 && whoami')).toThrow(/非法版本号/);
     expect(() => validateVersion('')).toThrow(/非法版本号/);
@@ -1570,17 +1573,18 @@ describe('main —— 签名私钥 env 透传与 CI tag 前置校验（issue #31
   });
 });
 
-describe('release workflow —— 自动发版契约（issue #314）', () => {
+describe('release workflow —— 自动发版契约（issue #314 / #328）', () => {
   const workflowPath = path.join(process.cwd(), '.github', 'workflows', 'release.yml');
 
-  it('存在且由 tag 推送 + workflow_dispatch 触发，并具备写权限', () => {
+  it('存在且由 push master + workflow_dispatch 触发，并具备写权限', () => {
     expect(fs.existsSync(workflowPath)).toBe(true);
     const yml = fs.readFileSync(workflowPath, 'utf8');
-    expect(yml).toMatch(/on:\s*\n\s*push:\s*\n\s*tags:\s*\n\s*-\s*'v\*'/);
+    expect(yml).toMatch(/on:\s*\n\s*push:\s*\n\s*branches:\s*\[\s*master\s*\]/);
     expect(yml).toMatch(/workflow_dispatch:/);
     expect(yml).toMatch(/permissions:\s*\n\s*contents:\s*write/);
-    // 不照抄 abdm-rs 的 push main 自动发版：不允许分支推送触发。
-    expect(yml).not.toMatch(/branches:/);
+    // issue #328：不再要求手工 bump 后再推 tag 触发。
+    expect(yml).not.toMatch(/push:\s*\n\s*tags:/);
+    expect(yml).not.toMatch(/\n\s*-\s*'v\*'/);
     expect(yml).not.toMatch(/schedule:/);
   });
 
@@ -1594,5 +1598,12 @@ describe('release workflow —— 自动发版契约（issue #314）', () => {
     expect(yml).toMatch(/dry_run/);
     // 不允许在 CI 里跳过真窗口 e2e 闸门。
     expect(yml).not.toMatch(/SKIP_E2E/);
+  });
+
+  it('构建前调用 release-version.mjs 计算并写入 UTC+8 时间戳版本', () => {
+    const yml = fs.readFileSync(workflowPath, 'utf8');
+    expect(yml).toMatch(/node scripts\/release-version\.mjs --apply --github-output \$env:GITHUB_OUTPUT/);
+    // 发版说明不再依赖预置 tag 注解；dispatch notes 之外从上次 tag 以来的提交生成。
+    expect(yml).not.toMatch(/不照抄 abdm-rs 的时间戳版本/);
   });
 });
