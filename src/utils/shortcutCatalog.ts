@@ -66,7 +66,8 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { id: 'grid-extend-steps', keys: 'Shift + A / D', label: '宫格内从锚点逐张扩展选区' },
       { id: 'grid-focus-move', keys: 'Ctrl/⌘ + ↑ / ↓ / ← / →', label: '宫格内移动焦点而不改选区' },
       { id: 'grid-toggle-select', keys: '空格', label: '宫格内切换当前焦点照片选中（宫格外为设为基准）' },
-      { id: 'open-external', keys: 'W', label: '在 Photoshop / 默认程序中打开' },
+      { id: 'open-external', keys: 'W', label: '在外部编辑器 / 默认程序中打开' },
+      { id: 'reveal-in-finder', keys: 'Ctrl/⌘ + R', label: '在文件管理器中显示（Finder / 资源管理器）' },
     ],
   },
   {

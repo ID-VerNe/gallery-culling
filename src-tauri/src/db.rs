@@ -1,4 +1,6 @@
-use crate::models::{builtin_lens_presets, AppSettings, LensPreset, RecentFolderEntry};
+use crate::models::{
+    builtin_lens_presets, AppSettings, ExternalEditorProfile, LensPreset, RecentFolderEntry,
+};
 use rusqlite::{params, params_from_iter, Connection};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -54,6 +56,10 @@ pub(crate) fn settings_pairs(settings: &AppSettings) -> Vec<(&'static str, Strin
             "recent_folders",
             serde_json::to_string(&settings.recent_folders).unwrap_or_else(|_| "[]".to_string()),
         ),
+        (
+            "external_editors",
+            serde_json::to_string(&settings.external_editors).unwrap_or_else(|_| "[]".to_string()),
+        ),
     ]
 }
 
@@ -99,6 +105,11 @@ pub(crate) fn apply_setting(settings: &mut AppSettings, key: &str, value: &str) 
         "recent_folders" => {
             if let Ok(entries) = serde_json::from_str::<Vec<RecentFolderEntry>>(value) {
                 settings.recent_folders = entries;
+            }
+        }
+        "external_editors" => {
+            if let Ok(editors) = serde_json::from_str::<Vec<ExternalEditorProfile>>(value) {
+                settings.external_editors = editors;
             }
         }
         _ => {}
@@ -1462,7 +1473,8 @@ mod tests {
         );
         assert_eq!(map.get("recent_folders").map(String::as_str), Some("[]"));
         assert_eq!(map.get("sort_direction").map(String::as_str), Some("asc"));
-        assert_eq!(map.len(), 13);
+        assert_eq!(map.get("external_editors").map(String::as_str), Some("[]"));
+        assert_eq!(map.len(), 14);
     }
 
     #[test]
@@ -2067,7 +2079,7 @@ mod tests {
         s.sort_direction = "desc".to_string();
         let map: std::collections::HashMap<_, _> = settings_pairs(&s).into_iter().collect();
         assert_eq!(map.get("sort_direction").map(String::as_str), Some("desc"));
-        assert_eq!(map.len(), 13);
+        assert_eq!(map.len(), 14);
 
         let mut restored = AppSettings::default();
         for (k, v) in &map {
@@ -2112,5 +2124,39 @@ mod tests {
             assert_eq!(loaded2.sort_direction, "asc", "非星级老库缺方向键回落升序");
         }
         let _ = std::fs::remove_file(&dir);
+    }
+
+    #[test]
+    fn external_editors_roundtrip_and_corrupt_json_guard() {
+        let (db, path) = temp_db("external_editors_roundtrip");
+        assert!(db.load_settings().unwrap().external_editors.is_empty());
+
+        let mut s = AppSettings::default();
+        s.external_editors = vec![
+            ExternalEditorProfile {
+                id: "ps".to_string(),
+                name: "Adobe Photoshop".to_string(),
+                path: r"C:\Adobe\Photoshop.exe".to_string(),
+                is_default: true,
+            },
+            ExternalEditorProfile {
+                id: "lr".to_string(),
+                name: "Lightroom".to_string(),
+                path: r"C:\Adobe\Lightroom.exe".to_string(),
+                is_default: false,
+            },
+        ];
+        db.save_settings(&s).unwrap();
+
+        let mut loaded = db.load_settings().unwrap();
+        assert_eq!(loaded.external_editors, s.external_editors);
+
+        apply_setting(&mut loaded, "external_editors", "{not-valid-json");
+        assert_eq!(
+            loaded.external_editors, s.external_editors,
+            "损坏 JSON 不得覆盖已加载的外部编辑器列表"
+        );
+
+        let _ = std::fs::remove_file(&path);
     }
 }

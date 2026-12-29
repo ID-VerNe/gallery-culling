@@ -165,15 +165,28 @@ export const api = {
   },
 
   /**
-   * Open file in Photoshop
+   * Open one or more files in an external editor (Photoshop or configured editor profile)
    */
   openInPhotoshop: async (
-    filePath: string,
-    customPsPath?: string,
+    filePaths: string | string[],
+    editorPath?: string,
   ): Promise<boolean> => {
+    const paths = Array.isArray(filePaths) ? filePaths : [filePaths];
+    const normalizedEditor = editorPath?.trim() || null;
     return await invoke<boolean>('open_in_photoshop_cmd', {
+      filePath: paths.length === 1 ? paths[0] : null,
+      filePaths: paths,
+      customPsPath: normalizedEditor,
+      editorPath: normalizedEditor,
+    });
+  },
+
+  /**
+   * Reveal a file in the OS file manager (Finder / Explorer)
+   */
+  revealInFileManager: async (filePath: string): Promise<boolean> => {
+    return await invoke<boolean>('reveal_in_file_manager_cmd', {
       filePath,
-      customPsPath: customPsPath || null,
     });
   },
 

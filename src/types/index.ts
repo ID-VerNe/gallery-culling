@@ -114,10 +114,19 @@ export interface RecentFolderEntry {
   lastOpenedAt: number;
 }
 
+export interface ExternalEditorProfile {
+  id: string;
+  name: string;
+  path: string;
+  isDefault: boolean;
+}
+
 export interface AppSettings {
   defaultJpgFolder: string;
   defaultRawFolder: string;
   photoshopPath: string;
+  /** 外部编辑器配置列表（多编辑器切换与批量打开）。 */
+  externalEditors?: ExternalEditorProfile[];
   thumbnailWidth: number;
   sortOrder: SortOrder;
   sortDirection?: SortDirection;

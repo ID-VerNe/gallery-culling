@@ -43,6 +43,8 @@ interface KeyboardShortcutsProps {
    */
   onClear?: () => void;
   onOpenExternal: () => void;
+  /** 在系统文件管理器（Finder / 资源管理器）中定位当前照片，绑定 `Ctrl/Cmd+R`。 */
+  onRevealInFileManager?: () => void;
   onToggleCompare: () => void;
   onSwapCompare?: () => void;
   onTogglePinReference?: () => void;
@@ -116,6 +118,7 @@ export function useKeyboardShortcuts({
   onLabel,
   onClear,
   onOpenExternal,
+  onRevealInFileManager,
   onToggleCompare,
   onSwapCompare,
   onTogglePinReference,
@@ -267,6 +270,21 @@ export function useKeyboardShortcuts({
         if (onOpenExport) {
           e.preventDefault();
           onOpenExport();
+        }
+        return;
+      }
+
+      // 5.7 在系统文件管理器中显示当前照片：Ctrl/Cmd+R。
+      //     仅匹配 Ctrl/Cmd + R（不含 Shift/Alt），与裸 R（清除）和 Shift+R（切 JPG/RAW）严格隔离。
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        (e.key === 'r' || e.key === 'R')
+      ) {
+        if (onRevealInFileManager) {
+          e.preventDefault();
+          onRevealInFileManager();
         }
         return;
       }
@@ -614,6 +632,7 @@ export function useKeyboardShortcuts({
     onLabel,
     onClear,
     onOpenExternal,
+    onRevealInFileManager,
     onToggleCompare,
     onSwapCompare,
     onTogglePinReference,

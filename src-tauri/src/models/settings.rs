@@ -25,6 +25,15 @@ pub fn default_sort_direction() -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct ExternalEditorProfile {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub is_default: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct RecentFolderEntry {
     pub jpg_folder: String,
     pub raw_folder: String,
@@ -67,6 +76,9 @@ pub struct AppSettings {
     /// 最近打开的文件夹历史（最多 10 条，按最近打开时间倒序）。
     #[serde(default)]
     pub recent_folders: Vec<RecentFolderEntry>,
+    /// 自定义外部编辑器配置列表（多编辑器切换与默认编辑器）。
+    #[serde(default)]
+    pub external_editors: Vec<ExternalEditorProfile>,
 }
 
 impl Default for AppSettings {
@@ -86,6 +98,7 @@ impl Default for AppSettings {
             shortcut_preset: default_shortcut_preset(),
             include_subfolders: false,
             recent_folders: Vec::new(),
+            external_editors: Vec::new(),
         }
     }
 }

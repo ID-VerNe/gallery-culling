@@ -9,8 +9,14 @@ import {
   ToneAutoSaveSection,
   type UpdateCheckState,
 } from './SettingsSections';
-import { AppSettings, LumenCapabilities, LumenStatus } from '../types';
+import { AppSettings, ExternalEditorProfile, LumenCapabilities, LumenStatus } from '../types';
 import { api } from '../services/api';
+import {
+  areExternalEditorsEqual,
+  inferEditorNameFromPath,
+  normalizeExternalEditors,
+  syncLegacyPhotoshopPath,
+} from '../utils/externalEditors';
 import { resolveShortcutPreset } from '../utils/shortcutCatalog';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Modal, ModalFooterButton } from './Modal';
@@ -80,13 +86,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     api
       .getSettings()
       .then((s) => {
+        const externalEditors = normalizeExternalEditors(s.externalEditors, s.photoshopPath);
         const normalized: AppSettings = {
           ...s,
           shortcutPreset: resolveShortcutPreset(s),
+          externalEditors,
         };
         setSettings(normalized);
-        // 基线快照：AppSettings 字段全是原始类型，浅拷贝即可用于逐键比较。
-        loadedRef.current = { ...normalized };
+        loadedRef.current = {
+          ...normalized,
+          externalEditors: externalEditors.map((editor) => ({ ...editor })),
+        };
       })
       .catch((e) => {
         // D3：失败必须可重试 —— 不能永远停在「正在读取设置…」。
@@ -104,9 +114,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const isDirty =
     settings != null &&
     loadedRef.current != null &&
-    (Object.keys(settings) as (keyof AppSettings)[]).some(
-      (k) => settings[k] !== loadedRef.current![k],
-    );
+    (Object.keys(settings) as (keyof AppSettings)[]).some((k) => {
+      if (k === 'externalEditors') {
+        return !areExternalEditorsEqual(
+          settings.externalEditors,
+          loadedRef.current!.externalEditors,
+        );
+      }
+      return settings[k] !== loadedRef.current![k];
+    });
 
   /**
    * 所有关闭路径（取消 / X / Esc）都走这里：保存中禁止关闭，脏则先确认，未脏直接关。
@@ -118,15 +134,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     else onClose();
   };
 
-  const handleBrowsePhotoshop = async () => {
+  const handleBrowseEditor = async (editorId: string) => {
     if (!settings) return;
     const selected = await open({
       multiple: false,
-      title: '选择 Photoshop 可执行文件 (Photoshop.exe)',
+      title: '选择外部编辑器可执行文件',
       filters: [{ name: 'Executable', extensions: ['exe', 'app'] }],
     });
     if (typeof selected === 'string') {
-      setSettings({ ...settings, photoshopPath: selected });
+      const currentList = settings.externalEditors ?? [];
+      const updated: ExternalEditorProfile[] = currentList.map((editor) => {
+        if (editor.id !== editorId) return editor;
+        return {
+          ...editor,
+          path: selected,
+          name: editor.name.trim() ? editor.name : inferEditorNameFromPath(selected),
+        };
+      });
+      setSettings({
+        ...settings,
+        externalEditors: updated,
+        photoshopPath: syncLegacyPhotoshopPath(updated),
+      });
     }
   };
 
@@ -134,10 +163,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!settings) return;
     setModalAlert(null);
     const committedWidth = thumbnailCommitRef.current?.() ?? settings.thumbnailWidth;
-    const toSave: AppSettings =
-      committedWidth !== settings.thumbnailWidth
-        ? { ...settings, thumbnailWidth: committedWidth }
-        : settings;
+    const cleanedEditors = normalizeExternalEditors(settings.externalEditors, '');
+    const toSave: AppSettings = {
+      ...settings,
+      thumbnailWidth: committedWidth,
+      externalEditors: cleanedEditors,
+      photoshopPath: syncLegacyPhotoshopPath(cleanedEditors),
+    };
     setIsSaving(true);
     try {
       await api.saveSettings(toSave);
@@ -233,9 +265,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="border-t border-border-subtle" />
 
           <EditorPathSection
-            photoshopPath={settings.photoshopPath}
-            onChange={(v) => setSettings({ ...settings, photoshopPath: v })}
-            onBrowse={handleBrowsePhotoshop}
+            externalEditors={settings.externalEditors ?? []}
+            onChange={(externalEditors) =>
+              setSettings({
+                ...settings,
+                externalEditors,
+                photoshopPath: syncLegacyPhotoshopPath(externalEditors),
+              })
+            }
+            onBrowse={handleBrowseEditor}
           />
 
           <LumenSettingsSection
