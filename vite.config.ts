@@ -157,5 +157,30 @@ export default defineConfig({
     target: process.env.TAURI_ENV_PLATFORM == 'windows' ? 'chrome105' : 'safari13',
     minify: !process.env.TAURI_ENV_DEBUG ? 'esbuild' : false,
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/');
+          if (!normalized.includes('/node_modules/')) return undefined;
+          if (
+            normalized.includes('/node_modules/react/') ||
+            normalized.includes('/node_modules/react-dom/') ||
+            normalized.includes('/node_modules/scheduler/')
+          ) {
+            return 'vendor-react';
+          }
+          if (normalized.includes('/node_modules/@tanstack/')) {
+            return 'vendor-tanstack';
+          }
+          if (normalized.includes('/node_modules/@tauri-apps/')) {
+            return 'vendor-tauri';
+          }
+          if (normalized.includes('/node_modules/lucide-react/')) {
+            return 'vendor-lucide';
+          }
+          return undefined;
+        },
+      },
+    },
   },
 });

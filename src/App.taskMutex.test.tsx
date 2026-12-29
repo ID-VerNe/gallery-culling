@@ -56,7 +56,12 @@ describe('FR-09 —— 批量写盘进行中，导出被挡', () => {
 
     // 打开导出弹窗：候选非空、目录填好，唯一阻断原因就是互斥。
     fireEvent.click(screen.getByRole('button', { name: '批量挑选导出照片' }));
-    fireEvent.change(document.getElementById('export-target-folder')!, {
+    const targetFolderInput = await waitFor(() => {
+      const el = document.getElementById('export-target-folder');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    fireEvent.change(targetFolderInput, {
       target: { value: 'D:/out' },
     });
 

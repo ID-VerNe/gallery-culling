@@ -89,6 +89,7 @@ export function useHistogramAnalysis({
       const next = analyzeImageHistogram(imgElement, {
         toneFilter,
         sampleSize,
+        imageLoadToken,
       });
       if (!next) {
         setState({ histogram: null, status: 'unavailable' });

@@ -346,15 +346,56 @@ export function parseQuery(input: string): QueryParseResult {
   return { terms, errors, pending };
 }
 
-/** 组的全部文件路径（用于 folder / ext 判定）。 */
-function filePaths(g: PhotoGroupInfo): string[] {
-  return [g.raw?.path, g.jpg?.path, g.edited?.path].filter((p): p is string => !!p);
-}
-
 /** 父目录：兼容 `/` 与 `\` 两种分隔符。 */
 function parentDir(path: string): string {
   const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
   return cut > 0 ? path.slice(0, cut) : '';
+}
+
+interface CachedQueryFields {
+  baseNameLower?: string;
+  labelLower?: string;
+  cameraMakeLower?: string;
+  cameraModelLower?: string;
+  lensModelLower?: string;
+  extJpgLower?: string;
+  extRawLower?: string;
+  extEditedLower?: string;
+  dirJpgLower?: string;
+  dirRawLower?: string;
+  dirEditedLower?: string;
+  iso?: number | null;
+  aperture?: number | null;
+  shutter?: number | null;
+  focal?: number | null;
+}
+
+/**
+ * 按 PhotoGroupInfo 对象引用缓存惰性解析结果（WeakMap 自动随不可变更新回收）。
+ * 10k 张照片连续键入 EXIF / folder / ext 查询时，避免每次按键重复跑正则与分配临时数组。
+ */
+const groupFieldCache = new WeakMap<PhotoGroupInfo, CachedQueryFields>();
+
+function getCachedFields(g: PhotoGroupInfo): CachedQueryFields {
+  let cached = groupFieldCache.get(g);
+  if (!cached) {
+    cached = {};
+    groupFieldCache.set(g, cached);
+  }
+  return cached;
+}
+
+function getCachedNumericExif(
+  g: PhotoGroupInfo,
+  field: 'iso' | 'aperture' | 'shutter' | 'focal',
+  raw: string | undefined,
+): number | null {
+  const cached = getCachedFields(g);
+  const existing = cached[field];
+  if (existing !== undefined) return existing;
+  const parsed = raw ? parseFieldNumber(field, raw) : null;
+  cached[field] = parsed;
+  return parsed;
 }
 
 function compareNumber(actual: number, op: QueryOp, want: number): boolean {
@@ -376,20 +417,19 @@ function compareNumber(actual: number, op: QueryOp, want: number): boolean {
 
 /** EXIF 字符串字段的数值比较；缺字段或解析失败都算不命中（不抛错）。 */
 function compareExif(
-  field: QueryField,
+  g: PhotoGroupInfo,
+  field: 'iso' | 'aperture' | 'shutter' | 'focal',
   raw: string | undefined,
   op: QueryOp,
   want: number,
 ): boolean {
-  if (!raw) return false;
-  const n = parseFieldNumber(field, raw);
+  const n = getCachedNumericExif(g, field, raw);
   return n === null ? false : compareNumber(n, op, want);
 }
 
-function matchText(haystack: string, term: QueryTerm): boolean {
-  const h = haystack.toLowerCase();
+function matchLowerText(lowerHaystack: string, term: QueryTerm): boolean {
   const v = String(term.value);
-  return term.op === 'glob' ? cachedGlob(v).test(h) : h.includes(v);
+  return term.op === 'glob' ? cachedGlob(v).test(lowerHaystack) : lowerHaystack.includes(v);
 }
 
 function evalTerm(g: PhotoGroupInfo, term: QueryTerm): boolean {
@@ -402,22 +442,68 @@ function evalTerm(g: PhotoGroupInfo, term: QueryTerm): boolean {
 
     case 'label': {
       const want = term.value as string;
-      const have = (g.label || '').toLowerCase();
+      const cached = getCachedFields(g);
+      if (cached.labelLower === undefined) {
+        cached.labelLower = (g.label || '').toLowerCase();
+      }
       // `label:none` 是「没有色标」的显式写法：空串本身没法写进查询串。
-      return want === 'none' ? have === '' : have === want;
+      return want === 'none' ? cached.labelLower === '' : cached.labelLower === want;
     }
 
-    case 'name':
-      return matchText(g.baseName, term);
+    case 'name': {
+      const cached = getCachedFields(g);
+      if (cached.baseNameLower === undefined) {
+        cached.baseNameLower = g.baseName.toLowerCase();
+      }
+      return matchLowerText(cached.baseNameLower, term);
+    }
 
     case 'ext': {
       const want = term.value as string;
-      return [g.jpg, g.raw, g.edited].some((f) => f && f.extension.toLowerCase() === want);
+      const cached = getCachedFields(g);
+      if (g.jpg) {
+        if (cached.extJpgLower === undefined) {
+          cached.extJpgLower = g.jpg.extension.toLowerCase();
+        }
+        if (cached.extJpgLower === want) return true;
+      }
+      if (g.raw) {
+        if (cached.extRawLower === undefined) {
+          cached.extRawLower = g.raw.extension.toLowerCase();
+        }
+        if (cached.extRawLower === want) return true;
+      }
+      if (g.edited) {
+        if (cached.extEditedLower === undefined) {
+          cached.extEditedLower = g.edited.extension.toLowerCase();
+        }
+        if (cached.extEditedLower === want) return true;
+      }
+      return false;
     }
 
     case 'folder': {
       const want = term.value as string;
-      return filePaths(g).some((p) => parentDir(p).toLowerCase().includes(want));
+      const cached = getCachedFields(g);
+      if (g.raw?.path) {
+        if (cached.dirRawLower === undefined) {
+          cached.dirRawLower = parentDir(g.raw.path).toLowerCase();
+        }
+        if (cached.dirRawLower.includes(want)) return true;
+      }
+      if (g.jpg?.path) {
+        if (cached.dirJpgLower === undefined) {
+          cached.dirJpgLower = parentDir(g.jpg.path).toLowerCase();
+        }
+        if (cached.dirJpgLower.includes(want)) return true;
+      }
+      if (g.edited?.path) {
+        if (cached.dirEditedLower === undefined) {
+          cached.dirEditedLower = parentDir(g.edited.path).toLowerCase();
+        }
+        if (cached.dirEditedLower.includes(want)) return true;
+      }
+      return false;
     }
 
     case 'edited':
@@ -428,27 +514,37 @@ function evalTerm(g: PhotoGroupInfo, term: QueryTerm): boolean {
       return !!g.retouched;
 
     case 'iso':
-      return compareExif('iso', g.exif?.iso, term.op, term.value as number);
+      return compareExif(g, 'iso', g.exif?.iso, term.op, term.value as number);
 
     case 'aperture':
-      return compareExif('aperture', g.exif?.aperture, term.op, term.value as number);
+      return compareExif(g, 'aperture', g.exif?.aperture, term.op, term.value as number);
 
     case 'shutter':
-      return compareExif('shutter', g.exif?.shutterSpeed, term.op, term.value as number);
+      return compareExif(g, 'shutter', g.exif?.shutterSpeed, term.op, term.value as number);
 
     case 'focal':
-      return compareExif('focal', g.exif?.focalLength, term.op, term.value as number);
+      return compareExif(g, 'focal', g.exif?.focalLength, term.op, term.value as number);
 
     case 'camera': {
       const want = term.value as string;
-      const make = (g.exif?.cameraMake || '').toLowerCase();
-      const model = (g.exif?.cameraModel || '').toLowerCase();
-      return make.includes(want) || model.includes(want);
+      const cached = getCachedFields(g);
+      if (cached.cameraMakeLower === undefined) {
+        cached.cameraMakeLower = (g.exif?.cameraMake || '').toLowerCase();
+      }
+      if (cached.cameraMakeLower.includes(want)) return true;
+      if (cached.cameraModelLower === undefined) {
+        cached.cameraModelLower = (g.exif?.cameraModel || '').toLowerCase();
+      }
+      return cached.cameraModelLower.includes(want);
     }
 
     case 'lens': {
       const want = term.value as string;
-      return (g.exif?.lensModel || '').toLowerCase().includes(want);
+      const cached = getCachedFields(g);
+      if (cached.lensModelLower === undefined) {
+        cached.lensModelLower = (g.exif?.lensModel || '').toLowerCase();
+      }
+      return cached.lensModelLower.includes(want);
     }
 
     default:
