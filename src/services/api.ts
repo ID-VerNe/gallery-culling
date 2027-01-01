@@ -554,9 +554,10 @@ export const api = {
     });
   },
 
-  /** 统一调色读取：返回生效值 + 两个真值 + 是否分歧 */
-  getToneState: async (filePath: string): Promise<ToneState> => {
-    return await invoke<ToneState>('get_tone_state_cmd', { filePath });
+  /** 统一调色读取：返回生效值 + 两个真值 + 是否分歧（可选随同返回蒙版列表） */
+  getToneState: async (filePath: string, includeMasks?: boolean): Promise<ToneState> => {
+    const args = includeMasks === undefined ? { filePath } : { filePath, includeMasks };
+    return await invoke<ToneState>('get_tone_state_cmd', args);
   },
 
   /**

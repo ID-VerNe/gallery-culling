@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from '../services/api';
+import {
+  getSharedLumenPreviewLoader,
+  isAbortError,
+} from '../services/lumenPreviewLoader';
 import { LumenStatus } from '../types';
 import { PhotoGroupInfo } from '../types';
 
@@ -23,7 +26,7 @@ export interface UseLumenPreviewResult {
  *  - 有 JPG → 直接用 JPG，不请求；
  *  - 引擎不可用 / 未启用 → null；
  *  - 渲染失败或返回 previewPath=null → null（并计入 attempts，避免重试风暴）；
- *  - 切换照片立即作废旧结果（防串图）。
+ *  - 切换照片缓存未命中时立即作废旧结果（防串图），命中前端 LRU 缓存时零 IPC 同步返回。
  */
 export const useLumenPreview = (
   group: PhotoGroupInfo | undefined,
@@ -37,6 +40,7 @@ export const useLumenPreview = (
   const [failed, setFailed] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
   const attemptsRef = useRef(new Map<string, number>());
+  const isRetryRef = useRef(false);
 
   const groupId = group?.id;
   const hasJpg = Boolean(group?.jpg?.path);
@@ -46,14 +50,29 @@ export const useLumenPreview = (
   const attemptKey = groupId ? `${groupId}:${variant}` : undefined;
 
   useEffect(() => {
-    // 切图、切换变体或切回 JPG：立即作废旧结果
+    const immediate = isRetryRef.current;
+    isRetryRef.current = false;
+
+    if (!groupId || !attemptKey || (hasJpg && !preferRaw) || !available || !rawPath) {
+      setUrl(null);
+      setFailed(false);
+      setLoading(false);
+      return;
+    }
+
+    const loader = getSharedLumenPreviewLoader();
+    const cachedUrl = loader.getCached(rawPath, width, original);
+    if (cachedUrl !== undefined) {
+      setUrl(cachedUrl);
+      setFailed(false);
+      setLoading(false);
+      return;
+    }
+
+    // 切图、切换变体或缓存未命中：立即作废旧结果（防串图）
     setUrl(null);
     setFailed(false);
     setLoading(false);
-
-    if (!groupId || !attemptKey) return;
-    if (hasJpg && !preferRaw) return; // 默认 JPG 优先（速度优先，选片心智不变）
-    if (!available || !rawPath) return; // 引擎不可用 → 静默降级
 
     const attempts = attemptsRef.current;
     if ((attempts.get(attemptKey) ?? 0) >= MAX_ATTEMPTS) {
@@ -61,38 +80,42 @@ export const useLumenPreview = (
       return;
     }
 
-    let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
-    api
-      .getLumenPreview(rawPath, { width, original })
-      .then((res) => {
-        if (cancelled) return;
-        if (res.previewPath) {
-          setUrl(api.toAssetUrl(res.previewPath));
+    loader
+      .load(rawPath, width, original, { signal: controller.signal, immediate })
+      .then((resolvedUrl) => {
+        if (controller.signal.aborted) return;
+        if (resolvedUrl) {
+          setUrl(resolvedUrl);
         } else {
           attempts.set(attemptKey, (attempts.get(attemptKey) ?? 0) + 1);
           setFailed(true);
         }
       })
-      .catch(() => {
-        if (cancelled) return;
+      .catch((err) => {
+        if (controller.signal.aborted || isAbortError(err)) return;
         attempts.set(attemptKey, (attempts.get(attemptKey) ?? 0) + 1);
         setFailed(true);
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [groupId, attemptKey, hasJpg, preferRaw, available, rawPath, width, original, retryToken]);
 
   const retry = useCallback(() => {
     if (attemptKey) attemptsRef.current.delete(attemptKey);
+    if (rawPath) {
+      getSharedLumenPreviewLoader().invalidate(rawPath, width, original);
+    }
+    isRetryRef.current = true;
     setFailed(false);
     setRetryToken((n) => n + 1);
-  }, [attemptKey]);
+  }, [attemptKey, rawPath, width, original]);
 
   // UX-31：attemptsRef 只增不删 —— MAX_ATTEMPTS 只是阻止同一张反复重试，
   // 但 Map 每浏览一张新照片就多一个条目。万张规模的浏览会话会让它无界增长，

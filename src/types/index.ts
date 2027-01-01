@@ -230,6 +230,8 @@ export interface ToneState {
   /** 两侧不一致 —— UI 必须提示，绝不静默取舍 */
   divergent: boolean;
   lumenAvailable: boolean;
+  /** `includeMasks=true` 时随同返回的工程 AI 蒙版列表 */
+  masks?: LumenMask[];
 }
 
 /** 评级同步结果：写回了什么、跳过什么、哪里冲突（冲突绝不自动覆盖） */

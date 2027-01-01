@@ -12,9 +12,16 @@
  *    "不该发请求""不该重试成风暴"这类负向断言。
  */
 import '@testing-library/jest-dom/vitest';
-import { afterEach, beforeEach, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, vi } from 'vitest';
 import { cleanup } from '@testing-library/react';
 import { normalizeDir } from '../utils/pathNormalize';
+
+let resetLumenPreviewLoader: (() => void) | null = null;
+beforeAll(async () => {
+  ({ resetLumenPreviewLoaderForTest: resetLumenPreviewLoader } = await import(
+    '../services/lumenPreviewLoader'
+  ));
+});
 
 /* -------------------------------------------------------------------------- */
 /* invoke: 命令名 -> 返回值 / 抛出                                              */
@@ -309,6 +316,7 @@ export function resetInvokeMocks(): void {
   sessionMemory.clear();
   resetMockEvents();
   resetMockWindow();
+  resetLumenPreviewLoader?.();
 }
 
 /* -------------------------------------------------------------------------- */

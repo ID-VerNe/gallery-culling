@@ -13,7 +13,7 @@ use super::mcp::McpClient;
 use super::status::{lumen_status_from, lumen_status_with_error, query_version, LumenStatus};
 use super::tools::{mask_changes, project_masks, tool_to_command_id};
 use super::tone::recipe_to_tone;
-use super::transport::{ProcessTransport, MAX_RESTARTS};
+use super::transport::{ProcessTransport, EXPORT_TIMEOUT, MAX_RESTARTS};
 use super::LumenError;
 
 /// A 通道常驻运行时：spawn 一次、握手、复用；失败自动降级 B 通道。
@@ -222,6 +222,65 @@ impl LumenRuntime {
             })
     }
 
+    /// 读回落盘工程的完整状态（`.lumen` 存在快路径 → A 通道常驻 MCP `get_edits` → B 通道 `edit.get` 兜底）。
+    ///
+    /// - 同名 `.lumen` 工程不存在时零 MCP、零子进程，直接返回 `None`；
+    /// - 存在时优先复用常驻 `McpClient` 调 `"get_edits"`，仅在常驻通道不可用或失败时降级单发 `run_lumen`。
+    pub(crate) fn read_project_state(&self, exe: &Path, photo: &str) -> Option<Value> {
+        if !Path::new(photo).with_extension("lumen").exists() {
+            return None;
+        }
+        let args = serde_json::json!({ "path": photo, "full": true });
+        match self.read_project_state_via_mcp(exe, &args) {
+            Ok(v) => Some(v),
+            Err(_) => run_lumen(exe, "edit.get", &args).ok(),
+        }
+    }
+
+    fn read_project_state_via_mcp(&self, exe: &Path, args: &Value) -> Result<Value, LumenError> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| LumenError::Io("运行时锁中毒".to_string()))?;
+        if guard.failures >= MAX_RESTARTS {
+            return Err(LumenError::Timeout);
+        }
+        if guard.client.is_none() {
+            let spawn_res = (|| {
+                let transport = ProcessTransport::spawn(exe, &["mcp", "--headless"])?;
+                let mut client = McpClient::new(transport);
+                client.handshake()?;
+                Ok::<_, LumenError>(client)
+            })();
+            match spawn_res {
+                Ok(client) => {
+                    guard.version = client.server_version().map(str::to_string);
+                    guard.client = Some(client);
+                }
+                Err(e) => {
+                    guard.failures = guard.failures.saturating_add(1);
+                    guard.last_error = Some(e.to_string());
+                    return Err(e);
+                }
+            }
+        }
+        let client = guard.client.as_mut().expect("client 已建立");
+        match client.call_tool("get_edits", args) {
+            Ok(v) => {
+                guard.failures = 0;
+                guard.last_error = None;
+                Ok(v)
+            }
+            Err(e) => {
+                guard.client = None;
+                guard.version = None;
+                guard.failures = guard.failures.saturating_add(1);
+                guard.last_error = Some(e.to_string());
+                Err(e)
+            }
+        }
+    }
+
     /// 读回落盘工程的调色（任意进程可读，因为 .lumen 落盘了）。
     /// 读不到返回 None —— 没有工程不是错误。
     pub fn read_project_tone(
@@ -229,12 +288,7 @@ impl LumenRuntime {
         exe: &Path,
         photo: &str,
     ) -> Option<crate::models::ToneAdjustments> {
-        let out = run_lumen(
-            exe,
-            "edit.get",
-            &serde_json::json!({ "path": photo, "full": true }),
-        )
-        .ok()?;
+        let out = self.read_project_state(exe, photo)?;
         Some(recipe_to_tone(out.get("state").unwrap_or(&Value::Null)))
     }
 
@@ -278,13 +332,9 @@ impl LumenRuntime {
 
     /// 读回落盘工程里的蒙版列表（跨进程可读）。
     pub fn list_masks(&self, exe: &Path, photo: &str) -> Vec<Value> {
-        run_lumen(
-            exe,
-            "edit.get",
-            &serde_json::json!({ "path": photo, "full": true }),
-        )
-        .map(|v| project_masks(v.get("state").unwrap_or(&Value::Null)))
-        .unwrap_or_default()
+        self.read_project_state(exe, photo)
+            .map(|v| project_masks(v.get("state").unwrap_or(&Value::Null)))
+            .unwrap_or_default()
     }
 
     /// A 通道是否活着（调色等 session 态操作的前提）。
@@ -523,10 +573,104 @@ pub(crate) fn build_export_args(
     args
 }
 
+/// 单个导出工作线程的局部重启上限：超出后该线程直接退回 B 通道单发，
+/// 既防止死循环重启，也不污染全局 `LumenRuntime.failures`。
+const EXPORT_WORKER_MAX_RESPAWNS: u32 = 3;
+
+/// 批次级常驻 MCP 导出会话（每条导出工作线程独享一个实例）。
+///
+/// 与全局 `LumenRuntime` 完全隔离：
+/// - 独立进程与独立生命周期：随工作线程退出 `Drop` 关闭 stdin → 子进程干净退出；
+/// - 使用 600s `EXPORT_TIMEOUT`，不撞交互会话的 120s 读超时；
+/// - 故障只影响当前线程当前照片，绝不修改 `AppState.lumen` 的失败计数；
+/// - 若握手后 `tools/list` 不含 `export_photo` 或局部重启达到上限，自动降级单发 `run_lumen(photo.export)`。
+pub(crate) struct ExportWorkerSession {
+    exe: PathBuf,
+    client: Option<McpClient<ProcessTransport>>,
+    mcp_supported: bool,
+    respawns: u32,
+}
+
+impl ExportWorkerSession {
+    pub(crate) fn new(exe: PathBuf) -> Self {
+        Self {
+            exe,
+            client: None,
+            mcp_supported: true,
+            respawns: 0,
+        }
+    }
+
+    pub(crate) fn export_photo(
+        &mut self,
+        photo: &str,
+        output: &str,
+        quality: u8,
+        long_edge: Option<u32>,
+    ) -> Result<String, LumenError> {
+        let args = build_export_args(photo, output, quality, long_edge);
+        if !self.mcp_supported || self.respawns >= EXPORT_WORKER_MAX_RESPAWNS {
+            return export_photo_cli(&self.exe, &args);
+        }
+
+        if self.client.is_none() {
+            let init_res = (|| {
+                let transport = ProcessTransport::spawn(&self.exe, &["mcp", "--headless"])?;
+                let mut client = McpClient::new(transport);
+                client.handshake()?;
+                Ok::<_, LumenError>(client)
+            })();
+            match init_res {
+                Ok(client) => {
+                    if !client.has_tool("export_photo") {
+                        self.mcp_supported = false;
+                        drop(client);
+                        return export_photo_cli(&self.exe, &args);
+                    }
+                    self.client = Some(client);
+                }
+                Err(LumenError::NotInstalled) => return Err(LumenError::NotInstalled),
+                Err(_) => {
+                    self.respawns = self.respawns.saturating_add(1);
+                    return export_photo_cli(&self.exe, &args);
+                }
+            }
+        }
+
+        let client = self.client.as_mut().expect("export worker client 已建立");
+        match client.call_tool_with_timeout("export_photo", &args, EXPORT_TIMEOUT) {
+            Ok(out) => parse_export_output(&out),
+            Err(LumenError::Command(msg)) => {
+                // 单张照片的业务错误（如文件损坏）：worker 进程本身仍健康，继续复用。
+                Err(LumenError::Command(msg))
+            }
+            Err(e) => {
+                // 传输/进程崩溃/超时：丢弃当前坏连接并计局部重启，下张照片自动拉起干净会话。
+                self.client = None;
+                self.respawns = self.respawns.saturating_add(1);
+                Err(e)
+            }
+        }
+    }
+}
+
+fn parse_export_output(out: &Value) -> Result<String, LumenError> {
+    out.get("output")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| LumenError::Protocol("photo.export 未返回 output".to_string()))
+}
+
+fn export_photo_cli(exe: &Path, args: &Value) -> Result<String, LumenError> {
+    let out = run_lumen(exe, "photo.export", args)?;
+    parse_export_output(&out)
+}
+
 /// 用 B 通道单发渲染一张成片（`photo.export`）。
 ///
 /// 返回渲染器报告的 `output` 路径。调用方**不能**据此认为文件已落盘 ——
 /// 必须再 `is_file()` 校验一次（渲染器返回 Ok 却没写盘是真实存在的情况）。
+#[allow(dead_code)]
 pub(crate) fn export_photo(
     exe: &Path,
     photo: &str,
@@ -535,11 +679,7 @@ pub(crate) fn export_photo(
     long_edge: Option<u32>,
 ) -> Result<String, LumenError> {
     let args = build_export_args(photo, output, quality, long_edge);
-    let out = run_lumen(exe, "photo.export", &args)?;
-    out.get("output")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(|| LumenError::Protocol("photo.export 未返回 output".to_string()))
+    export_photo_cli(exe, &args)
 }
 
 #[cfg(test)]
@@ -645,5 +785,124 @@ mod autostart_tests {
         );
         assert!(!rt.has_live_client());
         assert_eq!(rt.failure_count(), 1, "失败必须计入重试上限");
+    }
+
+    #[test]
+    fn read_project_state_skips_spawn_when_lumen_file_missing() {
+        use crate::lumen::test_support::{create_mock_lumen_fixture, MockLumenConfig};
+
+        let fixture = create_mock_lumen_fixture("read_state_miss", MockLumenConfig::default());
+        let photo = fixture.dir.join("IMG_0001.CR3");
+        std::fs::write(&photo, b"raw").unwrap();
+
+        let rt = LumenRuntime::new();
+        assert!(rt
+            .read_project_state(&fixture.exe, &photo.to_string_lossy())
+            .is_none());
+        assert!(rt
+            .read_project_tone(&fixture.exe, &photo.to_string_lossy())
+            .is_none());
+        assert!(rt
+            .list_masks(&fixture.exe, &photo.to_string_lossy())
+            .is_empty());
+        assert!(
+            fixture.spawns().is_empty(),
+            "无 .lumen 文件时不得 spawn 任何子进程，实际: {:?}",
+            fixture.spawns()
+        );
+    }
+
+    #[test]
+    fn read_project_state_reuses_warm_mcp_get_edits() {
+        use crate::lumen::test_support::{create_mock_lumen_fixture, MockLumenConfig};
+
+        let fixture = create_mock_lumen_fixture("read_state_warm", MockLumenConfig::default());
+        let photo = fixture.dir.join("IMG_0002.CR3");
+        std::fs::write(&photo, b"raw").unwrap();
+        std::fs::write(photo.with_extension("lumen"), b"{}").unwrap();
+
+        let rt = LumenRuntime::new();
+        let photo_str = photo.to_string_lossy().to_string();
+        let tone = rt
+            .read_project_tone(&fixture.exe, &photo_str)
+            .expect("有 .lumen 文件时应通过常驻 MCP 读回调色");
+        assert_eq!(tone.exposure, 0.75);
+
+        let masks = rt.list_masks(&fixture.exe, &photo_str);
+        assert_eq!(masks.len(), 1);
+        assert_eq!(masks[0]["name"], "sky");
+
+        assert_eq!(
+            fixture.spawns(),
+            vec!["mcp".to_string()],
+            "多次读取应复用同一常驻 MCP 进程且不走冷 CLI"
+        );
+        assert_eq!(
+            fixture.calls(),
+            vec!["mcp:get_edits".to_string(), "mcp:get_edits".to_string()]
+        );
+
+        rt.shutdown();
+    }
+
+    #[test]
+    fn read_project_state_falls_back_to_cli_on_mcp_error() {
+        use crate::lumen::test_support::{create_mock_lumen_fixture, MockLumenConfig};
+
+        let cfg = MockLumenConfig {
+            get_edits_mcp_error: true,
+            ..Default::default()
+        };
+        let fixture = create_mock_lumen_fixture("read_state_fallback", cfg);
+        let photo = fixture.dir.join("IMG_0003.CR3");
+        std::fs::write(&photo, b"raw").unwrap();
+        std::fs::write(photo.with_extension("lumen"), b"{}").unwrap();
+
+        let rt = LumenRuntime::new();
+        let tone = rt
+            .read_project_tone(&fixture.exe, &photo.to_string_lossy())
+            .expect("常驻 MCP 报错时应自动降级 edit.get");
+        assert_eq!(tone.exposure, 0.75);
+        assert_eq!(
+            fixture.calls(),
+            vec!["mcp:get_edits".to_string(), "cli:edit.get".to_string()]
+        );
+        assert_eq!(rt.failure_count(), 1);
+
+        rt.shutdown();
+    }
+
+    #[test]
+    fn export_worker_session_falls_back_to_cli_when_export_photo_tool_absent() {
+        use crate::lumen::test_support::{create_mock_lumen_fixture, MockLumenConfig};
+
+        let cfg = MockLumenConfig {
+            tools: vec!["get_edits".to_string()],
+            ..Default::default()
+        };
+        let fixture = create_mock_lumen_fixture("export_fallback", cfg);
+        let src = fixture.dir.join("IMG_0001.CR3");
+        let out1 = fixture.dir.join("out1.jpg");
+        let out2 = fixture.dir.join("out2.jpg");
+        std::fs::write(&src, b"raw").unwrap();
+
+        let mut session = ExportWorkerSession::new(fixture.exe.clone());
+        session
+            .export_photo(&src.to_string_lossy(), &out1.to_string_lossy(), 92, None)
+            .expect("缺少 export_photo 工具时应降级 CLI");
+        session
+            .export_photo(&src.to_string_lossy(), &out2.to_string_lossy(), 92, None)
+            .expect("后续照片应直接走 CLI，不再重复握手");
+
+        assert!(out1.is_file());
+        assert!(out2.is_file());
+        assert_eq!(
+            fixture.spawns(),
+            vec![
+                "mcp".to_string(),
+                "cli:photo.export".to_string(),
+                "cli:photo.export".to_string()
+            ]
+        );
     }
 }

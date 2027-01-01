@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../services/api';
+import { getSharedLumenPreviewLoader } from '../services/lumenPreviewLoader';
 import { useToast } from '../components/Toast';
 import type { PhotoGroupInfo, ToneAdjustments } from '../types';
 
@@ -119,6 +120,7 @@ export function useToneAutoSave(opts: {
         // 避免 flush 上一张后把新照片的警告或状态盖掉。
         const stillCurrent = belongsToCurrentGroup();
         if (report.lumenApplied) {
+          getSharedLumenPreviewLoader().invalidateEdited(job.path);
           if (stillCurrent) {
             onPersistSuccess?.();
             if (!auto) {

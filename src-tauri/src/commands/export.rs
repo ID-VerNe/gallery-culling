@@ -1459,8 +1459,47 @@ pub(crate) fn render_export_items_with_workers(
     watermark: Option<WatermarkPlan>,
     workers: usize,
     render: impl Fn(&Path, &Path) -> Result<(), String> + Sync,
-    mut on_progress: impl FnMut(usize, usize, &str),
+    on_progress: impl FnMut(usize, usize, &str),
 ) -> Result<ExportOutcome, String> {
+    let render_ref = &render;
+    render_export_items_with_worker_sessions(
+        items,
+        target_folder,
+        format,
+        quality,
+        long_edge,
+        overwrite,
+        naming,
+        cancel,
+        watermark,
+        workers,
+        || move |src: &Path, out: &Path| render_ref(src, out),
+        on_progress,
+    )
+}
+
+/// 内部可配置并发数与每线程会话状态的成片渲染导出入口。
+///
+/// 每条工作线程在 `std::thread::scope` 内调用一次 `make_worker()` 构造专属会话
+/// （例如 `lumen::ExportWorkerSession`），跨该线程领取的全部照片复用并在线程退出前 `Drop`。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_export_items_with_worker_sessions<W>(
+    items: Vec<ExportItem>,
+    target_folder: &Path,
+    format: &str,
+    quality: u8,
+    long_edge: Option<u32>,
+    overwrite: bool,
+    naming: Option<&ExportNamingOptions>,
+    cancel: &AtomicBool,
+    watermark: Option<WatermarkPlan>,
+    workers: usize,
+    make_worker: impl Fn() -> W + Sync,
+    mut on_progress: impl FnMut(usize, usize, &str),
+) -> Result<ExportOutcome, String>
+where
+    W: FnMut(&Path, &Path) -> Result<(), String>,
+{
     // 与复制同款自检（源优先取 RAW，见 `SrcOrder::RawFirst`）：目标 == 源目录
     // 时 output 会落回源目录，同名就可能覆盖原片。命中即整体拒绝 —— 一张都不渲。
     let PreparedExport {
@@ -1624,60 +1663,64 @@ pub(crate) fn render_export_items_with_workers(
         let items_ref = &items;
         let jobs_ref = &render_jobs;
         let watermark_ref = watermark.as_ref();
-        let render_ref = &render;
+        let make_worker_ref = &make_worker;
 
         std::thread::scope(|s| {
             for _ in 0..worker_count {
                 let tx_worker = tx.clone();
                 let cursor_ref = &cursor;
-                s.spawn(move || loop {
-                    if cancel.load(Ordering::SeqCst) {
-                        break;
-                    }
-                    let job_idx = cursor_ref.fetch_add(1, Ordering::SeqCst);
-                    if job_idx >= jobs_ref.len() {
-                        break;
-                    }
-                    let job = &jobs_ref[job_idx];
-                    let outcome = match render_ref(&job.src, &job.tmp) {
-                        Ok(()) => {
-                            // 渲染器说成功但没写盘（磁盘满 / 输出被拒）：绝不能算已导出。
-                            if job.tmp.is_file() {
-                                let note = if cancel.load(Ordering::SeqCst) {
-                                    None
+                s.spawn(move || {
+                    let mut render_one = make_worker_ref();
+                    loop {
+                        if cancel.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        let job_idx = cursor_ref.fetch_add(1, Ordering::SeqCst);
+                        if job_idx >= jobs_ref.len() {
+                            break;
+                        }
+                        let job = &jobs_ref[job_idx];
+                        let outcome = match render_one(&job.src, &job.tmp) {
+                            Ok(()) => {
+                                // 渲染器说成功但没写盘（磁盘满 / 输出被拒）：绝不能算已导出。
+                                if job.tmp.is_file() {
+                                    let note = if cancel.load(Ordering::SeqCst) {
+                                        None
+                                    } else {
+                                        apply_watermark(
+                                            format,
+                                            watermark_ref,
+                                            &items_ref[job.idx],
+                                            &job.exif_cache,
+                                            &job.tmp,
+                                            quality,
+                                        )
+                                    };
+                                    RenderSlotOutcome::Rendered {
+                                        src: job.src.clone(),
+                                        tmp: job.tmp.clone(),
+                                        dst: job.dst.clone(),
+                                        watermark: note,
+                                    }
                                 } else {
-                                    apply_watermark(
-                                        format,
-                                        watermark_ref,
-                                        &items_ref[job.idx],
-                                        &job.exif_cache,
-                                        &job.tmp,
-                                        quality,
-                                    )
-                                };
-                                RenderSlotOutcome::Rendered {
-                                    src: job.src.clone(),
-                                    tmp: job.tmp.clone(),
-                                    dst: job.dst.clone(),
-                                    watermark: note,
-                                }
-                            } else {
-                                RenderSlotOutcome::Failed {
-                                    src: job.src.clone(),
-                                    dst: job.dst.clone(),
-                                    reason: "渲染器返回成功但未写出文件".to_string(),
+                                    RenderSlotOutcome::Failed {
+                                        src: job.src.clone(),
+                                        dst: job.dst.clone(),
+                                        reason: "渲染器返回成功但未写出文件".to_string(),
+                                    }
                                 }
                             }
+                            Err(e) => RenderSlotOutcome::Failed {
+                                src: job.src.clone(),
+                                dst: job.dst.clone(),
+                                reason: e,
+                            },
+                        };
+                        if tx_worker.send((job.idx, outcome)).is_err() {
+                            break;
                         }
-                        Err(e) => RenderSlotOutcome::Failed {
-                            src: job.src.clone(),
-                            dst: job.dst.clone(),
-                            reason: e,
-                        },
-                    };
-                    if tx_worker.send((job.idx, outcome)).is_err() {
-                        break;
                     }
+                    // render_one 在作用域末尾 Drop，关闭该 worker 的 stdin 并干净结束子进程。
                 });
             }
             drop(tx);
@@ -1856,7 +1899,7 @@ pub async fn batch_render_export_cmd(
         // 用户要的是调色成片，悄悄给他一堆未调色的原片是最糟的结果。
         let exe = super::require_lumen(&settings)?;
         let plan = resolve_watermark(&format, watermark.as_ref(), quality)?;
-        render_export_items_with_options(
+        render_export_items_with_worker_sessions(
             items,
             Path::new(&target_folder),
             &format,
@@ -1866,16 +1909,20 @@ pub async fn batch_render_export_cmd(
             naming.as_ref(),
             &cancel,
             plan,
-            |src, out| {
-                lumen::export_photo(
-                    &exe,
-                    &src.to_string_lossy(),
-                    &out.to_string_lossy(),
-                    quality,
-                    long_edge,
-                )
-                .map(|_| ())
-                .map_err(|e| e.to_string())
+            default_render_workers(long_edge),
+            || {
+                let mut session = lumen::ExportWorkerSession::new(exe.clone());
+                move |src: &Path, out: &Path| {
+                    session
+                        .export_photo(
+                            &src.to_string_lossy(),
+                            &out.to_string_lossy(),
+                            quality,
+                            long_edge,
+                        )
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                }
             },
             make_export_progress_emitter(app_for_progress),
         )
@@ -4697,5 +4744,194 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn warm_export_worker_pool_reuses_sessions_across_12_items_and_2_workers() {
+        use crate::lumen::test_support::{create_mock_lumen_fixture, MockLumenConfig};
+
+        let fixture = create_mock_lumen_fixture("export_pool_reuse", MockLumenConfig::default());
+        let src_dir = unique_dir("warm_reuse_src");
+        let dst_dir = unique_dir("warm_reuse_dst");
+        let mut items = Vec::new();
+        for i in 0..12 {
+            let raw = src_dir.join(format!("IMG_{:04}.CR3", i));
+            fs::write(&raw, b"raw-bytes").unwrap();
+            items.push(item_with_raw(&format!("IMG_{:04}", i), &raw));
+        }
+
+        let cancel = AtomicBool::new(false);
+        let outcome = render_export_items_with_worker_sessions(
+            items,
+            &dst_dir,
+            "jpg",
+            92,
+            None,
+            false,
+            None,
+            &cancel,
+            None,
+            2,
+            || {
+                let mut session = lumen::ExportWorkerSession::new(fixture.exe.clone());
+                move |src: &Path, out: &Path| {
+                    session
+                        .export_photo(&src.to_string_lossy(), &out.to_string_lossy(), 92, None)
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                }
+            },
+            |_, _, _| {},
+        )
+        .expect("12 张渲染导出应全部成功");
+
+        assert_eq!(outcome.exported, 12);
+        assert!(outcome.failed.is_empty());
+        assert_eq!(
+            fixture.spawns().len(),
+            2,
+            "12 张照片 2 个 worker 只能 spawn 2 次，实际: {:?}",
+            fixture.spawns()
+        );
+        assert_eq!(fixture.calls().len(), 12);
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
+    }
+
+    #[test]
+    fn warm_export_worker_recovers_from_process_exited_without_touching_runtime() {
+        use crate::lumen::test_support::{create_mock_lumen_fixture, MockLumenConfig};
+
+        let cfg = MockLumenConfig {
+            crash_on_photo: Some("IMG_0002.CR3".to_string()),
+            ..Default::default()
+        };
+        let fixture = create_mock_lumen_fixture("export_pool_fault", cfg);
+        let src_dir = unique_dir("warm_fault_src");
+        let dst_dir = unique_dir("warm_fault_dst");
+        let mut items = Vec::new();
+        for i in 0..5 {
+            let raw = src_dir.join(format!("IMG_{:04}.CR3", i));
+            fs::write(&raw, b"raw-bytes").unwrap();
+            items.push(item_with_raw(&format!("IMG_{:04}", i), &raw));
+        }
+
+        let shared_runtime = lumen::LumenRuntime::new();
+        let cancel = AtomicBool::new(false);
+        let outcome = render_export_items_with_worker_sessions(
+            items,
+            &dst_dir,
+            "jpg",
+            92,
+            None,
+            false,
+            None,
+            &cancel,
+            None,
+            1,
+            || {
+                let mut session = lumen::ExportWorkerSession::new(fixture.exe.clone());
+                move |src: &Path, out: &Path| {
+                    session
+                        .export_photo(&src.to_string_lossy(), &out.to_string_lossy(), 92, None)
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                }
+            },
+            |_, _, _| {},
+        )
+        .expect("单项崩溃不应阻断整批");
+
+        assert_eq!(outcome.exported, 4);
+        assert_eq!(outcome.failed.len(), 1);
+        assert!(outcome.failed[0].path.contains("IMG_0002.CR3"));
+        assert_eq!(
+            shared_runtime.failure_count(),
+            0,
+            "批次导出 worker 崩溃绝不能污染共享 LumenRuntime::failure_count()"
+        );
+        assert_eq!(
+            fixture.spawns().len(),
+            2,
+            "单 worker 崩 1 次后应自动拉起第 2 个干净会话继续跑完剩余照片"
+        );
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
+    }
+
+    #[test]
+    fn warm_export_worker_cancels_mid_batch_with_zero_target_files_and_clean_eof_exit() {
+        use crate::lumen::test_support::{create_mock_lumen_fixture, MockLumenConfig};
+
+        let cfg = MockLumenConfig {
+            export_delay_ms: 40,
+            ..Default::default()
+        };
+        let fixture = create_mock_lumen_fixture("export_pool_cancel", cfg);
+        let src_dir = unique_dir("warm_cancel_src");
+        let dst_dir = unique_dir("warm_cancel_dst");
+        let mut items = Vec::new();
+        for i in 0..8 {
+            let raw = src_dir.join(format!("IMG_{:04}.CR3", i));
+            fs::write(&raw, b"raw-bytes").unwrap();
+            items.push(item_with_raw(&format!("IMG_{:04}", i), &raw));
+        }
+
+        let cancel = AtomicBool::new(false);
+        let outcome = render_export_items_with_worker_sessions(
+            items,
+            &dst_dir,
+            "jpg",
+            92,
+            None,
+            false,
+            None,
+            &cancel,
+            None,
+            2,
+            || {
+                let mut session = lumen::ExportWorkerSession::new(fixture.exe.clone());
+                move |src: &Path, out: &Path| {
+                    session
+                        .export_photo(&src.to_string_lossy(), &out.to_string_lossy(), 92, None)
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                }
+            },
+            |processed, _total, _| {
+                if processed >= 1 {
+                    cancel.store(true, Ordering::SeqCst);
+                }
+            },
+        )
+        .expect("取消导出应正常返回 outcome");
+
+        assert!(
+            outcome.cancelled,
+            "触发 cancel 后 outcome.cancelled 必须为 true"
+        );
+        let entries = dir_entries(&dst_dir);
+        assert!(
+            entries.iter().all(|n| n == EXPORT_MANIFEST_NAME),
+            "取消后目标目录除取消清单外不得残留任何成片或临时目录，实际: {:?}",
+            entries
+        );
+
+        let spawned = fixture.spawns().len();
+        assert!(spawned >= 1 && spawned <= 2);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline && fixture.eof_count() < spawned {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert_eq!(
+            fixture.eof_count(),
+            spawned,
+            "所有已启动的 worker 进程都必须通过 stdin EOF 干净退出"
+        );
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
     }
 }

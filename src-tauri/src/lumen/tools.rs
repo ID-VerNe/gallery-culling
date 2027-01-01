@@ -14,6 +14,7 @@ pub(super) fn tool_to_command_id(tool: &str) -> &'static str {
         "render_preview" => "render.preview",
         "get_edits" => "edit.get",
         "apply_edits" => "edit.apply",
+        "export_photo" => "photo.export",
         _ => "app.status",
     }
 }
