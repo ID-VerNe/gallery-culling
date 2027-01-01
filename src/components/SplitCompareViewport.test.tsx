@@ -388,7 +388,7 @@ describe('SplitCompareViewport —— 分栏复位与锁定缩放', () => {
     return { x: parseFloat(m[1]), y: parseFloat(m[2]), scale: parseFloat(m[3]) };
   }
 
-  it('未开启锁定缩放时，推进右侧候选图只复位右栏，绝不复位已钉住的左基准栏', () => {
+  it('联动开启时推进右侧候选图：右栏继承左基准栏缩放与平移，拖拽与滚轮缩放均保持流畅同步', () => {
     const { container, rerender } = renderSplit({
       leftGroup: withJpg('ref-left'),
       rightGroup: withJpg('cand-1'),
@@ -416,9 +416,102 @@ describe('SplitCompareViewport —— 分栏复位与锁定缩放', () => {
     );
 
     const updatedImgs = container.querySelectorAll('img');
-    // 已钉住的左栏保留缩放与平移；仅变化的右栏复位到适应
+    // 联动下两栏保持一致的 2.5x 与平移偏移，ZoomBar 显示真实共享倍率
+    expect(readTransform(updatedImgs[0])).toMatchObject({ scale: 2.5, x: -300, y: 150 });
+    expect(readTransform(updatedImgs[1])).toMatchObject({ scale: 2.5, x: -300, y: 150 });
+    expect(screen.getByLabelText('当前缩放 250%')).toBeInTheDocument();
+
+    // 拖拽右栏：两栏同步平移，不被冻结在原点
+    const rightPane = updatedImgs[1].parentElement as HTMLElement;
+    const proto = Element.prototype as unknown as Record<string, unknown>;
+    proto.setPointerCapture = vi.fn();
+    proto.releasePointerCapture = vi.fn();
+    proto.hasPointerCapture = vi.fn(() => true);
+    fireEvent.pointerDown(rightPane, { button: 0, clientX: 600, clientY: 400, pointerId: 1 });
+    fireEvent.pointerMove(rightPane, { clientX: 650, clientY: 420, pointerId: 1 });
+    fireEvent.pointerUp(rightPane, { clientX: 650, clientY: 420, pointerId: 1 });
+    expect(readTransform(updatedImgs[0])).toMatchObject({ scale: 2.5, x: -250, y: 170 });
+    expect(readTransform(updatedImgs[1])).toMatchObject({ scale: 2.5, x: -250, y: 170 });
+
+    // 在新推进的右栏上滚轮放大：两栏均从 2.5x 顺滑增至 3.125x，不把左基准栏拉回 1.0x
+    fireEvent.wheel(rightPane, { clientX: 600, clientY: 400, deltaY: -100 });
+    expect(readTransform(updatedImgs[0]).scale).toBeCloseTo(3.125, 3);
+    expect(readTransform(updatedImgs[1]).scale).toBeCloseTo(3.125, 3);
+  });
+
+  it('关闭联动且未锁定缩放时，推进右侧候选图只复位右栏，左基准栏保持不变', () => {
+    const { container, rerender } = renderSplit({
+      leftGroup: withJpg('ref-left'),
+      rightGroup: withJpg('cand-1'),
+      isLeftPinned: true,
+    });
+    const imgs = container.querySelectorAll('img');
+    const leftPane = imgs[0].parentElement as HTMLElement;
+
+    fireEvent.doubleClick(leftPane, { clientX: 800, clientY: 300 });
+    fireEvent.click(screen.getByLabelText('切换双图联动同步缩放'));
+
+    rerender(
+      <SplitCompareViewport
+        leftGroup={withJpg('ref-left')}
+        rightGroup={withJpg('cand-2')}
+        isLeftPinned={true}
+        isRightPinned={false}
+        onTogglePinLeft={vi.fn()}
+        onTogglePinRight={vi.fn()}
+        onSwap={vi.fn()}
+      />,
+    );
+
+    const updatedImgs = container.querySelectorAll('img');
     expect(readTransform(updatedImgs[0])).toMatchObject({ scale: 2.5, x: -300, y: 150 });
     expect(readTransform(updatedImgs[1])).toMatchObject({ scale: 1, x: 0, y: 0 });
+  });
+
+  it('无钉选同时推进两栏且未锁定缩放时，两栏同时复位到适应', () => {
+    const { container, rerender } = renderSplit({
+      leftGroup: withJpg('a-1'),
+      rightGroup: withJpg('b-1'),
+    });
+    const imgs = container.querySelectorAll('img');
+    fireEvent.doubleClick(imgs[0].parentElement as HTMLElement, { clientX: 800, clientY: 300 });
+    expect(readTransform(imgs[0]).scale).toBe(2.5);
+
+    rerender(
+      <SplitCompareViewport
+        leftGroup={withJpg('a-2')}
+        rightGroup={withJpg('b-2')}
+        isLeftPinned={false}
+        isRightPinned={false}
+        onTogglePinLeft={vi.fn()}
+        onTogglePinRight={vi.fn()}
+        onSwap={vi.fn()}
+      />,
+    );
+
+    const updatedImgs = container.querySelectorAll('img');
+    expect(readTransform(updatedImgs[0])).toMatchObject({ scale: 1, x: 0, y: 0 });
+    expect(readTransform(updatedImgs[1])).toMatchObject({ scale: 1, x: 0, y: 0 });
+  });
+
+  it('独立缩放后重新开启联动：立即将两栏对齐到当前活跃栏的倍率与夹紧位置', () => {
+    const { container } = renderSplit({
+      leftGroup: withJpg('ref-left'),
+      rightGroup: withJpg('cand-1'),
+    });
+    const imgs = container.querySelectorAll('img');
+    const rightPane = imgs[1].parentElement as HTMLElement;
+
+    // 切到独立模式并放大右栏到 2.5x（右栏成为 activePane）
+    fireEvent.click(screen.getByLabelText('切换双图联动同步缩放'));
+    fireEvent.doubleClick(rightPane, { clientX: 800, clientY: 300 });
+    expect(readTransform(imgs[0])).toMatchObject({ scale: 1, x: 0, y: 0 });
+    expect(readTransform(imgs[1])).toMatchObject({ scale: 2.5, x: -300, y: 150 });
+
+    // 重新开启联动：两栏立即对齐到活跃右栏的 2.5x 与平移量
+    fireEvent.click(screen.getByLabelText('切换双图联动同步缩放'));
+    expect(readTransform(imgs[0])).toMatchObject({ scale: 2.5, x: -300, y: 150 });
+    expect(readTransform(imgs[1])).toMatchObject({ scale: 2.5, x: -300, y: 150 });
   });
 
   it('开启锁定缩放后推进候选图保留双栏缩放与平移，并暴露 aria-pressed 与快捷键提示', () => {

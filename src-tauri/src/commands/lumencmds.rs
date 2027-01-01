@@ -198,6 +198,18 @@ fn apply_optional_recipe(
     Ok(())
 }
 
+fn normalize_preview_variant(
+    original: bool,
+    project_mtime: Option<SystemTime>,
+    recipe: Option<&Value>,
+) -> PreviewVariant {
+    if original || (project_mtime.is_none() && recipe.is_none()) {
+        PreviewVariant::Original
+    } else {
+        PreviewVariant::Edited
+    }
+}
+
 pub(crate) async fn lumen_preview_impl(
     file_path: String,
     width: Option<u32>,
@@ -233,11 +245,7 @@ pub(crate) async fn lumen_preview_impl(
 
         let (src_mtime, project_mtime) = read_source_and_project_mtimes(&src);
 
-        let variant = if original {
-            PreviewVariant::Original
-        } else {
-            PreviewVariant::Edited
-        };
+        let variant = normalize_preview_variant(original, project_mtime, recipe.as_ref());
         let cache_root = gallery_cache_root();
 
         let key = lumen::lumen_cache_key_with_recipe(
@@ -259,7 +267,9 @@ pub(crate) async fn lumen_preview_impl(
             project_mtime,
             recipe: recipe.clone(),
         };
+        let mut did_render = false;
         let rendered = lumen::ensure_preview(&src, &cache_root, inputs, |_tmp, args| {
+            did_render = true;
             // 调色 recipe 必须**先** edit.apply 写进 .lumen 工程再渲染：
             // render.preview 不接受 recipe 参数（真实 sidecar 实测会报
             // "unknown argument(s) for render.preview: recipe"）。
@@ -274,7 +284,7 @@ pub(crate) async fn lumen_preview_impl(
             preview_path: Some(rendered.to_string_lossy().to_string()),
             width,
             original,
-            cached: was_cached,
+            cached: was_cached || !did_render,
         })
     })
     .await
@@ -1035,5 +1045,67 @@ mod tests {
             None,
         );
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn normalize_preview_variant_coalesces_untoned_requests_and_separates_edited_ones() {
+        let some_time = Some(SystemTime::UNIX_EPOCH);
+        let some_recipe = serde_json::json!({"adjustments": {"exposure": 0.5}});
+
+        assert_eq!(
+            normalize_preview_variant(true, some_time, Some(&some_recipe)),
+            PreviewVariant::Original
+        );
+        assert_eq!(
+            normalize_preview_variant(false, None, None),
+            PreviewVariant::Original
+        );
+        assert_eq!(
+            normalize_preview_variant(false, some_time, None),
+            PreviewVariant::Edited
+        );
+        assert_eq!(
+            normalize_preview_variant(false, None, Some(&some_recipe)),
+            PreviewVariant::Edited
+        );
+
+        // 验证无 .lumen 与 recipe 时 original=true 与 original=false 命中同一缓存键；
+        // 一旦有 .lumen 或 recipe，两者分离到不同缓存键。
+        let dir = scratch("variant_coalesce");
+        let src = dir.join("shot.ARW");
+        fs::write(&src, b"raw").unwrap();
+        let (src_mtime, project_mtime) = read_source_and_project_mtimes(&src);
+        let key_orig = lumen::lumen_cache_key_with_recipe(
+            &src,
+            1600,
+            normalize_preview_variant(true, project_mtime, None),
+            PINNED_LUMEN_VERSION,
+            src_mtime,
+            project_mtime,
+            None,
+        );
+        let key_untoned_after = lumen::lumen_cache_key_with_recipe(
+            &src,
+            1600,
+            normalize_preview_variant(false, project_mtime, None),
+            PINNED_LUMEN_VERSION,
+            src_mtime,
+            project_mtime,
+            None,
+        );
+        assert_eq!(key_orig, key_untoned_after);
+
+        let key_with_recipe = lumen::lumen_cache_key_with_recipe(
+            &src,
+            1600,
+            normalize_preview_variant(false, project_mtime, Some(&some_recipe)),
+            PINNED_LUMEN_VERSION,
+            src_mtime,
+            project_mtime,
+            Some(&some_recipe),
+        );
+        assert_ne!(key_orig, key_with_recipe);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

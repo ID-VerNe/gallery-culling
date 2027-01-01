@@ -8,6 +8,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { open } from '@tauri-apps/plugin-dialog';
 import { SettingsModal } from './SettingsModal';
 import { mockInvokeCommand, mockInvokeError } from '../test/setup';
 import { makeSettings } from '../test/settingsFactory';
@@ -240,6 +241,106 @@ describe('SettingsModal —— 评级同步', () => {
 
     await waitFor(() => expect(onSyncRatings).toHaveBeenCalledWith(''));
     expect(onError).toHaveBeenCalledWith(expect.stringContaining('同步 7 张'));
+    expect(screen.getByText(/已从 LUMEN RAW 同步 7 张的评级到侧边栏/)).toBeInTheDocument();
+  });
+
+  it('同步返回 0 张时在设置区块内展示内联无变化提示', async () => {
+    mockInvokeCommand('get_settings_cmd', { ...baseSettings, lumenEnabled: true });
+    const onSyncRatings = vi.fn(async () => 0);
+    const user = userEvent.setup();
+    render(
+      <SettingsModal
+        isOpen
+        onClose={vi.fn()}
+        onSettingsSaved={vi.fn()}
+        lumenStatus={okStatus}
+        onSyncRatings={onSyncRatings}
+      />,
+    );
+
+    const button = await screen.findByRole('button', { name: /从 LUMEN RAW 同步评级/ });
+    await user.click(button);
+
+    expect(
+      await screen.findByText('LUMEN RAW 侧没有需要同步的评级变化。'),
+    ).toBeInTheDocument();
+  });
+
+  it('同步抛出异常时展示内联错误并在弹窗顶部告警', async () => {
+    mockInvokeCommand('get_settings_cmd', { ...baseSettings, lumenEnabled: true });
+    const onSyncRatings = vi.fn(async () => {
+      throw new Error('catalog busy');
+    });
+    const onError = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <SettingsModal
+        isOpen
+        onClose={vi.fn()}
+        onSettingsSaved={vi.fn()}
+        onError={onError}
+        lumenStatus={okStatus}
+        onSyncRatings={onSyncRatings}
+      />,
+    );
+
+    const button = await screen.findByRole('button', { name: /从 LUMEN RAW 同步评级/ });
+    await user.click(button);
+
+    expect(await screen.findAllByText(/同步评级失败：Error: catalog busy/)).not.toHaveLength(0);
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining('同步评级失败'));
+  });
+});
+
+describe('SettingsModal —— 待保存停用状态与原生文件选择器错误处理', () => {
+  it('savedLumenEnabled=true 且取消勾选时，显示待停用文案而非已连接版本', async () => {
+    mockInvokeCommand('get_settings_cmd', { ...baseSettings, lumenEnabled: true });
+    const user = userEvent.setup();
+    render(
+      <SettingsModal
+        isOpen
+        onClose={vi.fn()}
+        onSettingsSaved={vi.fn()}
+        lumenStatus={okStatus}
+        savedLumenEnabled={true}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByText('已连接 LUMEN RAW 0.5.2')).toBeInTheDocument());
+    await user.click(engineToggle());
+
+    expect(screen.getByText('将停用 LUMEN RAW 引擎（保存后生效）')).toBeInTheDocument();
+    expect(screen.queryByText(/已连接 LUMEN RAW/)).toBeNull();
+  });
+
+  it('外部编辑器或 lumen-cli 文件选择器抛错时展示错误告警而不是未处理异常', async () => {
+    mockInvokeCommand('get_settings_cmd', { ...baseSettings, lumenEnabled: true });
+    const onError = vi.fn();
+    const user = userEvent.setup();
+    vi.mocked(open).mockRejectedValueOnce(new Error('dialog unavailable'));
+
+    render(
+      <SettingsModal
+        isOpen
+        onClose={vi.fn()}
+        onSettingsSaved={vi.fn()}
+        onError={onError}
+        lumenStatus={okStatus}
+      />,
+    );
+
+    const browseEditorBtn = await screen.findByRole('button', { name: /选择外部编辑器.*路径/ });
+    await user.click(browseEditorBtn);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('无法打开文件对话框');
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining('无法打开文件对话框'));
+
+    vi.mocked(open).mockRejectedValueOnce(new Error('lumen picker failed'));
+    const browseLumenBtn = screen.getByRole('button', { name: '选择 lumen-cli 路径' });
+    await user.click(browseLumenBtn);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('打开文件对话框失败');
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining('打开文件对话框失败'));
   });
 });
 

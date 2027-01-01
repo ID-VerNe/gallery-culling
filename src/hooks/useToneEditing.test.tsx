@@ -181,3 +181,119 @@ describe('useToneEditing —— 自动保存管线（issue #113）', () => {
     expect(toneCalls()[0].args?.tone).toEqual(toneOf(1));
   });
 });
+
+describe('useToneEditing —— 面板打开读回基线与脏态判定', () => {
+  it('未动滑杆打开调色面板：同步磁盘基线、保持 toneDirty=false 且关闭 autoSave 时直接放行离开', async () => {
+    const persisted = { ...DEFAULT_TONE, exposure: 0.65, shadows: 18 };
+    mockInvokeCommand('get_tone_state_cmd', {
+      tone: persisted,
+      xmpTone: persisted,
+      lumenTone: persisted,
+      divergent: false,
+      lumenAvailable: true,
+    });
+
+    let current: PhotoGroupInfo = makeGroup('g1', { baseName: 'IMG_0001' });
+    const hook = renderHook(
+      (props: { currentGroup: PhotoGroupInfo }) =>
+        useToneEditing({
+          currentGroup: props.currentGroup,
+          viewMode: 'single',
+          lumenAvailable: true,
+          lumenCapsAiMasks: false,
+          autoSaveEnabled: false,
+          onGroupsPatched: (id, patch) => {
+            if (id === current.id) {
+              current = { ...current, ...patch };
+              hook.rerender({ currentGroup: current });
+            }
+          },
+          onMasksLoaded: () => {},
+        }),
+      { initialProps: { currentGroup: current } },
+    );
+
+    await act(async () => {
+      hook.result.current.setShowTonalPanel(true);
+    });
+
+    await waitFor(() => expect(hook.result.current.currentTone).toEqual(persisted));
+    expect(hook.result.current.toneDirty).toBe(false);
+
+    let left = false;
+    act(() => {
+      hook.result.current.guardToneLeave(() => {
+        left = true;
+      });
+    });
+    expect(left).toBe(true);
+    expect(hook.result.current.pendingLeaveTone).toBeNull();
+
+    // 拖动滑杆后变为 dirty，guardToneLeave 拦截并弹出确认框
+    act(() => {
+      hook.result.current.handleUserToneChange({ ...persisted, exposure: 1.4 });
+    });
+    expect(hook.result.current.toneDirty).toBe(true);
+
+    let leftAfterEdit = false;
+    act(() => {
+      hook.result.current.guardToneLeave(() => {
+        leftAfterEdit = true;
+      });
+    });
+    expect(leftAfterEdit).toBe(false);
+    expect(hook.result.current.pendingLeaveTone).not.toBeNull();
+  });
+
+  it('getToneState 飞行中拖动滑杆：返回后保留用户编辑并维持 toneDirty=true', async () => {
+    let resolveState!: (v: unknown) => void;
+    mockInvokeCommand(
+      'get_tone_state_cmd',
+      () => new Promise((r) => (resolveState = r)),
+    );
+
+    const persisted = { ...DEFAULT_TONE, exposure: 0.4 };
+    const userEdit = { ...DEFAULT_TONE, exposure: 1.9 };
+    let current: PhotoGroupInfo = makeGroup('g1', { baseName: 'IMG_0001' });
+
+    const hook = renderHook(
+      (props: { currentGroup: PhotoGroupInfo }) =>
+        useToneEditing({
+          currentGroup: props.currentGroup,
+          viewMode: 'single',
+          lumenAvailable: true,
+          lumenCapsAiMasks: false,
+          autoSaveEnabled: false,
+          onGroupsPatched: (id, patch) => {
+            if (id === current.id) {
+              current = { ...current, ...patch };
+              hook.rerender({ currentGroup: current });
+            }
+          },
+          onMasksLoaded: () => {},
+        }),
+      { initialProps: { currentGroup: current } },
+    );
+
+    act(() => {
+      hook.result.current.setShowTonalPanel(true);
+    });
+    // 飞行中拖动滑杆
+    act(() => {
+      hook.result.current.handleUserToneChange(userEdit);
+    });
+
+    await act(async () => {
+      resolveState({
+        tone: persisted,
+        xmpTone: persisted,
+        lumenTone: persisted,
+        divergent: false,
+        lumenAvailable: true,
+      });
+    });
+
+    expect(hook.result.current.currentTone).toEqual(userEdit);
+    expect(hook.result.current.toneDirty).toBe(true);
+  });
+});

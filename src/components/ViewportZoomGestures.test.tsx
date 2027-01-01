@@ -370,3 +370,109 @@ describe('issue #22 · 拖拽收尾（速度继承 + 回弹）', () => {
     expect(img.style.transition).toBe(GESTURE);
   });
 });
+
+describe('缩放后边界夹紧回归（按钮与滚轮缩回适应倍率自动归中）', () => {
+  function mockPaneViewportSize(pane: HTMLElement, width = 1200, height = 800) {
+    Object.defineProperty(pane, 'clientWidth', { configurable: true, get: () => width });
+    Object.defineProperty(pane, 'clientHeight', { configurable: true, get: () => height });
+  }
+
+  it('PreviewViewport：放大并拖向边缘后，通过缩放 API（按钮）和滚轮缩回适应倍率时 pos 归零', () => {
+    let latestApi: { zoomBy: (factor: number) => void } | null = null;
+    render(
+      <PreviewViewport
+        group={GROUP}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        onZoomApi={(api) => {
+          latestApi = api;
+        }}
+      />,
+    );
+    const img = screen.getByAltText(GROUP.baseName) as HTMLImageElement;
+    const host = img.parentElement as HTMLElement;
+    mockPaneViewportSize(host);
+
+    // 按钮放大至 2.5x 附近并拖向边缘
+    act(() => {
+      latestApi?.zoomBy(2.5);
+    });
+    fireEvent.pointerDown(host, { button: 0, clientX: 600, clientY: 400, pointerId: 1 });
+    fireEvent.pointerMove(host, { clientX: 1100, clientY: 650, pointerId: 1 });
+    fireEvent.pointerUp(host, { clientX: 1100, clientY: 650, pointerId: 1 });
+    expect(readTransform(img).x).toBeGreaterThan(0);
+
+    // 按钮缩回 1.0x：pos 必须归零
+    act(() => {
+      latestApi?.zoomBy(1 / 2.5);
+    });
+    expect(readTransform(img)).toMatchObject({ scale: 1, x: 0, y: 0 });
+
+    // 滚轮在角落放大两格后，在角落滚轮缩回两格：pos 必须归零
+    fireEvent.wheel(host, { clientX: 1000, clientY: 700, deltaY: -100 });
+    fireEvent.wheel(host, { clientX: 1000, clientY: 700, deltaY: -100 });
+    expect(readTransform(img).x).not.toBe(0);
+    fireEvent.wheel(host, { clientX: 200, clientY: 100, deltaY: 100 });
+    fireEvent.wheel(host, { clientX: 200, clientY: 100, deltaY: 100 });
+    expect(readTransform(img)).toMatchObject({ scale: 1, x: 0, y: 0 });
+  });
+
+  it('SplitCompareViewport：联动与独立模式下按钮与滚轮缩回适应倍率均夹紧回原点', () => {
+    const { container } = render(
+      <SplitCompareViewport
+        leftGroup={GROUP}
+        rightGroup={jpgGroup('b')}
+        isLeftPinned={false}
+        isRightPinned={false}
+        onTogglePinLeft={vi.fn()}
+        onTogglePinRight={vi.fn()}
+        onSwap={vi.fn()}
+      />,
+    );
+    const imgs = Array.from(container.querySelectorAll('img')) as HTMLImageElement[];
+    const leftHost = imgs[0].parentElement as HTMLElement;
+    const rightHost = imgs[1].parentElement as HTMLElement;
+    mockPaneViewportSize(leftHost);
+    mockPaneViewportSize(rightHost);
+
+    // 联动模式：放大 → 偏心平移 → 按钮缩回 1.0x
+    fireEvent.doubleClick(leftHost, { clientX: 800, clientY: 300 });
+    expect(readTransform(imgs[0])).toMatchObject({ scale: 2.5, x: -300, y: 150 });
+    for (let i = 0; i < 5; i++) {
+      fireEvent.click(screen.getByLabelText('缩小双图'));
+    }
+    expect(readTransform(imgs[0]).x).toBe(0);
+    expect(readTransform(imgs[0]).y).toBe(0);
+    expect(readTransform(imgs[1]).x).toBe(0);
+    expect(readTransform(imgs[1]).y).toBe(0);
+
+    // 独立模式：左栏放大偏心，右栏保持；仅左栏滚轮缩回适应 → 左栏归零、右栏不受影响
+    fireEvent.click(screen.getByTitle(/重置缩放/));
+    fireEvent.click(screen.getByLabelText('切换双图联动同步缩放'));
+    fireEvent.wheel(leftHost, { clientX: 1100, clientY: 700, deltaY: -100 });
+    expect(readTransform(imgs[0]).scale).toBe(1.25);
+    expect(readTransform(imgs[0]).x).not.toBe(0);
+    expect(readTransform(imgs[1])).toMatchObject({ scale: 1, x: 0, y: 0 });
+
+    fireEvent.wheel(leftHost, { clientX: 100, clientY: 100, deltaY: 100 });
+    expect(readTransform(imgs[0])).toMatchObject({ scale: 1, x: 0, y: 0 });
+    expect(readTransform(imgs[1])).toMatchObject({ scale: 1, x: 0, y: 0 });
+  });
+
+  it('BeforeAfterViewport：联动模式下滚轮偏心放大再缩回适应倍率自动归中', () => {
+    const { container } = render(<BeforeAfterViewport group={GROUP} />);
+    const imgs = Array.from(container.querySelectorAll('img')) as HTMLImageElement[];
+    const beforeHost = imgs[0].parentElement as HTMLElement;
+    const afterHost = imgs[1].parentElement as HTMLElement;
+    mockPaneViewportSize(beforeHost);
+    mockPaneViewportSize(afterHost);
+
+    fireEvent.wheel(afterHost, { clientX: 1200, clientY: 800, deltaY: -100 });
+    expect(readTransform(imgs[0])).toMatchObject({ scale: 1.25, x: -150, y: -100 });
+    expect(readTransform(imgs[1])).toMatchObject({ scale: 1.25, x: -150, y: -100 });
+
+    fireEvent.wheel(afterHost, { clientX: 100, clientY: 100, deltaY: 100 });
+    expect(readTransform(imgs[0])).toMatchObject({ scale: 1, x: 0, y: 0 });
+    expect(readTransform(imgs[1])).toMatchObject({ scale: 1, x: 0, y: 0 });
+  });
+});

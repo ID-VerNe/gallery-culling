@@ -412,6 +412,8 @@ export const LumenSettingsSection: React.FC<{
   lumenStatus?: LumenStatus | null;
   capabilities?: LumenCapabilities | null;
   effectiveSavedLumenEnabled: boolean;
+  /** 已保存的 lumenCliPath 基线；用于判断路径修改后旧 capabilities 是否已过时。 */
+  savedLumenCliPath?: string;
   onSync?: () => Promise<number | void> | void;
   /** 成功/失败都要给用户一行结论，绝不静默。 */
   onReport?: (msg: string) => void;
@@ -419,25 +421,49 @@ export const LumenSettingsSection: React.FC<{
   showLumenStatusRow: boolean;
 }> = (p) => {
   const { settings, onChange } = p;
-  const { showLumenStatusRow, lumenStatusDisplay, effectiveSavedLumenEnabled, capabilities, lumenStatus } = p;
+  const {
+    showLumenStatusRow,
+    lumenStatusDisplay,
+    effectiveSavedLumenEnabled,
+    savedLumenCliPath,
+    capabilities,
+    lumenStatus,
+  } = p;
   /** 探测状态：只服务于本区块（路径一改，上一次结论即失效）。 */
   const [probe, setProbe] = useState<{ ok: boolean; text: string } | null>(null);
   const [isProbing, setIsProbing] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+  /** 评级同步内联结果：更新张数、无变化或错误都直接展示在按钮下方。 */
+  const [syncResult, setSyncResult] = useState<{ ok: boolean; text: string } | null>(null);
   const pathField = useFieldA11y({ hasHint: true });
+  const cliPathChanged =
+    savedLumenCliPath !== undefined && settings.lumenCliPath !== savedLumenCliPath;
   const aiWarningVisible = Boolean(
     settings.lumenExpectAi &&
       effectiveSavedLumenEnabled &&
+      !cliPathChanged &&
       capabilities &&
       !capabilities.aiMasks,
   );
-  const aiField = useFieldA11y({ hasHint: true, hasStatus: aiWarningVisible });
+  const aiRefreshNoteVisible = Boolean(
+    settings.lumenExpectAi && settings.lumenEnabled && cliPathChanged,
+  );
+  const aiField = useFieldA11y({
+    hasHint: true,
+    hasStatus: aiWarningVisible || aiRefreshNoteVisible,
+  });
   const setSettings = (next: AppSettings) => {
     onChange(next);
   };
 
   const handleBrowsePath = async () => {
-    const selected = await pickLumenCliPath();
+    let selected: string | null;
+    try {
+      selected = await pickLumenCliPath();
+    } catch (e) {
+      p.onReport?.(`打开文件对话框失败：${String(e)}`);
+      return;
+    }
     if (selected) {
       setSettings({ ...settings, lumenCliPath: selected });
       // 路径已变，旧的探测结论不再可信 —— 清掉，避免用户拿旧结论决策。
@@ -452,15 +478,19 @@ export const LumenSettingsSection: React.FC<{
   const handleSync = async () => {
     if (!p.onSync) return;
     setIsSyncing(true);
+    setSyncResult(null);
     try {
       const n = await p.onSync();
-      p.onReport?.(
+      const msg =
         (n ?? 0) > 0
           ? `已从 LUMEN RAW 同步 ${n} 张的评级到侧边栏。`
-          : 'LUMEN RAW 侧没有需要同步的评级变化。',
-      );
+          : 'LUMEN RAW 侧没有需要同步的评级变化。';
+      setSyncResult({ ok: true, text: msg });
+      p.onReport?.(msg);
     } catch (e) {
-      p.onReport?.(`同步评级失败：${String(e)}`);
+      const msg = `同步评级失败：${String(e)}`;
+      setSyncResult({ ok: false, text: msg });
+      p.onReport?.(msg);
     } finally {
       setIsSyncing(false);
     }
@@ -616,6 +646,15 @@ export const LumenSettingsSection: React.FC<{
                 在这张照片上不可用。请把 lumen-cli 路径改到 GPU 版，或取消勾选。
               </p>
             )}
+            {aiRefreshNoteVisible && (
+              <p
+                id={aiField.statusId}
+                role="status"
+                className="text-[10px] leading-[1.5] text-white/70 rounded-md border border-white/15 px-2 py-1.5"
+              >
+                lumen-cli 路径已修改，保存设置后将重新探测 AI 能力。
+              </p>
+            )}
           </div>
 
           {p.onSync && lumenStatus?.available && (
@@ -628,6 +667,19 @@ export const LumenSettingsSection: React.FC<{
               >
                 {isSyncing ? '同步中…' : '从 LUMEN RAW 同步评级'}
               </button>
+              {syncResult && (
+                <p
+                  role={syncResult.ok ? 'status' : 'alert'}
+                  aria-live="polite"
+                  className={`text-[10px] leading-[1.5] rounded-md border px-2 py-1.5 ${
+                    syncResult.ok
+                      ? 'text-emerald-200/90 border-emerald-200/25'
+                      : 'text-rose-200/90 border-rose-200/25'
+                  }`}
+                >
+                  {syncResult.text}
+                </p>
+              )}
               <p
                 className="text-[10px] leading-[1.5] text-white/60"
                 title="你在 LUMEN RAW 里改过的星级/旗标会写回侧边栏；本机改动不会被静默覆盖（两侧都改过时会跳过并提示）。"

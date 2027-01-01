@@ -6,6 +6,7 @@ import {
   ZOOM_MAX,
   ZOOM_STEP,
   DOUBLE_CLICK_SCALE,
+  clampPostZoom,
   clampScale,
   clampToPane,
   dampToPane,
@@ -174,11 +175,16 @@ export function useZoomPan(
       leaveOneToOne();
       cancelInertia();
       setTransition(SETTLE);
-      setScale((prev) => {
-        const next = clampScale(prev * factor);
-        scaleRef.current = next;
-        return next;
+      const nextScale = clampScale(scaleRef.current * factor);
+      const nextPos = clampPostZoom(nextScale, posRef.current, {
+        kind: 'single',
+        pane: containerRef.current,
+        img: imgRef.current,
       });
+      scaleRef.current = nextScale;
+      posRef.current = nextPos;
+      setScale(nextScale);
+      setPos(nextPos);
     },
     [leaveOneToOne, cancelInertia],
   );
@@ -245,17 +251,22 @@ export function useZoomPan(
       cancelInertia();
       setTransition(GESTURE);
       const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-      const next = zoomAtPoint(e, rect, scale, pos, {
+      const next = zoomAtPoint(e, rect, scaleRef.current, posRef.current, {
         min: ZOOM_MIN,
         max: ZOOM_MAX,
         step: ZOOM_STEP,
       });
+      const clampedPos = clampPostZoom(next.scale, next.pos, {
+        kind: 'single',
+        pane: containerRef.current,
+        img: imgRef.current,
+      });
       scaleRef.current = next.scale;
-      posRef.current = next.pos;
+      posRef.current = clampedPos;
       setScale(next.scale);
-      setPos(next.pos);
+      setPos(clampedPos);
     },
-    [scale, pos, leaveOneToOne, cancelInertia],
+    [leaveOneToOne, cancelInertia],
   );
 
   const handlePointerDown = useCallback(

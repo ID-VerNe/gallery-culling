@@ -6,6 +6,7 @@ import {
   ZOOM_MAX,
   ZOOM_STEP,
   DOUBLE_CLICK_SCALE,
+  clampPostZoom,
   clampScale,
   clampToPane,
   clampToPanePair,
@@ -117,8 +118,12 @@ export function useDualZoomPan<P extends string>(
   syncRef.current = sync;
   const zoomLockedRef = useRef(zoomLocked);
   zoomLockedRef.current = zoomLocked;
-  const firstMountedRef = useRef(false);
-  const secondMountedRef = useRef(false);
+  const activePaneRef = useRef(activePane);
+  activePaneRef.current = activePane;
+  const prevResetKeysRef = useRef<{
+    first: string | undefined;
+    second: string | undefined;
+  }>({ first: firstResetKey, second: secondResetKey });
 
   const isFirst = (p: P) => panes[0] === p;
   const get = (p: P): PaneState => (isFirst(p) ? first : second);
@@ -209,52 +214,119 @@ export function useDualZoomPan<P extends string>(
     [panes, setPane],
   );
 
-  // 分栏换图：仅复位/重夹紧发生变化的栏，切换未钉住候选图时绝不冲掉已钉住基准栏的缩放与平移。
+  // 分栏换图：
+  // - 两栏同时换图：未锁定缩放时两栏一并复位，锁定时按新图边界重夹紧；
+  // - 仅一栏换图且 sync=true：继承未变基准栏的 scale/pos 并按公共边界夹紧，
+  //   避免两栏比例分叉导致公共平移边界塌缩为 0 或读数失真；
+  // - 仅一栏换图且 sync=false：保持原单栏复位（或锁定时重夹紧）。
   useEffect(() => {
-    if (!firstMountedRef.current) {
-      firstMountedRef.current = true;
-      return;
-    }
-    clearForNewImage();
-    if (zoomLockedRef.current) {
-      reclampPane(panes[0]);
-      return;
-    }
-    setFirst(INIT_PANE);
-  }, [firstResetKey, clearForNewImage, reclampPane, panes]);
+    const prev = prevResetKeysRef.current;
+    const firstChanged = prev.first !== firstResetKey;
+    const secondChanged = prev.second !== secondResetKey;
+    prevResetKeysRef.current = { first: firstResetKey, second: secondResetKey };
+    if (!firstChanged && !secondChanged) return;
 
-  useEffect(() => {
-    if (!secondMountedRef.current) {
-      secondMountedRef.current = true;
-      return;
-    }
     clearForNewImage();
-    if (zoomLockedRef.current) {
-      reclampPane(panes[1]);
+
+    if (firstChanged && secondChanged) {
+      if (zoomLockedRef.current) {
+        reclampPane(panes[0]);
+        reclampPane(panes[1]);
+        return;
+      }
+      firstRef.current = INIT_PANE;
+      secondRef.current = INIT_PANE;
+      setFirst(INIT_PANE);
+      setSecond(INIT_PANE);
       return;
     }
-    setSecond(INIT_PANE);
-  }, [secondResetKey, clearForNewImage, reclampPane, panes]);
+
+    if (syncRef.current) {
+      const peer = firstChanged ? secondRef.current : firstRef.current;
+      const clampedPos = clampPostZoom(peer.scale, peer.pos, {
+        kind: 'pair',
+        paneA: paneEls.current[panes[0]],
+        imgA: imgEls.current[panes[0]],
+        paneB: paneEls.current[panes[1]],
+        imgB: imgEls.current[panes[1]],
+      });
+      const syncedPane: PaneState = { scale: peer.scale, pos: clampedPos };
+      firstRef.current = syncedPane;
+      secondRef.current = syncedPane;
+      setFirst(syncedPane);
+      setSecond(syncedPane);
+      return;
+    }
+
+    const changedPane = firstChanged ? panes[0] : panes[1];
+    if (zoomLockedRef.current) {
+      reclampPane(changedPane);
+      return;
+    }
+    if (firstChanged) {
+      firstRef.current = INIT_PANE;
+      setFirst(INIT_PANE);
+    } else {
+      secondRef.current = INIT_PANE;
+      setSecond(INIT_PANE);
+    }
+  }, [firstResetKey, secondResetKey, clearForNewImage, reclampPane, panes]);
 
   const zoomBy = useCallback(
     (factor: number) => {
       cancelInertia();
       setTransition(SETTLE);
-      if (sync) {
-        // 联动：以第一栏为基准拉齐两图（只改比例，不动平移）
-        const next = clampScale(first.scale * factor);
-        setFirst((prev) => ({ ...prev, scale: next }));
-        setSecond((prev) => ({ ...prev, scale: next }));
+      if (syncRef.current) {
+        // 联动：以第一栏为基准拉齐两图，并按公共边界夹紧平移量
+        const nextScale = clampScale(firstRef.current.scale * factor);
+        const pairBounds = {
+          kind: 'pair' as const,
+          paneA: paneEls.current[panes[0]],
+          imgA: imgEls.current[panes[0]],
+          paneB: paneEls.current[panes[1]],
+          imgB: imgEls.current[panes[1]],
+        };
+        const nextFirst: PaneState = {
+          scale: nextScale,
+          pos: clampPostZoom(nextScale, firstRef.current.pos, pairBounds),
+        };
+        const nextSecond: PaneState = {
+          scale: nextScale,
+          pos: clampPostZoom(nextScale, secondRef.current.pos, pairBounds),
+        };
+        firstRef.current = nextFirst;
+        secondRef.current = nextSecond;
+        setFirst(nextFirst);
+        setSecond(nextSecond);
       } else {
-        setPane(activePane, (prev) => ({ ...prev, scale: clampScale(prev.scale * factor) }));
+        const p = activePaneRef.current;
+        const prev = p === panes[0] ? firstRef.current : secondRef.current;
+        const nextScale = clampScale(prev.scale * factor);
+        const nextPane: PaneState = {
+          scale: nextScale,
+          pos: clampPostZoom(nextScale, prev.pos, {
+            kind: 'single',
+            pane: paneEls.current[p],
+            img: imgEls.current[p],
+          }),
+        };
+        if (p === panes[0]) {
+          firstRef.current = nextPane;
+          setFirst(nextPane);
+        } else {
+          secondRef.current = nextPane;
+          setSecond(nextPane);
+        }
       }
     },
-    [sync, first.scale, activePane, setPane, cancelInertia],
+    [panes, cancelInertia],
   );
 
   const reset = useCallback(() => {
     clearForNewImage();
     setTransition(SETTLE);
+    firstRef.current = INIT_PANE;
+    secondRef.current = INIT_PANE;
     setFirst(INIT_PANE);
     setSecond(INIT_PANE);
   }, [clearForNewImage]);
@@ -262,8 +334,26 @@ export function useDualZoomPan<P extends string>(
   const toggleSync = useCallback(() => {
     // 收尾写哪几栏由抬手那一刻的 sync 决定，中途换模式会让两栏分叉：直接停。
     cancelInertia();
-    setSync((v) => !v);
-  }, [cancelInertia]);
+    const next = !syncRef.current;
+    syncRef.current = next;
+    setSync(next);
+    if (next) {
+      const active =
+        activePaneRef.current === panes[0] ? firstRef.current : secondRef.current;
+      const clampedPos = clampPostZoom(active.scale, active.pos, {
+        kind: 'pair',
+        paneA: paneEls.current[panes[0]],
+        imgA: imgEls.current[panes[0]],
+        paneB: paneEls.current[panes[1]],
+        imgB: imgEls.current[panes[1]],
+      });
+      const aligned: PaneState = { scale: active.scale, pos: clampedPos };
+      firstRef.current = aligned;
+      secondRef.current = aligned;
+      setFirst(aligned);
+      setSecond(aligned);
+    }
+  }, [cancelInertia, panes]);
 
   const toggleZoomLock = useCallback(() => {
     setZoomLocked((v) => {
@@ -273,24 +363,50 @@ export function useDualZoomPan<P extends string>(
     });
   }, []);
 
-  const focusPane = useCallback((p: P) => setActivePane(p), []);
+  const focusPane = useCallback((p: P) => {
+    activePaneRef.current = p;
+    setActivePane(p);
+  }, []);
 
   const handleWheel = (p: P, e: React.WheelEvent) => {
     e.preventDefault();
     cancelInertia();
     setTransition(GESTURE);
+    activePaneRef.current = p;
     setActivePane(p);
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const opts = { min: ZOOM_MIN, max: ZOOM_MAX, step: ZOOM_STEP };
     // 悬停栏即锚点（M-08）：联动时两栏 scale/pos 相同，用悬停栏的值与
-    // 悬停栏的 rect 算一次，写给两栏。
-    const anchor = get(p);
-    const next = zoomAtPoint(e, rect, anchor.scale, anchor.pos, opts);
-    if (sync) {
+    // 悬停栏的 rect 算一次，夹紧后写给两栏。
+    const anchor = p === panes[0] ? firstRef.current : secondRef.current;
+    const rawNext = zoomAtPoint(e, rect, anchor.scale, anchor.pos, opts);
+    if (syncRef.current) {
+      const clampedPos = clampPostZoom(rawNext.scale, rawNext.pos, {
+        kind: 'pair',
+        paneA: paneEls.current[panes[0]],
+        imgA: imgEls.current[panes[0]],
+        paneB: paneEls.current[panes[1]],
+        imgB: imgEls.current[panes[1]],
+      });
+      const next: PaneState = { scale: rawNext.scale, pos: clampedPos };
+      firstRef.current = next;
+      secondRef.current = next;
       setFirst(next);
       setSecond(next);
     } else {
-      setPane(p, next);
+      const clampedPos = clampPostZoom(rawNext.scale, rawNext.pos, {
+        kind: 'single',
+        pane: paneEls.current[p],
+        img: imgEls.current[p],
+      });
+      const next: PaneState = { scale: rawNext.scale, pos: clampedPos };
+      if (p === panes[0]) {
+        firstRef.current = next;
+        setFirst(next);
+      } else {
+        secondRef.current = next;
+        setSecond(next);
+      }
     }
   };
 

@@ -11,6 +11,7 @@ import {
   ZOOM_MIN,
   ZOOM_STEP,
   chainScale,
+  clampPostZoom,
   clampScale,
   isFitScale,
   oneToOneScale,
@@ -137,5 +138,48 @@ describe('PB-10 · 严格相等的有效期取决于步长', () => {
     expect(s).not.toBe(1);
     expect(scaleLabel(s)).toBe('适应');
     expect(isFitScale(s)).toBe(true);
+  });
+});
+
+describe('clampPostZoom · 缩放后共享边界夹紧', () => {
+  function makeBox(clientWidth: number, clientHeight: number, offsetWidth: number, offsetHeight: number) {
+    const pane = { clientWidth, clientHeight } as HTMLElement;
+    const img = { offsetWidth, offsetHeight } as HTMLElement;
+    return { pane, img };
+  }
+
+  it('单栏缩回适应倍率（scale=1）时将越界平移夹回原点 {0, 0}', () => {
+    const { pane, img } = makeBox(1200, 800, 1200, 800);
+    expect(clampPostZoom(1, { x: -450, y: 300 }, { kind: 'single', pane, img })).toEqual({
+      x: 0,
+      y: 0,
+    });
+  });
+
+  it('单栏平移已在新倍率边界内时保持不变', () => {
+    const { pane, img } = makeBox(1200, 800, 1200, 800);
+    // scale=2 → maxPan = (600, 400)
+    expect(clampPostZoom(2, { x: -300, y: 150 }, { kind: 'single', pane, img })).toEqual({
+      x: -300,
+      y: 150,
+    });
+  });
+
+  it('双栏联动按公共边界（两栏较小者）夹紧', () => {
+    const a = makeBox(1200, 800, 1200, 800); // scale=2 → maxPan=(600, 400)
+    const b = makeBox(1200, 800, 800, 800); // scale=2 → maxPan=(200, 400)
+    expect(
+      clampPostZoom(
+        2,
+        { x: -500, y: 300 },
+        { kind: 'pair', paneA: a.pane, imgA: a.img, paneB: b.pane, imgB: b.img },
+      ),
+    ).toEqual({ x: -200, y: 300 });
+  });
+
+  it('DOM ref 为 null 时退化为恒等（不改写原偏移）', () => {
+    expect(
+      clampPostZoom(1, { x: -120, y: 80 }, { kind: 'single', pane: null, img: null }),
+    ).toEqual({ x: -120, y: 80 });
   });
 });

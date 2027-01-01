@@ -3,7 +3,9 @@
 //! 缓存键必须把「源文件 mtime + recipe 哈希 + 版本 + 变体 + 宽度」全部编进去，
 //! 少一个都会让改了参数的用户看到上一次的旧预览。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
 use serde_json::Value;
@@ -146,7 +148,18 @@ impl PreviewCacheInputs {
     }
 }
 
-/// 共享的缓存编排（issue #136）：命中短路 → 建父目录 → render → 缺失检查 → rename。
+fn output_path_lock(out: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    let table = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = table.lock().unwrap_or_else(|e| e.into_inner());
+    Arc::clone(
+        guard
+            .entry(out.to_path_buf())
+            .or_insert_with(|| Arc::new(Mutex::new(()))),
+    )
+}
+
+/// 共享的缓存编排（issue #136）：命中短路 → 按输出路径加锁复检 → 建父目录 → render → 缺失检查 → rename。
 ///
 /// `ensure_preview` 与 `ensure_detail` 六步同骨架，仅 tmp 命名与 `missing_msg` 分差；
 /// `key`/`out`/`tmp_name`/`args` 构造保留各自函数（细节 tmp **必须保留 `.jpg` 结尾**，
@@ -161,15 +174,26 @@ pub(super) fn ensure_cached_render(
     if out.is_file() {
         return Ok(out.to_path_buf()); // 缓存命中：不碰渲染边界
     }
+    let path_lock = output_path_lock(out);
+    let _path_guard = path_lock.lock().unwrap_or_else(|e| e.into_inner());
+    if out.is_file() {
+        return Ok(out.to_path_buf()); // 并发冷缓存合并：前一位已完成渲染
+    }
     let tmp = out.parent().unwrap_or(cache_root).join(tmp_name);
     if let Some(parent) = out.parent() {
         std::fs::create_dir_all(parent).map_err(|e| LumenError::Io(e.to_string()))?;
     }
-    render(&tmp)?;
+    if let Err(err) = render(&tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
     if !tmp.is_file() {
         return Err(LumenError::Protocol(missing_msg.to_string()));
     }
-    std::fs::rename(&tmp, out).map_err(|e| LumenError::Io(e.to_string()))?;
+    if let Err(e) = std::fs::rename(&tmp, out) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(LumenError::Io(e.to_string()));
+    }
     Ok(out.to_path_buf())
 }
 
@@ -549,6 +573,55 @@ fn status_from_matrix() {
     assert!(!drift.available);
     let noversion = lumen_status_from(true, Some(PathBuf::from("x.exe")), None);
     assert!(!noversion.available);
+}
+
+#[test]
+fn ensure_preview_coalesces_concurrent_cold_cache_renders() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Barrier};
+    use std::time::Duration;
+
+    let root = tmp("ep_concurrent");
+    let src = tmp("ep_concurrent_src.ARW");
+    std::fs::write(&src, b"raw").unwrap();
+
+    let render_count = Arc::new(AtomicUsize::new(0));
+    let barrier = Arc::new(Barrier::new(2));
+
+    let mut handles = Vec::new();
+    for _ in 0..2 {
+        let root_c = root.clone();
+        let src_c = src.clone();
+        let count_c = Arc::clone(&render_count);
+        let barrier_c = Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            let inputs = PreviewCacheInputs {
+                width: 1200,
+                variant: PreviewVariant::Original,
+                lumen_version: PINNED_LUMEN_VERSION,
+                src_mtime: None,
+                project_mtime: None,
+                recipe: None,
+            };
+            barrier_c.wait();
+            ensure_preview(&src_c, &root_c, inputs, |tmp_path, _args| {
+                count_c.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(40));
+                std::fs::write(tmp_path, b"rendered-jpg").map_err(|e| LumenError::Io(e.to_string()))
+            })
+        }));
+    }
+
+    let results: Vec<PathBuf> = handles
+        .into_iter()
+        .map(|h| h.join().expect("thread joined").expect("render ok"))
+        .collect();
+    assert_eq!(render_count.load(Ordering::SeqCst), 1, "并发冷缓存应只渲染一次");
+    assert_eq!(results[0], results[1]);
+    assert!(results[0].is_file());
+
+    let _ = std::fs::remove_file(&src);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 }

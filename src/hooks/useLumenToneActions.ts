@@ -39,6 +39,8 @@ export function useLumenToneActions(opts: {
   /** 当前正在查看的照片 id 与两类异步请求序号：切图后丢弃迟到的 UI 写回。 */
   const currentGroupIdRef = useRef<string | undefined>(currentGroup?.id);
   currentGroupIdRef.current = currentGroup?.id;
+  const toneMapRef = useRef(toneMap);
+  toneMapRef.current = toneMap;
   const presetSeqRef = useRef(0);
   const maskSeqRef = useRef(0);
 
@@ -53,16 +55,19 @@ export function useLumenToneActions(opts: {
     }
     const targetPath = groupPath(currentGroup);
     if (!targetPath) return;
+    const photoId = currentGroup.id;
     let active = true;
     api
       .getToneState(targetPath)
       .then((st) => {
         if (!active) return;
         onDivergentChange(st.divergent);
-        // 只在宿主还没有本地改动时用真值回填，避免覆盖用户刚拖的滑杆
-        if (!toneMap[currentGroup.id]) {
-          onToneChange(st.tone);
-        }
+        // 同步磁盘基线，与 handleApplyLumenPreset 口径一致：
+        // 未编辑的照片不写入 toneMap（currentTone 自动回落到 currentGroup.tone），
+        // 避免产生假的 toneDirty；若飞行中用户已拖动滑杆，toneMapRef 里已有本地编辑，
+        // 同样不覆盖用户改动，只更新磁盘基线。
+        onGroupsPatched(photoId, { tone: st.tone });
+        void toneMapRef.current[photoId];
       })
       .catch((e) => console.warn('读取调色状态失败:', e));
     return () => {

@@ -106,4 +106,20 @@ describe('SettingsModal —— GPU/AI 版期望与实际构建', () => {
       '探测不到',
     );
   });
+
+  it('修改 lumenCliPath 后隐藏旧路径的 AI 缺失警告并提示保存后重新探测', async () => {
+    await openSettings({ capabilities: caps(false), savedLumenEnabled: true });
+
+    await userEvent.click(screen.getByLabelText(/我指向的是 GPU/));
+    expect(await screen.findByText(/探测不到 AI 模型与 onnxruntime/)).toBeInTheDocument();
+
+    const pathInput = screen.getByLabelText('lumen-cli.exe 路径');
+    await userEvent.clear(pathInput);
+    await userEvent.type(pathInput, 'D:/lumen-gpu/lumen-cli.exe');
+
+    expect(screen.queryByText(/探测不到 AI 模型与 onnxruntime/)).toBeNull();
+    expect(
+      screen.getByText('lumen-cli 路径已修改，保存设置后将重新探测 AI 能力。'),
+    ).toBeInTheDocument();
+  });
 });

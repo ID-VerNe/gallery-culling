@@ -94,11 +94,18 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
     setAfterImgEl((prev) => (prev === el ? prev : el));
   }, []);
 
-  // 图片源解析：左栏请求未调色原片（original: true），右栏请求调色后版本（original: false）。
+  // 图片源解析：左栏请求未调色原片（original: true），右栏在无 Luminar 成片时请求调色后版本（original: false）。
+  const hasLuminarEdit = !!group?.edited?.path;
   const effectiveLumenStatus = lumenStatus ?? LUMEN_UNAVAILABLE;
   const preferRaw = pairSourceMode === 'raw';
   const beforeImage = useViewportImage(group, effectiveLumenStatus, LUMEN_PANE_WIDTH, true, preferRaw);
-  const afterImage = useViewportImage(group, effectiveLumenStatus, LUMEN_PANE_WIDTH, false, preferRaw);
+  const afterImage = useViewportImage(
+    hasLuminarEdit ? undefined : group,
+    effectiveLumenStatus,
+    LUMEN_PANE_WIDTH,
+    false,
+    preferRaw,
+  );
 
   // 右侧 After 窗格独立破图恢复（覆盖 Luminar 精修图缺失或读取失败，不影响左侧 Before）。
   const [afterBroken, setAfterBroken] = useState(false);
@@ -111,7 +118,6 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
 
   // After image source: If Luminar AI edited version exists, use it;
   // when holding original on a LUMEN RAW photo, show the left original preview on the right pane.
-  const hasLuminarEdit = !!group?.edited?.path;
   const showHoldOriginalLumen = !hasLuminarEdit && isHoldOriginal && afterImage.lumenActive;
   const baseAfterSrc = hasLuminarEdit
     ? api.toAssetUrl(group!.edited!.path)
