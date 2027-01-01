@@ -12,9 +12,11 @@ import {
   Database,
   ArrowUpNarrowWide,
   ArrowDownWideNarrow,
+  X,
 } from 'lucide-react';
 import type { FilterMode, PairSourceMode, SortDirection, SortOrder, ViewMode } from '../types';
 import { FILTER_OPTIONS } from '../utils/filterMatch';
+import { SORT_ORDER_OPTIONS, sortDirectionLabel } from '../utils/sortPhotoGroups';
 
 interface ViewModeOption {
   mode: ViewMode;
@@ -113,6 +115,8 @@ export interface ToolbarRowProps {
   albumName?: string | null;
   /** 选片集里实际载入的张数（缺失的没算进来）。 */
   albumCount?: number;
+  /** 退出当前选片集视图（返回文件夹视图或空态）。 */
+  onExitAlbum?: () => void;
   /**
    * FR-11：打开「导入 Lightroom 目录」弹窗。
    *
@@ -147,11 +151,17 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
   onOpenAlbum,
   albumName,
   albumCount,
+  onExitAlbum,
   onImportLrcat,
 }) => {
   // M-10：按下态由宿主传入的派生真值决定（用户意图 && 当前有可调对象）。
   const tonalVisible = tonalPanelVisible;
   const tonalDisabled = !!tonalToggleDisabled;
+  const currentSortDirLabel = sortDirectionLabel(sortOrder, sortDirection);
+  const nextSortDirLabel = sortDirectionLabel(
+    sortOrder,
+    sortDirection === 'asc' ? 'desc' : 'asc',
+  );
 
   return (
     <div className="flex items-center gap-2 flex-wrap min-w-0">
@@ -186,40 +196,19 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
           aria-label="照片排序方式"
           className="focus-ring rounded-l-md bg-transparent border-none outline-none text-white cursor-pointer text-xs max-w-[8rem] pl-2 pr-1 py-1"
         >
-          <option value="time_filename" className="bg-background-base">
-            拍摄时间排序
-          </option>
-          <option value="filename" className="bg-background-base">
-            文件名排序
-          </option>
-          <option value="rating" className="bg-background-base">
-            星级最高优先
-          </option>
-          <option value="flag" className="bg-background-base">
-            标记状态
-          </option>
-          <option value="color_label" className="bg-background-base">
-            色标
-          </option>
-          <option value="camera_model" className="bg-background-base">
-            相机型号
-          </option>
+          {SORT_ORDER_OPTIONS.map(({ value, label }) => (
+            <option key={value} value={value} className="bg-background-base">
+              {label}
+            </option>
+          ))}
         </select>
         <button
           type="button"
           onClick={onToggleSortDirection}
           className="focus-ring rounded-r-md flex items-center justify-center px-1.5 py-1 border-l border-border-default text-white/80 hover:text-white hover:bg-white/10 active:scale-[0.96] press"
-          aria-label={
-            sortDirection === 'asc'
-              ? '切换排序方向（当前升序）'
-              : '切换排序方向（当前降序）'
-          }
+          aria-label={`切换排序方向（当前：${currentSortDirLabel}）`}
           aria-pressed={sortDirection === 'desc'}
-          title={
-            sortDirection === 'asc'
-              ? '当前升序，点击切换降序'
-              : '当前降序，点击切换升序'
-          }
+          title={`当前：${currentSortDirLabel}，点击切换为${nextSortDirLabel}`}
         >
           {sortDirection === 'asc' ? (
             <ArrowUpNarrowWide className="w-3.5 h-3.5" aria-hidden="true" />
@@ -240,6 +229,17 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
           <span className="truncate max-w-[12rem]">选片集 {albumName}</span>
           {typeof albumCount === 'number' && (
             <span className="text-amber-200/70 shrink-0">{albumCount} 张</span>
+          )}
+          {onExitAlbum && (
+            <button
+              type="button"
+              onClick={onExitAlbum}
+              className="focus-ring ml-0.5 p-0.5 rounded text-amber-200/80 hover:text-white hover:bg-amber-400/20 transition-colors shrink-0"
+              title="退出选片集，返回文件夹视图"
+              aria-label="退出选片集"
+            >
+              <X className="w-3 h-3" aria-hidden="true" />
+            </button>
           )}
         </div>
       )}

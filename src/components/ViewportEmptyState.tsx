@@ -31,15 +31,29 @@ export const ViewportEmptyStateView: React.FC<ViewportEmptyStateProps> = ({
         </div>
         <h3 className="text-sm font-medium text-white mb-1">{emptyState.title}</h3>
         <p className="text-[11px] text-white/60 leading-snug">{emptyState.description}</p>
-        {emptyState.onAction && (
-          <button
-            type="button"
-            onClick={emptyState.onAction}
-            className="focus-ring mt-3 px-3 py-1.5 bg-white hover:bg-white/90 text-black active:scale-[0.96] rounded-md text-[11px] font-semibold transition-transform"
-            aria-label={emptyState.actionLabel ?? '重试'}
-          >
-            {emptyState.actionLabel ?? '重试'}
-          </button>
+        {(emptyState.onAction || emptyState.onSecondaryAction) && (
+          <div className="mt-3 flex items-center justify-center gap-2 flex-wrap">
+            {emptyState.onAction && (
+              <button
+                type="button"
+                onClick={emptyState.onAction}
+                className="focus-ring px-3 py-1.5 bg-white hover:bg-white/90 text-black active:scale-[0.96] rounded-md text-[11px] font-semibold transition-transform"
+                aria-label={emptyState.actionLabel ?? '重试'}
+              >
+                {emptyState.actionLabel ?? '重试'}
+              </button>
+            )}
+            {emptyState.onSecondaryAction && (
+              <button
+                type="button"
+                onClick={emptyState.onSecondaryAction}
+                className="focus-ring px-3 py-1.5 bg-background-base hover:bg-white/10 text-white border border-border-default active:scale-[0.96] rounded-md text-[11px] font-medium transition-transform"
+                aria-label={emptyState.secondaryActionLabel ?? '重置筛选'}
+              >
+                {emptyState.secondaryActionLabel ?? '重置筛选'}
+              </button>
+            )}
+          </div>
         )}
       </div>
     );
@@ -57,16 +71,30 @@ export const ViewportEmptyStateView: React.FC<ViewportEmptyStateProps> = ({
       <p className="text-xs text-white/60 max-w-sm mb-5 leading-relaxed">
         {emptyState.description}
       </p>
-      {emptyState.onAction && (
-        <button
-          type="button"
-          onClick={emptyState.onAction}
-          className="focus-ring flex items-center gap-1.5 px-4 py-2 bg-white hover:bg-white/90 text-black active:scale-[0.96] rounded-lg text-xs font-semibold transition-transform"
-          aria-label={emptyState.actionLabel}
-        >
-          {emptyState.dropHint && <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />}
-          <span>{emptyState.actionLabel ?? '继续'}</span>
-        </button>
+      {(emptyState.onAction || emptyState.onSecondaryAction) && (
+        <div className="flex items-center justify-center gap-2 flex-wrap">
+          {emptyState.onAction && (
+            <button
+              type="button"
+              onClick={emptyState.onAction}
+              className="focus-ring flex items-center gap-1.5 px-4 py-2 bg-white hover:bg-white/90 text-black active:scale-[0.96] rounded-lg text-xs font-semibold transition-transform"
+              aria-label={emptyState.actionLabel}
+            >
+              {emptyState.dropHint && <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />}
+              <span>{emptyState.actionLabel ?? '继续'}</span>
+            </button>
+          )}
+          {emptyState.onSecondaryAction && (
+            <button
+              type="button"
+              onClick={emptyState.onSecondaryAction}
+              className="focus-ring flex items-center gap-1.5 px-4 py-2 bg-background-surface-hover hover:bg-white/10 text-white border border-border-default active:scale-[0.96] rounded-lg text-xs font-medium transition-transform"
+              aria-label={emptyState.secondaryActionLabel}
+            >
+              <span>{emptyState.secondaryActionLabel ?? '重置筛选'}</span>
+            </button>
+          )}
+        </div>
       )}
       {showRecent && (
         <>

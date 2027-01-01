@@ -474,3 +474,48 @@ describe('SplitCompareViewport —— 分栏复位与锁定缩放', () => {
     expect(readTransform(updatedImgs[1])).toMatchObject({ scale: 2.5, x: -25, y: 150 });
   });
 });
+
+describe('SplitCompareViewport —— 共享集合空状态与单窗格占位', () => {
+  it('可见集合为空时整幅渲染共享 ViewportEmptyStateView 并触发主/次恢复动作', () => {
+    const onClearSearch = vi.fn();
+    const onResetFilter = vi.fn();
+    renderSplit({
+      leftGroup: undefined,
+      rightGroup: undefined,
+      emptyState: {
+        kind: 'combined_empty',
+        title: '当前筛选与搜索下没有照片',
+        description: '顶部筛选和宫格搜索条件同时生效且没有匹配的照片。',
+        actionLabel: '清空搜索',
+        onAction: onClearSearch,
+        secondaryActionLabel: '重置筛选',
+        onSecondaryAction: onResetFilter,
+      },
+    });
+
+    expect(screen.getByText('当前筛选与搜索下没有照片')).toBeInTheDocument();
+    expect(screen.queryByText('左侧未选择')).toBeNull();
+    expect(screen.queryByText('右侧未选择')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '清空搜索' }));
+    expect(onClearSearch).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '重置筛选' }));
+    expect(onResetFilter).toHaveBeenCalledTimes(1);
+  });
+
+  it('有可见照片且仅一侧未选时保留窗格级未选择占位', () => {
+    renderSplit({
+      leftGroup: withJpg('left-only'),
+      rightGroup: undefined,
+      emptyState: {
+        kind: 'unselected',
+        title: '未选择照片',
+        description: '从右侧宫格列表中选择一张照片。',
+      },
+    });
+
+    expect(screen.getByText('left-only')).toBeInTheDocument();
+    expect(screen.getByText('右侧未选择')).toBeInTheDocument();
+    expect(screen.queryByText('未选择照片')).toBeNull();
+  });
+});

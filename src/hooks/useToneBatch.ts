@@ -95,22 +95,52 @@ export function useToneBatch({
     setCancelling(true);
   }, []);
 
+  const groupEntryById = useMemo(() => {
+    const map = new Map<string, { group: PhotoGroupInfo; index: number }>();
+    for (let index = 0; index < filteredGroups.length; index++) {
+      const group = filteredGroups[index];
+      map.set(group.id, { group, index });
+    }
+    return map;
+  }, [filteredGroups]);
+
   const targets = useMemo(() => {
-    if (selectedIds.size === 0) return [];
+    if (selectedIds.size === 0 || filteredGroups.length === 0) return [];
+    // O(1) 快路径：单张浏览时选中集合通常只有当前照片本身，无需扫描整个集合。
+    if (selectedIds.size === 1 && sourceGroup && selectedIds.has(sourceGroup.id)) {
+      return [];
+    }
+
     const sourcePath = groupPath(sourceGroup);
     const normalizedSource = sourcePath ? normalizeFilePath(sourcePath) : null;
-    // 目标 = 选中 ∩ 当前可见集合，且排除源本身。
     // 排除同时按 id 与归一化路径：同一张照片可能在两个集合里拿到不同写法的路径。
-    return filteredGroups.filter((g) => {
-      if (!selectedIds.has(g.id)) return false;
-      if (sourceGroup && g.id === sourceGroup.id) return false;
+    const isExcluded = (g: PhotoGroupInfo): boolean => {
+      if (sourceGroup && g.id === sourceGroup.id) return true;
       const p = groupPath(g);
       if (normalizedSource && p && normalizeFilePath(p) === normalizedSource) {
-        return false;
+        return true;
       }
-      return true;
-    });
-  }, [filteredGroups, selectedIds, sourceGroup]);
+      return false;
+    };
+
+    // 全选或大比例多选时直接线性扫一遍，避免 O(N log N) 排序开销。
+    if (selectedIds.size * 4 >= filteredGroups.length) {
+      return filteredGroups.filter((g) => selectedIds.has(g.id) && !isExcluded(g));
+    }
+
+    // 稀疏多选走 O(K) 哈希查找 + 按原索引排序，保持与 filteredGroups 相同的写入顺序。
+    const matched: Array<{ group: PhotoGroupInfo; index: number }> = [];
+    for (const id of selectedIds) {
+      const entry = groupEntryById.get(id);
+      if (entry && !isExcluded(entry.group)) {
+        matched.push(entry);
+      }
+    }
+    if (matched.length > 1) {
+      matched.sort((a, b) => a.index - b.index);
+    }
+    return matched.map((entry) => entry.group);
+  }, [filteredGroups, groupEntryById, selectedIds, sourceGroup]);
 
   const runApplyTone = useCallback(
     async (opts?: { writeLumen?: boolean }) => {

@@ -8,7 +8,7 @@
  * - 取消只记「已处理」，不能把没碰过的照片算进结果；
  * - 目标照片若还留着未保存的旧编辑，套用后会被旧值遮蔽 —— 必须清掉。
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { useToneBatch, type ToneBatchFailure } from './useToneBatch';
 import { invokeCalls, mockInvokeCommand, setInvokeHandler } from '../test/setup';
@@ -162,6 +162,75 @@ describe('useToneBatch —— 目标集合', () => {
     });
 
     expect(toneCalls()).toHaveLength(0);
+  });
+
+  it('稀疏多选按倒序传入 selectedIds 时仍保持 filteredGroups 的写入顺序', async () => {
+    const groups = Array.from({ length: 20 }, (_, i) => group(`P${i}`));
+    const { result } = setup({
+      groups,
+      selectedIds: ['P15', 'P3', 'P11'],
+      source: groups[0],
+    });
+
+    await act(async () => {
+      await result.current.runApplyTone();
+    });
+
+    expect(toneCalls().map((c) => c.args?.filePath)).toEqual([
+      'D:/shoot/RAW/P3.ARW',
+      'D:/shoot/RAW/P11.ARW',
+      'D:/shoot/RAW/P15.ARW',
+    ]);
+  });
+
+  it('稀疏多选哈希查找路径下同样按归一化路径排除源照片，且单选非源照片可正确命中', async () => {
+    const source = group('S', 'D:\\shoot\\RAW\\dup.ARW');
+    const samePath = group('S_DUP', 'd:/shoot/raw/DUP.ARW');
+    const others = Array.from({ length: 12 }, (_, i) => group(`P${i}`));
+    const groups = [samePath, ...others];
+
+    const { result } = setup({
+      groups,
+      selectedIds: ['S_DUP'],
+      source,
+    });
+    expect(result.current.toneTargetCount).toBe(0);
+
+    const { result: singleOther } = setup({
+      groups,
+      selectedIds: ['P5'],
+      source,
+    });
+    expect(singleOther.current.toneTargetCount).toBe(1);
+    await act(async () => {
+      await singleOther.current.runApplyTone();
+    });
+    expect(toneCalls().map((c) => c.args?.filePath)).toEqual(['D:/shoot/RAW/P5.ARW']);
+  });
+
+  it('单图连续切换选区时不触发 filteredGroups.filter 全量扫描', () => {
+    const groups = Array.from({ length: 100 }, (_, i) => group(`P${i}`));
+    const filterSpy = vi.spyOn(groups, 'filter');
+
+    const { result, rerender } = renderHook(
+      ({ idx }: { idx: number }) =>
+        useToneBatch({
+          filteredGroups: groups,
+          selectedIds: new Set([groups[idx].id]),
+          sourceGroup: groups[idx],
+          tone: TONE,
+          onGroupPatched: () => {},
+          onToneDiscarded: () => {},
+        }),
+      { initialProps: { idx: 0 } },
+    );
+
+    expect(result.current.toneTargetCount).toBe(0);
+    for (let i = 1; i < 10; i++) {
+      rerender({ idx: i });
+      expect(result.current.toneTargetCount).toBe(0);
+    }
+    expect(filterSpy).not.toHaveBeenCalled();
   });
 });
 

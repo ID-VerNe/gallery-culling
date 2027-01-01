@@ -64,17 +64,18 @@ export function useGridKeyboard(opts: {
       ? -1
       : Math.max(0, Math.min(focusedIndexState < 0 ? selectedIndex : focusedIndexState, groups.length - 1));
 
+  const validIds = useMemo(() => new Set(groups.map((g) => g.id)), [groups]);
+
   const activeIds = useMemo(() => {
-    if (!multiSelectEnabled || selectedIds.size === 0 || groups.length === 0) {
+    if (!multiSelectEnabled || selectedIds.size === 0 || validIds.size === 0) {
       return new Set<string>();
     }
-    const visible = new Set(groups.map((g) => g.id));
     const next = new Set<string>();
     for (const id of selectedIds) {
-      if (visible.has(id)) next.add(id);
+      if (validIds.has(id)) next.add(id);
     }
     return next;
-  }, [multiSelectEnabled, selectedIds, groups]);
+  }, [multiSelectEnabled, selectedIds, validIds]);
 
   const handleSearchKeyDown = useCallback(
     (e: ReactKeyboardEvent) => {

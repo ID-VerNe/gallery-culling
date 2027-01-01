@@ -14,7 +14,7 @@ import type {
 } from '../types';
 import { folderDisplayName, folderProbeSummary } from '../utils/folderDetection';
 import { fileNameOf, isSameDir } from '../utils/pathNormalize';
-import { SORT_ORDER_LABELS, sortPhotoGroups } from '../utils/sortPhotoGroups';
+import { SORT_ORDER_LABELS, sortDirectionLabel, sortPhotoGroups } from '../utils/sortPhotoGroups';
 
 export type ScanOutcome = 'ok' | 'cancelled' | 'error';
 
@@ -191,7 +191,9 @@ export function useFolderScan(opts: {
               : '扫描完成，但这个文件夹里没有可识别的 JPG / RAW 照片。\n如果照片在子文件夹里，请开启顶栏「包含子目录」开关后重新扫描，或选择具体子文件夹。',
           );
         } else {
-          toast.success(`扫描完成，共 ${sortedGroups.length} 组照片。已按${SORT_ORDER_LABELS[sortOrder]}排序。`);
+          toast.success(
+            `扫描完成，共 ${sortedGroups.length} 组照片。已按${SORT_ORDER_LABELS[sortOrder]}（${sortDirectionLabel(sortOrder, sortDirection)}）排序。`,
+          );
         }
         return 'ok';
       } catch (err) {

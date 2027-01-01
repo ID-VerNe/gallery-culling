@@ -105,7 +105,7 @@ import {
 import { DEFAULT_TONE } from './utils/autoTone';
 import { isToneAutoSaveEnabled } from './utils/toneAutoSave';
 import { resolveShortcutPreset } from './utils/shortcutCatalog';
-import { toAlbumItems } from './utils/albumGroups';
+import { sortAlbumGroups, toAlbumItems } from './utils/albumGroups';
 import { defaultSortDirection, sortPhotoGroups } from './utils/sortPhotoGroups';
 import { isSameDir } from './utils/pathNormalize';
 import { usesExifField } from './utils/queryMatch';
@@ -731,11 +731,15 @@ function AppShell() {
   const album = useAlbum({
     inlineErrors: true,
     onLoaded: (load) => {
-      setGroups(load.groups);
+      const sortedGroups = sortAlbumGroups(load.groups, sortOrder, sortDirection);
+      setGroups(sortedGroups);
       // 调色基线必须一起灌：少了它面板显示全 0，一点保存就把真实调色覆盖成 0。
       toneSeed(load.tones);
+      setFilterMode('all');
+      setGridSearch('');
+      setGridSearchOpen(false);
       setSelectedIndex(0);
-      setCompareIndex(load.groups.length > 1 ? 1 : 0);
+      setCompareIndex(sortedGroups.length > 1 ? 1 : 0);
       setSelectedIds(new Set());
       setPinnedId(null);
       clearCullUndo();
@@ -745,6 +749,51 @@ function AppShell() {
   albumClearRef.current = album.clear;
 
   const [isAlbumOpen, setIsAlbumOpen] = useState(false);
+
+  const handleExitAlbum = useCallback(() => {
+    guardToneLeave(() => {
+      if (jpgFolder.trim()) {
+        const blocked = scanBusyReason();
+        if (blocked) {
+          toast.info(blocked);
+          return;
+        }
+        album.clear();
+        void handleScan();
+        return;
+      }
+      album.clear();
+      setGroups([]);
+      setScannedFolder('');
+      toneSeed({});
+      setFilterMode('all');
+      setGridSearch('');
+      setGridSearchOpen(false);
+      setSelectedIndex(0);
+      setCompareIndex(0);
+      setSelectedIds(new Set());
+      setPinnedId(null);
+      clearCullUndo();
+      lrcatDismissRef.current();
+    });
+  }, [
+    guardToneLeave,
+    jpgFolder,
+    scanBusyReason,
+    toast,
+    album.clear,
+    handleScan,
+    setGroups,
+    toneSeed,
+    setFilterMode,
+    setGridSearch,
+    setGridSearchOpen,
+    setSelectedIndex,
+    setCompareIndex,
+    setSelectedIds,
+    setPinnedId,
+    clearCullUndo,
+  ]);
 
   /**
    * FR-11：Lightroom 目录导入。
@@ -773,12 +822,14 @@ function AppShell() {
     if (!isAlbumOpen) return [];
     return albumSaveScope === 'selected'
       ? visibleGroups.filter((g) => visibleSelectedIds.has(g.id))
-      : filteredGroups;
-  }, [isAlbumOpen, albumSaveScope, visibleGroups, visibleSelectedIds, filteredGroups]);
-  /** 默认存到「当前目录旁边」，这样照片都在 album 目录下、相对路径生效。 */
-  const albumDefaultPath = jpgFolder.trim()
-    ? `${jpgFolder.trim().replace(/[\/]+$/, '')}.galleryalbum`
-    : undefined;
+      : visibleGroups;
+  }, [isAlbumOpen, albumSaveScope, visibleGroups, visibleSelectedIds]);
+  /** 优先回填当前打开的选片集路径，否则存到「当前目录旁边」使相对路径生效。 */
+  const albumDefaultPath = album.path
+    ? album.path
+    : jpgFolder.trim()
+      ? `${jpgFolder.trim().replace(/[\\/]+$/, '')}.galleryalbum`
+      : undefined;
 
   /**
    * 改排序（文件夹视图与选片集视图共用内存排序）：
@@ -975,6 +1026,11 @@ function AppShell() {
     guardToneLeave(() => setFilterMode('all'));
   }, [guardToneLeave, setFilterMode]);
 
+  const handleClearSearch = useCallback(() => {
+    setGridSearch('');
+    setGridSearchOpen(false);
+  }, [setGridSearch, setGridSearchOpen]);
+
   const handleSearchOpenChange = useCallback(
     (open: boolean) => {
       setGridSearchOpen(open);
@@ -1084,12 +1140,27 @@ function AppShell() {
       selectViewportEmptyState({
         totalCount: groups.length,
         filteredCount: filteredGroups.length,
+        visibleCount: visibleGroups.length,
+        filterMode,
+        gridSearch,
         onBrowseAuto: handleBrowseAuto,
-        onShowAll: () => guardToneLeave(() => setFilterMode('all')),
+        onShowAll: handleFilterReset,
+        onClearSearch: handleClearSearch,
         recentFolders,
         onSelectRecentFolder: handleSelectRecentFolder,
       }),
-    [groups.length, filteredGroups.length, handleBrowseAuto, guardToneLeave, setFilterMode, recentFolders, handleSelectRecentFolder],
+    [
+      groups.length,
+      filteredGroups.length,
+      visibleGroups.length,
+      filterMode,
+      gridSearch,
+      handleBrowseAuto,
+      handleFilterReset,
+      handleClearSearch,
+      recentFolders,
+      handleSelectRecentFolder,
+    ],
   );
 
   // 只在查询用到相机参数时才统计缺 EXIF 张数；按 groups / queryParse 记忆化，
@@ -1169,6 +1240,7 @@ function AppShell() {
         onOpenAlbum={() => setIsAlbumOpen(true)}
         albumName={album.path ? fileNameOf(album.path) : null}
         albumCount={album.path ? groups.length : undefined}
+        onExitAlbum={album.path ? handleExitAlbum : undefined}
         onImportLrcat={() => setIsLrcatOpen(true)}
       />
 
@@ -1263,8 +1335,8 @@ function AppShell() {
         {external.viewMode === 'split' && (
           <Suspense fallback={<div className="flex-1 bg-background-base" aria-hidden="true" />}>
             <SplitCompareViewport
-              leftGroup={leftCompareGroup}
-              rightGroup={rightCompareGroup}
+              leftGroup={visibleGroups.length > 0 ? leftCompareGroup : undefined}
+              rightGroup={visibleGroups.length > 0 ? rightCompareGroup : undefined}
               isLeftPinned={isLeftPinned}
               isRightPinned={isRightPinned}
               onTogglePinLeft={handleTogglePinLeft}
@@ -1275,6 +1347,7 @@ function AppShell() {
               /* C7：对比视图补翻页入口，与单图一致 */
               onPrev={guardedPrev}
               onNext={guardedNext}
+              emptyState={viewportEmptyState}
               showHighlightClipping={showHighlightClipping}
               showShadowClipping={showShadowClipping}
               onHistogramSourceChange={setCompareHistogramSource}
@@ -1371,6 +1444,7 @@ function AppShell() {
                   searchFocusToken={gridSearchFocusToken}
                   onSearchQueryChange={setGridSearch}
                   onFilterReset={handleFilterReset}
+                  emptyState={viewportEmptyState}
                   queryParse={queryParse}
                   queryExifMissing={queryExifMissing}
                   onSearchOpenChange={handleSearchOpenChange}
@@ -1573,6 +1647,8 @@ function AppShell() {
             }}
             totalCount={groups.length}
             filteredCount={filteredGroups.length}
+            visibleCount={visibleGroups.length}
+            isSearchFiltering={gridSearch.trim().length > 0}
             selectedCount={visibleSelectedIds.size}
             saveScope={albumSaveScope}
             albumPath={album.path}
@@ -1584,7 +1660,7 @@ function AppShell() {
             onSave={() =>
               void album.saveAs(toAlbumItems(albumSaveGroups), albumDefaultPath)
             }
-            onOpen={() => void album.open()}
+            onOpen={() => guardToneLeave(() => void album.open())}
             onDismissReport={album.dismissReport}
           />
         </Suspense>

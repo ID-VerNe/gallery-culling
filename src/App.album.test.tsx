@@ -7,8 +7,8 @@
  * 扫描之后这个身份真的撤掉了。
  */
 import { describe, it, expect, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import App from './App';
 import { invokeCalls, invokeCount, mockInvokeCommand } from './test/setup';
 import { makeGroup } from './test/factories';
@@ -16,6 +16,7 @@ import { makeSettings } from './test/settingsFactory';
 import type { AlbumOpenResult, FolderScanResult } from './types';
 
 const openMock = vi.mocked(openDialog);
+const saveMock = vi.mocked(saveDialog);
 
 const scanResult: FolderScanResult = {
   groups: [makeGroup('IMG_0001')],
@@ -183,5 +184,144 @@ describe('App —— 选片集', () => {
     });
 
     expect(await screen.findByText(/1 张没有相机参数/)).toBeTruthy();
+  });
+
+  it('打开选片集按当前排序键与方向排序，并重置旧筛选与宫格搜索', async () => {
+    mockStartup();
+    const base = albumResult.entries[0];
+    mockInvokeCommand('open_album_cmd', {
+      ...albumResult,
+      entries: [
+        { ...base, source: 'raw/B.ARW', path: 'D:/shoot/raw/B.ARW', jpgPath: 'D:/shoot/jpg/B.JPG', rating: 1, flag: 'none' },
+        { ...base, source: 'raw/A.ARW', path: 'D:/shoot/raw/A.ARW', jpgPath: 'D:/shoot/jpg/A.JPG', rating: 5, flag: 'none' },
+      ],
+    });
+
+    render(<App />);
+    const scanBtn = await screen.findByRole('button', { name: '扫描照片目录' });
+    await waitFor(() => expect(scanBtn).toBeEnabled());
+
+    // 先切排序为星级（默认降序 5 → 0），并设置筛选为仅已保留 + 宫格搜索
+    fireEvent.change(screen.getByLabelText('照片排序方式'), { target: { value: 'rating' } });
+    fireEvent.change(screen.getByLabelText('照片筛选过滤'), { target: { value: 'pick' } });
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
+    fireEvent.change(await screen.findByLabelText('按查询条件筛选照片'), {
+      target: { value: 'NO_MATCH' },
+    });
+
+    // 打开选片集
+    fireEvent.click(screen.getByRole('button', { name: '选片集' }));
+    openMock.mockResolvedValueOnce('D:/shoot/pick.galleryalbum');
+    fireEvent.click(await screen.findByRole('button', { name: '打开选片集' }));
+
+    // 筛选已重置为全部、搜索已清空关闭、结果按星级降序排（A 5★ 在前，B 1★ 在后）
+    await waitFor(() => expect(screen.getByLabelText('照片筛选过滤')).toHaveValue('all'));
+    expect(screen.queryByLabelText('按查询条件筛选照片')).toBeNull();
+    const listbox = await screen.findByRole('listbox');
+    const options = await within(listbox).findAllByRole('option');
+    expect(options.map((el) => el.getAttribute('aria-label'))).toEqual([
+      expect.stringContaining('A'),
+      expect.stringContaining('B'),
+    ]);
+  });
+
+  it('宫格搜索收窄后保存选片集只导出当前可见照片，且默认路径优先使用当前选片集路径', async () => {
+    mockStartup();
+    const base = albumResult.entries[0];
+    mockInvokeCommand('open_album_cmd', {
+      ...albumResult,
+      path: 'D:/shoot/active.galleryalbum',
+      entries: [
+        { ...base, source: 'raw/ALPHA.ARW', path: 'D:/shoot/raw/ALPHA.ARW', jpgPath: 'D:/shoot/jpg/ALPHA.JPG' },
+        { ...base, source: 'raw/BETA.ARW', path: 'D:/shoot/raw/BETA.ARW', jpgPath: 'D:/shoot/jpg/BETA.JPG' },
+      ],
+    });
+    await openAlbum('D:/shoot/active.galleryalbum');
+    await screen.findAllByText('ALPHA');
+
+    // 关掉选片集弹窗，用宫格搜索收窄为仅 BETA
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
+    fireEvent.change(await screen.findByLabelText('按查询条件筛选照片'), {
+      target: { value: 'BETA' },
+    });
+    await waitFor(() => expect(within(screen.getByRole('listbox')).getAllByRole('option')).toHaveLength(1));
+
+    // 重新打开选片集弹窗：应显示当前可见 1 张，保存时只写 BETA 且默认路径是 active.galleryalbum
+    fireEvent.click(screen.getByRole('button', { name: '选片集' }));
+    const saveBtn = await screen.findByRole('button', { name: /存为选片集，共 1 张/ });
+    expect(saveBtn).toHaveTextContent('存为选片集（当前可见 1 张）');
+
+    saveMock.mockResolvedValueOnce('D:/shoot/active.galleryalbum');
+    fireEvent.click(saveBtn);
+
+    await waitFor(() => expect(invokeCalls('save_album_cmd')).toHaveLength(1));
+    expect(saveMock).toHaveBeenCalledWith(
+      expect.objectContaining({ defaultPath: 'D:/shoot/active.galleryalbum' }),
+    );
+    const savedItems = invokeCalls('save_album_cmd')[0].args?.items as Array<{ path: string }>;
+    expect(savedItems.map((i) => i.path)).toEqual(['D:/shoot/raw/BETA.ARW']);
+  });
+
+  it('有未保存调色时打开选片集先触发 guardToneLeave，取消则保留原照片与未保存编辑', async () => {
+    mockStartup();
+    mockInvokeCommand('get_settings_cmd', makeSettings({ toneAutoSave: false }));
+    render(<App />);
+    const scanBtn = await screen.findByRole('button', { name: '扫描照片目录' });
+    await waitFor(() => expect(scanBtn).toBeEnabled());
+
+    // 先扫描目录，打开调色面板并拖动曝光制造未保存编辑
+    fireEvent.click(scanBtn);
+    await screen.findAllByText('IMG_0001');
+    fireEvent.click(screen.getByRole('button', { name: '调色面板' }));
+    const exposureSlider = await screen.findByLabelText(/曝光/);
+    fireEvent.change(exposureSlider, { target: { value: '1.5' } });
+
+    // 点选片集 → 打开选片集：必须先弹未保存调色确认，不直接调 openDialog
+    fireEvent.click(screen.getByRole('button', { name: '选片集' }));
+    fireEvent.click(await screen.findByRole('button', { name: '打开选片集' }));
+
+    expect(await screen.findByText('调色改动尚未保存')).toBeInTheDocument();
+    expect(invokeCount('open_album_cmd')).toBe(0);
+
+    // 取消确认：保留当前照片 IMG_0001，未打开选片集
+    fireEvent.click(screen.getByRole('button', { name: '继续编辑' }));
+    expect(screen.queryAllByText('IMG_0001').length).toBeGreaterThan(0);
+    expect(invokeCount('open_album_cmd')).toBe(0);
+  });
+
+  it('点击顶栏选片集胶囊的退出按钮可退出选片集并回到目录或空态', async () => {
+    mockStartup();
+    await openAlbum();
+    await screen.findByText('选片集 pick.galleryalbum');
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+
+    // 有 jpgFolder 时点击退出：清除选片集胶囊并重新扫描目录
+    const scansBefore = invokeCount('scan_folders_cmd');
+    fireEvent.click(screen.getByRole('button', { name: '退出选片集' }));
+    await waitFor(() =>
+      expect(screen.queryByText('选片集 pick.galleryalbum')).not.toBeInTheDocument(),
+    );
+    await waitFor(() => expect(invokeCount('scan_folders_cmd')).toBe(scansBefore + 1));
+    expect((await screen.findAllByText('IMG_0001')).length).toBeGreaterThan(0);
+  });
+
+  it('未设置目录时点击退出选片集清空集合回到未加载空态', async () => {
+    mockStartup();
+    mockInvokeCommand('get_settings_cmd', makeSettings({ defaultJpgFolder: '', defaultRawFolder: '' }));
+    render(<App />);
+    const albumBtn = await screen.findByRole('button', { name: '选片集' });
+    fireEvent.click(albumBtn);
+    openMock.mockResolvedValueOnce('D:/shoot/pick.galleryalbum');
+    fireEvent.click(await screen.findByRole('button', { name: '打开选片集' }));
+    await screen.findByText('选片集 pick.galleryalbum');
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+
+    fireEvent.click(screen.getByRole('button', { name: '退出选片集' }));
+    await waitFor(() =>
+      expect(screen.queryByText('选片集 pick.galleryalbum')).not.toBeInTheDocument(),
+    );
+    expect(screen.queryAllByText('DSC04339')).toHaveLength(0);
+    expect(screen.getAllByText('未加载照片').length).toBeGreaterThan(0);
   });
 });

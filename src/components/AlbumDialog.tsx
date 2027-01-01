@@ -26,6 +26,10 @@ interface AlbumDialogProps {
   totalCount: number;
   /** 当前筛选后的张数。 */
   filteredCount: number;
+  /** 当前宫格可见张数（含搜索收窄；缺省时等同 filteredCount）。 */
+  visibleCount?: number;
+  /** 宫格搜索是否处于激活状态。 */
+  isSearchFiltering?: boolean;
   /** 当前多选的张数（0 = 没有多选）。 */
   selectedCount: number;
   /** 保存范围：有多选时是 `selected`，否则是 `filtered`。 */
@@ -56,6 +60,8 @@ export const AlbumDialog: React.FC<AlbumDialogProps> = ({
   onClose,
   totalCount,
   filteredCount,
+  visibleCount,
+  isSearchFiltering = false,
   selectedCount,
   saveScope,
   albumPath,
@@ -68,7 +74,11 @@ export const AlbumDialog: React.FC<AlbumDialogProps> = ({
   onOpen,
   onDismissReport,
 }) => {
-  const saveCount = saveScope === 'selected' ? selectedCount : filteredCount;
+  const effectiveVisibleCount = visibleCount ?? filteredCount;
+  const searchNarrowed = isSearchFiltering || effectiveVisibleCount !== filteredCount;
+  const saveCount = saveScope === 'selected' ? selectedCount : effectiveVisibleCount;
+  const saveScopeLabel =
+    saveScope === 'selected' ? '选中' : searchNarrowed ? '当前可见' : '当前筛选';
   const canSave = saveCount > 0 && !saving && !opening;
   const busy = saving || opening;
 
@@ -99,6 +109,12 @@ export const AlbumDialog: React.FC<AlbumDialogProps> = ({
           <span>已加载 {totalCount} 张</span>
           <span aria-hidden="true">·</span>
           <span>当前筛选 {filteredCount} 张</span>
+          {searchNarrowed && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="text-white/85">当前可见 {effectiveVisibleCount} 张</span>
+            </>
+          )}
           {selectedCount > 0 && (
             <>
               <span aria-hidden="true">·</span>
@@ -126,7 +142,7 @@ export const AlbumDialog: React.FC<AlbumDialogProps> = ({
             >
               <FolderPlus className="w-4 h-4" aria-hidden="true" />
               <span>
-                {saving ? '保存中…' : `存为选片集（${saveScope === 'selected' ? '选中' : '当前筛选'} ${saveCount} 张）`}
+                {saving ? '保存中…' : `存为选片集（${saveScopeLabel} ${saveCount} 张）`}
               </span>
             </button>
             <p className="text-[11px] leading-snug text-white/50">
@@ -155,7 +171,9 @@ export const AlbumDialog: React.FC<AlbumDialogProps> = ({
           <p role="status" className="text-[11px] text-amber-200/90">
             {totalCount === 0
               ? '还没有加载照片。先扫描一个目录，或打开一个选片集。'
-              : '当前筛选下没有照片，没有可保存的内容。'}
+              : searchNarrowed
+                ? '当前搜索下没有照片，没有可保存的内容。'
+                : '当前筛选下没有照片，没有可保存的内容。'}
           </p>
         )}
 

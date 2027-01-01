@@ -8,7 +8,7 @@ export function defaultSortDirection(order: SortOrder): SortDirection {
   return order === 'rating' ? 'desc' : 'asc';
 }
 
-/** 排序键的中文简称（用于扫描完成提示等文案）。 */
+/** 排序键的中文简称（下拉选项与扫描完成提示共享唯一真值）。 */
 export const SORT_ORDER_LABELS: Record<SortOrder, string> = {
   time_filename: '拍摄时间',
   filename: '文件名',
@@ -17,6 +17,25 @@ export const SORT_ORDER_LABELS: Record<SortOrder, string> = {
   color_label: '色标',
   camera_model: '相机型号',
 };
+
+/** 排序下拉选项顺序与中性文案，与 `SORT_ORDER_LABELS` 保持单一真值。 */
+export const SORT_ORDER_OPTIONS: ReadonlyArray<{ value: SortOrder; label: string }> = (
+  Object.entries(SORT_ORDER_LABELS) as [SortOrder, string][]
+).map(([value, label]) => ({ value, label }));
+
+const SORT_DIRECTION_LABELS: Record<SortOrder, Record<SortDirection, string>> = {
+  time_filename: { asc: '从早到晚', desc: '从晚到早' },
+  filename: { asc: 'A 到 Z', desc: 'Z 到 A' },
+  rating: { asc: '0 到 5 星', desc: '5 到 0 星' },
+  flag: { asc: '保留到淘汰', desc: '淘汰到保留' },
+  color_label: { asc: '红到紫', desc: '紫到红' },
+  camera_model: { asc: 'A 到 Z', desc: 'Z 到 A' },
+};
+
+/** 按当前排序键与升降序返回语义准确的中文顺序说明。 */
+export function sortDirectionLabel(order: SortOrder, direction: SortDirection): string {
+  return SORT_DIRECTION_LABELS[order][direction];
+}
 
 const FLAG_RANK: Record<CullFlag, number> = {
   pick: 0,
