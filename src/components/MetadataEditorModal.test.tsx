@@ -316,4 +316,74 @@ describe('MetadataEditorModal —— 结构化失败反馈、重试、取消与�
     expect(primaryButton()).toBeDisabled();
     expect(invokeCount(BATCH_CMD)).toBe(0);
   });
+
+  it('onMetadataUpdated 替换 currentGroup 对象引用（同 id）后保留 lastOutcome，不抹掉结果与重试面板', async () => {
+    mockInvokeCommand(BATCH_CMD, {
+      succeeded: [GROUP_1.raw!.path],
+      failed: [{ path: GROUP_2.raw!.path, reason: '权限被拒绝' }],
+      cancelled: false,
+    });
+    mockInvokeCommand(CANCEL_CMD, null);
+    mockInvokeCommand('get_lens_presets_cmd', []);
+
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <TaskMutexProvider>
+        <MetadataEditorModal
+          isOpen
+          onClose={vi.fn()}
+          currentGroup={GROUP_1}
+          filteredGroups={ALL_GROUPS}
+          allGroups={ALL_GROUPS}
+          onMetadataUpdated={vi.fn()}
+        />
+      </TaskMutexProvider>,
+    );
+
+    await submitAllScope(user);
+    const alertBanner = await screen.findByRole('alert');
+    expect(alertBanner).toHaveTextContent('部分失败：已写入 1 张，1 张失败。');
+
+    // 模拟 App.tsx handleMetadataUpdated 生成的新对象引用（id 仍为 IMG_0001）
+    const updatedGroup1 = {
+      ...GROUP_1,
+      exif: { ...GROUP_1.exif, lensModel: 'Updated Lens 50mm' },
+    };
+    rerender(
+      <TaskMutexProvider>
+        <MetadataEditorModal
+          isOpen
+          onClose={vi.fn()}
+          currentGroup={updatedGroup1}
+          filteredGroups={[updatedGroup1, GROUP_2, GROUP_3]}
+          allGroups={[updatedGroup1, GROUP_2, GROUP_3]}
+          onMetadataUpdated={vi.fn()}
+        />
+      </TaskMutexProvider>,
+    );
+
+    // lastOutcome 与重试按钮仍然存在
+    expect(screen.getByRole('alert')).toHaveTextContent('部分失败：已写入 1 张，1 张失败。');
+    expect(screen.getByRole('button', { name: /重试失败的 1 张/ })).toBeInTheDocument();
+  });
+
+  it('写入进行中 footer 文案与 disableClose 一致，提示使用进度条取消按钮', async () => {
+    let resolveBatch!: (value: BatchMetadataResult) => void;
+    const { user } = setup({
+      batchResult: () =>
+        new Promise<BatchMetadataResult>((resolve) => {
+          resolveBatch = resolve;
+        }),
+    });
+
+    await user.click(primaryButton());
+    await waitFor(() => expect(invokeCount(BATCH_CMD)).toBe(1));
+
+    expect(screen.queryByText(/关闭不会停止任务/)).toBeNull();
+    expect(screen.getByText(/暂不可关闭.*进度条.*取消/)).toBeInTheDocument();
+
+    await act(async () => {
+      resolveBatch({ succeeded: [GROUP_1.raw!.path], failed: [], cancelled: false });
+    });
+  });
 });

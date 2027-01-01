@@ -61,6 +61,26 @@ describe('taskMutex —— 表结构', () => {
     expect(BLOCKED_BY.ai).toContain('render');
   });
 
+  it('external-edit 与扫描/导出/渲染/批量写盘/套用调色/刷新/选片集对称互斥', () => {
+    const expected: TaskActivity[] = [
+      'scan',
+      'export',
+      'render',
+      'batch-write',
+      'apply-tone',
+      'refresh',
+      'album',
+    ];
+    for (const a of expected) {
+      expect(BLOCKED_BY['external-edit']).toContain(a);
+      expect(BLOCKED_BY[a]).toContain('external-edit');
+    }
+    expect(canStart('scan', ['external-edit'])).toBe(false);
+    expect(canStart('export', ['external-edit'])).toBe(false);
+    expect(blockReason('scan', ['external-edit'])).toBe('正在外部编辑，暂时不能扫描照片。');
+    expect(blockReason('export', ['external-edit'])).toBe('正在外部编辑，暂时不能导出照片。');
+  });
+
   it('每种活动都有中文标签（原因文案不能露出内部 id）', () => {
     for (const a of ALL) {
       const label = ACTIVITY_LABELS[a];

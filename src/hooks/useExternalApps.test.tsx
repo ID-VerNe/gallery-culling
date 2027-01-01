@@ -6,8 +6,10 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { mockInvokeCommand, mockInvokeError } from '../test/setup';
+import type { ReactNode } from 'react';
+import { invokeCount, mockInvokeCommand, mockInvokeError } from '../test/setup';
 import { useExternalApps } from './useExternalApps';
+import { TaskMutexProvider, useTaskMutex, type TaskMutexApi } from './useTaskMutex';
 import type { PhotoGroupInfo } from '../types';
 import { makeGroup, makeFile } from '../test/factories';
 
@@ -32,17 +34,33 @@ const group = makeGroup('g1', {
   status: 'COMPLETE',
 });
 
+let mutexRef: TaskMutexApi | null = null;
+function CaptureMutex() {
+  mutexRef = useTaskMutex();
+  return null;
+}
+
+const wrapper = ({ children }: { children: ReactNode }) => (
+  <TaskMutexProvider>
+    <CaptureMutex />
+    {children}
+  </TaskMutexProvider>
+);
+
 const setup = () =>
-  renderHook(() =>
-    useExternalApps({
-      currentGroup: group,
-      photoshopPath: 'C:/Program Files/Adobe/Adobe Photoshop 2026/Photoshop.exe',
-      onGroupPatched: () => {},
-    }),
+  renderHook(
+    () =>
+      useExternalApps({
+        currentGroup: group,
+        photoshopPath: 'C:/Program Files/Adobe/Adobe Photoshop 2026/Photoshop.exe',
+        onGroupPatched: () => {},
+      }),
+    { wrapper },
   );
 
 beforeEach(() => {
   toastCalls.length = 0;
+  mutexRef = null;
 });
 
 describe('useExternalApps —— 回落必须可见 (issue #106)', () => {
@@ -131,16 +149,18 @@ describe('useExternalApps —— 多编辑器、批量发送、文件管理器�
       retouched: false,
     };
 
-    const { result } = renderHook(() =>
-      useExternalApps({
-        currentGroup: g1,
-        selectedIds: new Set(['g1', 'g2']),
-        visibleGroups: [g1, g2],
-        externalEditors: [
-          { id: 'c1', name: 'Capture One', path: 'C:/C1/CaptureOne.exe', isDefault: true },
-        ],
-        onGroupPatched: vi.fn(),
-      }),
+    const { result } = renderHook(
+      () =>
+        useExternalApps({
+          currentGroup: g1,
+          selectedIds: new Set(['g1', 'g2']),
+          visibleGroups: [g1, g2],
+          externalEditors: [
+            { id: 'c1', name: 'Capture One', path: 'C:/C1/CaptureOne.exe', isDefault: true },
+          ],
+          onGroupPatched: vi.fn(),
+        }),
+      { wrapper },
     );
 
     await act(async () => {
@@ -189,5 +209,170 @@ describe('useExternalApps —— 多编辑器、批量发送、文件管理器�
     expect(toastCalls.some((c) => c.kind === 'success' && c.message.includes('已复制文件路径'))).toBe(
       true,
     );
+  });
+});
+
+describe('useExternalApps —— Luminar 往返防重入、互斥与导航守卫', () => {
+  const groupB = makeGroup('g2', {
+    baseName: 'DSC00002',
+    raw: makeFile('D:/shoot/RAW/DSC00002.ARW', { extension: 'ARW', size: 1, mtime: 1 }),
+    jpg: makeFile('D:/shoot/JPG/DSC00002.JPG', { extension: 'JPG', size: 1, mtime: 1 }),
+    status: 'COMPLETE',
+  });
+
+  it('快速连点 openLuminar 只发起一次往返，运行期间阻塞 scan/export 并在 finally 释放（成功与失败）', async () => {
+    let resolveFirst!: (val: string) => void;
+    mockInvokeCommand(
+      'open_in_luminar_roundtrip_cmd',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveFirst = resolve;
+        }),
+    );
+
+    const onGroupPatched = vi.fn();
+    const { result } = renderHook(
+      () =>
+        useExternalApps({
+          currentGroup: group,
+          allGroups: [group, groupB],
+          currentFolder: 'D:/shoot/JPG',
+          onGroupPatched,
+        }),
+      { wrapper },
+    );
+
+    let p1!: Promise<void>;
+    let p2!: Promise<void>;
+    act(() => {
+      p1 = result.current.openLuminar();
+      p2 = result.current.openLuminar();
+    });
+
+    // 仅调用一次 IPC，且互斥表已阻塞 scan 与 export
+    expect(invokeCount('open_in_luminar_roundtrip_cmd')).toBe(1);
+    expect(mutexRef!.canStart('scan')).toBe(false);
+    expect(mutexRef!.canStart('export')).toBe(false);
+    expect(mutexRef!.blockReason('scan')).toBe('正在外部编辑，暂时不能扫描照片。');
+
+    await act(async () => {
+      resolveFirst('D:/shoot/JPG/DSC00001_edited.tif');
+      await Promise.all([p1, p2]);
+    });
+
+    expect(mutexRef!.canStart('scan')).toBe(true);
+    expect(mutexRef!.canStart('export')).toBe(true);
+    expect(result.current.isLuminarRunning).toBe(false);
+    expect(onGroupPatched).toHaveBeenCalledWith('g1', expect.objectContaining({ edited: expect.any(Object) }));
+    expect(result.current.viewMode).toBe('before_after');
+
+    // 失败路径同样释放互斥锁
+    mockInvokeError('open_in_luminar_roundtrip_cmd', new Error('boom'));
+    await act(async () => {
+      await result.current.openLuminar();
+    });
+    expect(mutexRef!.canStart('scan')).toBe(true);
+    expect(result.current.isLuminarRunning).toBe(false);
+  });
+
+  it('往返期间切换到同目录另一张照片时，仍回写原组但不强切 before_after 视图', async () => {
+    let resolveRoundtrip!: (val: string) => void;
+    mockInvokeCommand(
+      'open_in_luminar_roundtrip_cmd',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveRoundtrip = resolve;
+        }),
+    );
+
+    const onGroupPatched = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ currentGroup, allGroups, currentFolder }) =>
+        useExternalApps({
+          currentGroup,
+          allGroups,
+          currentFolder,
+          onGroupPatched,
+        }),
+      {
+        wrapper,
+        initialProps: {
+          currentGroup: group,
+          allGroups: [group, groupB],
+          currentFolder: 'D:/shoot/JPG',
+        },
+      },
+    );
+
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.openLuminar();
+    });
+
+    // 用户在精修期间切换到照片 B（仍在同一目录）
+    rerender({
+      currentGroup: groupB,
+      allGroups: [group, groupB],
+      currentFolder: 'D:/shoot/JPG',
+    });
+
+    await act(async () => {
+      resolveRoundtrip('D:/shoot/JPG/DSC00001_edited.tif');
+      await pending;
+    });
+
+    expect(onGroupPatched).toHaveBeenCalledWith('g1', expect.objectContaining({ edited: expect.any(Object) }));
+    expect(result.current.viewMode).toBe('single');
+    expect(toastCalls.some((c) => c.kind === 'info' && c.message.includes('DSC00001'))).toBe(true);
+  });
+
+  it('往返期间切换到其他目录时，不回写已离开的分组也不切换视图', async () => {
+    let resolveRoundtrip!: (val: string) => void;
+    mockInvokeCommand(
+      'open_in_luminar_roundtrip_cmd',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveRoundtrip = resolve;
+        }),
+    );
+
+    const onGroupPatched = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ currentGroup, allGroups, currentFolder }) =>
+        useExternalApps({
+          currentGroup,
+          allGroups,
+          currentFolder,
+          onGroupPatched,
+        }),
+      {
+        wrapper,
+        initialProps: {
+          currentGroup: group,
+          allGroups: [group],
+          currentFolder: 'D:/shoot/JPG',
+        },
+      },
+    );
+
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.openLuminar();
+    });
+
+    // 用户切换到另一个文件夹
+    rerender({
+      currentGroup: groupB,
+      allGroups: [groupB],
+      currentFolder: 'D:/other/JPG',
+    });
+
+    await act(async () => {
+      resolveRoundtrip('D:/shoot/JPG/DSC00001_edited.tif');
+      await pending;
+    });
+
+    expect(onGroupPatched).not.toHaveBeenCalled();
+    expect(result.current.viewMode).toBe('single');
   });
 });

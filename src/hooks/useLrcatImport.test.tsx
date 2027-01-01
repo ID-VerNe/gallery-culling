@@ -263,13 +263,22 @@ describe('useLrcatImport —— 写盘', () => {
     expect(result.current.plan).not.toBeNull();
   });
 
-  it('全部成功后收起报告（导入是一次性动作）', async () => {
+  it('全部成功后保留报告与计划，并记录成功 outcome 供弹窗内展示', async () => {
     mockInvokeCommand('update_rating_flag_cmd', true);
     const { result } = setup();
     await readThenApply(result, true);
 
-    expect(result.current.report).toBeNull();
-    expect(result.current.plan).toBeNull();
+    expect(result.current.report).not.toBeNull();
+    expect(result.current.plan).not.toBeNull();
+    expect(result.current.plan?.items).toHaveLength(2);
+    expect(result.current.completedIds.size).toBe(2);
+    expect(result.current.outcome).toEqual({
+      status: 'succeeded',
+      written: 2,
+      skipped: 0,
+      failed: [],
+      cancelled: false,
+    });
     expect(lastToast()).toMatchObject({ kind: 'success' });
   });
 
@@ -464,11 +473,33 @@ describe('useLrcatImport —— 写盘', () => {
         },
       ],
     });
-    // 已成功的 A 从 plan.items 中裁剪，重试只写剩余的 B
-    expect(result.current.plan?.items.map((item) => item.group.id)).toEqual(['D:/shoot/B']);
+    // 保持 plan.items 完整（匹配计数不缩水），通过 completedIds 追踪已成功项，并可用 retryFailed 仅重试失败的 B
+    expect(result.current.plan?.items.map((item) => item.group.id)).toEqual([
+      'D:/shoot/A',
+      'D:/shoot/B',
+    ]);
+    expect(result.current.completedIds.has('D:/shoot/A')).toBe(true);
+    expect(result.current.completedIds.has('D:/shoot/B')).toBe(false);
+    expect(result.current.outcome?.status).toBe('failed');
+
+    // retryFailed 只重放失败的 B 并更新 outcome 与撤销栈
+    mockInvokeCommand('update_rating_flag_cmd', true);
+    await act(async () => {
+      const retried = await result.current.retryFailed();
+      expect(retried).toBe(1);
+    });
+    expect(writeCalls().map((c) => (c.args as { filePath: string }).filePath)).toEqual([
+      'D:/shoot/A.ARW',
+      'D:/shoot/B.ARW',
+      'D:/shoot/B.ARW',
+    ]);
+    expect(result.current.completedIds.has('D:/shoot/B')).toBe(true);
+    expect(result.current.failures).toBeNull();
+    expect(result.current.outcome).toMatchObject({ status: 'succeeded', written: 1, failed: [] });
+    expect(pushed).toHaveLength(2);
   });
 
-  it('取消时也会裁剪已成功项，避免再次点击导入重复写入', async () => {
+  it('取消时保持 plan.items 完整、用 completedIds 跳过已成功项，再次点击导入只写剩余项', async () => {
     let resolveFirst: (v: boolean) => void = () => {};
     mockInvokeCommand('update_rating_flag_cmd', () => {
       if (writeCalls().length === 1) {
@@ -512,7 +543,12 @@ describe('useLrcatImport —— 写盘', () => {
     });
 
     expect(pushed).toHaveLength(1);
-    expect(result.current.plan?.items.map((item) => item.group.id)).toEqual(['D:/shoot/B']);
+    expect(result.current.plan?.items.map((item) => item.group.id)).toEqual([
+      'D:/shoot/A',
+      'D:/shoot/B',
+    ]);
+    expect(result.current.completedIds.has('D:/shoot/A')).toBe(true);
+    expect(result.current.outcome).toMatchObject({ status: 'cancelled', written: 1, cancelled: true });
 
     // 再次导入只写 B，不重复写 A
     await act(async () => {
@@ -522,5 +558,40 @@ describe('useLrcatImport —— 写盘', () => {
       'D:/shoot/A.ARW',
       'D:/shoot/B.ARW',
     ]);
+  });
+
+  it('inlineErrors 为 true 时，空计划与 batch-write 互斥提示路由到弹窗内 error 而非后台 toast', async () => {
+    const { result } = renderHook(
+      () =>
+        useLrcatImport({
+          groups: [group('B', { rating: 3 })],
+          onGroupPatched: () => {},
+          inlineErrors: true,
+        }),
+      { wrapper },
+    );
+
+    openMock.mockResolvedValueOnce('D:/LR/Lightroom Catalog.lrcat');
+    mockInvokeCommand('read_lrcat_cmd', readResult([photo({ path: 'D:/shoot/B.ARW', rating: 5 })]));
+    await act(async () => {
+      await result.current.pick();
+    });
+
+    // 未勾覆盖 -> 空计划，路由到 inline error，不弹 toast
+    await act(async () => {
+      await result.current.apply(false);
+    });
+    expect(result.current.error).toContain('覆盖');
+    expect(toastCalls).toHaveLength(0);
+
+    // 互斥阻塞 -> 路由到 inline error，不弹 toast
+    act(() => {
+      mutexRef!.begin('scan');
+    });
+    await act(async () => {
+      await result.current.apply(true);
+    });
+    expect(result.current.error).toContain('扫描照片');
+    expect(toastCalls).toHaveLength(0);
   });
 });

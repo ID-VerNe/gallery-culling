@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useId, useRef } from 'react';
-import { Sliders, CheckCircle2, AlertTriangle, Info, RotateCcw } from 'lucide-react';
+import { Sliders } from 'lucide-react';
 import { BatchMetadataResult, PhotoGroupInfo } from '../types';
 import { api } from '../services/api';
 import { Modal, ModalFooterButton } from './Modal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { LensPresetPanel } from './LensPresetPanel';
 import { TaskProgressBar } from './TaskProgressBar';
+import { BatchOutcomePanel } from './BatchOutcomePanel';
 import { useActivity, useTaskMutex } from '../hooks/useTaskMutex';
 import { useTaskProgress } from '../hooks/useTaskProgress';
 import { useFieldA11y } from './FormA11y';
@@ -76,12 +77,18 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
   const apertureId = useId();
   const blockedId = useId();
 
-  // Initialize values from current group when opened, and always reset syncScope to 'current'.
+  const currentGroupId = currentGroup?.id;
+  const currentGroupRef = useRef(currentGroup);
+  currentGroupRef.current = currentGroup;
+
+  // 仅在弹窗打开或切换目标照片（id 变化）时初始化表单与结果；
+  // 写盘后 onMetadataUpdated 会生成新的 currentGroup 对象引用，不能因此抹掉 lastOutcome。
   useEffect(() => {
     if (isOpen) {
-      const nextLens = currentGroup?.exif?.lensModel || '';
-      const nextFocal = currentGroup?.exif?.focalLength || '';
-      const nextAperture = currentGroup?.exif?.aperture || '';
+      const group = currentGroupRef.current;
+      const nextLens = group?.exif?.lensModel || '';
+      const nextFocal = group?.exif?.focalLength || '';
+      const nextAperture = group?.exif?.aperture || '';
       setLensModel(nextLens);
       setFocalLength(nextFocal);
       setAperture(nextAperture);
@@ -101,7 +108,7 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
       setFieldsTouched(false);
       setDiscardConfirmOpen(false);
     }
-  }, [isOpen, currentGroup]);
+  }, [isOpen, currentGroupId]);
 
   const allFieldsEmpty = !lensModel.trim() && !focalLength.trim() && !aperture.trim();
   const showEmptyError = allFieldsEmpty && fieldsTouched;
@@ -258,7 +265,7 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
     void performSave(lastOutcome.result.failed.map((f) => f.path));
   };
 
-  const renderResultPanel = () => {
+  const renderOutcomePanel = () => {
     if (!lastOutcome) return null;
     const { result, scopeLabel: resultScope } = lastOutcome;
 
@@ -270,69 +277,34 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
         : `写入失败：共 ${result.failed.length} 张照片未能写入 XMP。`;
 
       return (
-        <div
-          className="p-3 bg-amber-950/40 border border-amber-800/50 rounded-xl flex items-start gap-2 text-amber-200 select-text"
-          role="alert"
-        >
-          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-          <div className="flex-1 min-w-0 flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs">{summary}</span>
-              <button
-                ref={retryBtnRef}
-                type="button"
-                onClick={handleRetryFailed}
-                disabled={isSaving || !!blockedReason}
-                className="focus-ring shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/15 active:scale-[0.96] text-amber-100 text-[11px] font-medium disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                <span>重试失败的 {result.failed.length} 张</span>
-              </button>
-            </div>
-            <details open={result.failed.length <= 3} className="group">
-              <summary className="focus-ring cursor-pointer text-[11px] text-amber-200/90 hover:text-amber-100 select-none">
-                查看全部 {result.failed.length} 条失败原因
-              </summary>
-              <ul className="mt-1.5 flex flex-col gap-1 max-h-40 overflow-y-auto pr-1">
-                {result.failed.map((f, i) => (
-                  <li
-                    key={`${i}-${f.path}`}
-                    className="text-[11px] font-mono break-all text-amber-200/80"
-                  >
-                    {f.path}（{f.reason}）
-                  </li>
-                ))}
-              </ul>
-            </details>
-          </div>
-        </div>
+        <BatchOutcomePanel
+          variant="failed"
+          summary={summary}
+          failures={result.failed.map((f) => ({
+            label: f.path,
+            reason: f.reason,
+          }))}
+          onRetryFailed={handleRetryFailed}
+          retryDisabled={isSaving || !!blockedReason}
+          retryButtonRef={retryBtnRef}
+        />
       );
     }
 
     if (result.cancelled) {
       return (
-        <div
-          className="flex items-center gap-2 text-white/80 bg-white/5 border border-white/15 p-3 rounded-xl select-text"
-          role="status"
-        >
-          <Info className="w-4 h-4 shrink-0" aria-hidden="true" />
-          <span className="text-xs">
-            已取消：取消前已写入 {result.succeeded.length} 张，其余照片未修改。
-          </span>
-        </div>
+        <BatchOutcomePanel
+          variant="cancelled"
+          summary={`已取消：取消前已写入 ${result.succeeded.length} 张，其余照片未修改。`}
+        />
       );
     }
 
     return (
-      <div
-        className="flex items-center gap-2 text-emerald-300 bg-emerald-950/40 border border-emerald-800/50 p-3 rounded-xl select-text"
-        role="status"
-      >
-        <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-        <span className="text-xs">
-          已写入「{resultScope}」的 {result.succeeded.length} 张照片的 XMP 侧边栏。
-        </span>
-      </div>
+      <BatchOutcomePanel
+        variant="succeeded"
+        summary={`已写入「${resultScope}」的 ${result.succeeded.length} 张照片的 XMP 侧边栏。`}
+      />
     );
   };
 
@@ -362,7 +334,7 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
         <>
           <div className="mr-auto min-w-0 flex flex-col gap-0.5 text-[11px] leading-snug">
             {isSaving ? (
-              <span className="text-white/70">写入进行中，关闭不会停止任务</span>
+              <span className="text-white/70">写入进行中，暂不可关闭；如需中止请点击上方进度条的「取消」。</span>
             ) : (
               <>
                 <span className="text-white/70">
@@ -570,7 +542,7 @@ export const MetadataEditorModal: React.FC<MetadataEditorModalProps> = ({
       />
 
       {/* Three-state result panel */}
-      {renderResultPanel()}
+      {renderOutcomePanel()}
     </Modal>
 
     {/* 批量范围二次确认：只有单张才允许直接写盘。作为兄弟节点渲染，

@@ -22,6 +22,7 @@ export const ACTIVITIES = [
   'apply-tone',
   'refresh',
   'album',
+  'external-edit',
   'thumbnail',
 ] as const;
 
@@ -37,35 +38,39 @@ export const ACTIVITY_LABELS: Record<TaskActivity, string> = {
   'apply-tone': '套用调色',
   refresh: '读取 XMP',
   album: '读写选片集',
+  'external-edit': '外部编辑',
   thumbnail: '生成缩略图',
 };
 
 /**
  * 互斥表：`BLOCKED_BY[a]` 里的每一项都表示「a 运行时，那一项不能开始」。
  *
- * 七种长任务彼此互斥，理由分四类：
+ * 长任务彼此互斥，理由分五类：
  * - scan / export 共享取消标志（后端 `scan_cancel` / `export_cancel` 是全局的）；
  * - render / ai / apply-tone 共享 LUMEN 常驻进程的编辑态（session 是单份的）；
  * - batch-write / apply-tone / refresh 改写或读取同一批 XMP 文件
  *   （同时跑会互相覆盖，或读到写了一半的值）；
- * - refresh 还可能与扫描争同一批 sidecar 的 mtime 快照。
+ * - refresh 还可能与扫描争同一批 sidecar 的 mtime 快照；
+ * - external-edit（如 Luminar AI 往返）会在磁盘生成成片并落回当前集合，
+ *   需与扫描、导出、渲染、批量写盘、套用调色、刷新与选片集互斥。
  *
  * `thumbnail` 只被 export / render 阻塞：它读的是内嵌预览，与扫描不冲突，
  * 但与导出争磁盘 IO。
  */
 export const BLOCKED_BY: Record<TaskActivity, readonly TaskActivity[]> = {
-  scan: ['export', 'render', 'ai', 'batch-write', 'apply-tone', 'refresh', 'album'],
-  export: ['scan', 'render', 'ai', 'batch-write', 'apply-tone', 'refresh', 'album', 'thumbnail'],
-  render: ['scan', 'export', 'ai', 'batch-write', 'apply-tone', 'refresh', 'album', 'thumbnail'],
+  scan: ['export', 'render', 'ai', 'batch-write', 'apply-tone', 'refresh', 'album', 'external-edit'],
+  export: ['scan', 'render', 'ai', 'batch-write', 'apply-tone', 'refresh', 'album', 'external-edit', 'thumbnail'],
+  render: ['scan', 'export', 'ai', 'batch-write', 'apply-tone', 'refresh', 'album', 'external-edit', 'thumbnail'],
   ai: ['scan', 'export', 'render', 'batch-write', 'apply-tone', 'refresh', 'album'],
-  'batch-write': ['scan', 'export', 'render', 'ai', 'apply-tone', 'refresh', 'album'],
-  'apply-tone': ['scan', 'export', 'render', 'ai', 'batch-write', 'refresh', 'album'],
+  'batch-write': ['scan', 'export', 'render', 'ai', 'apply-tone', 'refresh', 'album', 'external-edit'],
+  'apply-tone': ['scan', 'export', 'render', 'ai', 'batch-write', 'refresh', 'album', 'external-edit'],
   // 刷新会读、裁决还会写同一批 sidecar：与所有长任务互斥，但与缩略图无冲突
   // （缩略图读的是内嵌预览，两边不碰同一个文件）。
-  refresh: ['scan', 'export', 'render', 'ai', 'batch-write', 'apply-tone', 'album'],
+  refresh: ['scan', 'export', 'render', 'ai', 'batch-write', 'apply-tone', 'album', 'external-edit'],
   // 打开选片集**会整体替换集合**，与扫描是同一个竞态（谁后完成谁覆盖）；
   // 它还要读一遍 XMP，所以与所有写盘任务互斥。缩略图不碰同一个文件，放行。
-  album: ['scan', 'export', 'render', 'ai', 'batch-write', 'apply-tone', 'refresh'],
+  album: ['scan', 'export', 'render', 'ai', 'batch-write', 'apply-tone', 'refresh', 'external-edit'],
+  'external-edit': ['scan', 'export', 'render', 'batch-write', 'apply-tone', 'refresh', 'album'],
   thumbnail: ['export', 'render'],
 };
 

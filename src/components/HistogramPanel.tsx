@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useId, useMemo, useRef } from 'react';
 import type { PairSourceMode } from '../types';
 import type { HistogramData } from '../utils/imageAnalysis';
 import type { HistogramStatus } from '../hooks/useHistogramAnalysis';
@@ -23,6 +23,45 @@ function formatClipPct(pct: number): string {
   if (pct <= 0) return '0.0%';
   if (pct < 0.1) return '<0.1%';
   return `${pct.toFixed(1)}%`;
+}
+
+/**
+ * 根据亮度直方图与溢出比例生成可供读屏器消费的动态纯文本影调摘要（WCAG 2.2 SC 1.1.1）。
+ * 显式防御 `totalPixels === 0` 避免除零产出 NaN。
+ */
+export function buildHistogramSummary(data: HistogramData): string {
+  if (data.totalPixels <= 0) {
+    return '直方图暂无有效像素数据。';
+  }
+
+  let shadowPixels = 0;
+  let midtonePixels = 0;
+  let highlightPixels = 0;
+  let weightedSum = 0;
+  let lumaCount = 0;
+
+  for (let i = 0; i < 256; i++) {
+    const count = data.luma[i] ?? 0;
+    if (count === 0) continue;
+    lumaCount += count;
+    weightedSum += i * count;
+    if (i < 85) shadowPixels += count;
+    else if (i <= 170) midtonePixels += count;
+    else highlightPixels += count;
+  }
+
+  const denom = lumaCount > 0 ? lumaCount : data.totalPixels;
+  const meanLuma = weightedSum / denom;
+  const toneBalance =
+    meanLuma < 85 ? '整体偏暗' : meanLuma > 170 ? '整体偏亮' : '影调均衡';
+  const shadowPct = Math.round((shadowPixels / denom) * 100);
+  const midPct = Math.round((midtonePixels / denom) * 100);
+  const highlightPct = Math.round((highlightPixels / denom) * 100);
+
+  return (
+    `亮度分布：${toneBalance}（暗部 ${shadowPct}%、中间调 ${midPct}%、亮部 ${highlightPct}%）；` +
+    `暗部溢出 ${formatClipPct(data.shadowClipPct)}，高光溢出 ${formatClipPct(data.highlightClipPct)}。`
+  );
 }
 
 /**
@@ -98,6 +137,7 @@ export const HistogramPanel: React.FC<HistogramPanelProps> = ({
   sourceBadge,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const summaryId = useId();
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -159,6 +199,10 @@ export const HistogramPanel: React.FC<HistogramPanelProps> = ({
   const highlightClipped = hasData && histogram.highlightClipPct > 0;
   const shadowPressed = !isUnavailable && showShadowClipping;
   const highlightPressed = !isUnavailable && showHighlightClipping;
+  const histogramSummary = useMemo(
+    () => (hasData ? buildHistogramSummary(histogram) : null),
+    [hasData, histogram],
+  );
 
   return (
     <div
@@ -208,14 +252,14 @@ export const HistogramPanel: React.FC<HistogramPanelProps> = ({
 
       {/* Clipping Warning Toggle Row */}
       <div className="flex items-center justify-between gap-2">
-        {/* Top-Left: Shadow Clipping Toggle (Blue) */}
+        {/* Top-Left: Shadow Clipping Toggle (Blue, downward triangle) */}
         <button
           type="button"
           disabled={isUnavailable}
           onClick={onToggleShadowClipping}
           aria-pressed={shadowPressed}
           aria-label="切换暗部溢出警告叠加层"
-          title="切换暗部溢出警告（蓝色遮罩，快捷键 J 同时切换高光与暗部）"
+          title="切换暗部溢出警告（蓝色 -45° 反向斜纹遮罩，快捷键 J 同时切换高光与暗部）"
           className={`focus-ring press flex items-center gap-1.5 px-2 py-0.5 rounded border font-mono text-[11px] tabular-nums transition-colors ${
             isUnavailable
               ? 'bg-white/5 border-white/10 text-white/40 opacity-45 cursor-not-allowed'
@@ -228,12 +272,13 @@ export const HistogramPanel: React.FC<HistogramPanelProps> = ({
         >
           <span
             aria-hidden="true"
-            className={`inline-block w-0 h-0 border-l-[4px] border-l-transparent border-r-[4px] border-r-transparent border-b-[7px] ${
+            data-testid="shadow-clip-triangle"
+            className={`inline-block w-0 h-0 border-l-[4px] border-l-transparent border-r-[4px] border-r-transparent border-t-[7px] ${
               isUnavailable
-                ? 'border-b-white/25'
+                ? 'border-t-white/25'
                 : shadowPressed || shadowClipped
-                  ? 'border-b-blue-400'
-                  : 'border-b-white/35'
+                  ? 'border-t-blue-400'
+                  : 'border-t-white/35'
             }`}
           />
           <span>
@@ -241,14 +286,14 @@ export const HistogramPanel: React.FC<HistogramPanelProps> = ({
           </span>
         </button>
 
-        {/* Top-Right: Highlight Clipping Toggle (Red) + J shortcut badge */}
+        {/* Top-Right: Highlight Clipping Toggle (Red, upward triangle) + J shortcut badge */}
         <button
           type="button"
           disabled={isUnavailable}
           onClick={onToggleHighlightClipping}
           aria-pressed={highlightPressed}
           aria-label="切换高光溢出警告叠加层（快捷键 J）"
-          title="切换高光溢出警告（红色遮罩，快捷键 J 同时切换高光与暗部）"
+          title="切换高光溢出警告（红色 +45° 正向斜纹遮罩，快捷键 J 同时切换高光与暗部）"
           className={`focus-ring press flex items-center gap-1.5 px-2 py-0.5 rounded border font-mono text-[11px] tabular-nums transition-colors ${
             isUnavailable
               ? 'bg-white/5 border-white/10 text-white/40 opacity-45 cursor-not-allowed'
@@ -261,6 +306,7 @@ export const HistogramPanel: React.FC<HistogramPanelProps> = ({
         >
           <span
             aria-hidden="true"
+            data-testid="highlight-clip-triangle"
             className={`inline-block w-0 h-0 border-l-[4px] border-l-transparent border-r-[4px] border-r-transparent border-b-[7px] ${
               isUnavailable
                 ? 'border-b-white/25'
@@ -294,19 +340,34 @@ export const HistogramPanel: React.FC<HistogramPanelProps> = ({
           ref={canvasRef}
           width={CANVAS_WIDTH}
           height={CANVAS_HEIGHT}
-          role="img"
-          aria-label="RGB 与亮度直方图"
+          role={hasData ? 'img' : undefined}
+          aria-label={hasData ? 'RGB 与亮度直方图' : undefined}
+          aria-describedby={hasData ? summaryId : undefined}
+          aria-hidden={hasData ? undefined : 'true'}
           className="w-full h-full block"
         />
 
-        {status === 'unavailable' && (
-          <div
-            data-testid="histogram-unavailable"
-            className="absolute inset-0 flex items-center justify-center bg-[#0a0a0c]/80 text-[11px] text-white/45 pointer-events-none"
-          >
-            直方图暂不可用
-          </div>
+        {hasData && histogramSummary && (
+          <p id={summaryId} className="sr-only">
+            {histogramSummary}
+          </p>
         )}
+
+        <div
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          data-testid="histogram-status-region"
+          className={
+            isUnavailable
+              ? 'absolute inset-0 flex items-center justify-center bg-[#0a0a0c]/80 text-[11px] text-white/45 pointer-events-none'
+              : 'sr-only'
+          }
+        >
+          {isUnavailable ? (
+            <span data-testid="histogram-unavailable">直方图暂不可用</span>
+          ) : null}
+        </div>
       </div>
     </div>
   );
