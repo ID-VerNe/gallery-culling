@@ -69,6 +69,20 @@ describe('AlbumDialog —— 保存范围', () => {
     );
   });
 
+  it('宫格搜索收窄列表时展示当前可见张数，按钮范围标注为「当前可见」', () => {
+    setup({ filteredCount: 42, visibleCount: 7, isSearchFiltering: true });
+    expect(screen.getByText('当前可见 7 张')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /存为选片集/ })).toHaveTextContent(
+      '存为选片集（当前可见 7 张）',
+    );
+  });
+
+  it('宫格搜索结果为空时按钮禁用，并提示当前搜索下没有照片', () => {
+    setup({ filteredCount: 42, visibleCount: 0, isSearchFiltering: true });
+    expect(screen.getByRole('button', { name: /存为选片集/ })).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent('当前搜索下没有照片');
+  });
+
   it('有多选时存「选中」，且不再提筛选 —— 范围不能让用户猜', () => {
     setup({ selectedCount: 5, saveScope: 'selected' });
     expect(screen.getByRole('button', { name: /存为选片集/ })).toHaveTextContent(

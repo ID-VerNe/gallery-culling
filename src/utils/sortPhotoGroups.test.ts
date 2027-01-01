@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { defaultSortDirection, sortPhotoGroups } from './sortPhotoGroups';
+import {
+  defaultSortDirection,
+  SORT_ORDER_LABELS,
+  SORT_ORDER_OPTIONS,
+  sortDirectionLabel,
+  sortPhotoGroups,
+} from './sortPhotoGroups';
 import { makeFile, makeGroup } from '../test/factories';
 import type { PhotoGroupInfo } from '../types';
 
@@ -22,6 +28,35 @@ describe('defaultSortDirection', () => {
     expect(defaultSortDirection('flag')).toBe('asc');
     expect(defaultSortDirection('color_label')).toBe('asc');
     expect(defaultSortDirection('camera_model')).toBe('asc');
+  });
+});
+
+describe('SORT_ORDER_OPTIONS 与 sortDirectionLabel', () => {
+  it('SORT_ORDER_OPTIONS 与 SORT_ORDER_LABELS 保持顺序与中性文案一致', () => {
+    expect(SORT_ORDER_OPTIONS).toEqual([
+      { value: 'time_filename', label: SORT_ORDER_LABELS.time_filename },
+      { value: 'filename', label: SORT_ORDER_LABELS.filename },
+      { value: 'rating', label: SORT_ORDER_LABELS.rating },
+      { value: 'flag', label: SORT_ORDER_LABELS.flag },
+      { value: 'color_label', label: SORT_ORDER_LABELS.color_label },
+      { value: 'camera_model', label: SORT_ORDER_LABELS.camera_model },
+    ]);
+    expect(SORT_ORDER_LABELS.rating).toBe('星级');
+  });
+
+  it('为全部 6 个排序键在升序/降序下返回准确中文顺序说明', () => {
+    expect(sortDirectionLabel('time_filename', 'asc')).toBe('从早到晚');
+    expect(sortDirectionLabel('time_filename', 'desc')).toBe('从晚到早');
+    expect(sortDirectionLabel('filename', 'asc')).toBe('A 到 Z');
+    expect(sortDirectionLabel('filename', 'desc')).toBe('Z 到 A');
+    expect(sortDirectionLabel('rating', 'asc')).toBe('0 到 5 星');
+    expect(sortDirectionLabel('rating', 'desc')).toBe('5 到 0 星');
+    expect(sortDirectionLabel('flag', 'asc')).toBe('保留到淘汰');
+    expect(sortDirectionLabel('flag', 'desc')).toBe('淘汰到保留');
+    expect(sortDirectionLabel('color_label', 'asc')).toBe('红到紫');
+    expect(sortDirectionLabel('color_label', 'desc')).toBe('紫到红');
+    expect(sortDirectionLabel('camera_model', 'asc')).toBe('A 到 Z');
+    expect(sortDirectionLabel('camera_model', 'desc')).toBe('Z 到 A');
   });
 });
 

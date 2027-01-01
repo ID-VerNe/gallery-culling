@@ -14,6 +14,9 @@ function renderToolbar(overrides?: {
   sortDirection?: SortDirection;
   onSortChange?: (val: SortOrder) => void;
   onToggleSortDirection?: () => void;
+  albumName?: string | null;
+  albumCount?: number;
+  onExitAlbum?: () => void;
 }) {
   return render(
     <ToolbarRow
@@ -27,6 +30,9 @@ function renderToolbar(overrides?: {
       onViewModeChange={vi.fn()}
       onOpenExportModal={vi.fn()}
       tonalPanelVisible={false}
+      albumName={overrides?.albumName}
+      albumCount={overrides?.albumCount}
+      onExitAlbum={overrides?.onExitAlbum}
     />,
   );
 }
@@ -56,9 +62,9 @@ describe('ToolbarRow —— 排序键与升降序切换按钮', () => {
       'camera_model',
     ]);
     expect(Array.from(select.options).map((o) => o.textContent)).toEqual([
-      '拍摄时间排序',
-      '文件名排序',
-      '星级最高优先',
+      '拍摄时间',
+      '文件名',
+      '星级',
       '标记状态',
       '色标',
       '相机型号',
@@ -68,16 +74,17 @@ describe('ToolbarRow —— 排序键与升降序切换按钮', () => {
     expect(onSortChange).toHaveBeenCalledWith('camera_model');
   });
 
-  it('方向切换按钮具备正确的 aria-label、aria-pressed、title 并响应点击', () => {
+  it('方向切换按钮按排序键展示准确 aria-label、aria-pressed、title 并响应点击', () => {
     const onToggle = vi.fn();
     const { rerender } = renderToolbar({
+      sortOrder: 'time_filename',
       sortDirection: 'asc',
       onToggleSortDirection: onToggle,
     });
 
-    const ascBtn = screen.getByRole('button', { name: '切换排序方向（当前升序）' });
+    const ascBtn = screen.getByRole('button', { name: '切换排序方向（当前：从早到晚）' });
     expect(ascBtn).toHaveAttribute('aria-pressed', 'false');
-    expect(ascBtn).toHaveAttribute('title', '当前升序，点击切换降序');
+    expect(ascBtn).toHaveAttribute('title', '当前：从早到晚，点击切换为从晚到早');
 
     fireEvent.click(ascBtn);
     expect(onToggle).toHaveBeenCalledTimes(1);
@@ -97,21 +104,69 @@ describe('ToolbarRow —— 排序键与升降序切换按钮', () => {
       />,
     );
 
-    const descBtn = screen.getByRole('button', { name: '切换排序方向（当前降序）' });
-    expect(descBtn).toHaveAttribute('aria-pressed', 'true');
-    expect(descBtn).toHaveAttribute('title', '当前降序，点击切换升序');
+    const ratingDescBtn = screen.getByRole('button', { name: '切换排序方向（当前：5 到 0 星）' });
+    expect(ratingDescBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(ratingDescBtn).toHaveAttribute('title', '当前：5 到 0 星，点击切换为0 到 5 星');
+
+    rerender(
+      <ToolbarRow
+        filterMode="all"
+        onFilterChange={vi.fn()}
+        sortOrder="flag"
+        sortDirection="asc"
+        onSortChange={vi.fn()}
+        onToggleSortDirection={onToggle}
+        viewMode="single"
+        onViewModeChange={vi.fn()}
+        onOpenExportModal={vi.fn()}
+        tonalPanelVisible={false}
+      />,
+    );
+    expect(
+      screen.getByRole('button', { name: '切换排序方向（当前：保留到淘汰）' }),
+    ).toHaveAttribute('title', '当前：保留到淘汰，点击切换为淘汰到保留');
+
+    rerender(
+      <ToolbarRow
+        filterMode="all"
+        onFilterChange={vi.fn()}
+        sortOrder="color_label"
+        sortDirection="desc"
+        onSortChange={vi.fn()}
+        onToggleSortDirection={onToggle}
+        viewMode="single"
+        onViewModeChange={vi.fn()}
+        onOpenExportModal={vi.fn()}
+        tonalPanelVisible={false}
+      />,
+    );
+    expect(
+      screen.getByRole('button', { name: '切换排序方向（当前：紫到红）' }),
+    ).toHaveAttribute('title', '当前：紫到红，点击切换为红到紫');
   });
 
   it('排序分组容器不设 overflow-hidden，且下拉与方向按钮各自保留外侧圆角', () => {
     renderToolbar();
 
     const select = screen.getByLabelText('照片排序方式');
-    const dirBtn = screen.getByRole('button', { name: '切换排序方向（当前升序）' });
+    const dirBtn = screen.getByRole('button', { name: /切换排序方向/ });
     const wrapper = select.parentElement!;
 
     expect(wrapper.className).not.toContain('overflow-hidden');
     expect(select.className).toContain('rounded-l-md');
     expect(dirBtn.className).toContain('rounded-r-md');
+  });
+});
+
+describe('ToolbarRow —— 选片集指示与退出按钮', () => {
+  it('处于选片集模式且提供 onExitAlbum 时渲染退出按钮并响应点击', () => {
+    const onExitAlbum = vi.fn();
+    renderToolbar({ albumName: 'pick.galleryalbum', albumCount: 12, onExitAlbum });
+
+    expect(screen.getByText('选片集 pick.galleryalbum')).toBeInTheDocument();
+    const exitBtn = screen.getByRole('button', { name: '退出选片集' });
+    fireEvent.click(exitBtn);
+    expect(onExitAlbum).toHaveBeenCalledTimes(1);
   });
 });
 

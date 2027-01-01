@@ -134,6 +134,63 @@ describe('G-03：筛选空状态不是死胡同', () => {
     renderGrid({ groups: [] });
     expect(screen.queryByRole('button', { name: '重置筛选' })).toBeNull();
   });
+
+  it('未加载目录（no_folder）时显示未加载提示，不误报筛选为空也不渲染无效重置按钮', () => {
+    renderGrid({
+      groups: [],
+      onFilterReset: vi.fn(),
+      emptyState: {
+        kind: 'no_folder',
+        title: '未加载照片',
+        description: '打开文件夹',
+      },
+    });
+    expect(screen.getByText('未加载照片')).toBeTruthy();
+    expect(screen.queryByText('当前筛选下没有照片')).toBeNull();
+    expect(screen.queryByRole('button', { name: '重置筛选' })).toBeNull();
+  });
+
+  it('筛选与搜索叠加为空（combined_empty）时同时提供「清空搜索」与「重置筛选」两个按钮', async () => {
+    const onSearchQueryChange = vi.fn();
+    const onSearchOpenChange = vi.fn();
+    const onFilterReset = vi.fn();
+    renderGrid({
+      groups: [],
+      searchQuery: 'iso>=3200',
+      onSearchQueryChange,
+      onSearchOpenChange,
+      onFilterReset,
+      emptyState: {
+        kind: 'combined_empty',
+        title: '当前筛选与搜索下没有照片',
+        description: '顶部筛选和宫格搜索条件同时生效且没有匹配的照片。',
+        actionLabel: '清空搜索',
+        onAction: vi.fn(),
+        secondaryActionLabel: '重置筛选',
+        onSecondaryAction: onFilterReset,
+      },
+    });
+    expect(screen.getByText('当前筛选与搜索下没有照片')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: '清空搜索' }));
+    expect(onSearchQueryChange).toHaveBeenCalledWith('');
+    await userEvent.click(screen.getByRole('button', { name: '重置筛选' }));
+    expect(onFilterReset).toHaveBeenCalledTimes(1);
+  });
+
+  it('搜索为空文案说明查询条件而非仅文件名片段', () => {
+    renderGrid({
+      groups: [],
+      searchQuery: 'iso>=3200',
+      onSearchQueryChange: vi.fn(),
+      emptyState: {
+        kind: 'search_empty',
+        title: '没有匹配的照片',
+        description: '当前搜索条件没有匹配到照片。',
+      },
+    });
+    expect(screen.getByText(/当前搜索条件没有匹配到照片/)).toBeTruthy();
+    expect(screen.queryByText(/换一个文件名片段/)).toBeNull();
+  });
 });
 
 describe('G-12：图例作为一个整体播报', () => {

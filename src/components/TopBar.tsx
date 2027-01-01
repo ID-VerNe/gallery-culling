@@ -63,6 +63,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenAlbum,
   albumName,
   albumCount,
+  onExitAlbum,
   onImportLrcat,
 }) => (
   <header
@@ -129,6 +130,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       onOpenAlbum={onOpenAlbum}
       albumName={albumName}
       albumCount={albumCount}
+      onExitAlbum={onExitAlbum}
       onImportLrcat={onImportLrcat}
     />
   </header>

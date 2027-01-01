@@ -17,6 +17,7 @@ import { useViewportImage, type ViewportImage } from '../hooks/useViewportImage'
 import { useDualZoomPan } from '../hooks/useDualZoomPan';
 import { LUMEN_UNAVAILABLE } from '../hooks/useLumenStatus';
 import type { ActiveHistogramSource } from '../hooks/useHistogramAnalysis';
+import type { ViewportEmptyState } from './PreviewViewport';
 import { ViewportEmptyStateView } from './ViewportEmptyState';
 import { ViewportZoomBar } from './ViewportZoomBar';
 import { RawRenderingBanner } from './RawRenderingBanner';
@@ -56,6 +57,8 @@ interface SplitCompareViewportProps {
     group: PhotoGroupInfo,
     pane: 'left' | 'right',
   ) => void;
+  /** 集合级空状态（未加载/筛空/搜空/组合为空时整幅呈现，保留有图时的窗格占位）。 */
+  emptyState?: ViewportEmptyState;
 }
 
 /** 窗格级 LUMEN 渲染宽边（与单图视图一致）。 */
@@ -82,6 +85,7 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
   zoomLockRef,
   pairSourceMode = 'jpg',
   onPhotoContextMenu,
+  emptyState,
 }) => {
   // 缩放/平移机器（联动/独立、绝对系拖拽、命中光标缩放、夹紧、分栏换图复位/锁定缩放）。
   // 分栏传入 [leftId, rightId]：推进未钉住候选图时绝不冲掉已钉住基准栏的缩放与平移。
@@ -513,10 +517,16 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
         </div>
       </div>
 
-      {/* Side-by-side Panes */}
+      {/* Side-by-side Panes (or shared full-width empty state when collection is empty) */}
       <div className="flex-1 flex overflow-hidden select-none">
-        {renderPane(leftGroup, true, zoom.transformOf('left'), leftImage)}
-        {renderPane(rightGroup, false, zoom.transformOf('right'), rightImage)}
+        {!leftGroup && !rightGroup && emptyState && emptyState.kind !== 'unselected' ? (
+          <ViewportEmptyStateView variant="full" emptyState={emptyState} />
+        ) : (
+          <>
+            {renderPane(leftGroup, true, zoom.transformOf('left'), leftImage)}
+            {renderPane(rightGroup, false, zoom.transformOf('right'), rightImage)}
+          </>
+        )}
       </div>
 
       {/* 翻页覆盖层（C7）：仅当宿主传入回调时渲染，复用单图视图的样式与图标。 */}

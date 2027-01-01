@@ -76,12 +76,22 @@ interface PreviewViewportProps {
   onPhotoContextMenu?: (event: React.MouseEvent, group: PhotoGroupInfo) => void;
 }
 
+export type ViewportEmptyStateKind =
+  | 'no_folder'
+  | 'filter_empty'
+  | 'search_empty'
+  | 'combined_empty'
+  | 'unselected';
+
 /** Everything the viewports need to render a meaningful empty state. */
 export interface ViewportEmptyState {
+  kind?: ViewportEmptyStateKind;
   title: string;
   description: string;
   actionLabel?: string;
   onAction?: () => void;
+  secondaryActionLabel?: string;
+  onSecondaryAction?: () => void;
   /** 是否以虚线拖放卡片呈现，提示可将文件夹拖放到窗口任意位置。 */
   dropHint?: boolean;
   /** 初始空态下方展示的最近文件夹（最多 5 条一键打开）。 */

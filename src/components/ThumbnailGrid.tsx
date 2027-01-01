@@ -9,6 +9,7 @@ import {
   Images,
 } from 'lucide-react';
 import { PhotoGroupInfo } from '../types';
+import type { ViewportEmptyState } from './PreviewViewport';
 import { useGridKeyboard } from '../hooks/useGridKeyboard';
 import { QUERY_EXAMPLES, type QueryParseResult } from '../utils/queryMatch';
 import { GridPhotoCell, makeOptionId } from './GridPhotoCell';
@@ -64,6 +65,8 @@ interface ThumbnailGridProps {
   onSelect: (index: number) => void;
   /** G-03：宿主重置筛选（筛选态非搜索态且结果为空时，空状态用它提供出口）。 */
   onFilterReset?: () => void;
+  /** 共享空状态分类与恢复动作（由 AppShell 的 selectViewportEmptyState 统一推导）。 */
+  emptyState?: ViewportEmptyState;
   /** Filter applied by the grid, owned by the app shell. */
   searchQuery?: string;
   searchOpen?: boolean;
@@ -118,6 +121,7 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
   searchFocusToken = 0,
   onSearchQueryChange,
   onFilterReset,
+  emptyState,
   onSearchOpenChange,
   queryParse,
   queryExifMissing = 0,
@@ -558,6 +562,7 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
       {/* Virtualized Grid List */}
       {isEmpty ? (
         <EmptyGridState
+          emptyState={emptyState}
           isSearchFiltering={isSearchFiltering}
           onClearSearch={() => {
             onSearchQueryChange?.('');
@@ -681,40 +686,82 @@ ThumbnailGrid.displayName = 'ThumbnailGrid';
 /* -------------------------------------------------------------------------- */
 
 const EmptyGridState: React.FC<{
+  emptyState?: ViewportEmptyState;
   isSearchFiltering: boolean;
   onClearSearch: () => void;
   onResetFilter?: () => void;
-}> = ({ isSearchFiltering, onClearSearch, onResetFilter }) => (
-  <div role="status" aria-live="polite" className="flex-1 flex flex-col items-center justify-center text-center px-6 py-10 gap-3">
-    <div className="w-12 h-12 rounded-xl bg-background-surface-hover border border-border-default flex items-center justify-center">
-      <Images className="w-6 h-6 text-white/50" aria-hidden="true" />
-    </div>
-    <div>
-      <p className="text-xs font-medium text-white mb-1">
-        {isSearchFiltering ? '没有匹配的照片' : '当前筛选下没有照片'}
-      </p>
-      <p className="text-[11px] leading-snug text-white/60 max-w-[15rem]">
-        {isSearchFiltering
-          ? '换一个文件名片段试试，或清空搜索。'
-          : '调整顶部筛选条件，或先给照片打星 / 标记保留。'}
-      </p>
-    </div>
-    {isSearchFiltering ? (
-      <button
-        onClick={onClearSearch}
-        className="focus-ring px-3 py-1 rounded-md bg-background-surface-hover hover:bg-white/10 text-white text-[11px] transition-colors"
-      >
-        清空搜索
-      </button>
-    ) : (
-      onResetFilter && (
+}> = ({ emptyState, isSearchFiltering, onClearSearch, onResetFilter }) => {
+  const kind =
+    emptyState?.kind ?? (isSearchFiltering ? 'search_empty' : 'filter_empty');
+
+  const title =
+    kind === 'no_folder'
+      ? '未加载照片'
+      : kind === 'combined_empty'
+        ? emptyState?.title ?? '当前筛选与搜索下没有照片'
+        : kind === 'search_empty'
+          ? '没有匹配的照片'
+          : '当前筛选下没有照片';
+
+  const description =
+    kind === 'no_folder'
+      ? '打开或拖入照片文件夹后，缩略图列表会显示在这里。'
+      : kind === 'combined_empty'
+        ? emptyState?.description ??
+          '顶部筛选和宫格搜索条件同时生效且没有匹配的照片，可清空搜索或重置筛选。'
+        : kind === 'search_empty'
+          ? '当前搜索条件没有匹配到照片，试试调整查询条件或清空搜索。'
+          : '调整顶部筛选条件，或先给照片打星 / 标记保留。';
+
+  const resetAction = onResetFilter ?? (kind === 'combined_empty' ? emptyState?.onSecondaryAction : emptyState?.onAction);
+
+  return (
+    <div role="status" aria-live="polite" className="flex-1 flex flex-col items-center justify-center text-center px-6 py-10 gap-3">
+      <div className="w-12 h-12 rounded-xl bg-background-surface-hover border border-border-default flex items-center justify-center">
+        <Images className="w-6 h-6 text-white/50" aria-hidden="true" />
+      </div>
+      <div>
+        <p className="text-xs font-medium text-white mb-1">{title}</p>
+        <p className="text-[11px] leading-snug text-white/60 max-w-[15rem]">
+          {description}
+        </p>
+      </div>
+      {kind === 'combined_empty' ? (
+        <div className="flex items-center justify-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={onClearSearch}
+            className="focus-ring px-3 py-1 rounded-md bg-white hover:bg-white/90 text-black font-medium text-[11px] transition-colors"
+          >
+            清空搜索
+          </button>
+          {resetAction && (
+            <button
+              type="button"
+              onClick={resetAction}
+              className="focus-ring px-3 py-1 rounded-md bg-background-surface-hover hover:bg-white/10 text-white text-[11px] transition-colors"
+            >
+              重置筛选
+            </button>
+          )}
+        </div>
+      ) : kind === 'search_empty' ? (
         <button
-          onClick={onResetFilter}
+          type="button"
+          onClick={onClearSearch}
+          className="focus-ring px-3 py-1 rounded-md bg-background-surface-hover hover:bg-white/10 text-white text-[11px] transition-colors"
+        >
+          清空搜索
+        </button>
+      ) : kind === 'filter_empty' && resetAction ? (
+        <button
+          type="button"
+          onClick={resetAction}
           className="focus-ring px-3 py-1 rounded-md bg-background-surface-hover hover:bg-white/10 text-white text-[11px] transition-colors"
         >
           重置筛选
         </button>
-      )
-    )}
-  </div>
-);
+      ) : null}
+    </div>
+  );
+};

@@ -180,7 +180,8 @@ export function useCollection() {
     }
   }, [filteredIndices, deferredGridSearch]);
 
-  const currentGroup = filteredGroups[selectedIndex] || undefined;
+  const currentGroup =
+    visibleGroups.length === 0 ? undefined : filteredGroups[selectedIndex] || undefined;
 
   /**
    * B4：切筛选档位前记下"当前照片"的 id，切完由 effect 优先按 id 找回同一张。
