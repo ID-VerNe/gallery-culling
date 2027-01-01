@@ -217,14 +217,70 @@ $cfgPath = Join-Path $PSScriptRoot "config.json"
 $cfg = Get-Content -Raw -Encoding UTF8 $cfgPath | ConvertFrom-Json
 
 function Append-Line([string]$p, [string]$line) {
-    for ($i = 0; $i -lt 20; $i++) {
+    for ($i = 0; $i -lt 50; $i++) {
         try {
             [System.IO.File]::AppendAllText($p, "$line`n")
             return
         } catch {
-            Start-Sleep -Milliseconds 5
+            Start-Sleep -Milliseconds 10
         }
     }
+}
+
+function Ensure-WriteJpeg([string]$outPath) {
+    $parentDir = [System.IO.Path]::GetDirectoryName($outPath)
+    if (-not [string]::IsNullOrEmpty($parentDir) -and -not (Test-Path -LiteralPath $parentDir)) {
+        New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
+    }
+    [System.IO.File]::WriteAllBytes($outPath, [byte[]]@(0xFF, 0xD8, 0xFF, 0xD9))
+}
+
+function Extract-ExportOutputPath([string[]]$cliArgs) {
+    if ($cliArgs.Length -ge 3) {
+        try {
+            $parsed = $cliArgs[2] | ConvertFrom-Json
+            if ($parsed -and -not [string]::IsNullOrWhiteSpace([string]$parsed.output)) {
+                return [System.IO.Path]::GetFullPath([string]$parsed.output)
+            }
+        } catch {}
+    }
+
+    $candidates = @()
+    $rawCmd = [System.Environment]::CommandLine
+    if (-not [string]::IsNullOrEmpty($rawCmd)) {
+        $idx = $rawCmd.IndexOf("photo.export", [System.StringComparison]::OrdinalIgnoreCase)
+        if ($idx -ge 0) {
+            $tail = $rawCmd.Substring($idx + "photo.export".Length)
+            $openIdx = $tail.IndexOf("{")
+            $closeIdx = $tail.LastIndexOf("}")
+            if ($openIdx -ge 0 -and $closeIdx -gt $openIdx) {
+                $candidates += $tail.Substring($openIdx, $closeIdx - $openIdx + 1)
+            }
+        }
+    }
+    if ($cliArgs.Length -ge 3) {
+        $candidates += ($cliArgs[2..($cliArgs.Length - 1)] -join " ")
+    }
+
+    foreach ($cand in $candidates) {
+        $normalized = $cand.Replace('\"', '"')
+        foreach ($attempt in @($cand, $normalized)) {
+            try {
+                $parsed = $attempt | ConvertFrom-Json
+                if ($parsed -and -not [string]::IsNullOrWhiteSpace([string]$parsed.output)) {
+                    return [System.IO.Path]::GetFullPath([string]$parsed.output)
+                }
+            } catch {}
+        }
+        $m = [System.Text.RegularExpressions.Regex]::Match($normalized, '["'']?output["'']?\s*:\s*["'']?([^"'',\}]+)["'']?')
+        if ($m.Success) {
+            $val = $m.Groups[1].Value.Trim().Replace('\\', '\')
+            if (-not [string]::IsNullOrWhiteSpace($val)) {
+                return [System.IO.Path]::GetFullPath($val)
+            }
+        }
+    }
+    return $null
 }
 
 if ($CliArgs.Length -ge 1 -and $CliArgs[0] -eq "mcp") {
@@ -244,9 +300,15 @@ if ($CliArgs.Length -ge 1 -and $CliArgs[0] -eq "mcp") {
             [Console]::Out.WriteLine($resp)
             [Console]::Out.Flush()
         } elseif ($method -eq "tools/list") {
-            $toolObjs = @()
-            foreach ($t in $cfg.tools) { $toolObjs += @{ name = $t } }
-            $resp = @{ jsonrpc = "2.0"; id = $id; result = @{ tools = $toolObjs } } | ConvertTo-Json -Compress -Depth 10
+            $toolItems = @()
+            foreach ($t in @($cfg.tools)) {
+                if ($null -ne $t) {
+                    $toolItems += (@{ name = [string]$t } | ConvertTo-Json -Compress)
+                }
+            }
+            $toolsJson = "[" + ($toolItems -join ",") + "]"
+            $idJson = $id | ConvertTo-Json -Compress
+            $resp = '{"jsonrpc":"2.0","id":' + $idJson + ',"result":{"tools":' + $toolsJson + '}}'
             [Console]::Out.WriteLine($resp)
             [Console]::Out.Flush()
         } elseif ($method -eq "tools/call") {
@@ -255,10 +317,10 @@ if ($CliArgs.Length -ge 1 -and $CliArgs[0] -eq "mcp") {
             Append-Line $cfg.calls_log "mcp:$toolName"
             if ($toolName -eq "get_edits") {
                 if ($cfg.get_edits_mcp_error) {
-                    $resp = @{ jsonrpc = "2.0"; id = $id; result = @{ isError = $true; content = @(@{ type = "text"; text = "mock get_edits error" }) } } | ConvertTo-Json -Compress -Depth 10
+                    $resp = @{ jsonrpc = "2.0"; id = $id; result = @{ isError = $true; content = [object[]]@(@{ type = "text"; text = "mock get_edits error" }) } } | ConvertTo-Json -Compress -Depth 10
                 } else {
                     $payloadText = $cfg.get_edits_payload | ConvertTo-Json -Compress -Depth 10
-                    $resp = @{ jsonrpc = "2.0"; id = $id; result = @{ content = @(@{ type = "text"; text = $payloadText }) } } | ConvertTo-Json -Compress -Depth 10
+                    $resp = @{ jsonrpc = "2.0"; id = $id; result = @{ content = [object[]]@(@{ type = "text"; text = $payloadText }) } } | ConvertTo-Json -Compress -Depth 10
                 }
                 [Console]::Out.WriteLine($resp)
                 [Console]::Out.Flush()
@@ -271,9 +333,9 @@ if ($CliArgs.Length -ge 1 -and $CliArgs[0] -eq "mcp") {
                     exit 1
                 }
                 $outPath = [string]$toolArgs.output
-                [System.IO.File]::WriteAllBytes($outPath, [byte[]]@(0xFF, 0xD8, 0xFF, 0xD9))
+                Ensure-WriteJpeg $outPath
                 $payloadText = (@{ output = $outPath } | ConvertTo-Json -Compress)
-                $resp = @{ jsonrpc = "2.0"; id = $id; result = @{ content = @(@{ type = "text"; text = $payloadText }) } } | ConvertTo-Json -Compress -Depth 10
+                $resp = @{ jsonrpc = "2.0"; id = $id; result = @{ content = [object[]]@(@{ type = "text"; text = $payloadText }) } } | ConvertTo-Json -Compress -Depth 10
                 [Console]::Out.WriteLine($resp)
                 [Console]::Out.Flush()
             }
@@ -283,17 +345,21 @@ if ($CliArgs.Length -ge 1 -and $CliArgs[0] -eq "mcp") {
     $cmdId = $CliArgs[1]
     Append-Line $cfg.spawns_log "cli:$cmdId"
     Append-Line $cfg.calls_log "cli:$cmdId"
-    $argsJson = if ($CliArgs.Length -ge 3) { $CliArgs[2] } else { "{}" }
     if ($cmdId -eq "edit.get") {
         $out = $cfg.get_edits_payload | ConvertTo-Json -Compress -Depth 10
         [Console]::Out.WriteLine($out)
+        [Console]::Out.Flush()
         exit 0
     } elseif ($cmdId -eq "photo.export") {
-        $parsed = $argsJson | ConvertFrom-Json
-        $outPath = [string]$parsed.output
-        [System.IO.File]::WriteAllBytes($outPath, [byte[]]@(0xFF, 0xD8, 0xFF, 0xD9))
+        $outPath = Extract-ExportOutputPath $CliArgs
+        if ([string]::IsNullOrWhiteSpace($outPath)) {
+            [Console]::Error.WriteLine("mock_lumen: failed to extract output path from raw cmd: $([System.Environment]::CommandLine)")
+            exit 1
+        }
+        Ensure-WriteJpeg $outPath
         $out = (@{ output = $outPath } | ConvertTo-Json -Compress)
         [Console]::Out.WriteLine($out)
+        [Console]::Out.Flush()
         exit 0
     }
     exit 1
