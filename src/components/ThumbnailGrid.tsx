@@ -15,6 +15,7 @@ import { GridPhotoCell, makeOptionId } from './GridPhotoCell';
 import { getSharedThumbnailLoader } from './thumbnailLoader';
 import { useShortcutPreset } from '../contexts/ShortcutPresetContext';
 import { formatShortcutKeys } from '../utils/shortcutCatalog';
+import { getElementAnchorPoint, type ContextMenuPoint } from '../utils/menuKeyboard';
 
 // issue #116：IO 层与 Cell 已移出本文件；旧导入路径经 re-export 保持兼容。
 export { GRID_THUMB_WIDTH, resetThumbnailLoaderForTest } from './thumbnailLoader';
@@ -99,9 +100,9 @@ interface ThumbnailGridProps {
   unsyncedIds?: Set<string>;
   /** B6 点击"未同步"角标时的重试回调。 */
   onRetrySync?: (group: PhotoGroupInfo) => void;
-  /** 右键点击缩略图单元格时触发（保留已有批量选区或选中被右键的单元格）。 */
+  /** 右键或键盘（Shift+F10 / ContextMenu）触发缩略图上下文菜单。 */
   onPhotoContextMenu?: (
-    event: React.MouseEvent,
+    point: ContextMenuPoint,
     group: PhotoGroupInfo,
     targetGroups: PhotoGroupInfo[],
   ) => void;
@@ -136,6 +137,11 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
   // 多选受控：宿主提供了回调才启用；否则保持既有单选语义。
   const multiSelectEnabled = !!onSelectionChange;
 
+  const keyboardContextMenuRef = useRef<(index: number) => void>(() => {});
+  const handleKeyboardContextMenuRequest = useCallback((index: number) => {
+    keyboardContextMenuRef.current(index);
+  }, []);
+
   /**
    * 键盘导航 + 多选点击合在一个 hook：三者共享 Shift 锚点与当前选区，
    * 拆到两个 hook 会引入跨 hook 的状态同步 bug。
@@ -158,6 +164,7 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
     selectedIds: selectedIds ?? EMPTY_ID_SET,
     onSearchQueryChange,
     onSearchOpenChange,
+    onContextMenuRequest: onPhotoContextMenu ? handleKeyboardContextMenuRequest : undefined,
   });
 
   const contextMenuDepsRef = useRef({
@@ -177,6 +184,29 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
     onSelectionChange,
   };
 
+  keyboardContextMenuRef.current = (index: number) => {
+    const {
+      onPhotoContextMenu: notifyContextMenu,
+      groups: latestGroups,
+      activeIds: latestActiveIds,
+    } = contextMenuDepsRef.current;
+    if (!notifyContextMenu) return;
+    const group = latestGroups[index];
+    if (!group) return;
+
+    const optionEl = document.getElementById(makeOptionId(group.id));
+    const anchorEl =
+      optionEl && !optionEl.classList.contains('sr-only') ? optionEl : parentRef.current;
+    const point = getElementAnchorPoint(anchorEl);
+
+    if (latestActiveIds.has(group.id) && latestActiveIds.size > 1) {
+      const batch = latestGroups.filter((g) => latestActiveIds.has(g.id));
+      notifyContextMenu(point, group, batch.length > 0 ? batch : [group]);
+      return;
+    }
+    notifyContextMenu(point, group, [group]);
+  };
+
   const handleCellContextMenu = useCallback((e: React.MouseEvent, index: number) => {
     const {
       onPhotoContextMenu: notifyContextMenu,
@@ -190,16 +220,17 @@ export const ThumbnailGrid: React.FC<ThumbnailGridProps> = React.memo(({
     const group = latestGroups[index];
     if (!group) return;
     e.preventDefault();
+    const point: ContextMenuPoint = { x: e.clientX, y: e.clientY };
     if (latestActiveIds.has(group.id) && latestActiveIds.size > 1) {
       const batch = latestGroups.filter((g) => latestActiveIds.has(g.id));
-      notifyContextMenu(e, group, batch.length > 0 ? batch : [group]);
+      notifyContextMenu(point, group, batch.length > 0 ? batch : [group]);
       return;
     }
     selectIndex(index);
     if (isMulti) {
       setSelection?.(new Set([group.id]));
     }
-    notifyContextMenu(e, group, [group]);
+    notifyContextMenu(point, group, [group]);
   }, []);
 
   // issue #107：缩略图去重/缓存是模块级单例（非实例级）。宫格在切调色面板时

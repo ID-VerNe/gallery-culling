@@ -47,7 +47,7 @@ function ToastModalHarness({
 }
 
 describe('Modal & Toast UX/A11y unification', () => {
-  it('renders top-right ToastRegion with Esc hint on error toasts and dismisses newest error toast on Escape when no modal is open', async () => {
+  it('renders top-right ToastRegion below TopBar with Esc hint on all toasts and dismisses newest error first then info on Escape when no modal is open', async () => {
     const user = userEvent.setup();
     function TriggerOnly() {
       const toast = useToast();
@@ -72,9 +72,12 @@ describe('Modal & Toast UX/A11y unification', () => {
       </ToastProvider>,
     );
 
-    const region = container.querySelector('.fixed.top-4.right-4');
+    const region = container.querySelector('[data-testid="toast-region"]') as HTMLElement | null;
     expect(region).not.toBeNull();
+    expect(region?.className).toContain('fixed');
+    expect(region?.className).toContain('right-4');
     expect(region?.className).toContain('max-w-sm');
+    expect(region?.style.top).toBe('calc(var(--topbar-height, 4.5rem) + 0.5rem)');
 
     await user.click(screen.getByRole('button', { name: 'Err1' }));
     await user.click(screen.getByRole('button', { name: 'Err2' }));
@@ -83,7 +86,7 @@ describe('Modal & Toast UX/A11y unification', () => {
     expect(screen.getByText('错误一')).toBeInTheDocument();
     expect(screen.getByText('错误二')).toBeInTheDocument();
     expect(screen.getByText('通知一')).toBeInTheDocument();
-    expect(screen.getAllByText('Esc').length).toBe(2);
+    expect(screen.getAllByText('Esc').length).toBe(3);
 
     // Escape dismisses newest error toast first ("错误二")
     fireEvent.keyDown(window, { key: 'Escape' });
@@ -91,10 +94,14 @@ describe('Modal & Toast UX/A11y unification', () => {
     expect(screen.getByText('错误一')).toBeInTheDocument();
     expect(screen.getByText('通知一')).toBeInTheDocument();
 
-    // Next Escape dismisses remaining error toast ("错误一"), leaving info toast untouched
+    // Next Escape dismisses remaining error toast ("错误一"), leaving info toast still visible
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByText('错误一')).toBeNull());
     expect(screen.getByText('通知一')).toBeInTheDocument();
+
+    // 3rd Escape dismisses remaining info toast ("通知一")
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByText('通知一')).toBeNull());
   });
 
   it('prioritizes Escape inside Modal: global error toast -> inline alert -> modal close (even when disableClose is true for toasts)', async () => {

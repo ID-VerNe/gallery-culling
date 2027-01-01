@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import {
   PhotoGroupInfo,
   ToneAdjustments,
@@ -46,6 +46,7 @@ import { LABEL_NAMES, isColorLabel } from '../utils/labels';
 import type { PreviewZoomStore } from '../utils/previewZoomStore';
 import { selectStatusZoom } from '../utils/statusViewModel';
 import { LabelDots } from './LabelDots';
+import { getMenuItems, handleMenuNavigationKey } from '../utils/menuKeyboard';
 import {
   STATUS_BAR,
   STATUS_BUTTON,
@@ -472,6 +473,10 @@ const ExternalOpenSplitButton: React.FC<{
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const pendingFocusRef = useRef<'first' | 'last' | null>(null);
+  const menuId = useId();
   const configuredEditors = getConfiguredExternalEditors(externalEditors);
   const defaultEditor = getDefaultExternalEditor(externalEditors);
   const openKeys = findShortcut('open-external', shortcutPreset)?.keys ?? 'W';
@@ -484,6 +489,17 @@ const ExternalOpenSplitButton: React.FC<{
     ? `在修图或外部程序中批量打开已选 ${selectedCount} 张照片`
     : '在修图或外部程序中打开当前照片';
 
+  // Move focus into the first or last enabled menuitem whenever the menu opens.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const items = getMenuItems(menuRef.current);
+    if (items.length > 0) {
+      const target = pendingFocusRef.current === 'last' ? items[items.length - 1] : items[0];
+      target?.focus({ preventScroll: true });
+    }
+    pendingFocusRef.current = null;
+  }, [menuOpen]);
+
   useEffect(() => {
     if (!menuOpen) return;
     const handlePointerDown = (event: PointerEvent) => {
@@ -493,8 +509,10 @@ const ExternalOpenSplitButton: React.FC<{
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault();
         event.stopPropagation();
         setMenuOpen(false);
+        triggerRef.current?.focus();
       }
     };
     window.addEventListener('pointerdown', handlePointerDown, true);
@@ -505,9 +523,41 @@ const ExternalOpenSplitButton: React.FC<{
     };
   }, [menuOpen]);
 
+  const handleTriggerKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      pendingFocusRef.current = 'first';
+      setMenuOpen(true);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      pendingFocusRef.current = 'last';
+      setMenuOpen(true);
+    }
+  };
+
+  const handleMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Tab') {
+      setMenuOpen(false);
+      return;
+    }
+    handleMenuNavigationKey(event, menuRef.current);
+  };
+
+  const activateMenuItem = (
+    event: React.MouseEvent<HTMLButtonElement>,
+    action: () => void,
+  ) => {
+    const isKeyboardActivation = event.detail === 0;
+    setMenuOpen(false);
+    action();
+    if (isKeyboardActivation) {
+      triggerRef.current?.focus();
+    }
+  };
+
   return (
     <div ref={containerRef} className="relative flex items-center shrink-0">
-      <div className="flex items-center rounded overflow-hidden">
+      <div className="flex items-center rounded">
         <button
           type="button"
           onClick={onOpenExternal}
@@ -526,13 +576,21 @@ const ExternalOpenSplitButton: React.FC<{
           )}
         </button>
         <button
+          ref={triggerRef}
           type="button"
-          onClick={() => setMenuOpen((prev) => !prev)}
-          className="focus-ring flex items-center justify-center h-6 px-1 rounded-r text-white/70 hover:text-white hover:bg-white/10 transition-colors border-l border-white/10"
+          onClick={() =>
+            setMenuOpen((prev) => {
+              if (!prev) pendingFocusRef.current = 'first';
+              return !prev;
+            })
+          }
+          onKeyDown={handleTriggerKeyDown}
+          className="focus-ring tap-target flex items-center justify-center h-6 px-1 rounded-r text-white/70 hover:text-white hover:bg-white/10 transition-colors border-l border-white/10"
           title="更多外部打开与文件操作"
           aria-label="更多外部打开选项"
           aria-haspopup="menu"
           aria-expanded={menuOpen}
+          aria-controls={menuId}
         >
           <ChevronDown className="w-3 h-3 shrink-0" aria-hidden="true" />
         </button>
@@ -540,8 +598,11 @@ const ExternalOpenSplitButton: React.FC<{
 
       {menuOpen && (
         <div
+          ref={menuRef}
+          id={menuId}
           role="menu"
           aria-label="外部打开与文件定位"
+          onKeyDown={handleMenuKeyDown}
           className="absolute bottom-full right-0 mb-1.5 z-50 min-w-[220px] rounded-lg border border-border-default bg-background-panel py-1 shadow-2xl text-xs text-white/90"
         >
           {configuredEditors.length > 0 ? (
@@ -550,12 +611,13 @@ const ExternalOpenSplitButton: React.FC<{
                 key={editor.id}
                 type="button"
                 role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false);
-                  if (onOpenWithEditor) onOpenWithEditor(editor);
-                  else onOpenExternal();
-                }}
-                className="w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 hover:bg-white/10 transition-colors"
+                onClick={(event) =>
+                  activateMenuItem(event, () => {
+                    if (onOpenWithEditor) onOpenWithEditor(editor);
+                    else onOpenExternal();
+                  })
+                }
+                className="focus-ring-inset w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 hover:bg-white/10 transition-colors"
               >
                 <span className="flex items-center gap-2 min-w-0 truncate">
                   <ExternalLink className="w-3.5 h-3.5 text-white/60 shrink-0" aria-hidden="true" />
@@ -575,11 +637,8 @@ const ExternalOpenSplitButton: React.FC<{
             <button
               type="button"
               role="menuitem"
-              onClick={() => {
-                setMenuOpen(false);
-                onOpenExternal();
-              }}
-              className="w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 hover:bg-white/10 transition-colors"
+              onClick={(event) => activateMenuItem(event, onOpenExternal)}
+              className="focus-ring-inset w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 hover:bg-white/10 transition-colors"
             >
               <span className="flex items-center gap-2">
                 <ExternalLink className="w-3.5 h-3.5 text-white/60 shrink-0" aria-hidden="true" />
@@ -597,11 +656,8 @@ const ExternalOpenSplitButton: React.FC<{
             <button
               type="button"
               role="menuitem"
-              onClick={() => {
-                setMenuOpen(false);
-                onRevealInFileManager();
-              }}
-              className="w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 hover:bg-white/10 transition-colors"
+              onClick={(event) => activateMenuItem(event, onRevealInFileManager)}
+              className="focus-ring-inset w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 hover:bg-white/10 transition-colors"
             >
               <span className="flex items-center gap-2">
                 <FolderOpen className="w-3.5 h-3.5 text-white/60 shrink-0" aria-hidden="true" />
@@ -615,11 +671,8 @@ const ExternalOpenSplitButton: React.FC<{
             <button
               type="button"
               role="menuitem"
-              onClick={() => {
-                setMenuOpen(false);
-                onCopyFilePath();
-              }}
-              className="w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 hover:bg-white/10 transition-colors"
+              onClick={(event) => activateMenuItem(event, onCopyFilePath)}
+              className="focus-ring-inset w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 hover:bg-white/10 transition-colors"
             >
               <span className="flex items-center gap-2">
                 <Copy className="w-3.5 h-3.5 text-white/60 shrink-0" aria-hidden="true" />

@@ -19,6 +19,11 @@ import {
   formatHoldOriginalReleaseHint,
   formatShortcutKeys,
 } from '../utils/shortcutCatalog';
+import {
+  getElementAnchorPoint,
+  isContextMenuKey,
+  type ContextMenuPoint,
+} from '../utils/menuKeyboard';
 
 /**
  * 单图视口上交给宿主状态栏的缩放面（issue #62）。
@@ -72,8 +77,8 @@ interface PreviewViewportProps {
   pairSourceMode?: PairSourceMode;
   /** 上报当前实际渲染的图像源（JPG / RAW），用于直方图面板徽标与即时重算。 */
   onActiveSourceChange?: (source: PairSourceMode | null) => void;
-  /** 视口右键菜单回调。 */
-  onPhotoContextMenu?: (event: React.MouseEvent, group: PhotoGroupInfo) => void;
+  /** 视口右键 / 键盘上下文菜单回调。 */
+  onPhotoContextMenu?: (point: ContextMenuPoint, group: PhotoGroupInfo) => void;
 }
 
 /** Everything the viewports need to render a meaningful empty state. */
@@ -437,6 +442,7 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
     <div
       ref={zoom.containerRef}
       data-viewport-photo
+      tabIndex={0}
       onWheel={zoom.bind.onWheel}
       onPointerDown={zoom.bind.onPointerDown}
       onPointerMove={zoom.bind.onPointerMove}
@@ -448,11 +454,22 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
         onPhotoContextMenu && group
           ? (e) => {
               e.preventDefault();
-              onPhotoContextMenu(e, group);
+              onPhotoContextMenu({ x: e.clientX, y: e.clientY }, group);
             }
           : undefined
       }
-      className={`relative flex-1 bg-background-base overflow-hidden flex items-center justify-center select-none ${
+      onKeyDown={
+        onPhotoContextMenu && group
+          ? (e) => {
+              if (isContextMenuKey(e)) {
+                e.preventDefault();
+                e.stopPropagation();
+                onPhotoContextMenu(getElementAnchorPoint(e.currentTarget), group);
+              }
+            }
+          : undefined
+      }
+      className={`focus-ring-inset relative flex-1 bg-background-base overflow-hidden flex items-center justify-center select-none ${
         zoom.isDragging ? 'cursor-grabbing' : 'cursor-grab'
       }`}
     >
