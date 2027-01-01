@@ -1,8 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { VARIANT_STYLES } from './Toast';
-import type { Toast } from './Toast';
+import type { Toast, ToastVariant } from './Toast';
 import { prefersReducedMotion } from '../utils/reducedMotion';
+
+const ESC_KBD_STYLES: Record<ToastVariant, string> = {
+  error: 'text-rose-200/80 bg-rose-900/40 border-rose-500/25',
+  success: 'text-emerald-200/80 bg-emerald-900/40 border-emerald-500/25',
+  info: 'text-white/75 bg-white/10 border-white/20',
+};
 
 /**
  * 纯展示层（FE-04）：两个 live region + 单条 toast 的渲染。
@@ -56,14 +62,12 @@ const ToastRow: React.FC<{
           ×{toast.count}
         </span>
       )}
-      {toast.variant === 'error' && (
-        <kbd
-          aria-hidden="true"
-          className="shrink-0 self-start px-1.5 py-0.5 text-[10px] font-sans text-rose-200/80 bg-rose-900/40 border border-rose-500/25 rounded"
-        >
-          Esc
-        </kbd>
-      )}
+      <kbd
+        aria-hidden="true"
+        className={`shrink-0 self-start px-1.5 py-0.5 text-[10px] font-sans border rounded ${ESC_KBD_STYLES[toast.variant]}`}
+      >
+        Esc
+      </kbd>
       <button
         onClick={() => onDismiss(toast.id)}
         className="focus-ring -mr-1 -mt-0.5 p-1 rounded opacity-60 hover:opacity-100 transition-opacity shrink-0"
@@ -147,7 +151,11 @@ export const ToastRegion: React.FC<{
   };
 
   return (
-    <div className="fixed top-4 right-4 z-[60] flex flex-col items-end gap-2 pointer-events-none w-full max-w-sm">
+    <div
+      data-testid="toast-region"
+      style={{ top: 'calc(var(--topbar-height, 4.5rem) + 0.5rem)' }}
+      className="fixed right-4 z-[60] flex flex-col items-end gap-2 pointer-events-none w-full max-w-sm"
+    >
       {/* 通知区：polite，可自动消失。常驻（空数组时也在 DOM 里）。
           E10：显式 aria-atomic="false" —— 否则隐式 atomic=true，任一通知更新会整区重播。 */}
       <div

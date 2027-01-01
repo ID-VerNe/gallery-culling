@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../services/api';
 import { useToast } from '../components/Toast';
-import type { AppSettings, RecentFolderEntry, SortDirection, SortOrder } from '../types';
+import type {
+  AppSettings,
+  RecentFolderEntry,
+  ShortcutPreset,
+  SortDirection,
+  SortOrder,
+} from '../types';
 import { removeRecentFolderEntry, upsertRecentFolder } from '../utils/recentFolders';
 
 /**
@@ -136,6 +142,26 @@ export function useAppSettings(onFoldersLoaded?: (s: AppSettings) => void) {
     [updateAndPersistSettings],
   );
 
+  /** 切换快捷键方案后立即持久化，失败时回滚并给出用户可见错误提示。 */
+  const persistShortcutPreset = useCallback(
+    (shortcutPreset: ShortcutPreset) => {
+      const current = settingsRef.current;
+      if (!current || current.shortcutPreset === shortcutPreset) return;
+      const next: AppSettings = { ...current, shortcutPreset };
+      settingsRef.current = next;
+      setSettings(next);
+      api.saveSettings(next).catch((err) => {
+        console.error('Failed to persist shortcutPreset:', err);
+        if (settingsRef.current === next) {
+          settingsRef.current = current;
+          setSettings(current);
+        }
+        toast.error('保存快捷键方案失败，已恢复原方案。请稍后重试或到「设置」中重新保存。');
+      });
+    },
+    [toast],
+  );
+
   return {
     settings,
     recentFolders: settings?.recentFolders ?? [],
@@ -143,6 +169,7 @@ export function useAppSettings(onFoldersLoaded?: (s: AppSettings) => void) {
     persistFolders,
     persistIncludeSubfolders,
     persistSortPreference,
+    persistShortcutPreset,
     removeRecentFolder,
     clearRecentFolders,
     lumenRefreshToken,

@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { PhotoGroupInfo } from '../types';
+import { isContextMenuKey } from '../utils/menuKeyboard';
 
 /**
  * 宫格的键盘导航与多选。
@@ -30,6 +31,8 @@ export function useGridKeyboard(opts: {
   selectedIds: ReadonlySet<string>;
   onSearchQueryChange?: (q: string) => void;
   onSearchOpenChange?: (open: boolean) => void;
+  /** 键盘触发上下文菜单（Shift+F10 / ContextMenu），传入当前焦点索引。 */
+  onContextMenuRequest?: (index: number) => void;
 }) {
   const {
     groups,
@@ -41,6 +44,7 @@ export function useGridKeyboard(opts: {
     selectedIds,
     onSearchQueryChange,
     onSearchOpenChange,
+    onContextMenuRequest,
   } = opts;
 
   /** Shift 范围选择的锚点。ref 而非 state：点击链路不需要重渲染。 */
@@ -150,6 +154,14 @@ export function useGridKeyboard(opts: {
   const handleListKeyDown = useCallback(
     (e: ReactKeyboardEvent) => {
       if (groups.length === 0) return;
+
+      if (isContextMenuKey(e) && onContextMenuRequest) {
+        e.preventDefault();
+        e.stopPropagation();
+        const targetIndex = focusedIndex >= 0 ? focusedIndex : Math.max(0, selectedIndex);
+        onContextMenuRequest(targetIndex);
+        return;
+      }
 
       // B1：Ctrl/Cmd+A 全选（仅多选启用时）。
       if (
@@ -280,7 +292,7 @@ export function useGridKeyboard(opts: {
       onSelectionChange?.(new Set([groups[next].id]));
       onSelect(next);
     },
-    [groups, columns, selectedIndex, focusedIndex, activeIds, multiSelectEnabled, onSelect, onSelectionChange],
+    [groups, columns, selectedIndex, focusedIndex, activeIds, multiSelectEnabled, onSelect, onSelectionChange, onContextMenuRequest],
   );
 
   /** 当前高亮的格子；`selectedIndex` 越界时为 undefined。 */

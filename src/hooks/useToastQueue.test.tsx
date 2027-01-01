@@ -104,4 +104,49 @@ describe('自动消失', () => {
     act(() => result.current.dismiss(id));
     expect(result.current.toasts).toHaveLength(0);
   });
+
+  it('dismissLatest 优先关闭最新错误，再关闭最新通知；dismissLatestError 仍仅关闭错误', () => {
+    const { result } = mount();
+    expect(result.current.dismissLatest()).toBe(false);
+
+    act(() => {
+      result.current.api.info('通知一');
+      result.current.api.success('成功一');
+      result.current.api.error('错误一');
+      result.current.api.error('错误二');
+    });
+
+    let dismissed = false;
+    act(() => {
+      dismissed = result.current.dismissLatest();
+    });
+    expect(dismissed).toBe(true);
+    expect(result.current.toasts.map((t) => t.message)).toEqual(['通知一', '成功一', '错误一']);
+
+    act(() => {
+      dismissed = result.current.dismissLatest();
+    });
+    expect(dismissed).toBe(true);
+    expect(result.current.toasts.map((t) => t.message)).toEqual(['通知一', '成功一']);
+
+    // dismissLatestError ignores remaining notice toasts
+    act(() => {
+      dismissed = result.current.dismissLatestError();
+    });
+    expect(dismissed).toBe(false);
+    expect(result.current.toasts.map((t) => t.message)).toEqual(['通知一', '成功一']);
+
+    // dismissLatest dismisses newest notice ("成功一"), then "通知一"
+    act(() => {
+      dismissed = result.current.dismissLatest();
+    });
+    expect(dismissed).toBe(true);
+    expect(result.current.toasts.map((t) => t.message)).toEqual(['通知一']);
+
+    act(() => {
+      dismissed = result.current.dismissLatest();
+    });
+    expect(dismissed).toBe(true);
+    expect(result.current.toasts).toHaveLength(0);
+  });
 });

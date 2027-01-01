@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BAR_SHORTCUT_IDS,
   MOUSE_SHORTCUTS,
+  SEARCH_SYNTAX_GROUP,
   SHORTCUT_GROUPS,
   findShortcut,
   formatHoldOriginalReleaseHint,
@@ -20,7 +21,11 @@ import {
   resolveShortcutPreset,
 } from './shortcutCatalog';
 
-const allItems = [...SHORTCUT_GROUPS.flatMap((group) => group.items), ...MOUSE_SHORTCUTS];
+const allItems = [
+  ...SHORTCUT_GROUPS.flatMap((group) => group.items),
+  ...SEARCH_SYNTAX_GROUP.items,
+  ...MOUSE_SHORTCUTS,
+];
 
 describe('键位目录（issue #51 / #61）', () => {
   it('所有条目 id 全局唯一', () => {
@@ -175,5 +180,15 @@ describe('键位目录（issue #51 / #61）', () => {
 
     const lrBarKeys = BAR_SHORTCUT_IDS.map((id) => findShortcut(id, 'lightroom_classic')!.keys);
     expect(lrBarKeys).toEqual(['1 ~ 5', 'P', 'X', '6 ~ 9', 'T', '\\（按住）']);
+  });
+
+  it('SEARCH_SYNTAX_GROUP 独立存放 15 条筛选语法，不混入 SHORTCUT_GROUPS，且 findShortcut 仍向后兼容', () => {
+    expect(SEARCH_SYNTAX_GROUP.items).toHaveLength(15);
+    expect(SHORTCUT_GROUPS.some((group) => group.title === SEARCH_SYNTAX_GROUP.title)).toBe(false);
+    expect(
+      getShortcutGroups('lightroom_classic').some((group) => group.title === SEARCH_SYNTAX_GROUP.title),
+    ).toBe(false);
+    expect(findShortcut('filter-rating')?.keys).toBe('rating>=3');
+    expect(findShortcut('filter-rating', 'lightroom_classic')?.keys).toBe('rating>=3');
   });
 });

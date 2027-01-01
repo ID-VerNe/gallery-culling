@@ -251,3 +251,78 @@ describe('issue #41 —— Toast 退场 presence', () => {
     });
   });
 });
+
+describe('Toast —— 顶部避让、Esc 提示与非模态 Escape 关闭', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('ToastRegion 避让顶栏高度并为 error/success/info 都展示 aria-hidden 的 Esc 键帽', () => {
+    renderToasts();
+    const region = screen.getByTestId('toast-region');
+    expect(region.className).toContain('right-4');
+    expect(region.style.top).toBe('calc(var(--topbar-height, 4.5rem) + 0.5rem)');
+
+    act(() => {
+      api.error('错误提示');
+      api.success('成功提示');
+      api.info('普通提示');
+    });
+
+    const badges = screen.getAllByText('Esc');
+    expect(badges).toHaveLength(3);
+    for (const badge of badges) {
+      expect(badge.tagName).toBe('KBD');
+      expect(badge).toHaveAttribute('aria-hidden', 'true');
+    }
+  });
+
+  it('非模态下 Escape 关闭最新 toast（错误优先，其次最新通知）并阻断同键其他 window 监听', () => {
+    renderToasts();
+    const siblingListener = vi.fn();
+    window.addEventListener('keydown', siblingListener);
+
+    try {
+      act(() => {
+        api.info('通知一');
+        api.success('成功二');
+        api.error('错误三');
+      });
+
+      // 1st Escape: dismisses newest error ("错误三") and stops immediate propagation
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(siblingListener).not.toHaveBeenCalled();
+      act(() => {
+        vi.advanceTimersByTime(TOAST_EXIT_MS);
+      });
+      expect(screen.queryByText('错误三')).toBeNull();
+      expect(screen.getByText('成功二')).toBeInTheDocument();
+
+      // 2nd Escape: dismisses newest remaining toast ("成功二")
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(siblingListener).not.toHaveBeenCalled();
+      act(() => {
+        vi.advanceTimersByTime(TOAST_EXIT_MS);
+      });
+      expect(screen.queryByText('成功二')).toBeNull();
+      expect(screen.getByText('通知一')).toBeInTheDocument();
+
+      // 3rd Escape: dismisses "通知一"
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(siblingListener).not.toHaveBeenCalled();
+      act(() => {
+        vi.advanceTimersByTime(TOAST_EXIT_MS);
+      });
+      expect(screen.queryByText('通知一')).toBeNull();
+
+      // 4th Escape: queue is empty, sibling listener now receives the event
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(siblingListener).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('keydown', siblingListener);
+    }
+  });
+});

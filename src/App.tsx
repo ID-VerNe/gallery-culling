@@ -110,6 +110,7 @@ import { defaultSortDirection, sortPhotoGroups } from './utils/sortPhotoGroups';
 import { isSameDir } from './utils/pathNormalize';
 import { usesExifField } from './utils/queryMatch';
 import { fileNameOf } from './utils/pathNormalize';
+import type { ContextMenuPoint } from './utils/menuKeyboard';
 
 
 function AppShell() {
@@ -134,6 +135,7 @@ function AppShell() {
     persistFolders,
     persistIncludeSubfolders,
     persistSortPreference,
+    persistShortcutPreset,
     removeRecentFolder,
     clearRecentFolders,
     lumenRefreshToken,
@@ -564,10 +566,10 @@ function AppShell() {
   }, []);
 
   const handleGridPhotoContextMenu = useCallback(
-    (event: React.MouseEvent, group: PhotoGroupInfo, targetGroups: PhotoGroupInfo[]) => {
+    (point: ContextMenuPoint, group: PhotoGroupInfo, targetGroups: PhotoGroupInfo[]) => {
       setContextMenu({
-        x: event.clientX,
-        y: event.clientY,
+        x: point.x,
+        y: point.y,
         primaryGroup: group,
         targetGroups,
       });
@@ -576,10 +578,10 @@ function AppShell() {
   );
 
   const handleViewportPhotoContextMenu = useCallback(
-    (event: React.MouseEvent, group: PhotoGroupInfo) => {
+    (point: ContextMenuPoint, group: PhotoGroupInfo) => {
       setContextMenu({
-        x: event.clientX,
-        y: event.clientY,
+        x: point.x,
+        y: point.y,
         primaryGroup: group,
         targetGroups: [group],
       });
@@ -588,10 +590,10 @@ function AppShell() {
   );
 
   const handleSplitPhotoContextMenu = useCallback(
-    (event: React.MouseEvent, group: PhotoGroupInfo, pane: 'left' | 'right') => {
+    (point: ContextMenuPoint, group: PhotoGroupInfo, pane: 'left' | 'right') => {
       setContextMenu({
-        x: event.clientX,
-        y: event.clientY,
+        x: point.x,
+        y: point.y,
         primaryGroup: group,
         targetGroups: [group],
         pane,
@@ -1133,7 +1135,7 @@ function AppShell() {
     onHoldOriginalStart: handleHoldOriginalStart,
     onHoldOriginalEnd: handleHoldOriginalEnd,
     onFocusSearch: handleFocusSearch,
-    onOpenShortcutHelp: () => setIsShortcutHelpOpen(true),
+    onOpenShortcutHelp: () => setIsShortcutHelpOpen((prev) => !prev),
     onOpenExport: () => setIsExportOpen(true),
     onUndo: () => void handleUndo(),
     onRedo: () => void handleRedo(),
@@ -1706,6 +1708,7 @@ function AppShell() {
             isOpen={isShortcutHelpOpen}
             onClose={() => setIsShortcutHelpOpen(false)}
             shortcutPreset={shortcutPreset}
+            onShortcutPresetChange={persistShortcutPreset}
           />
         </Suspense>
       )}

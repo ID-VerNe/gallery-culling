@@ -20,6 +20,11 @@ import { ExifCapsule } from './ExifCapsule';
 import { RawRenderingBanner } from './RawRenderingBanner';
 import { ClippingOverlayCanvas } from './ClippingOverlayCanvas';
 import { rawOnlyEmptyState } from '../utils/viewportRawCopy';
+import {
+  getElementAnchorPoint,
+  isContextMenuKey,
+  type ContextMenuPoint,
+} from '../utils/menuKeyboard';
 
 interface BeforeAfterViewportProps {
   group?: PhotoGroupInfo;
@@ -41,8 +46,8 @@ interface BeforeAfterViewportProps {
   onHistogramSourceChange?: (source: ActiveHistogramSource | null) => void;
   /** 配对照片（RAW+JPG）的图像源模式（默认 jpg）。 */
   pairSourceMode?: PairSourceMode;
-  /** 视口右键菜单回调。 */
-  onPhotoContextMenu?: (event: React.MouseEvent, group: PhotoGroupInfo) => void;
+  /** 视口右键 / 键盘上下文菜单回调。 */
+  onPhotoContextMenu?: (point: ContextMenuPoint, group: PhotoGroupInfo) => void;
 }
 
 const LUMEN_PANE_WIDTH = 1600;
@@ -319,8 +324,10 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
         <div
           ref={beforeBind.ref}
           data-viewport-photo
+          tabIndex={0}
           onWheel={beforeBind.onWheel}
           onMouseDown={() => zoom.focusPane('before')}
+          onFocus={() => zoom.focusPane('before')}
           onPointerDown={beforeBind.onPointerDown}
           onPointerMove={beforeBind.onPointerMove}
           onPointerUp={beforeBind.onPointerUp}
@@ -330,11 +337,22 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
             onPhotoContextMenu && group
               ? (e) => {
                   e.preventDefault();
-                  onPhotoContextMenu(e, group);
+                  onPhotoContextMenu({ x: e.clientX, y: e.clientY }, group);
                 }
               : undefined
           }
-          className={`relative flex-1 bg-background-base overflow-hidden flex items-center justify-center border-r border-border-subtle ${
+          onKeyDown={
+            onPhotoContextMenu && group
+              ? (e) => {
+                  if (isContextMenuKey(e)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onPhotoContextMenu(getElementAnchorPoint(e.currentTarget), group);
+                  }
+                }
+              : undefined
+          }
+          className={`focus-ring-inset relative flex-1 bg-background-base overflow-hidden flex items-center justify-center border-r border-border-subtle ${
             zoom.isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
         >
@@ -413,8 +431,10 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
         <div
           ref={afterBind.ref}
           data-viewport-photo
+          tabIndex={0}
           onWheel={afterBind.onWheel}
           onMouseDown={() => zoom.focusPane('after')}
+          onFocus={() => zoom.focusPane('after')}
           onPointerDown={afterBind.onPointerDown}
           onPointerMove={afterBind.onPointerMove}
           onPointerUp={afterBind.onPointerUp}
@@ -424,11 +444,22 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
             onPhotoContextMenu && group
               ? (e) => {
                   e.preventDefault();
-                  onPhotoContextMenu(e, group);
+                  onPhotoContextMenu({ x: e.clientX, y: e.clientY }, group);
                 }
               : undefined
           }
-          className={`relative flex-1 bg-background-base overflow-hidden flex items-center justify-center ${
+          onKeyDown={
+            onPhotoContextMenu && group
+              ? (e) => {
+                  if (isContextMenuKey(e)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onPhotoContextMenu(getElementAnchorPoint(e.currentTarget), group);
+                  }
+                }
+              : undefined
+          }
+          className={`focus-ring-inset relative flex-1 bg-background-base overflow-hidden flex items-center justify-center ${
             zoom.isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
         >

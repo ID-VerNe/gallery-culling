@@ -19,6 +19,8 @@ export interface ToastApi {
   success: (message: string) => void;
   error: (message: string) => void;
   info: (message: string) => void;
+  /** Dismisses the newest active error toast first, or otherwise the newest notice toast. */
+  dismissLatest?: () => boolean;
   /** Dismisses the newest active error toast; returns true if one was dismissed. */
   dismissLatestError?: () => boolean;
   /** Returns true if at least one persistent error toast is currently active. */
@@ -29,6 +31,7 @@ const ToastContext = createContext<ToastApi>({
   success: () => {},
   error: () => {},
   info: () => {},
+  dismissLatest: () => false,
   dismissLatestError: () => false,
   hasActiveErrors: () => false,
 });
@@ -106,7 +109,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({
   // FE-04：队列（状态/去重/截断/定时器）抽到 useToastQueue，渲染抽到
   // ToastRegion。Provider 现在只做胶水 —— 不持有任何队列状态，
   // toastsRef 那套影子 state 也随之变成 hook 的私事。
-  const { toasts, dismiss, dismissLatestError, api } = useToastQueue();
+  const { toasts, dismiss, dismissLatest, dismissLatestError, api } = useToastQueue();
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -114,14 +117,22 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({
       if (e.key !== 'Escape') return;
       // When a modal dialog is open, Modal.tsx owns Escape priority (error toast -> inline alert -> modal).
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
-      if (dismissLatestError()) {
+      // When a popup menu is open, let the menu handle Escape first.
+      if (document.querySelector('[role="menu"]')) return;
+      // When a non-modal inspector panel (e.g. TonalAdjuster) is open, only intercept Escape
+      // for persistent error toasts so transient success/info notices never block closing the panel.
+      const dismissed = document.getElementById('tonal-adjuster-panel')
+        ? dismissLatestError()
+        : dismissLatest();
+      if (dismissed) {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [dismissLatestError]);
+  }, [dismissLatest, dismissLatestError]);
 
   return (
     <ToastContext value={api}>

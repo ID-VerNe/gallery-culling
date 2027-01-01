@@ -36,7 +36,7 @@
  * 兜底，不使用 `overflow-x-auto`（横滚与本单的「一眼读到」冲突）。
  */
 export const STATUS_BAR =
-  'h-9 shrink-0 w-full overflow-hidden ' +
+  'h-9 shrink-0 w-full overflow-x-clip ' +
   'flex items-center gap-3 px-3 ' +
   'border-t border-border-default bg-background-base ' +
   'text-[11px] leading-none text-white/70';

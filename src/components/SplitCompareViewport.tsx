@@ -25,6 +25,11 @@ import { ClippingOverlayCanvas } from './ClippingOverlayCanvas';
 import { rawOnlyEmptyState } from '../utils/viewportRawCopy';
 import { useShortcutPreset } from '../contexts/ShortcutPresetContext';
 import { formatShortcutKeys } from '../utils/shortcutCatalog';
+import {
+  getElementAnchorPoint,
+  isContextMenuKey,
+  type ContextMenuPoint,
+} from '../utils/menuKeyboard';
 
 interface SplitCompareViewportProps {
   leftGroup?: PhotoGroupInfo;
@@ -51,9 +56,9 @@ interface SplitCompareViewportProps {
   zoomLockRef?: React.MutableRefObject<() => void>;
   /** 配对照片（RAW+JPG）的图像源模式（默认 jpg）。 */
   pairSourceMode?: PairSourceMode;
-  /** 左/右窗格右键菜单回调（空窗格不触发）。 */
+  /** 左/右窗格右键 / 键盘上下文菜单回调（空窗格不触发）。 */
   onPhotoContextMenu?: (
-    event: React.MouseEvent,
+    point: ContextMenuPoint,
     group: PhotoGroupInfo,
     pane: 'left' | 'right',
   ) => void;
@@ -266,6 +271,7 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
       <div
         ref={bind.ref}
         data-viewport-photo
+        tabIndex={0}
         onWheel={bind.onWheel}
         onMouseDown={() => zoom.focusPane(pane)}
         onFocus={() => zoom.focusPane(pane)}
@@ -278,11 +284,22 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
           onPhotoContextMenu
             ? (e) => {
                 e.preventDefault();
-                onPhotoContextMenu(e, group, pane);
+                onPhotoContextMenu({ x: e.clientX, y: e.clientY }, group, pane);
               }
             : undefined
         }
-        className={`relative flex-1 bg-background-base overflow-hidden flex items-center justify-center border-r border-border-subtle last:border-r-0 select-none ${
+        onKeyDown={
+          onPhotoContextMenu
+            ? (e) => {
+                if (isContextMenuKey(e)) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onPhotoContextMenu(getElementAnchorPoint(e.currentTarget), group, pane);
+                }
+              }
+            : undefined
+        }
+        className={`focus-ring-inset relative flex-1 bg-background-base overflow-hidden flex items-center justify-center border-r border-border-subtle last:border-r-0 select-none ${
           zoom.isDragging ? 'cursor-grabbing' : 'cursor-grab'
         } ${isPinned ? 'ring-2 ring-inset ring-amber-500/50' : ''}`}
       >

@@ -145,28 +145,30 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { id: 'lens-meta', keys: 'G', label: '手动镜头元数据编辑' },
     ],
   },
-  {
-    title: '筛选语法（宫格搜索框，与上方档位叠加）',
-    wide: true,
-    items: [
-      { id: 'filter-rating', keys: 'rating>=3', label: '星级：= >= <= > <（rating:3 即等于 3 星）' },
-      { id: 'filter-flag', keys: 'flag:pick', label: '旗标：pick / reject / none' },
-      { id: 'filter-label', keys: 'label:red', label: '色标：red / yellow / green / blue / purple / none' },
-      { id: 'filter-name', keys: 'name:DSC0*', label: '文件名（* 任意串、? 单字符；裸词按子串匹配）' },
-      { id: 'filter-ext', keys: 'ext:arw', label: '扩展名（组内任一文件命中即可）' },
-      { id: 'filter-folder', keys: 'folder:2024', label: '所在目录包含该文本' },
-      { id: 'filter-edited', keys: 'edited', label: '有精修成果' },
-      { id: 'filter-iso', keys: 'iso>=3200', label: 'ISO' },
-      { id: 'filter-aperture', keys: 'aperture>=2.8', label: '光圈（按 f 值比较）' },
-      { id: 'filter-shutter', keys: 'shutter<=1/500', label: '快门（按秒比较，更快 = 数值更小）' },
-      { id: 'filter-focal', keys: 'focal>=85', label: '焦距（mm）' },
-      { id: 'filter-camera', keys: 'camera:sony', label: '机身（厂商或型号包含）' },
-      { id: 'filter-lens', keys: 'lens:85mm', label: '镜头型号包含' },
-      { id: 'filter-negate', keys: '-flag:reject', label: '任意条件前加 - 取反' },
-      { id: 'filter-flag-short', keys: 'picked / rejected / unflagged', label: '旗标简写' },
-    ],
-  },
 ];
+
+/** 宫格搜索框筛选语法（独立展示在帮助弹窗的「筛选语法」标签页，与键位表分离）。 */
+export const SEARCH_SYNTAX_GROUP: ShortcutGroup = {
+  title: '筛选语法（宫格搜索框，与上方档位叠加）',
+  wide: true,
+  items: [
+    { id: 'filter-rating', keys: 'rating>=3', label: '星级：= >= <= > <（rating:3 即等于 3 星）' },
+    { id: 'filter-flag', keys: 'flag:pick', label: '旗标：pick / reject / none' },
+    { id: 'filter-label', keys: 'label:red', label: '色标：red / yellow / green / blue / purple / none' },
+    { id: 'filter-name', keys: 'name:DSC0*', label: '文件名（* 任意串、? 单字符；裸词按子串匹配）' },
+    { id: 'filter-ext', keys: 'ext:arw', label: '扩展名（组内任一文件命中即可）' },
+    { id: 'filter-folder', keys: 'folder:2024', label: '所在目录包含该文本' },
+    { id: 'filter-edited', keys: 'edited', label: '有精修成果' },
+    { id: 'filter-iso', keys: 'iso>=3200', label: 'ISO' },
+    { id: 'filter-aperture', keys: 'aperture>=2.8', label: '光圈（按 f 值比较）' },
+    { id: 'filter-shutter', keys: 'shutter<=1/500', label: '快门（按秒比较，更快 = 数值更小）' },
+    { id: 'filter-focal', keys: 'focal>=85', label: '焦距（mm）' },
+    { id: 'filter-camera', keys: 'camera:sony', label: '机身（厂商或型号包含）' },
+    { id: 'filter-lens', keys: 'lens:85mm', label: '镜头型号包含' },
+    { id: 'filter-negate', keys: '-flag:reject', label: '任意条件前加 - 取反' },
+    { id: 'filter-flag-short', keys: 'picked / rejected / unflagged', label: '旗标简写' },
+  ],
+};
 
 export const MOUSE_SHORTCUTS: ShortcutItem[] = [
   { id: 'mouse-wheel', keys: '滚轮', label: '以指针为中心缩放' },
@@ -233,14 +235,18 @@ export function getShortcutGroups(
 
 const SHORTCUT_BY_PRESET: Record<ShortcutPreset, Map<string, ShortcutItem>> = {
   left_hand: new Map(
-    [...SHORTCUT_GROUPS.flatMap((group) => group.items), ...MOUSE_SHORTCUTS].map(
-      (item) => [item.id, item] as const,
-    ),
+    [
+      ...SHORTCUT_GROUPS.flatMap((group) => group.items),
+      ...SEARCH_SYNTAX_GROUP.items,
+      ...MOUSE_SHORTCUTS,
+    ].map((item) => [item.id, item] as const),
   ),
   lightroom_classic: new Map(
-    [...LIGHTROOM_CLASSIC_GROUPS.flatMap((group) => group.items), ...MOUSE_SHORTCUTS].map(
-      (item) => [item.id, item] as const,
-    ),
+    [
+      ...LIGHTROOM_CLASSIC_GROUPS.flatMap((group) => group.items),
+      ...SEARCH_SYNTAX_GROUP.items,
+      ...MOUSE_SHORTCUTS,
+    ].map((item) => [item.id, item] as const),
   ),
 };
 

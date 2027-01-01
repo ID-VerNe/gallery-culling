@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Check,
@@ -21,6 +21,7 @@ import {
   getConfiguredExternalEditors,
   getDefaultExternalEditor,
 } from '../utils/externalEditors';
+import { getMenuItems, handleMenuNavigationKey } from '../utils/menuKeyboard';
 
 export interface PhotoContextMenuProps {
   /** 是否打开菜单。 */
@@ -89,8 +90,14 @@ export const PhotoContextMenu: React.FC<PhotoContextMenuProps> = ({
   const preset = useShortcutPreset();
   const menuRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const openWithTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const openWithSubmenuRef = useRef<HTMLDivElement | null>(null);
+  const focusSubmenuOnOpenRef = useRef(false);
+  const openWithSubmenuId = useId();
   const [position, setPosition] = useState<{ left: number; top: number }>({ left: x, top: y });
   const [openWithExpanded, setOpenWithExpanded] = useState(false);
+  const openWithExpandedRef = useRef(false);
+  openWithExpandedRef.current = openWithExpanded;
 
   const targetCount = targetGroups.length;
   const isBatch = targetCount > 1;
@@ -118,16 +125,28 @@ export const PhotoContextMenu: React.FC<PhotoContextMenuProps> = ({
   useEffect(() => {
     if (isOpen) {
       setOpenWithExpanded(false);
+      focusSubmenuOnOpenRef.current = false;
     }
   }, [isOpen, x, y]);
 
-  // Capture trigger focus on open so Escape restores it cleanly.
+  // Capture trigger focus on open and focus the first enabled menuitem immediately.
   useEffect(() => {
     if (!isOpen) return;
     previousFocusRef.current = document.activeElement as HTMLElement | null;
-    // Move focus into the menu container so keyboard arrow navigation works immediately.
-    menuRef.current?.focus({ preventScroll: true });
+    const firstItem = getMenuItems(menuRef.current)[0];
+    if (firstItem) {
+      firstItem.focus({ preventScroll: true });
+    } else {
+      menuRef.current?.focus({ preventScroll: true });
+    }
   }, [isOpen]);
+
+  // Move focus into the Open With submenu when expanded via ArrowRight.
+  useEffect(() => {
+    if (!openWithExpanded || !focusSubmenuOnOpenRef.current) return;
+    focusSubmenuOnOpenRef.current = false;
+    getMenuItems(openWithSubmenuRef.current)[0]?.focus({ preventScroll: true });
+  }, [openWithExpanded]);
 
   // Clamp coordinates to viewport boundaries after layout.
   useLayoutEffect(() => {
@@ -160,6 +179,14 @@ export const PhotoContextMenu: React.FC<PhotoContextMenuProps> = ({
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
+        if (
+          openWithExpandedRef.current &&
+          openWithSubmenuRef.current?.contains(document.activeElement)
+        ) {
+          setOpenWithExpanded(false);
+          openWithTriggerRef.current?.focus();
+          return;
+        }
         onClose();
         previousFocusRef.current?.focus?.();
       }
@@ -183,38 +210,54 @@ export const PhotoContextMenu: React.FC<PhotoContextMenuProps> = ({
 
   if (!isOpen || !effectivePrimary) return null;
 
-  const runAndClose = (action: () => void) => {
+  const runAndClose = (action: () => void, options?: { restoreFocus?: boolean }) => {
     action();
     onClose();
+    if (options?.restoreFocus !== false) {
+      previousFocusRef.current?.focus?.();
+    }
   };
 
   const handleMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (
-      event.key !== 'ArrowDown' &&
-      event.key !== 'ArrowUp' &&
-      event.key !== 'Home' &&
-      event.key !== 'End'
-    ) {
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+      previousFocusRef.current?.focus?.();
       return;
     }
-    const items = Array.from(
-      menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? [],
-    );
-    if (items.length === 0) return;
 
-    event.preventDefault();
-    const currentIndex = items.indexOf(document.activeElement as HTMLElement);
-    let nextIndex = 0;
-    if (event.key === 'ArrowDown') {
-      nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length;
-    } else if (event.key === 'ArrowUp') {
-      nextIndex = currentIndex <= 0 ? items.length - 1 : currentIndex - 1;
-    } else if (event.key === 'Home') {
-      nextIndex = 0;
-    } else if (event.key === 'End') {
-      nextIndex = items.length - 1;
+    if (event.key === 'ArrowRight') {
+      if (
+        document.activeElement === openWithTriggerRef.current &&
+        configuredEditors.length > 1 &&
+        onOpenWithEditor
+      ) {
+        event.preventDefault();
+        if (openWithExpanded) {
+          getMenuItems(openWithSubmenuRef.current)[0]?.focus({ preventScroll: true });
+        } else {
+          focusSubmenuOnOpenRef.current = true;
+          setOpenWithExpanded(true);
+        }
+      }
+      return;
     }
-    items[nextIndex]?.focus();
+
+    if (event.key === 'ArrowLeft') {
+      if (
+        openWithExpanded &&
+        (document.activeElement === openWithTriggerRef.current ||
+          openWithSubmenuRef.current?.contains(document.activeElement))
+      ) {
+        event.preventDefault();
+        setOpenWithExpanded(false);
+        openWithTriggerRef.current?.focus();
+      }
+      return;
+    }
+
+    handleMenuNavigationKey(event, menuRef.current);
   };
 
   const openPrimaryLabel = defaultEditor
@@ -257,13 +300,14 @@ export const PhotoContextMenu: React.FC<PhotoContextMenuProps> = ({
               <button
                 key={star}
                 type="button"
-                role="menuitem"
+                role="menuitemradio"
+                aria-checked={!isBatch && star === currentRating}
                 onClick={() =>
                   runAndClose(() => onRate(!isBatch && star === currentRating ? 0 : star))
                 }
                 aria-label={`评 ${star} 星`}
                 title={`${star} 星`}
-                className="focus-ring p-1 rounded hover:bg-white/10 transition-colors"
+                className="focus-ring tap-target flex items-center justify-center p-1 rounded hover:bg-white/10 transition-colors"
               >
                 <Star
                   className={`w-3.5 h-3.5 ${
@@ -283,7 +327,8 @@ export const PhotoContextMenu: React.FC<PhotoContextMenuProps> = ({
       {/* Flag actions */}
       <button
         type="button"
-        role="menuitem"
+        role="menuitemcheckbox"
+        aria-checked={!isBatch && currentFlag === 'pick'}
         onClick={() =>
           runAndClose(() => onFlag(!isBatch && currentFlag === 'pick' ? 'none' : 'pick'))
         }
@@ -300,7 +345,8 @@ export const PhotoContextMenu: React.FC<PhotoContextMenuProps> = ({
 
       <button
         type="button"
-        role="menuitem"
+        role="menuitemcheckbox"
+        aria-checked={!isBatch && currentFlag === 'reject'}
         onClick={() =>
           runAndClose(() => onFlag(!isBatch && currentFlag === 'reject' ? 'none' : 'reject'))
         }
@@ -338,19 +384,20 @@ export const PhotoContextMenu: React.FC<PhotoContextMenuProps> = ({
       >
         <div className="flex items-center gap-2">
           <span className="text-white/70">色标</span>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
             {COLOR_LABELS.map((color) => {
-              const active = currentLabel === color;
+              const active = !isBatch && currentLabel === color;
               const shortcut = getLabelShortcut(color, preset);
               return (
                 <button
                   key={color}
                   type="button"
-                  role="menuitem"
+                  role="menuitemradio"
+                  aria-checked={active}
                   onClick={() => runAndClose(() => onLabel(color))}
                   aria-label={`色标：${LABEL_NAMES[color]}`}
                   title={`${LABEL_NAMES[color]}（${shortcut}）`}
-                  className={`focus-ring w-4 h-4 rounded-full flex items-center justify-center transition-transform hover:scale-110 ${
+                  className={`focus-ring tap-target rounded-full flex items-center justify-center transition-transform hover:scale-110 ${
                     active ? 'ring-2 ring-white ring-offset-1 ring-offset-background-panel' : ''
                   }`}
                 >
@@ -370,7 +417,8 @@ export const PhotoContextMenu: React.FC<PhotoContextMenuProps> = ({
           {onTogglePin && !isBatch && (
             <button
               type="button"
-              role="menuitem"
+              role="menuitemcheckbox"
+              aria-checked={isPinned}
               onClick={() => runAndClose(onTogglePin)}
               className={`focus-ring w-full px-3 py-1.5 text-left flex items-center justify-between gap-3 hover:bg-white/10 transition-colors ${
                 isPinned ? 'text-amber-300' : ''
@@ -387,7 +435,7 @@ export const PhotoContextMenu: React.FC<PhotoContextMenuProps> = ({
             <button
               type="button"
               role="menuitem"
-              onClick={() => runAndClose(onEditMetadata)}
+              onClick={() => runAndClose(onEditMetadata, { restoreFocus: false })}
               className="focus-ring w-full px-3 py-1.5 text-left flex items-center justify-between gap-3 hover:bg-white/10 transition-colors"
             >
               <span className="flex items-center gap-2">
@@ -422,9 +470,12 @@ export const PhotoContextMenu: React.FC<PhotoContextMenuProps> = ({
       {configuredEditors.length > 1 && onOpenWithEditor && (
         <div className="flex flex-col">
           <button
+            ref={openWithTriggerRef}
             type="button"
             role="menuitem"
+            aria-haspopup="menu"
             aria-expanded={openWithExpanded}
+            aria-controls={openWithSubmenuId}
             onClick={() => setOpenWithExpanded((prev) => !prev)}
             className="focus-ring w-full px-3 py-1.5 text-left flex items-center justify-between gap-3 hover:bg-white/10 transition-colors text-white/80"
           >
@@ -440,7 +491,13 @@ export const PhotoContextMenu: React.FC<PhotoContextMenuProps> = ({
             />
           </button>
           {openWithExpanded && (
-            <div className="pl-5 pr-2 py-0.5 flex flex-col gap-0.5 bg-background-base/80">
+            <div
+              ref={openWithSubmenuRef}
+              id={openWithSubmenuId}
+              role="menu"
+              aria-label="打开方式"
+              className="pl-5 pr-2 py-0.5 flex flex-col gap-0.5 bg-background-base/80"
+            >
               {configuredEditors.map((editor) => (
                 <button
                   key={editor.id}
@@ -497,7 +554,7 @@ export const PhotoContextMenu: React.FC<PhotoContextMenuProps> = ({
           <button
             type="button"
             role="menuitem"
-            onClick={() => runAndClose(onExport)}
+            onClick={() => runAndClose(onExport, { restoreFocus: false })}
             className="focus-ring w-full px-3 py-1.5 text-left flex items-center justify-between gap-3 hover:bg-white/10 transition-colors"
           >
             <span className="flex items-center gap-2">

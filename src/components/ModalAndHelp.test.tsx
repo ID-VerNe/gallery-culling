@@ -211,6 +211,113 @@ describe('issue #80 —— 帮助里显式并列 Z / E 的修饰键边界', () =
   });
 });
 
+describe('ShortcutHelpModal —— F1/? 关闭、方案切换器与双标签页', () => {
+  it('F1 在焦点位于搜索输入框内时也能关闭帮助弹窗', () => {
+    const onClose = vi.fn();
+    render(<ShortcutHelpModal isOpen onClose={onClose} shortcutPreset="left_hand" />);
+
+    const input = screen.getByLabelText('搜索快捷键');
+    input.focus();
+    expect(input).toHaveFocus();
+
+    fireEvent.keyDown(input, { key: 'F1' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('lightroom_classic 预设下 ? 在搜索框外关闭帮助弹窗，在搜索框内不阻断输入；left_hand 预设下 ? 不关闭', () => {
+    const onCloseLr = vi.fn();
+    const { unmount } = render(
+      <ShortcutHelpModal isOpen onClose={onCloseLr} shortcutPreset="lightroom_classic" />,
+    );
+
+    const input = screen.getByLabelText('搜索快捷键');
+    input.focus();
+    fireEvent.keyDown(input, { key: '?' });
+    expect(onCloseLr).not.toHaveBeenCalled();
+
+    const okBtn = screen.getByRole('button', { name: '知道了' });
+    okBtn.focus();
+    fireEvent.keyDown(okBtn, { key: '?' });
+    expect(onCloseLr).toHaveBeenCalledTimes(1);
+    unmount();
+
+    const onCloseLeft = vi.fn();
+    render(<ShortcutHelpModal isOpen onClose={onCloseLeft} shortcutPreset="left_hand" />);
+    const okBtnLeft = screen.getByRole('button', { name: '知道了' });
+    okBtnLeft.focus();
+    fireEvent.keyDown(okBtnLeft, { key: '?' });
+    expect(onCloseLeft).not.toHaveBeenCalled();
+  });
+
+  it('当上方叠加了其他模态框时，F1 与 ? 不会关闭下层的帮助弹窗', () => {
+    const onCloseHelp = vi.fn();
+    render(
+      <>
+        <ShortcutHelpModal isOpen onClose={onCloseHelp} shortcutPreset="lightroom_classic" />
+        <Modal isOpen onClose={vi.fn()} title="顶层确认">
+          <button type="button">顶层按钮</button>
+        </Modal>
+      </>,
+    );
+
+    const topBtn = screen.getByRole('button', { name: '顶层按钮' });
+    topBtn.focus();
+    fireEvent.keyDown(topBtn, { key: 'F1' });
+    fireEvent.keyDown(topBtn, { key: '?' });
+    expect(onCloseHelp).not.toHaveBeenCalled();
+  });
+
+  it('方案分段切换器展示当前选中态并在点击时回调 onShortcutPresetChange', () => {
+    const onPresetChange = vi.fn();
+    render(
+      <ShortcutHelpModal
+        isOpen
+        onClose={vi.fn()}
+        shortcutPreset="left_hand"
+        onShortcutPresetChange={onPresetChange}
+      />,
+    );
+
+    const leftBtn = screen.getByRole('button', { name: '左手单手方案' });
+    const lrBtn = screen.getByRole('button', { name: 'Lightroom Classic 兼容' });
+    expect(leftBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(lrBtn).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(lrBtn);
+    expect(onPresetChange).toHaveBeenCalledWith('lightroom_classic');
+  });
+
+  it('默认展示「快捷键」标签页，支持鼠标与方向键切换到含 15 项的「筛选语法」标签页，并显示搜索匹配计数', () => {
+    render(<ShortcutHelpModal isOpen onClose={vi.fn()} />);
+
+    const shortcutsTab = screen.getByRole('tab', { name: /快捷键/ });
+    const syntaxTab = screen.getByRole('tab', { name: /筛选语法/ });
+    expect(shortcutsTab).toHaveAttribute('aria-selected', 'true');
+    expect(syntaxTab).toHaveAttribute('aria-selected', 'false');
+    expect(screen.queryByText('rating>=3')).toBeNull();
+
+    // Keyboard ArrowRight switches to 筛选语法
+    shortcutsTab.focus();
+    fireEvent.keyDown(shortcutsTab, { key: 'ArrowRight' });
+    expect(syntaxTab).toHaveAttribute('aria-selected', 'true');
+    expect(syntaxTab).toHaveFocus();
+    expect(screen.getByText('共 15 项')).toBeTruthy();
+    expect(screen.getByText('rating>=3')).toBeTruthy();
+
+    // Search shows per-tab match counts
+    fireEvent.change(screen.getByLabelText('搜索快捷键'), { target: { value: 'rating>=3' } });
+    expect(shortcutsTab).toHaveTextContent('0');
+    expect(syntaxTab).toHaveTextContent('1');
+    expect(screen.getByText('匹配 1 项')).toBeTruthy();
+
+    // ArrowLeft switches back to 快捷键 and shows cross-tab hint
+    syntaxTab.focus();
+    fireEvent.keyDown(syntaxTab, { key: 'ArrowLeft' });
+    expect(shortcutsTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText(/筛选语法标签页有 1 项匹配/)).toBeTruthy();
+  });
+});
+
 /**
  * issue #18 · PB-12（本 issue #41 落地）：模态进场 / 退场 presence。
  *
