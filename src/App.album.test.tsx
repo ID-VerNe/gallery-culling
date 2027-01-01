@@ -13,7 +13,8 @@ import App from './App';
 import { invokeCalls, invokeCount, mockInvokeCommand } from './test/setup';
 import { makeGroup } from './test/factories';
 import { makeSettings } from './test/settingsFactory';
-import type { AlbumOpenResult, FolderScanResult } from './types';
+import type { AlbumOpenResult, FolderScanResult, ToneState } from './types';
+import { DEFAULT_TONE } from './utils/autoTone';
 
 const openMock = vi.mocked(openDialog);
 const saveMock = vi.mocked(saveDialog);
@@ -50,6 +51,14 @@ const albumResult: AlbumOpenResult = {
   missing: 0,
 };
 
+const toneState: ToneState = {
+  tone: { ...DEFAULT_TONE },
+  xmpTone: { ...DEFAULT_TONE },
+  lumenTone: null,
+  divergent: false,
+  lumenAvailable: false,
+};
+
 function mockStartup() {
   mockInvokeCommand('get_settings_cmd', makeSettings());
   mockInvokeCommand('save_settings_cmd', true);
@@ -57,7 +66,7 @@ function mockStartup() {
   mockInvokeCommand('scan_folders_cmd', scanResult);
   mockInvokeCommand('load_session_cmd', null);
   mockInvokeCommand('get_thumbnail_cmd', 'D:/cache/thumb.jpg');
-  mockInvokeCommand('get_tone_state_cmd', null);
+  mockInvokeCommand('get_tone_state_cmd', toneState);
   mockInvokeCommand('refresh_from_xmp_cmd', {
     checked: 0,
     unchanged: 0,
@@ -274,7 +283,8 @@ describe('App —— 选片集', () => {
     fireEvent.click(scanBtn);
     await screen.findAllByText('IMG_0001');
     fireEvent.click(screen.getByRole('button', { name: '调色面板' }));
-    const exposureSlider = await screen.findByLabelText(/曝光/);
+    // TonalAdjuster 通过 React.lazy 首次动态加载，CI 并发 vmForks 下可能超过默认 1000ms
+    const exposureSlider = await screen.findByRole('slider', { name: /曝光/ }, { timeout: 5000 });
     fireEvent.change(exposureSlider, { target: { value: '1.5' } });
 
     // 点选片集 → 打开选片集：必须先弹未保存调色确认，不直接调 openDialog
