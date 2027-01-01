@@ -129,4 +129,6 @@ pub struct ExportItem {
     pub rating: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exif: Option<ExifData>,
 }

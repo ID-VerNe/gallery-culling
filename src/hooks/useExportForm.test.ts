@@ -837,5 +837,126 @@ describe('当前多选范围、零文件阻断、移动模式与模板校验', (
     act(() => result.current.setTargetFolder('D:/shoot'));
     expect(result.current.targetIsSourceDir).toBe(true);
     expect(result.current.canRun).toBe(false);
+
+    // 指向 D:/shoot/JPG 时实际有效目标是 D:/shoot/JPG/JPG，不应误拦
+    act(() => result.current.setTargetFolder('D:/shoot/JPG'));
+    expect(result.current.targetIsSourceDir).toBe(false);
+    expect(result.current.canRun).toBe(true);
+  });
+
+  it('重开弹窗（enabled false -> true）时将移动模式重置回复制模式，同时保留成片模式', () => {
+    const groups = [mk('A', { flag: 'pick' })];
+    const { result, rerender } = renderHook(
+      ({ enabled }: { enabled: boolean }) =>
+        useExportForm({ groups, lumenAvailable: true, enabled }),
+      { initialProps: { enabled: true } },
+    );
+
+    act(() => result.current.setMode('move'));
+    expect(result.current.mode).toBe('move');
+
+    rerender({ enabled: false });
+    rerender({ enabled: true });
+    expect(result.current.mode).toBe('copy');
+
+    act(() => result.current.setMode('render'));
+    rerender({ enabled: false });
+    rerender({ enabled: true });
+    expect(result.current.mode).toBe('render');
+  });
+
+  it('targetIsSourceDir 覆盖静态/{seq}/动态模板（树内与树外）及 enabled=false 快照稳定', () => {
+    const groups: PhotoGroupInfo[] = [
+      {
+        ...mk('A', { flag: 'pick' }),
+        jpg: {
+          name: 'A.jpg',
+          extension: 'jpg',
+          path: 'D:\\Shoot\\2026-05-10\\Nikon Z8\\A.jpg',
+          size: 1,
+          mtime: 1,
+        },
+        raw: {
+          name: 'A.nef',
+          extension: 'nef',
+          path: 'D:\\Shoot\\0001\\A.nef',
+          size: 1,
+          mtime: 1,
+        },
+        exif: { dateTime: '2026:05:10 10:00:00', cameraModel: 'Nikon Z8' },
+      },
+    ];
+    const { result, rerender } = renderHook(
+      ({ enabled }: { enabled: boolean }) =>
+        useExportForm({ groups, lumenAvailable: true, enabled }),
+      { initialProps: { enabled: true } },
+    );
+
+    // 静态 / {seq}-only 模板 O(1) 命中与未命中
+    act(() => {
+      result.current.setTargetFolder('D:/shoot');
+      result.current.setSubfolderTemplate('{seq}');
+    });
+    expect(result.current.targetIsSourceDir).toBe(true);
+
+    act(() => result.current.setSeqStart(2));
+    expect(result.current.targetIsSourceDir).toBe(false);
+
+    // 动态模板树外剪枝与树内精确命中
+    act(() => {
+      result.current.setTargetFolder('E:/Export');
+      result.current.setSubfolderTemplate('{date}/{camera}');
+    });
+    expect(result.current.targetIsSourceDir).toBe(false);
+
+    act(() => result.current.setTargetFolder('D:/shoot/'));
+    expect(result.current.targetIsSourceDir).toBe(true);
+
+    // enabled=false 期间保持上次开启态快照，不因外部输入变化闪烁
+    rerender({ enabled: false });
+    expect(result.current.targetIsSourceDir).toBe(true);
+  });
+
+  it('分别返回 filenameError 与 subfolderError，并保留 templateError 兼容', () => {
+    const groups = [mk('A', { flag: 'pick' })];
+    const { result } = renderHook(() =>
+      useExportForm({ groups, lumenAvailable: true }),
+    );
+
+    act(() => {
+      result.current.setFilenameTemplate('../bad');
+      result.current.setSubfolderTemplate('/abs/dir');
+    });
+    expect(result.current.filenameError).toMatch(/文件名模板/);
+    expect(result.current.subfolderError).toMatch(/子目录模板/);
+    expect(result.current.templateError).toBe(result.current.filenameError);
+
+    act(() => result.current.setFilenameTemplate('{original}'));
+    expect(result.current.filenameError).toBeNull();
+    expect(result.current.subfolderError).toMatch(/子目录模板/);
+    expect(result.current.templateError).toBe(result.current.subfolderError);
+  });
+
+  it('seqStart 与 seqPadding 接入 useNumericDraft：越界失焦给出规整说明，再次输入即清除', () => {
+    const groups = [mk('A', { flag: 'pick' })];
+    const { result } = renderHook(() =>
+      useExportForm({ groups, lumenAvailable: true }),
+    );
+
+    act(() => result.current.setSeqStartText('-5'));
+    expect(result.current.seqStartNotice).toBeNull();
+    act(() => result.current.commitSeqStart());
+    expect(result.current.seqStart).toBe(0);
+    expect(result.current.seqStartText).toBe('0');
+    expect(result.current.seqStartNotice).toContain('已调整为 0');
+
+    act(() => result.current.setSeqPaddingText('99'));
+    act(() => result.current.commitSeqPadding());
+    expect(result.current.seqPadding).toBe(8);
+    expect(result.current.seqPaddingText).toBe('8');
+    expect(result.current.seqPaddingNotice).toContain('已调整为 8');
+
+    act(() => result.current.setSeqPaddingText('4'));
+    expect(result.current.seqPaddingNotice).toBeNull();
   });
 });

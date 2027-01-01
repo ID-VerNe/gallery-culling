@@ -273,6 +273,7 @@ describe('BatchExportModal —— 子目录保留、异常恢复、移动模式�
           cameraModel: 'Nikon Z8',
           rating: 5,
           label: 'Red',
+          exif: { dateTime: '2026:05:10 10:00:00', cameraModel: 'Nikon Z8' },
         }),
       ],
       'D:/out',
@@ -285,15 +286,16 @@ describe('BatchExportModal —— 子目录保留、异常恢复、移动模式�
     expect(onError).toHaveBeenCalledWith('导出出错：Error: 磁盘已满');
   });
 
-  it('原片移动模式展示源文件删除警告，传 moveFiles: true，成功后触发 onFilesMoved', async () => {
+  it('原片移动模式使用破坏性按钮、弹出二次确认（取消不执行），确认后传 moveFiles: true 并触发 onFilesMoved', async () => {
     const user = userEvent.setup();
     const onFilesMoved = vi.fn();
-    const spy = vi.spyOn(api, 'batchExport').mockResolvedValueOnce({
-      exported: 2,
-      skipped: 0,
-      failed: [],
-      cancelled: false,
-    });
+    let resolveMove!: (v: ExportOutcome) => void;
+    const spy = vi.spyOn(api, 'batchExport').mockImplementationOnce(
+      () =>
+        new Promise<ExportOutcome>((r) => {
+          resolveMove = r;
+        }),
+    );
 
     render(
       <BatchExportModal
@@ -313,7 +315,37 @@ describe('BatchExportModal —— 子目录保留、异常恢复、移动模式�
     expect(screen.getByRole('note')).toHaveTextContent('删除源目录中的对应文件');
 
     await user.type(screen.getByLabelText('目标导出目录'), 'D:/archive');
-    await user.click(screen.getByRole('button', { name: '开始移动' }));
+    const moveSubmitBtn = screen.getByRole('button', { name: '开始移动' });
+    expect(moveSubmitBtn.className).toContain('bg-rose-600');
+
+    // 点击「开始移动」先打开确认弹窗，不直接写盘
+    await user.click(moveSubmitBtn);
+    expect(spy).not.toHaveBeenCalled();
+    const confirmHeading = screen.getByRole('heading', { name: '确认永久移动源文件' });
+    expect(confirmHeading).toBeInTheDocument();
+    expect(screen.getByText('D:/archive')).toBeInTheDocument();
+    expect(screen.getByText(/不会进入回收站/)).toBeInTheDocument();
+
+    // 取消确认不触发导出
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    expect(spy).not.toHaveBeenCalled();
+
+    // 再次打开并点击「确认移动」执行移动，同时 footer 显示移动专属进行中文案
+    await user.click(moveSubmitBtn);
+    await user.click(screen.getByRole('button', { name: '确认移动' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('移动进行中，关闭不会停止移动')).toBeInTheDocument();
+    });
+
+    await act(async () => {
+      resolveMove({
+        exported: 2,
+        skipped: 0,
+        failed: [],
+        cancelled: false,
+      });
+    });
 
     expect(spy).toHaveBeenCalledWith(
       expect.any(Array),
@@ -331,6 +363,58 @@ describe('BatchExportModal —— 子目录保留、异常恢复、移动模式�
         includeJpg: true,
       }),
     );
+  });
+
+  it('关闭并重开 BatchExportModal 后，移动模式自动重置为复制模式', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <BatchExportModal isOpen onClose={vi.fn()} groups={[group]} />,
+      { wrapper: TaskMutexProvider },
+    );
+
+    await user.click(screen.getByLabelText(/原片移动/));
+    expect(screen.getByLabelText(/原片移动/)).toBeChecked();
+
+    rerender(<BatchExportModal isOpen={false} onClose={vi.fn()} groups={[group]} />);
+    rerender(<BatchExportModal isOpen onClose={vi.fn()} groups={[group]} />);
+    expect(screen.getByLabelText(/原片复制/)).toBeChecked();
+  });
+
+  it('目标目录与 CopyOptions 接入 FormA11y：首次空白打开不弹 assertive alert，失焦或取消全选时关联错误', async () => {
+    const user = userEvent.setup();
+    render(<BatchExportModal isOpen onClose={vi.fn()} groups={[group]} />, {
+      wrapper: TaskMutexProvider,
+    });
+
+    const folderInput = screen.getByLabelText('目标导出目录');
+    // 初始空白打开不弹 role="alert"，但常驻 hint 已挂载
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(folderInput).toHaveAttribute('aria-describedby');
+    expect(folderInput).not.toHaveAttribute('aria-invalid');
+
+    // 失焦后空目标触发字段级错误并绑定 aria-invalid
+    await user.click(folderInput);
+    await user.click(screen.getByLabelText(/原片复制/));
+    const emptyAlert = screen.getByRole('alert');
+    expect(emptyAlert).toHaveTextContent('请先选择导出目标文件夹');
+    expect(folderInput).toHaveAttribute('aria-invalid', 'true');
+    expect(folderInput.getAttribute('aria-describedby')).toContain(emptyAlert.id);
+
+    // 填有效目录清除目标错误，然后取消勾选 RAW 与 JPG 触发 CopyOptions 错误关联
+    await user.type(folderInput, 'D:/out');
+    expect(folderInput).not.toHaveAttribute('aria-invalid');
+
+    const rawCb = screen.getByLabelText(/RAW 原片/);
+    const jpgCb = screen.getByLabelText(/JPG 预览/);
+    await user.click(rawCb);
+    await user.click(jpgCb);
+
+    const copyAlert = screen.getByRole('alert');
+    expect(copyAlert).toHaveTextContent('请至少勾选一种要复制的文件类型');
+    expect(rawCb).toHaveAttribute('aria-invalid', 'true');
+    expect(jpgCb).toHaveAttribute('aria-invalid', 'true');
+    expect(rawCb).toHaveAttribute('aria-describedby', copyAlert.id);
+    expect(jpgCb).toHaveAttribute('aria-describedby', copyAlert.id);
   });
 
   it('取消无响应超时后展示「强制结束」按钮，点击可解除弹窗关闭锁', async () => {

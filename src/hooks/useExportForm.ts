@@ -35,16 +35,18 @@ import {
   DEFAULT_WATERMARK_SIZE,
   RENDER_QUALITY_MAX,
   RENDER_QUALITY_MIN,
+  SEQ_PADDING_MAX,
+  SEQ_PADDING_MIN,
   clampSeqPadding,
   clampSeqStart,
 } from '../components/export/exportConfig';
 import { useNumericDraft } from './useNumericDraft';
 import {
+  compileSubfolderTemplate,
   resolveExportPreviewPath,
-  resolvePreviewSubdir,
-  validateTemplateInput,
+  validateTemplateFields,
 } from '../components/export/exportTemplates';
-import { normalizeDir, parentDirOf } from '../utils/pathNormalize';
+import { normalizeDir, normalizedParentDirOf } from '../utils/pathNormalize';
 
 /** 无查询时的空解析结果（稳定引用，避免每次渲染新建）。 */
 const EMPTY_QUERY: QueryParseResult = { terms: [], errors: [], pending: [] };
@@ -173,9 +175,21 @@ export interface ExportForm {
   setSubfolderTemplate: (v: string) => void;
   seqStart: number;
   setSeqStart: (v: number) => void;
+  seqStartText: string;
+  setSeqStartText: (v: string) => void;
+  commitSeqStart: () => void;
+  seqStartNotice: string | null;
   seqPadding: number;
   setSeqPadding: (v: number) => void;
-  /** 模板校验错误（路径穿越、非法字符等）。 */
+  seqPaddingText: string;
+  setSeqPaddingText: (v: string) => void;
+  commitSeqPadding: () => void;
+  seqPaddingNotice: string | null;
+  /** 文件名模板的字段级校验错误。 */
+  filenameError: string | null;
+  /** 子目录模板的字段级校验错误。 */
+  subfolderError: string | null;
+  /** 模板校验错误（路径穿越、非法字符等，等价于 `filenameError ?? subfolderError`）。 */
   templateError: string | null;
   /** 首张候选照片的实时输出相对路径预览。 */
   previewPath: string | null;
@@ -273,17 +287,30 @@ export function useExportForm({
   const [watermarkSize, setWatermarkSizeRaw] = useState(DEFAULT_WATERMARK_SIZE);
   const [filenameTemplate, setFilenameTemplateRaw] = useState('');
   const [subfolderTemplate, setSubfolderTemplateRaw] = useState('');
-  const [seqStart, setSeqStartRaw] = useState(DEFAULT_SEQ_START);
-  const [seqPadding, setSeqPaddingRaw] = useState(DEFAULT_SEQ_PADDING);
+  const seqStartDraft = useNumericDraft({
+    value: DEFAULT_SEQ_START,
+    min: 0,
+    max: Number.MAX_SAFE_INTEGER,
+    fallback: DEFAULT_SEQ_START,
+    formatNotice: (clamped) => `已调整为 ${clamped}（允许 >= 0）`,
+  });
+  const seqPaddingDraft = useNumericDraft({
+    value: DEFAULT_SEQ_PADDING,
+    min: SEQ_PADDING_MIN,
+    max: SEQ_PADDING_MAX,
+    fallback: DEFAULT_SEQ_PADDING,
+  });
   const [resetSignal, setResetSignal] = useState(0);
 
-  // 每次弹窗由关 → 开时，如果当前存在非淘汰多选，则自动切到 `selected` 档；
-  // 如果当前处于 `selected` 档但已无有效多选，则回退到默认档。
+  // 每次弹窗由关 → 开时：
+  // 1) 若上次停留在破坏性的 `move` 模式，一律重置回安全的 `copy` 模式；
+  // 2) 若当前存在非淘汰多选，自动切到 `selected` 档；若处于 `selected` 档但已无有效多选，回退默认档。
   const prevEnabledRef = useRef(enabled);
   useLayoutEffect(() => {
     const wasEnabled = prevEnabledRef.current;
     prevEnabledRef.current = enabled;
     if (enabled && !wasEnabled) {
+      setModeRaw((cur) => (cur === 'move' ? 'copy' : cur));
       if (hasValidSelection) {
         setFilterRaw('selected');
       } else {
@@ -309,14 +336,26 @@ export function useExportForm({
   const setWatermarkSize = useBumpingSetter(setWatermarkSizeRaw, bump);
   const setFilenameTemplate = useBumpingSetter(setFilenameTemplateRaw, bump);
   const setSubfolderTemplate = useBumpingSetter(setSubfolderTemplateRaw, bump);
-  const setSeqStart = useBumpingSetter(
-    useCallback((v: number) => setSeqStartRaw(clampSeqStart(v)), []),
-    bump,
+  const setSeqStartText = useBumpingSetter(seqStartDraft.setText, bump);
+  const setSeqPaddingText = useBumpingSetter(seqPaddingDraft.setText, bump);
+  const setSeqStart = useCallback(
+    (v: number) => {
+      setSeqStartText(String(clampSeqStart(v)));
+    },
+    [setSeqStartText],
   );
-  const setSeqPadding = useBumpingSetter(
-    useCallback((v: number) => setSeqPaddingRaw(clampSeqPadding(v)), []),
-    bump,
+  const setSeqPadding = useCallback(
+    (v: number) => {
+      setSeqPaddingText(String(clampSeqPadding(v)));
+    },
+    [setSeqPaddingText],
   );
+  const seqStart = seqStartDraft.numericValue;
+  const seqStartText = seqStartDraft.text;
+  const seqStartNotice = seqStartDraft.notice;
+  const seqPadding = seqPaddingDraft.numericValue;
+  const seqPaddingText = seqPaddingDraft.text;
+  const seqPaddingNotice = seqPaddingDraft.notice;
 
   /**
    * 上一次 `enabled=true` 提交的派生快照。
@@ -385,29 +424,99 @@ export function useExportForm({
     }, 0);
   }, [enabled, mode, candidates, includeRaw, includeJpg]);
 
-  const templateError = useMemo(
-    () => validateTemplateInput(filenameTemplate, subfolderTemplate),
+  const { filenameError, subfolderError } = useMemo(
+    () => validateTemplateFields(filenameTemplate, subfolderTemplate),
     [filenameTemplate, subfolderTemplate],
+  );
+  const templateError = filenameError ?? subfolderError;
+
+  /**
+   * 源目录索引（随 `[enabled, candidates]` 重建一次）：
+   * - `sourceDirSet`：所有候选源文件的归一化父目录集合；
+   * - `candidatesBySourceDir`：按源目录分桶的候选列表（用于动态模板命中前缀后的精确核验）；
+   * - `emptyTemplateConflictTargets`：空子目录模板下会与任一源文件父目录冲突的目标目录集合（含嵌套 `relativeDir`）。
+   */
+  const sourceDirIndex = useMemo(() => {
+    if (!enabled) return null;
+    const sourceDirSet = new Set<string>();
+    const candidatesBySourceDir = new Map<string, PhotoGroupInfo[]>();
+    const emptyTemplateConflictTargets = new Set<string>();
+
+    for (const g of candidates) {
+      const rel = g.relativeDir?.trim() ?? '';
+      const normRel = rel ? normalizeDir(rel) : '';
+      const jpgDir = g.jpg?.path != null ? normalizedParentDirOf(g.jpg.path) : null;
+      const rawDir = g.raw?.path != null ? normalizedParentDirOf(g.raw.path) : null;
+
+      const addDir = (srcDir: string) => {
+        sourceDirSet.add(srcDir);
+        const bucket = candidatesBySourceDir.get(srcDir);
+        if (bucket) {
+          bucket.push(g);
+        } else {
+          candidatesBySourceDir.set(srcDir, [g]);
+        }
+        if (!normRel) {
+          emptyTemplateConflictTargets.add(srcDir);
+        } else {
+          const suffix = `/${normRel}`;
+          if (srcDir.endsWith(suffix)) {
+            emptyTemplateConflictTargets.add(srcDir.slice(0, srcDir.length - suffix.length));
+          }
+        }
+      };
+
+      if (jpgDir !== null) addDir(jpgDir);
+      if (rawDir !== null && rawDir !== jpgDir) addDir(rawDir);
+    }
+
+    return { sourceDirSet, candidatesBySourceDir, emptyTemplateConflictTargets };
+  }, [enabled, candidates]);
+
+  const compiledSubfolderTemplate = useMemo(
+    () => compileSubfolderTemplate(subfolderTemplate, seqStart, seqPadding),
+    [subfolderTemplate, seqStart, seqPadding],
   );
 
   /**
    * 目标目录（含有效子目录） = 任一候选的源目录 → 必须拦下（`fs::copy` 同路径会截断原片）。
+   *
+   * 性能：空模板与静态/`{seq}` 模板走 O(1) Set 查找；动态模板先按 `normalizedTarget` 前缀剪枝源目录集合，
+   * 仅对落入目标子树内的源目录分桶逐项解析，消除每次按键的全量 O(N) 扫描。
    */
   const targetIsSourceDir = useMemo(() => {
     if (!enabled) return lastSnapshotRef.current.targetIsSourceDir;
     const target = targetFolder.trim();
-    if (!target) return false;
+    if (!target || !sourceDirIndex) return false;
     const normalizedTarget = normalizeDir(target);
-    return candidates.some((g) => {
-      const subdir = resolvePreviewSubdir(g, subfolderTemplate, seqStart, seqPadding);
-      const effectiveTarget = subdir
-        ? normalizeDir(`${normalizedTarget}/${subdir}`)
+
+    if (compiledSubfolderTemplate.isEmpty) {
+      return sourceDirIndex.emptyTemplateConflictTargets.has(normalizedTarget);
+    }
+
+    if (compiledSubfolderTemplate.staticSubdir !== null) {
+      const sub = compiledSubfolderTemplate.staticSubdir;
+      const effectiveTarget = sub
+        ? normalizeDir(`${normalizedTarget}/${sub}`)
         : normalizedTarget;
-      return [g.jpg?.path, g.raw?.path].some(
-        (p) => p != null && normalizeDir(parentDirOf(p)) === effectiveTarget,
-      );
-    });
-  }, [enabled, candidates, targetFolder, subfolderTemplate, seqStart, seqPadding]);
+      return sourceDirIndex.sourceDirSet.has(effectiveTarget);
+    }
+
+    const prefix = normalizedTarget ? `${normalizedTarget}/` : '/';
+    for (const srcDir of sourceDirIndex.sourceDirSet) {
+      if (srcDir !== normalizedTarget && !srcDir.startsWith(prefix)) continue;
+      const bucket = sourceDirIndex.candidatesBySourceDir.get(srcDir);
+      if (!bucket) continue;
+      for (const g of bucket) {
+        const subdir = compiledSubfolderTemplate.resolve(g);
+        const effectiveTarget = subdir
+          ? normalizeDir(`${normalizedTarget}/${subdir}`)
+          : normalizedTarget;
+        if (effectiveTarget === srcDir) return true;
+      }
+    }
+    return false;
+  }, [enabled, sourceDirIndex, targetFolder, compiledSubfolderTemplate]);
 
   const previewPath = useMemo(() => {
     const first = candidates[0];
@@ -489,6 +598,14 @@ export function useExportForm({
     qualityDraft.commit();
   }, [qualityDraft.commit]);
 
+  const commitSeqStart = useCallback(() => {
+    seqStartDraft.commit();
+  }, [seqStartDraft.commit]);
+
+  const commitSeqPadding = useCallback(() => {
+    seqPaddingDraft.commit();
+  }, [seqPaddingDraft.commit]);
+
   return {
     mode,
     setMode,
@@ -525,8 +642,18 @@ export function useExportForm({
     setSubfolderTemplate,
     seqStart,
     setSeqStart,
+    seqStartText,
+    setSeqStartText,
+    commitSeqStart,
+    seqStartNotice,
     seqPadding,
     setSeqPadding,
+    seqPaddingText,
+    setSeqPaddingText,
+    commitSeqPadding,
+    seqPaddingNotice,
+    filenameError,
+    subfolderError,
     templateError,
     previewPath,
     candidates,

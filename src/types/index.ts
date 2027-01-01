@@ -302,6 +302,8 @@ export interface ExportItem {
   rating?: number;
   /** 照片色标（用于 `{label}` 模板令牌）。 */
   label?: string;
+  /** 扫描阶段已读取的完整 EXIF 数据（供后端模板令牌与 JPEG 水印直接复用，避免重复读盘）。 */
+  exif?: ExifData;
 }
 
 /**

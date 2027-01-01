@@ -248,73 +248,6 @@ function AppShell() {
     [],
   );
 
-  /** 批量导出「原片移动」提交成功后，从当前网格集合中移除已移走的文件/照片组。 */
-  const handleFilesMoved = useCallback(
-    ({ movedGroups, includeRaw, includeJpg, outcome }: MovedFilesInfo) => {
-      const movedIds = new Set(movedGroups.map((g) => g.id));
-      const movedPaths =
-        outcome.movedPaths !== undefined ? new Set(outcome.movedPaths) : null;
-      const failedPaths = new Set(outcome.failed.map((f) => f.path));
-      const canFallbackWithoutMovedPaths =
-        movedPaths === null && outcome.skipped === 0;
-      const removedIds = new Set<string>();
-
-      setGroups((prev) => {
-        const next: PhotoGroupInfo[] = [];
-        for (const g of prev) {
-          if (!movedIds.has(g.id)) {
-            next.push(g);
-            continue;
-          }
-          const rawRemoved =
-            includeRaw &&
-            !!g.raw &&
-            (movedPaths !== null
-              ? movedPaths.has(g.raw.path)
-              : canFallbackWithoutMovedPaths && !failedPaths.has(g.raw.path));
-          const jpgRemoved =
-            includeJpg &&
-            !!g.jpg &&
-            (movedPaths !== null
-              ? movedPaths.has(g.jpg.path)
-              : canFallbackWithoutMovedPaths && !failedPaths.has(g.jpg.path));
-          const nextRaw = rawRemoved ? undefined : g.raw;
-          const nextJpg = jpgRemoved ? undefined : g.jpg;
-          if (!nextRaw && !nextJpg) {
-            removedIds.add(g.id);
-            continue;
-          }
-          next.push({
-            ...g,
-            raw: nextRaw,
-            jpg: nextJpg,
-            status: nextRaw && nextJpg ? 'COMPLETE' : nextRaw ? 'RAW_ONLY' : 'JPG_ONLY',
-            hasXmp: nextRaw ? g.hasXmp : false,
-            hasAcr: nextJpg ? g.hasAcr : false,
-          });
-        }
-        return next;
-      });
-
-      if (removedIds.size > 0) {
-        setSelectedIds((prev) => {
-          let changed = false;
-          const next = new Set<string>();
-          for (const id of prev) {
-            if (removedIds.has(id)) {
-              changed = true;
-            } else {
-              next.add(id);
-            }
-          }
-          return changed ? next : prev;
-        });
-        setPinnedId((prev) => (prev && removedIds.has(prev) ? null : prev));
-      }
-    },
-    [setGroups, setSelectedIds],
-  );
-
   /**
    * 扫描成功后的集合/对比状态更新。
    *
@@ -352,6 +285,80 @@ function AppShell() {
     dismissConflict,
     clearCullUndo,
   } = rating;
+
+  /** 批量导出「原片移动」提交成功后，从当前网格集合中移除已移走的文件/照片组并清空失效撤销栈。 */
+  const handleFilesMoved = useCallback(
+    ({ movedGroups, includeRaw, includeJpg, outcome }: MovedFilesInfo) => {
+      const movedIds = new Set(movedGroups.map((g) => g.id));
+      const movedPaths =
+        outcome.movedPaths !== undefined ? new Set(outcome.movedPaths) : null;
+      const failedPaths = new Set(outcome.failed.map((f) => f.path));
+      const canFallbackWithoutMovedPaths =
+        movedPaths === null && outcome.skipped === 0;
+
+      const isRemovedPath = (filePath: string) =>
+        movedPaths !== null
+          ? movedPaths.has(filePath)
+          : canFallbackWithoutMovedPaths && !failedPaths.has(filePath);
+
+      // 在 `setGroups` updater 外部同步计算被完全移走的组 ID，避免 React 19 自动批处理延迟 updater 导致判断落空。
+      const removedIds = new Set<string>();
+      for (const g of movedGroups) {
+        const rawRemoved = includeRaw && !!g.raw && isRemovedPath(g.raw.path);
+        const jpgRemoved = includeJpg && !!g.jpg && isRemovedPath(g.jpg.path);
+        const nextRaw = rawRemoved ? undefined : g.raw;
+        const nextJpg = jpgRemoved ? undefined : g.jpg;
+        if (!nextRaw && !nextJpg) {
+          removedIds.add(g.id);
+        }
+      }
+
+      setGroups((prev) => {
+        const next: PhotoGroupInfo[] = [];
+        for (const g of prev) {
+          if (!movedIds.has(g.id)) {
+            next.push(g);
+            continue;
+          }
+          const rawRemoved = includeRaw && !!g.raw && isRemovedPath(g.raw.path);
+          const jpgRemoved = includeJpg && !!g.jpg && isRemovedPath(g.jpg.path);
+          const nextRaw = rawRemoved ? undefined : g.raw;
+          const nextJpg = jpgRemoved ? undefined : g.jpg;
+          if (!nextRaw && !nextJpg) {
+            continue;
+          }
+          next.push({
+            ...g,
+            raw: nextRaw,
+            jpg: nextJpg,
+            status: nextRaw && nextJpg ? 'COMPLETE' : nextRaw ? 'RAW_ONLY' : 'JPG_ONLY',
+            hasXmp: nextRaw ? g.hasXmp : false,
+            hasAcr: nextJpg ? g.hasAcr : false,
+          });
+        }
+        return next;
+      });
+
+      if (removedIds.size > 0) {
+        setSelectedIds((prev) => {
+          let changed = false;
+          const next = new Set<string>();
+          for (const id of prev) {
+            if (removedIds.has(id)) {
+              changed = true;
+            } else {
+              next.add(id);
+            }
+          }
+          return changed ? next : prev;
+        });
+        setPinnedId((prev) => (prev && removedIds.has(prev) ? null : prev));
+      }
+
+      clearCullUndo();
+    },
+    [setGroups, setSelectedIds, clearCullUndo],
+  );
 
   /**
    * FR-08：切回窗口时从 XMP 增量读取外部改动。
@@ -1520,6 +1527,7 @@ function AppShell() {
             lumenStatus={toLumenGateStatus(lumenStatus)}
             lumenDetail={lumenStatus.detail}
             onOpenSettings={() => setIsSettingsOpen(true)}
+            onError={toast.error}
             filterMode={filterMode}
             queryParse={queryParse}
             selectedIds={visibleSelectedIds}
