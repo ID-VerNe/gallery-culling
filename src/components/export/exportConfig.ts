@@ -16,6 +16,8 @@ export interface ExportModeSpec {
   action: string;
   /** 进行中的主按钮文案。 */
   running: string;
+  /** 进行中的 footer 关闭提示文案。 */
+  runningNotice: string;
   /** 进度条 label。 */
   progressLabel: string;
   /**
@@ -48,6 +50,7 @@ export const EXPORT_MODES: Record<ExportMode, ExportModeSpec> = {
     description: '复制 RAW / JPG 原文件',
     action: '开始导出',
     running: '导出中…',
+    runningNotice: '导出进行中，关闭不会停止导出',
     progressLabel: '正在导出照片',
     unit: '个',
     exportedVerb: '已导出',
@@ -63,6 +66,7 @@ export const EXPORT_MODES: Record<ExportMode, ExportModeSpec> = {
     description: '移动 RAW / JPG 并移除源文件',
     action: '开始移动',
     running: '移动中…',
+    runningNotice: '移动进行中，关闭不会停止移动',
     progressLabel: '正在移动照片',
     unit: '个',
     exportedVerb: '已移动',
@@ -78,6 +82,7 @@ export const EXPORT_MODES: Record<ExportMode, ExportModeSpec> = {
     description: '按 .lumen 调色渲染成片',
     action: '开始生成成片',
     running: '成片生成中…',
+    runningNotice: '成片生成中，关闭不会停止生成',
     progressLabel: '正在生成成片',
     unit: '张',
     exportedVerb: '已生成',

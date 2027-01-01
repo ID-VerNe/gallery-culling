@@ -17,6 +17,7 @@ import { RenderOptions } from './RenderOptions';
 import { WatermarkOptions } from './WatermarkOptions';
 import { LumenGateNotice } from './LumenGateNotice';
 import { NamingOptions } from './NamingOptions';
+import { CopyOptions } from './CopyOptions';
 
 describe('ExportResultPanel', () => {
   const base = { message: 'x', failed: false, failures: [], folder: 'D:/out' };
@@ -397,7 +398,7 @@ describe('LumenGateNotice', () => {
 });
 
 describe('NamingOptions', () => {
-  it('默认折叠，展开后支持点击令牌芯片插入并展示实时预览与错误', () => {
+  it('默认折叠，展开后支持点击令牌芯片插入并展示实时预览与字段级错误', () => {
     const onChangeFilename = vi.fn();
     const onChangeSubfolder = vi.fn();
     const { rerender } = render(
@@ -417,31 +418,96 @@ describe('NamingOptions', () => {
 
     expect(screen.queryByLabelText(/文件名模板/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /命名与子目录模板/ }));
-    expect(screen.getByText('Day1/IMG_0001.NEF')).toBeInTheDocument();
 
-    // 默认焦点在文件名模板，点击 {date} 插入到文件名模板
-    fireEvent.click(screen.getByRole('button', { name: '{date}' }));
+    // 输出预览为 role="status" + aria-atomic="true"，且不显式声明 aria-live
+    const previewStatus = screen.getByRole('status');
+    expect(previewStatus).toHaveAttribute('aria-atomic', 'true');
+    expect(previewStatus).not.toHaveAttribute('aria-live');
+    expect(previewStatus).toHaveTextContent('Day1/IMG_0001.NEF');
+
+    // DOM 顺向 Tab 序：两个模板输入框排在令牌芯片按钮之前
+    const filenameInput = screen.getByLabelText(/文件名模板/);
+    const subfolderInput = screen.getByLabelText(/子目录模板/);
+    const dateTokenBtn = screen.getByRole('button', { name: /日期.*\{date\}/ });
+    expect(
+      filenameInput.compareDocumentPosition(dateTokenBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      subfolderInput.compareDocumentPosition(dateTokenBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // 默认焦点在文件名模板，点击「日期 {date}」插入到文件名模板
+    fireEvent.click(dateTokenBtn);
     expect(onChangeFilename).toHaveBeenCalledWith('{date}');
 
-    // 聚焦子目录模板后点击 {camera} 插入到子目录模板
-    fireEvent.focus(screen.getByLabelText(/子目录模板/));
-    fireEvent.click(screen.getByRole('button', { name: '{camera}' }));
+    // 聚焦子目录模板后点击「机型 {camera}」插入到子目录模板
+    fireEvent.focus(subfolderInput);
+    fireEvent.click(screen.getByRole('button', { name: /机型.*\{camera\}/ }));
     expect(onChangeSubfolder).toHaveBeenCalledWith('{camera}');
 
+    // 常驻范围提示与 aria-describedby 关联
+    const seqStartInput = screen.getByLabelText(/序号起始/);
+    const seqPaddingInput = screen.getByLabelText(/补零位数/);
+    expect(seqStartInput).toHaveAttribute('aria-describedby');
+    expect(seqPaddingInput).toHaveAttribute('aria-describedby');
+    expect(screen.getByText(/允许 >= 0/)).toBeInTheDocument();
+    expect(screen.getByText(/允许 1–8/)).toBeInTheDocument();
+
+    // 字段级错误分别绑定到各自输入框的 aria-invalid 与 aria-describedby
     rerender(
       <NamingOptions
         filenameTemplate=".."
-        subfolderTemplate=""
-        seqStart={1}
-        seqPadding={4}
+        subfolderTemplate="/abs"
+        seqStart={0}
+        seqPadding={8}
+        seqStartNotice="已调整为 0（允许 >= 0）"
+        seqPaddingNotice="已调整为 8（允许 1–8）"
         onChangeFilenameTemplate={onChangeFilename}
         onChangeSubfolderTemplate={onChangeSubfolder}
         onChangeSeqStart={vi.fn()}
         onChangeSeqPadding={vi.fn()}
+        filenameError="文件名模板不能包含 .."
+        subfolderError="子目录模板必须是相对路径"
         templateError="文件名模板不能包含 .."
         previewPath="Day1/IMG_0001.NEF"
       />,
     );
-    expect(screen.getByRole('alert')).toHaveTextContent('文件名模板不能包含 ..');
+
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(2);
+    expect(filenameInput).toHaveAttribute('aria-invalid', 'true');
+    expect(subfolderInput).toHaveAttribute('aria-invalid', 'true');
+    expect(filenameInput.getAttribute('aria-describedby')).toContain(alerts[0].id);
+    expect(subfolderInput.getAttribute('aria-describedby')).toContain(alerts[1].id);
+
+    // 数值规整说明走静态 aria-describedby，不抢 role="alert" 或 aria-live
+    const startNotice = screen.getByText('已调整为 0（允许 >= 0）');
+    expect(startNotice).not.toHaveAttribute('role');
+    expect(startNotice).not.toHaveAttribute('aria-live');
+    expect(seqStartInput.getAttribute('aria-describedby')).toContain(startNotice.id);
+  });
+});
+
+describe('CopyOptions —— 无障碍错误关联', () => {
+  it('传入 error 时渲染 role="alert" 并把 aria-invalid 与 aria-describedby 绑到两个复选框', () => {
+    render(
+      <CopyOptions
+        mode="copy"
+        includeRaw={false}
+        includeJpg={false}
+        onChangeRaw={vi.fn()}
+        onChangeJpg={vi.fn()}
+        error="请至少勾选一种要复制的文件类型。"
+      />,
+    );
+
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('请至少勾选一种要复制的文件类型。');
+    const rawCb = screen.getByLabelText(/RAW 原片/);
+    const jpgCb = screen.getByLabelText(/JPG 预览/);
+    expect(rawCb).toHaveAttribute('aria-invalid', 'true');
+    expect(jpgCb).toHaveAttribute('aria-invalid', 'true');
+    expect(rawCb).toHaveAttribute('aria-describedby', alert.id);
+    expect(jpgCb).toHaveAttribute('aria-describedby', alert.id);
   });
 });

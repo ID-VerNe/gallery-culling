@@ -6,7 +6,7 @@
 //! 契约：`ExportOutcome` 的字段名（尤其 `cancelled`）是与前端约定死的，
 //! 改名会静默破坏前端读数。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -15,7 +15,7 @@ use std::sync::mpsc;
 use tauri::{Emitter, State};
 
 use crate::lumen;
-use crate::models::ExportItem;
+use crate::models::{ExifData, ExportItem};
 
 use super::{blocking, now_epoch_secs, AppState, ProgressThrottle};
 
@@ -347,14 +347,34 @@ fn format_date_str(raw: &str) -> Option<String> {
     None
 }
 
-fn resolve_date_token(item: &ExportItem) -> String {
+#[cfg(test)]
+std::thread_local! {
+    static TEST_EXIF_DISK_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn read_exif_for_export(item: &ExportItem) -> Option<ExifData> {
+    #[cfg(test)]
+    TEST_EXIF_DISK_READS.with(|c| c.set(c.get() + 1));
+    crate::scanner::read_exif_preferring_jpg(
+        item.jpg_path.as_deref().map(Path::new),
+        item.raw_path.as_deref().map(Path::new),
+    )
+}
+
+fn get_or_read_exif<'a>(
+    item: &ExportItem,
+    exif_cache: &'a mut Option<Option<ExifData>>,
+) -> Option<&'a ExifData> {
+    exif_cache
+        .get_or_insert_with(|| read_exif_for_export(item))
+        .as_ref()
+}
+
+fn resolve_date_token(item: &ExportItem, exif_cache: &mut Option<Option<ExifData>>) -> String {
     if let Some(dt) = item.date_time.as_deref().and_then(format_date_str) {
         return dt;
     }
-    if let Some(exif) = crate::scanner::read_exif_preferring_jpg(
-        item.jpg_path.as_deref().map(Path::new),
-        item.raw_path.as_deref().map(Path::new),
-    ) {
+    if let Some(exif) = get_or_read_exif(item, exif_cache) {
         if let Some(dt) = exif.date_time.as_deref().and_then(format_date_str) {
             return dt;
         }
@@ -362,7 +382,7 @@ fn resolve_date_token(item: &ExportItem) -> String {
     "unknown-date".to_string()
 }
 
-fn resolve_camera_token(item: &ExportItem) -> String {
+fn resolve_camera_token(item: &ExportItem, exif_cache: &mut Option<Option<ExifData>>) -> String {
     if let Some(cam) = item
         .camera_model
         .as_deref()
@@ -370,10 +390,7 @@ fn resolve_camera_token(item: &ExportItem) -> String {
     {
         return sanitize_token_value(cam, "Unknown");
     }
-    if let Some(exif) = crate::scanner::read_exif_preferring_jpg(
-        item.jpg_path.as_deref().map(Path::new),
-        item.raw_path.as_deref().map(Path::new),
-    ) {
+    if let Some(exif) = get_or_read_exif(item, exif_cache) {
         if let Some(cam) = exif
             .camera_model
             .as_deref()
@@ -391,10 +408,11 @@ fn apply_template_tokens(
     idx: usize,
     seq_start: u32,
     seq_padding: u32,
+    exif_cache: &mut Option<Option<ExifData>>,
 ) -> String {
     let mut out = template.to_string();
     if out.contains("{date}") {
-        out = out.replace("{date}", &resolve_date_token(item));
+        out = out.replace("{date}", &resolve_date_token(item, exif_cache));
     }
     if out.contains("{seq}") {
         let num = u64::from(seq_start) + idx as u64;
@@ -402,7 +420,7 @@ fn apply_template_tokens(
         out = out.replace("{seq}", &format!("{:0width$}", num, width = width));
     }
     if out.contains("{camera}") {
-        out = out.replace("{camera}", &resolve_camera_token(item));
+        out = out.replace("{camera}", &resolve_camera_token(item, exif_cache));
     }
     if out.contains("{original}") {
         let orig = sanitize_token_value(&item.base_name, "photo");
@@ -427,12 +445,19 @@ fn resolve_item_sub_dir(
     item: &ExportItem,
     idx: usize,
     naming: Option<&ExportNamingOptions>,
+    exif_cache: &mut Option<Option<ExifData>>,
 ) -> Result<PathBuf, String> {
     if let Some(opts) = naming {
         let sub_tpl = opts.subfolder_template.trim();
         if !sub_tpl.is_empty() {
-            let resolved =
-                apply_template_tokens(sub_tpl, item, idx, opts.seq_start, opts.seq_padding);
+            let resolved = apply_template_tokens(
+                sub_tpl,
+                item,
+                idx,
+                opts.seq_start,
+                opts.seq_padding,
+                exif_cache,
+            );
             return validate_relative_dir(&resolved);
         }
     }
@@ -448,6 +473,7 @@ fn resolve_item_stem(
     sub_dir: &Path,
     naming: Option<&ExportNamingOptions>,
     claimed_stems: &mut HashSet<(PathBuf, String)>,
+    exif_cache: &mut Option<Option<ExifData>>,
 ) -> Result<Option<String>, String> {
     let Some(opts) = naming else {
         return Ok(None);
@@ -456,9 +482,10 @@ fn resolve_item_stem(
     if tpl.is_empty() {
         return Ok(None);
     }
-    let resolved = apply_template_tokens(tpl, item, idx, opts.seq_start, opts.seq_padding)
-        .trim()
-        .to_string();
+    let resolved =
+        apply_template_tokens(tpl, item, idx, opts.seq_start, opts.seq_padding, exif_cache)
+            .trim()
+            .to_string();
     validate_export_base_name(&resolved)?;
     if has_invalid_path_char(&resolved) {
         return Err(format!(
@@ -838,10 +865,12 @@ enum SrcOrder {
     RawFirst,
 }
 
-/// `prepare_export_target` 的产物：清单起始时间与已建好的临时目录。
+/// `prepare_export_target` 的产物：清单起始时间、已建好的临时目录、预解析子目录与逐项 EXIF 缓存槽。
 struct PreparedExport {
     started_at: u64,
     tmp_dir: PathBuf,
+    resolved_sub_dirs: Vec<Result<PathBuf, String>>,
+    exif_caches: Vec<Option<Option<ExifData>>>,
 }
 
 /// 导出外壳的准备阶段（issue #137）：建目标目录 + canonical 自检 + 建临时目录。
@@ -863,31 +892,41 @@ fn prepare_export_target(
 
     let target_canon =
         fs::canonicalize(target_folder).map_err(|e| format!("无法解析目标导出目录: {}", e))?;
+    let mut canon_cache: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
+    let mut exif_caches: Vec<Option<Option<ExifData>>> = items
+        .iter()
+        .map(|item| item.exif.clone().map(Some))
+        .collect();
+    let mut resolved_sub_dirs: Vec<Result<PathBuf, String>> = Vec::with_capacity(items.len());
+
     for (idx, item) in items.iter().enumerate() {
-        let sub_dir = match resolve_item_sub_dir(item, idx, naming) {
-            Ok(dir) => dir,
-            // 单项非法 relative_dir 交由主循环逐项记失败，不在此处阻断整批
-            Err(_) => continue,
-        };
-        let resolved_dst_dir = if sub_dir.as_os_str().is_empty() {
-            target_canon.clone()
-        } else {
-            target_canon.join(&sub_dir)
-        };
-        let paths: [&Option<String>; 2] = match src_order {
-            SrcOrder::JpgFirst => [&item.jpg_path, &item.raw_path],
-            SrcOrder::RawFirst => [&item.raw_path, &item.jpg_path],
-        };
-        for src_str in paths.into_iter().flatten() {
-            let src = Path::new(src_str);
-            if let Some(parent) = src.parent() {
-                if let Ok(parent_canon) = fs::canonicalize(parent) {
-                    if parent_canon == resolved_dst_dir {
-                        return Err(TARGET_IS_SOURCE_MSG.to_string());
+        let sub_dir_res = resolve_item_sub_dir(item, idx, naming, &mut exif_caches[idx]);
+        if let Ok(ref sub_dir) = sub_dir_res {
+            let resolved_dst_dir = if sub_dir.as_os_str().is_empty() {
+                target_canon.clone()
+            } else {
+                target_canon.join(sub_dir)
+            };
+            let paths: [&Option<String>; 2] = match src_order {
+                SrcOrder::JpgFirst => [&item.jpg_path, &item.raw_path],
+                SrcOrder::RawFirst => [&item.raw_path, &item.jpg_path],
+            };
+            for src_str in paths.into_iter().flatten() {
+                let src = Path::new(src_str);
+                if let Some(parent) = src.parent() {
+                    let parent_canon = canon_cache
+                        .entry(parent.to_path_buf())
+                        .or_insert_with(|| fs::canonicalize(parent).ok());
+                    if let Some(parent_canon) = parent_canon {
+                        if *parent_canon == resolved_dst_dir {
+                            return Err(TARGET_IS_SOURCE_MSG.to_string());
+                        }
                     }
                 }
             }
         }
+        // 单项非法 relative_dir 保留 Err，交由主循环按原顺序逐项记失败，不在此处阻断整批
+        resolved_sub_dirs.push(sub_dir_res);
     }
 
     let started_at = now_epoch_secs();
@@ -900,6 +939,8 @@ fn prepare_export_target(
     Ok(PreparedExport {
         started_at,
         tmp_dir,
+        resolved_sub_dirs,
+        exif_caches,
     })
 }
 
@@ -1061,9 +1102,12 @@ pub fn export_items_with_options(
     cancel: &AtomicBool,
     mut on_progress: impl FnMut(usize, usize, &str),
 ) -> Result<ExportOutcome, String> {
-    let prepared = prepare_export_target(target_folder, &items, SrcOrder::JpgFirst, naming)?;
-    let started_at = prepared.started_at;
-    let tmp_dir = prepared.tmp_dir;
+    let PreparedExport {
+        started_at,
+        tmp_dir,
+        resolved_sub_dirs,
+        mut exif_caches,
+    } = prepare_export_target(target_folder, &items, SrcOrder::JpgFirst, naming)?;
 
     let total = items.len();
     let success_result = if move_files { "moved" } else { "copied" };
@@ -1075,7 +1119,7 @@ pub fn export_items_with_options(
     let mut claimed_stems: HashSet<(PathBuf, String)> = HashSet::new();
     let mut cancelled = false;
 
-    'outer: for (idx, item) in items.iter().enumerate() {
+    'outer: for (idx, (item, sub_dir_res)) in items.iter().zip(resolved_sub_dirs).enumerate() {
         // 检查点①：每项迭代开头
         if cancel.load(Ordering::SeqCst) {
             cancelled = true;
@@ -1083,7 +1127,7 @@ pub fn export_items_with_options(
         }
         on_progress(idx, total, item.base_name.as_str());
 
-        let sub_dir = match resolve_item_sub_dir(item, idx, naming) {
+        let sub_dir = match sub_dir_res {
             Ok(dir) => dir,
             Err(reason) => {
                 let src_label = item
@@ -1096,7 +1140,14 @@ pub fn export_items_with_options(
             }
         };
 
-        let custom_stem = match resolve_item_stem(item, idx, &sub_dir, naming, &mut claimed_stems) {
+        let custom_stem = match resolve_item_stem(
+            item,
+            idx,
+            &sub_dir,
+            naming,
+            &mut claimed_stems,
+            &mut exif_caches[idx],
+        ) {
             Ok(stem) => stem,
             Err(reason) => {
                 let src_label = item
@@ -1173,9 +1224,9 @@ pub fn export_items_with_options(
                     // `.acr` 不属于 RAW，旁车在 JPG 分支处理，issue #206）。
                     let xmp_src = src.with_extension("xmp");
                     if xmp_src.exists() {
-                        let raw_not_failed =
-                            raw_idx.is_some_and(|i| staging.manifest[i].result != "failed");
-                        if raw_not_failed {
+                        let raw_exported =
+                            raw_idx.is_some_and(|i| staging.manifest[i].result == success_result);
+                        if raw_exported {
                             staging.stage(
                                 &xmp_src,
                                 &sub_dir,
@@ -1234,17 +1285,22 @@ fn apply_watermark(
     format: &str,
     plan: Option<&WatermarkPlan>,
     item: &ExportItem,
+    cached_exif: &Option<Option<ExifData>>,
     tmp: &Path,
     quality: u8,
 ) -> Option<WatermarkOutcome> {
     let plan = plan.filter(|_| format == "jpg")?;
-    // 「配对 JPG 优先、主路径兜底」—— ADR-010 修订后全项目唯一的 EXIF 读法。
-    // 读配对 JPG 0.14 ms/张，读 RAW 11.1 ms/张，差 80 倍。
-    let exif = crate::scanner::read_exif_preferring_jpg(
-        item.jpg_path.as_deref().map(Path::new),
-        item.raw_path.as_deref().map(Path::new),
-    );
-    match crate::watermark::apply_to_file(tmp, &plan.settings, quality, exif.as_ref()) {
+    // 优先复用已扫描/预解析阶段缓存的 EXIF；仅缓存槽为空时才回落单次读盘
+    // （配对 JPG 优先 0.14 ms/张，RAW 兜底 11.1 ms/张）。
+    let fetched_exif;
+    let exif: Option<&ExifData> = match cached_exif {
+        Some(cached) => cached.as_ref(),
+        None => {
+            fetched_exif = read_exif_for_export(item);
+            fetched_exif.as_ref()
+        }
+    };
+    match crate::watermark::apply_to_file(tmp, &plan.settings, quality, exif) {
         Ok(true) => Some(WatermarkOutcome::applied()),
         Ok(false) => Some(WatermarkOutcome::skipped("没有可写的拍摄参数")),
         Err(e) => {
@@ -1304,6 +1360,7 @@ struct RenderJob {
     src: PathBuf,
     dst: PathBuf,
     tmp: PathBuf,
+    exif_cache: Option<Option<ExifData>>,
 }
 
 enum RenderSlotOutcome {
@@ -1406,9 +1463,12 @@ pub(crate) fn render_export_items_with_workers(
 ) -> Result<ExportOutcome, String> {
     // 与复制同款自检（源优先取 RAW，见 `SrcOrder::RawFirst`）：目标 == 源目录
     // 时 output 会落回源目录，同名就可能覆盖原片。命中即整体拒绝 —— 一张都不渲。
-    let prepared = prepare_export_target(target_folder, &items, SrcOrder::RawFirst, naming)?;
-    let started_at = prepared.started_at;
-    let tmp_dir = prepared.tmp_dir;
+    let PreparedExport {
+        started_at,
+        tmp_dir,
+        resolved_sub_dirs,
+        mut exif_caches,
+    } = prepare_export_target(target_folder, &items, SrcOrder::RawFirst, naming)?;
 
     let total = items.len();
     let mut staging = ExportStaging {
@@ -1423,7 +1483,7 @@ pub(crate) fn render_export_items_with_workers(
 
     // 阶段 1：串行预筛（文件名/子目录校验、源存在性、重复目标冲突、已存在跳过）。
     // 非法项与跳过项直接落位，不派给工作线程，同时保证重名编号顺序与输入一致。
-    for (idx, item) in items.iter().enumerate() {
+    for (idx, (item, sub_dir_res)) in items.iter().zip(resolved_sub_dirs).enumerate() {
         if cancel.load(Ordering::SeqCst) {
             cancelled = true;
             break;
@@ -1435,7 +1495,7 @@ pub(crate) fn render_export_items_with_workers(
             .or(item.jpg_path.as_deref())
             .unwrap_or(&item.base_name);
 
-        let sub_dir = match resolve_item_sub_dir(item, idx, naming) {
+        let sub_dir = match sub_dir_res {
             Ok(dir) => dir,
             Err(reason) => {
                 slots[idx] = Some(RenderSlotOutcome::Failed {
@@ -1449,7 +1509,14 @@ pub(crate) fn render_export_items_with_workers(
             }
         };
 
-        let custom_stem = match resolve_item_stem(item, idx, &sub_dir, naming, &mut claimed_stems) {
+        let custom_stem = match resolve_item_stem(
+            item,
+            idx,
+            &sub_dir,
+            naming,
+            &mut claimed_stems,
+            &mut exif_caches[idx],
+        ) {
             Ok(stem) => stem,
             Err(reason) => {
                 slots[idx] = Some(RenderSlotOutcome::Failed {
@@ -1545,6 +1612,7 @@ pub(crate) fn render_export_items_with_workers(
             src: src.to_path_buf(),
             dst,
             tmp,
+            exif_cache: exif_caches[idx].take(),
         });
     }
 
@@ -1582,6 +1650,7 @@ pub(crate) fn render_export_items_with_workers(
                                         format,
                                         watermark_ref,
                                         &items_ref[job.idx],
+                                        &job.exif_cache,
                                         &job.tmp,
                                         quality,
                                     )
@@ -4373,5 +4442,260 @@ mod tests {
         let _ = fs::remove_dir_all(&src_dir);
         let _ = fs::remove_dir_all(&dst_seq);
         let _ = fs::remove_dir_all(&dst_par);
+    }
+
+    #[test]
+    fn move_mode_skipped_raw_retains_xmp_sidecar_when_overwrite_false() {
+        let src_dir = unique_dir("move_skip_xmp_src");
+        let dst_dir = unique_dir("move_skip_xmp_dst");
+
+        let src_raw = src_dir.join("IMG_0001.NEF");
+        let src_xmp = src_dir.join("IMG_0001.xmp");
+        let dst_raw = dst_dir.join("IMG_0001.NEF");
+        fs::write(&src_raw, b"SRC-RAW").unwrap();
+        fs::write(&src_xmp, b"<x:xmpmeta>EDITS</x:xmpmeta>").unwrap();
+        fs::write(&dst_raw, b"EXISTING-DST-RAW").unwrap();
+
+        let items = vec![item_with_raw("IMG_0001", &src_raw)];
+        let no_cancel = AtomicBool::new(false);
+        let outcome = export_items_with_options(
+            items,
+            &dst_dir,
+            true,
+            false,
+            false,
+            true,
+            None,
+            &no_cancel,
+            |_, _, _| {},
+        )
+        .expect("移动模式跳过已有文件不应报错");
+
+        assert_eq!(outcome.exported, 0);
+        assert_eq!(outcome.skipped, 1);
+        assert!(outcome.failed.is_empty());
+        assert!(src_raw.exists(), "被跳过的 RAW 源文件必须留在源目录");
+        assert!(src_xmp.exists(), "被跳过的 RAW 的 .xmp 旁车必须留在源目录");
+        assert_eq!(fs::read(&dst_raw).unwrap(), b"EXISTING-DST-RAW");
+        assert!(
+            !dst_dir.join("IMG_0001.xmp").exists(),
+            "宿主 RAW 被跳过时不应把 .xmp 搬进目标目录"
+        );
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
+    }
+
+    #[test]
+    fn prepare_export_target_memoizes_parent_canonicalization_and_rejects_both_src_orders() {
+        let src_a = unique_dir("prep_canon_a");
+        let src_b = unique_dir("prep_canon_b");
+        let dst_ok = unique_dir("prep_canon_ok");
+
+        let jpg1 = src_a.join("IMG_1.JPG");
+        let raw1 = src_b.join("IMG_1.NEF");
+        let jpg2 = src_a.join("IMG_2.JPG");
+        let raw2 = src_b.join("IMG_2.NEF");
+        for p in [&jpg1, &raw1, &jpg2, &raw2] {
+            fs::write(p, b"data").unwrap();
+        }
+
+        let items = vec![
+            ExportItem {
+                base_name: "IMG_1".to_string(),
+                jpg_path: Some(jpg1.to_string_lossy().to_string()),
+                raw_path: Some(raw1.to_string_lossy().to_string()),
+                ..Default::default()
+            },
+            ExportItem {
+                base_name: "IMG_2".to_string(),
+                jpg_path: Some(jpg2.to_string_lossy().to_string()),
+                raw_path: Some(raw2.to_string_lossy().to_string()),
+                ..Default::default()
+            },
+        ];
+
+        let prepared = prepare_export_target(&dst_ok, &items, SrcOrder::JpgFirst, None)
+            .expect("不同目录应通过预检");
+        assert_eq!(prepared.resolved_sub_dirs.len(), 2);
+        assert_eq!(prepared.exif_caches.len(), 2);
+        let _ = fs::remove_dir_all(&prepared.tmp_dir);
+
+        let err_jpg = prepare_export_target(&src_a, &items, SrcOrder::JpgFirst, None)
+            .err()
+            .expect("JpgFirst 命中源目录应拒绝");
+        assert_eq!(err_jpg, TARGET_IS_SOURCE_MSG);
+
+        let err_raw = prepare_export_target(&src_b, &items, SrcOrder::RawFirst, None)
+            .err()
+            .expect("RawFirst 命中源目录应拒绝");
+        assert_eq!(err_raw, TARGET_IS_SOURCE_MSG);
+
+        let _ = fs::remove_dir_all(&src_a);
+        let _ = fs::remove_dir_all(&src_b);
+        let _ = fs::remove_dir_all(&dst_ok);
+    }
+
+    #[test]
+    fn export_preserves_invalid_relative_dir_failure_order_and_reuses_cached_exif() {
+        let src_dir = unique_dir("exif_cache_src");
+        let dst_dir = unique_dir("exif_cache_dst");
+
+        let jpg_ok = src_dir.join("IMG_01.JPG");
+        let jpg_bad = src_dir.join("IMG_02.JPG");
+        let jpg_fallback = src_dir.join("IMG_03.JPG");
+        fs::write(&jpg_ok, b"not-a-real-jpg-no-exif").unwrap();
+        fs::write(&jpg_bad, b"bad-rel").unwrap();
+        fs::write(&jpg_fallback, b"no-exif-bytes").unwrap();
+
+        let naming = ExportNamingOptions {
+            filename_template: "{date}_{camera}_{original}".to_string(),
+            subfolder_template: "{date}/{camera}".to_string(),
+            seq_start: 1,
+            seq_padding: 4,
+        };
+
+        // 1) item.exif 存在时零磁盘 EXIF 读取，且显式 item.date_time 优先于 item.exif.date_time
+        let item_with_exif = ExportItem {
+            base_name: "IMG_01".to_string(),
+            jpg_path: Some(jpg_ok.to_string_lossy().to_string()),
+            date_time: Some("2026:08:09 12:00:00".to_string()),
+            exif: Some(ExifData {
+                date_time: Some("2020:01:01 00:00:00".to_string()),
+                camera_model: Some("Nikon Z8".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        TEST_EXIF_DISK_READS.with(|c| c.set(0));
+        let no_cancel = AtomicBool::new(false);
+        let out_cached = export_items_with_options(
+            vec![item_with_exif],
+            &dst_dir,
+            false,
+            true,
+            false,
+            false,
+            Some(&naming),
+            &no_cancel,
+            |_, _, _| {},
+        )
+        .expect("带 item.exif 的模板导出应成功");
+        assert_eq!(out_cached.exported, 1);
+        assert_eq!(
+            TEST_EXIF_DISK_READS.with(|c| c.get()),
+            0,
+            "提供 item.exif 时模板解析不应触发任何磁盘 EXIF 读取"
+        );
+        assert!(dst_dir
+            .join("2026-08-09")
+            .join("Nikon Z8")
+            .join("2026-08-09_Nikon Z8_IMG_01.JPG")
+            .exists());
+
+        // 2) item.exif 为 None 且无显式字段时，{date}/{camera} 子目录+文件名总共只读盘 1 次
+        let item_no_exif = ExportItem {
+            base_name: "IMG_03".to_string(),
+            jpg_path: Some(jpg_fallback.to_string_lossy().to_string()),
+            ..Default::default()
+        };
+        TEST_EXIF_DISK_READS.with(|c| c.set(0));
+        let out_fallback = export_items_with_options(
+            vec![item_no_exif],
+            &dst_dir,
+            false,
+            true,
+            false,
+            false,
+            Some(&naming),
+            &no_cancel,
+            |_, _, _| {},
+        )
+        .expect("无 item.exif 的回退导出应成功");
+        assert_eq!(out_fallback.exported, 1);
+        assert_eq!(
+            TEST_EXIF_DISK_READS.with(|c| c.get()),
+            1,
+            "同一项跨子目录和文件名模板的多个 EXIF 令牌最多只应读盘 1 次"
+        );
+
+        // 3) 非法 relative_dir 在 resolved_sub_dirs 中保留 Err，不阻塞合法项且按原顺序记失败
+        let dst_rel = unique_dir("exif_cache_rel_dst");
+        let rel_items = vec![
+            ExportItem {
+                base_name: "IMG_02".to_string(),
+                jpg_path: Some(jpg_bad.to_string_lossy().to_string()),
+                relative_dir: Some("../escape".to_string()),
+                ..Default::default()
+            },
+            ExportItem {
+                base_name: "IMG_01".to_string(),
+                jpg_path: Some(jpg_ok.to_string_lossy().to_string()),
+                ..Default::default()
+            },
+        ];
+        let out_rel = export_items_with_options(
+            rel_items,
+            &dst_rel,
+            false,
+            true,
+            false,
+            false,
+            None,
+            &no_cancel,
+            |_, _, _| {},
+        )
+        .expect("单项非法 relative_dir 不应阻断整批");
+        assert_eq!(out_rel.exported, 1);
+        assert_eq!(out_rel.failed.len(), 1);
+        assert!(dst_rel.join("IMG_01.JPG").exists());
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
+        let _ = fs::remove_dir_all(&dst_rel);
+    }
+
+    #[test]
+    fn apply_watermark_reuses_cached_exif_without_disk_reads() {
+        let dir = unique_dir("wm_cached_exif");
+        let tmp_jpg = dir.join("tmp.jpg");
+        fs::write(&tmp_jpg, b"not-a-valid-jpeg").unwrap();
+
+        let plan = WatermarkPlan {
+            settings: crate::watermark::WatermarkSettings {
+                preset: crate::watermark::WatermarkPreset::Gallery,
+                size: 14.0,
+            },
+            quality: 92,
+        };
+        let item = ExportItem {
+            base_name: "IMG_WM".to_string(),
+            jpg_path: Some(dir.join("missing.jpg").to_string_lossy().to_string()),
+            ..Default::default()
+        };
+        let cached = Some(Some(ExifData {
+            camera_model: Some("Nikon Z8".to_string()),
+            ..Default::default()
+        }));
+
+        TEST_EXIF_DISK_READS.with(|c| c.set(0));
+        let _ = apply_watermark("jpg", Some(&plan), &item, &cached, &tmp_jpg, 92);
+        assert_eq!(
+            TEST_EXIF_DISK_READS.with(|c| c.get()),
+            0,
+            "缓存槽已命中时 apply_watermark 不应读盘"
+        );
+
+        let uncached: Option<Option<ExifData>> = None;
+        TEST_EXIF_DISK_READS.with(|c| c.set(0));
+        let _ = apply_watermark("jpg", Some(&plan), &item, &uncached, &tmp_jpg, 92);
+        assert_eq!(
+            TEST_EXIF_DISK_READS.with(|c| c.get()),
+            1,
+            "缓存槽为空时 apply_watermark 应回退读盘恰好 1 次"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

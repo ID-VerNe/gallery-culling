@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { FolderOpen, Download, AlertTriangle } from 'lucide-react';
+import { FolderOpen, FolderInput, Download, AlertTriangle } from 'lucide-react';
 import {
   ExportItem,
   ExportNamingOptions,
@@ -9,6 +9,7 @@ import {
 } from '../types';
 import { api } from '../services/api';
 import { Modal, ModalFooterButton } from './Modal';
+import { useFieldA11y } from './FormA11y';
 import { TaskProgressBar } from './TaskProgressBar';
 import { useExportForm } from '../hooks/useExportForm';
 import { useExportRun } from '../hooks/useExportRun';
@@ -81,12 +82,14 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
   selectedIds,
   onFilesMoved,
 }) => {
-  /** D8：把错误文案与输入框关联，读屏聚焦输入时也能读到。 */
-  const folderErrorId = useId();
   /** 阻断原因的常驻展示位（footer 左侧）。 */
   const validationId = useId();
   /** In-dialog error alert for open-folder or cancel failures. */
   const [modalAlert, setModalAlert] = useState<string | null>(null);
+  /** 移动模式执行前的二次确认弹窗开关。 */
+  const [confirmMoveOpen, setConfirmMoveOpen] = useState(false);
+  /** 避免首次打开空白目标目录时立刻触发 assertive alert；用户编辑或失焦后再报行内错误。 */
+  const [targetTouched, setTargetTouched] = useState(false);
   const resultActionRef = useRef<HTMLButtonElement | null>(null);
 
   // 探测中按「可用」放行（乐观）：用户此刻多半还在填目录，真不可用时后端会逐项计入 failed。
@@ -112,6 +115,35 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
   useEffect(() => {
     setModalAlert(null);
   }, [isOpen, form.resetSignal]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setConfirmMoveOpen(false);
+      setTargetTouched(false);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (form.mode !== 'move') {
+      setConfirmMoveOpen(false);
+    }
+  }, [form.mode]);
+
+  const targetFolderError = form.targetIsSourceDir
+    ? '导出目标不能是源照片所在目录，请另选一个目标文件夹'
+    : targetTouched && !form.targetFolder.trim()
+      ? '请先选择导出目标文件夹。'
+      : null;
+  const folderA11y = useFieldA11y({
+    hasHint: true,
+    hasError: !!targetFolderError,
+  });
+  const copyOptionsError =
+    (form.mode === 'copy' || form.mode === 'move') && !form.includeRaw && !form.includeJpg
+      ? form.mode === 'move'
+        ? '请至少勾选一种要移动的文件类型。'
+        : '请至少勾选一种要复制的文件类型。'
+      : null;
 
   const isExporting = run.isRunning;
   const focusPhase = isExporting ? 'busy' : run.result ? 'result' : 'idle';
@@ -145,6 +177,7 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
       ...(g.exif?.cameraModel ? { cameraModel: g.exif.cameraModel } : {}),
       ...(g.rating > 0 ? { rating: g.rating } : {}),
       ...(g.label ? { label: g.label } : {}),
+      ...(g.exif ? { exif: g.exif } : {}),
     }));
 
     const hasNaming =
@@ -234,7 +267,22 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
     }
   };
 
+  const handleSubmitClick = () => {
+    if (form.validation || blockedReason) return;
+    if (form.mode === 'move') {
+      setConfirmMoveOpen(true);
+      return;
+    }
+    void handleExport();
+  };
+
+  const handleConfirmMove = () => {
+    setConfirmMoveOpen(false);
+    void handleExport();
+  };
+
   return (
+    <>
     <Modal
       isOpen={isOpen}
       onClose={onClose}
@@ -261,7 +309,7 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
           */}
           <div className="mr-auto min-w-0 flex flex-col gap-0.5 text-[11px] leading-tight">
             {isExporting ? (
-              <span className="text-white/70">导出进行中，关闭不会停止导出</span>
+              <span className="text-white/70">{spec.runningNotice}</span>
             ) : (
               <>
                 <span className="text-white/70">
@@ -300,12 +348,16 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
             关闭
           </ModalFooterButton>
           <ModalFooterButton
-            variant="primary"
-            onClick={handleExport}
+            variant={form.mode === 'move' ? 'destructive' : 'primary'}
+            onClick={handleSubmitClick}
             disabled={isExporting || !form.canRun || !!blockedReason}
             aria-describedby={form.validation || blockedReason ? validationId : undefined}
           >
-            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+            {form.mode === 'move' ? (
+              <FolderInput className="w-3.5 h-3.5" aria-hidden="true" />
+            ) : (
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
             <span>{isExporting ? spec.running : spec.action}</span>
           </ModalFooterButton>
         </>
@@ -331,12 +383,15 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
             id="export-target-folder"
             type="text"
             value={form.targetFolder}
-            onChange={(e) => form.setTargetFolder(e.target.value)}
+            onChange={(e) => {
+              setTargetTouched(true);
+              form.setTargetFolder(e.target.value);
+            }}
+            onBlur={() => setTargetTouched(true)}
             disabled={isExporting}
             placeholder="请选择或粘贴保存挑选照片的文件夹…"
             title={form.targetFolder || undefined}
-            aria-describedby={form.targetIsSourceDir ? folderErrorId : undefined}
-            aria-invalid={form.targetIsSourceDir || undefined}
+            {...folderA11y.inputProps}
             className="focus-ring flex-1 min-w-0 bg-background-base border border-border-default rounded-md px-3 py-1.5 text-white outline-none font-mono text-xs focus:border-white/40 disabled:opacity-40 disabled:cursor-not-allowed"
           />
           <button
@@ -348,9 +403,12 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
             <span>浏览</span>
           </button>
         </div>
-        {form.targetIsSourceDir && (
-          <p id={folderErrorId} role="alert" className="text-[11px] text-red-300/90">
-            {form.validation}
+        <p id={folderA11y.hintId} className="text-[11px] text-white/50">
+          不能与源照片所在目录相同，避免覆盖原片。
+        </p>
+        {targetFolderError && (
+          <p id={folderA11y.errorId} role="alert" className="text-[11px] text-red-300/90">
+            {targetFolderError}
           </p>
         )}
       </div>
@@ -406,6 +464,7 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
             includeJpg={form.includeJpg}
             onChangeRaw={form.setIncludeRaw}
             onChangeJpg={form.setIncludeJpg}
+            error={copyOptionsError}
             disabled={isExporting}
           />
         </>
@@ -455,10 +514,20 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
         subfolderTemplate={form.subfolderTemplate}
         seqStart={form.seqStart}
         seqPadding={form.seqPadding}
+        seqStartText={form.seqStartText}
+        seqPaddingText={form.seqPaddingText}
+        seqStartNotice={form.seqStartNotice}
+        seqPaddingNotice={form.seqPaddingNotice}
         onChangeFilenameTemplate={form.setFilenameTemplate}
         onChangeSubfolderTemplate={form.setSubfolderTemplate}
         onChangeSeqStart={form.setSeqStart}
         onChangeSeqPadding={form.setSeqPadding}
+        onChangeSeqStartText={form.setSeqStartText}
+        onChangeSeqPaddingText={form.setSeqPaddingText}
+        onCommitSeqStart={form.commitSeqStart}
+        onCommitSeqPadding={form.commitSeqPadding}
+        filenameError={form.filenameError}
+        subfolderError={form.subfolderError}
         templateError={form.templateError}
         previewPath={form.previewPath}
         disabled={isExporting}
@@ -492,5 +561,58 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
         actionRef={resultActionRef}
       />
     </Modal>
+
+    {/* 移动模式二次确认弹窗（兄弟节点入 Modal 栈，Esc 只关确认层不关主弹窗） */}
+    <Modal
+      isOpen={confirmMoveOpen}
+      onClose={() => setConfirmMoveOpen(false)}
+      title="确认永久移动源文件"
+      maxWidth="max-w-md"
+      icon={<AlertTriangle className="w-4 h-4 text-amber-400" aria-hidden="true" />}
+      footer={
+        <>
+          <ModalFooterButton
+            variant="secondary"
+            onClick={() => setConfirmMoveOpen(false)}
+          >
+            取消
+          </ModalFooterButton>
+          <ModalFooterButton
+            variant="destructive"
+            onClick={handleConfirmMove}
+          >
+            <FolderInput className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>确认移动</span>
+          </ModalFooterButton>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-2.5 text-xs text-white/80 leading-relaxed">
+        <p>
+          即将移动{' '}
+          <b className="text-white font-mono tabular-nums">{form.candidates.length}</b>{' '}
+          组照片
+          {showFileCount && (
+            <span className="text-white/60">
+              （共 <b className="font-mono tabular-nums">{form.expectedFileCount}</b> 个文件）
+            </span>
+          )}{' '}
+          至目标目录：
+        </p>
+        <p className="px-2.5 py-1.5 rounded bg-background-base border border-border-default font-mono text-[11px] text-white/90 break-all">
+          {form.targetFolder}
+        </p>
+        <div
+          role="note"
+          className="flex items-start gap-2 rounded border border-rose-500/40 bg-rose-950/60 px-3 py-2 text-[11px] leading-snug text-rose-100"
+        >
+          <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-rose-400" aria-hidden="true" />
+          <span>
+            写入成功后，源目录中的对应文件（含 XMP / ACR 旁车）将被永久删除，不会进入回收站，无法恢复。
+          </span>
+        </div>
+      </div>
+    </Modal>
+    </>
   );
 };

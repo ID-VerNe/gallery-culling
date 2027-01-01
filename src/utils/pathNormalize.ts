@@ -25,6 +25,34 @@ export const parentDirOf = (filePath: string): string => {
   return slash > 0 ? normalized.slice(0, slash) : normalized;
 };
 
+/**
+ * 单遍计算文件的归一化父目录，与 `normalizeDir(parentDirOf(filePath))` 严格等价。
+ *
+ * 用于 `useExportForm` 构建源目录索引，避免每次调用反复执行多遍正则替换。
+ */
+export const normalizedParentDirOf = (filePath: string): string => {
+  let lastSlash = -1;
+  for (let i = filePath.length - 1; i >= 0; i--) {
+    const code = filePath.charCodeAt(i);
+    if (code === 47 /* / */ || code === 92 /* \ */) {
+      lastSlash = i;
+      break;
+    }
+  }
+  let end = lastSlash > 0 ? lastSlash : filePath.length;
+  while (end > 0) {
+    const code = filePath.charCodeAt(end - 1);
+    if (code === 47 /* / */ || code === 92 /* \ */) {
+      end--;
+    } else {
+      break;
+    }
+  }
+  if (end === 0) return '';
+  const sliced = end === filePath.length ? filePath : filePath.slice(0, end);
+  return (sliced.includes('\\') ? sliced.replace(/\\/g, '/') : sliced).toLowerCase();
+};
+
 /** 两个路径是否指向同一目录（两侧都归一化后比较）。 */
 export const isSameDir = (a: string, b: string): boolean =>
   normalizeDir(a) === normalizeDir(b);
