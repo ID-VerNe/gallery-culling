@@ -18,6 +18,8 @@ import { DEFAULT_TONE } from './utils/autoTone';
 
 const openMock = vi.mocked(openDialog);
 const saveMock = vi.mocked(saveDialog);
+/** AlbumDialog / TonalAdjuster / ConfirmDialog 均通过 React.lazy 加载，CI 并发 vmForks 下首次动态导入可能超过默认 1000ms。 */
+const LAZY_TIMEOUT = { timeout: 5000 };
 
 const scanResult: FolderScanResult = {
   groups: [makeGroup('IMG_0001')],
@@ -87,7 +89,7 @@ async function openAlbum(path = 'D:/shoot/pick.galleryalbum') {
 
   fireEvent.click(screen.getByRole('button', { name: '选片集' }));
   openMock.mockResolvedValueOnce(path);
-  fireEvent.click(await screen.findByRole('button', { name: '打开选片集' }));
+  fireEvent.click(await screen.findByRole('button', { name: '打开选片集' }, LAZY_TIMEOUT));
 }
 
 describe('App —— 选片集', () => {
@@ -221,7 +223,7 @@ describe('App —— 选片集', () => {
     // 打开选片集
     fireEvent.click(screen.getByRole('button', { name: '选片集' }));
     openMock.mockResolvedValueOnce('D:/shoot/pick.galleryalbum');
-    fireEvent.click(await screen.findByRole('button', { name: '打开选片集' }));
+    fireEvent.click(await screen.findByRole('button', { name: '打开选片集' }, LAZY_TIMEOUT));
 
     // 筛选已重置为全部、搜索已清空关闭、结果按星级降序排（A 5★ 在前，B 1★ 在后）
     await waitFor(() => expect(screen.getByLabelText('照片筛选过滤')).toHaveValue('all'));
@@ -258,7 +260,7 @@ describe('App —— 选片集', () => {
 
     // 重新打开选片集弹窗：应显示当前可见 1 张，保存时只写 BETA 且默认路径是 active.galleryalbum
     fireEvent.click(screen.getByRole('button', { name: '选片集' }));
-    const saveBtn = await screen.findByRole('button', { name: /存为选片集，共 1 张/ });
+    const saveBtn = await screen.findByRole('button', { name: /存为选片集，共 1 张/ }, LAZY_TIMEOUT);
     expect(saveBtn).toHaveTextContent('存为选片集（当前可见 1 张）');
 
     saveMock.mockResolvedValueOnce('D:/shoot/active.galleryalbum');
@@ -282,16 +284,17 @@ describe('App —— 选片集', () => {
     // 先扫描目录，打开调色面板并拖动曝光制造未保存编辑
     fireEvent.click(scanBtn);
     await screen.findAllByText('IMG_0001');
-    fireEvent.click(screen.getByRole('button', { name: '调色面板' }));
-    // TonalAdjuster 通过 React.lazy 首次动态加载，CI 并发 vmForks 下可能超过默认 1000ms
-    const exposureSlider = await screen.findByRole('slider', { name: /曝光/ }, { timeout: 5000 });
+    const toneBtn = screen.getByRole('button', { name: '调色面板' });
+    await waitFor(() => expect(toneBtn).toBeEnabled());
+    fireEvent.click(toneBtn);
+    const exposureSlider = await screen.findByRole('slider', { name: /曝光/ }, LAZY_TIMEOUT);
     fireEvent.change(exposureSlider, { target: { value: '1.5' } });
 
     // 点选片集 → 打开选片集：必须先弹未保存调色确认，不直接调 openDialog
     fireEvent.click(screen.getByRole('button', { name: '选片集' }));
-    fireEvent.click(await screen.findByRole('button', { name: '打开选片集' }));
+    fireEvent.click(await screen.findByRole('button', { name: '打开选片集' }, LAZY_TIMEOUT));
 
-    expect(await screen.findByText('调色改动尚未保存')).toBeInTheDocument();
+    expect(await screen.findByText('调色改动尚未保存', {}, LAZY_TIMEOUT)).toBeInTheDocument();
     expect(invokeCount('open_album_cmd')).toBe(0);
 
     // 取消确认：保留当前照片 IMG_0001，未打开选片集
@@ -323,7 +326,7 @@ describe('App —— 选片集', () => {
     const albumBtn = await screen.findByRole('button', { name: '选片集' });
     fireEvent.click(albumBtn);
     openMock.mockResolvedValueOnce('D:/shoot/pick.galleryalbum');
-    fireEvent.click(await screen.findByRole('button', { name: '打开选片集' }));
+    fireEvent.click(await screen.findByRole('button', { name: '打开选片集' }, LAZY_TIMEOUT));
     await screen.findByText('选片集 pick.galleryalbum');
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));
 
