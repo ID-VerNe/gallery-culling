@@ -212,12 +212,28 @@ pub fn decide(pending: Option<&CullState>, disk: &CullState) -> Decision {
 /// 测不起来，而「哪些分组该进基线」正是最容易写错的地方（没有 sidecar 的
 /// 分组不该写 —— 写了会让第一次刷新把它误判成「外部删除」）。
 pub fn build_cursors(groups: &[PhotoGroupInfo]) -> Vec<XmpCursor> {
-    groups
+    build_cursors_with_probe(groups, &FsProbe)
+}
+
+fn build_cursors_with_probe(groups: &[PhotoGroupInfo], probe: &dyn SidecarProbe) -> Vec<XmpCursor> {
+    let candidates: Vec<(&PhotoGroupInfo, PathBuf)> = groups
         .iter()
+        .filter(|group| group.has_xmp)
         .filter_map(|group| {
             let photo = primary_photo_path(group)?;
-            let sidecar = xmp::get_xmp_path(Path::new(photo));
-            let mtime_ms = crate::db::file_mtime_ms(&sidecar)?;
+            Some((group, xmp::get_xmp_path(Path::new(photo))))
+        })
+        .collect();
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let sidecars: Vec<PathBuf> = candidates.iter().map(|(_, s)| s.clone()).collect();
+    let mtimes = probe_mtimes(probe, &sidecars);
+    candidates
+        .into_iter()
+        .zip(mtimes)
+        .filter_map(|((group, sidecar), mtime_opt)| {
+            let mtime_ms = mtime_opt?;
             Some(XmpCursor {
                 sidecar_path: sidecar.to_string_lossy().to_string(),
                 mtime_ms,
@@ -1220,6 +1236,7 @@ mod tests {
         xmp::write_xmp(&with_xmp, 3, "pick", Some("Red")).expect("预置侧边栏");
 
         let mut g1 = group(None, Some(&with_xmp.to_string_lossy()));
+        g1.has_xmp = true;
         g1.rating = 3;
         g1.flag = "pick".to_string();
         g1.label = "Red".to_string();
@@ -1530,6 +1547,7 @@ mod tests {
         xmp::write_xmp(&photo, 2, "none", None).expect("预置侧边栏");
 
         let mut g = group(None, Some(&photo.to_string_lossy()));
+        g.has_xmp = true;
         g.rating = 2;
         g.retouched = true;
 
@@ -1881,5 +1899,68 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(&db_path);
+    }
+
+    /// 回归锁：`build_cursors` 对 `has_xmp == false` 的分组零探测，对 `has_xmp == true` 的分组并行构建一致游标。
+    #[test]
+    fn build_cursors_skips_probes_for_has_xmp_false_and_probes_true_in_parallel() {
+        let probe = FakeProbe::new();
+
+        // 1) 全部 has_xmp == false（即便 probe 里登记了侧边栏，也必须零 stat）
+        let mut no_xmp_groups = Vec::with_capacity(50);
+        for i in 0..50 {
+            let path = format!("C:/skip/no_{i:03}.ARW");
+            probe.file(&path, 1000 + i as i64, 3, false, "Red");
+            let mut g = group(None, Some(&path));
+            g.has_xmp = false;
+            g.rating = 3;
+            no_xmp_groups.push(g);
+        }
+        let cursors_empty = build_cursors_with_probe(&no_xmp_groups, &probe);
+        assert!(cursors_empty.is_empty());
+        assert_eq!(
+            probe.mtime_calls(),
+            0,
+            "has_xmp == false 的分组不得触发任何文件系统探测"
+        );
+
+        // 2) 混合场景：50 个 has_xmp == false + 40 个 has_xmp == true（其中 30 个有 .xmp、10 个无主路径 .xmp）
+        let mut mixed_groups = no_xmp_groups;
+        for i in 0..40 {
+            let path = format!("C:/keep/yes_{i:03}.ARW");
+            if i < 30 {
+                probe.file(&path, 5000 + i as i64, (i % 5) as u8, false, "Green");
+            }
+            let mut g = group(None, Some(&path));
+            g.has_xmp = true;
+            g.rating = (i % 5) as u8;
+            g.flag = if i % 2 == 0 {
+                "pick".to_string()
+            } else {
+                "none".to_string()
+            };
+            g.label = "Green".to_string();
+            g.retouched = i % 3 == 0;
+            mixed_groups.push(g);
+        }
+
+        let cursors = build_cursors_with_probe(&mixed_groups, &probe);
+        assert_eq!(
+            probe.mtime_calls(),
+            40,
+            "只应对 has_xmp == true 的 40 组探测 mtime"
+        );
+        assert_eq!(cursors.len(), 30, "仅主路径 .xmp 存在的 30 组产出游标");
+        for (i, c) in cursors.iter().enumerate() {
+            let expected_sidecar = xmp::get_xmp_path(Path::new(&format!("C:/keep/yes_{i:03}.ARW")))
+                .to_string_lossy()
+                .to_string();
+            assert_eq!(c.sidecar_path, expected_sidecar);
+            assert_eq!(c.mtime_ms, 5000 + i as i64);
+            assert_eq!(c.rating, (i % 5) as u8);
+            assert_eq!(c.flag, if i % 2 == 0 { "pick" } else { "none" });
+            assert_eq!(c.label, "Green");
+            assert_eq!(c.retouched, i % 3 == 0);
+        }
     }
 }

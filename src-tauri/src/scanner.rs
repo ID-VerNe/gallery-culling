@@ -26,8 +26,8 @@ use crate::models::{
 };
 use crate::pathutil::normalize_dir_str;
 use crate::xmp::{
-    check_sidecar_exists, flag_from_xmp, get_xmp_path, legacy_flag_from_label, read_xmp_full,
-    XmpMetadata,
+    flag_from_xmp, get_xmp_path, legacy_flag_from_label, read_xmp_full, XmpMetadata,
+    ACR_SIDECAR_EXTENSION,
 };
 
 /// 递归扫描最大子目录深度（根层为 0，最多下钻 8 层）。
@@ -215,6 +215,81 @@ fn record_edited_candidate(
 fn is_edited_candidate_ext(ext_lower: &str) -> bool {
     matches!(ext_lower, "jpg" | "jpeg" | "tif" | "tiff")
 }
+
+fn is_sidecar_ext(ext_lower: &str) -> bool {
+    ext_lower == "xmp" || ext_lower == ACR_SIDECAR_EXTENSION
+}
+
+/// 按宿主 OS 路径语义生成旁车查表键：
+/// - Unix 保持精确 `PathBuf`（区分大小写，与 `Path::exists()` 一致）；
+/// - Windows 归一化分隔符并小写化（匹配 NTFS 大小写不敏感路径语义）。
+fn sidecar_key(path: &Path) -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from(path.to_string_lossy().replace('\\', "/").to_lowercase())
+    } else {
+        path.to_path_buf()
+    }
+}
+
+/// 扫描目录阶段预构建的旁车索引（`.xmp` 与 `.acr`），供 `assemble_group` 无锁只读查表，
+/// 消除逐图 `stat` 系统调用。
+#[derive(Debug, Default)]
+struct SidecarIndex {
+    xmp: HashMap<PathBuf, Option<i64>>,
+    acr: HashSet<PathBuf>,
+}
+
+impl SidecarIndex {
+    fn record(&mut self, entry: &fs::DirEntry, path: &Path, ext_lower: &str) {
+        if ext_lower == "xmp" {
+            let metadata = entry.metadata().ok();
+            let mtime_ms = crate::clock::mtime_opt_i64(
+                crate::clock::MtimeInput::Metadata(metadata.as_ref()),
+                crate::clock::MtimeUnit::Millis,
+            );
+            self.xmp.insert(sidecar_key(path), mtime_ms);
+        } else if ext_lower == ACR_SIDECAR_EXTENSION {
+            self.acr.insert(sidecar_key(path));
+        }
+    }
+
+    fn merge(&mut self, other: SidecarIndex) {
+        self.xmp.extend(other.xmp);
+        self.acr.extend(other.acr);
+    }
+
+    fn has_xmp(&self, image_path: &Path) -> bool {
+        self.xmp
+            .contains_key(&sidecar_key(&get_xmp_path(image_path)))
+    }
+
+    fn has_acr(&self, image_path: &Path) -> bool {
+        self.acr.contains(&sidecar_key(
+            &image_path.with_extension(ACR_SIDECAR_EXTENSION),
+        ))
+    }
+
+    fn acr_exists_with_pair(&self, primary: &Path, paired: Option<&Path>) -> bool {
+        self.has_acr(primary) || paired.is_some_and(|p| self.has_acr(p))
+    }
+
+    #[cfg(test)]
+    fn insert_xmp_path(&mut self, path: &Path, mtime_ms: Option<i64>) {
+        self.xmp.insert(sidecar_key(path), mtime_ms);
+    }
+
+    #[cfg(test)]
+    fn insert_acr_path(&mut self, path: &Path) {
+        self.acr.insert(sidecar_key(path));
+    }
+}
+
+type DualScanOutput = (
+    HashMap<String, ScannedFile>,
+    HashMap<String, ScannedFile>,
+    HashMap<String, PhotoFileInfo>,
+    SidecarIndex,
+);
 
 /// XMP 调色读取的显式分歧（issue #144）：「没调过」与「调过但全零」是两个真
 /// 语义，原本散落在三处、靠返回值形状（`Option` vs `Default`）隐式表达，调用
@@ -503,20 +578,30 @@ fn finalize_edited_map(
         .collect()
 }
 
-/// Scan a directory and collect file info along with an edited-variant index keyed by lowercased base stem.
+/// Scan a directory and collect file info, an edited-variant index keyed by lowercased base stem,
+/// and a prebuilt `.xmp`/`.acr` sidecar index.
 fn scan_directory(
     dir_path: &Path,
     allowed_exts: &[&str],
     recursive: bool,
     cancel: &AtomicBool,
-) -> (HashMap<String, ScannedFile>, HashMap<String, PhotoFileInfo>) {
+) -> (
+    HashMap<String, ScannedFile>,
+    HashMap<String, PhotoFileInfo>,
+    SidecarIndex,
+) {
     let mut map = HashMap::new();
     let mut edited_ranked: HashMap<String, (u8, PhotoFileInfo)> = HashMap::new();
+    let mut sidecars = SidecarIndex::default();
     for_each_photo_file(
         dir_path,
         recursive,
         cancel,
         |entry, path, ext_lower, rel_dir| {
+            if is_sidecar_ext(ext_lower) {
+                sidecars.record(entry, path, ext_lower);
+                return;
+            }
             let is_allowed = allowed_exts.contains(&ext_lower);
             let is_edited_ext = is_edited_candidate_ext(ext_lower);
             if !is_allowed && !is_edited_ext {
@@ -539,7 +624,7 @@ fn scan_directory(
             }
         },
     );
-    (map, finalize_edited_map(edited_ranked))
+    (map, finalize_edited_map(edited_ranked), sidecars)
 }
 
 /// 由目录项构造 `PhotoFileInfo`；单表扫描与双表扫描共用，避免两套文件名/元数据规则漂移。
@@ -565,23 +650,20 @@ fn build_photo_file_info(entry: &fs::DirEntry, path: &Path, ext_lower: &str) -> 
 ///
 /// 「选一个目录就够了」的关键性能约束：同一目录绝不能按两张白名单各枚举一遍。
 /// 分类复用上方唯一一份 `JPG_EXTENSIONS` / `RAW_EXTENSIONS`，不在前端或别处另抄。
-fn scan_directory_dual(
-    dir_path: &Path,
-    recursive: bool,
-    cancel: &AtomicBool,
-) -> (
-    HashMap<String, ScannedFile>,
-    HashMap<String, ScannedFile>,
-    HashMap<String, PhotoFileInfo>,
-) {
+fn scan_directory_dual(dir_path: &Path, recursive: bool, cancel: &AtomicBool) -> DualScanOutput {
     let mut jpg_map = HashMap::new();
     let mut raw_map = HashMap::new();
     let mut edited_ranked: HashMap<String, (u8, PhotoFileInfo)> = HashMap::new();
+    let mut sidecars = SidecarIndex::default();
     for_each_photo_file(
         dir_path,
         recursive,
         cancel,
         |entry, path, ext_lower, rel_dir| {
+            if is_sidecar_ext(ext_lower) {
+                sidecars.record(entry, path, ext_lower);
+                return;
+            }
             let is_jpg = JPG_EXTENSIONS.contains(&ext_lower);
             let is_raw = !is_jpg && RAW_EXTENSIONS.contains(&ext_lower);
             let is_edited_ext = is_edited_candidate_ext(ext_lower);
@@ -607,7 +689,12 @@ fn scan_directory_dual(
             }
         },
     );
-    (jpg_map, raw_map, finalize_edited_map(edited_ranked))
+    (
+        jpg_map,
+        raw_map,
+        finalize_edited_map(edited_ranked),
+        sidecars,
+    )
 }
 
 /// 两个路径是否指向同一个目录。Windows 路径大小写不敏感、`/` 与 `\` 可混用，
@@ -741,6 +828,7 @@ fn assemble_group(
     store_cache: &DirStoreCache,
     jpg_edited: &HashMap<String, PhotoFileInfo>,
     raw_edited: &HashMap<String, PhotoFileInfo>,
+    sidecars: &SidecarIndex,
 ) -> Option<PhotoGroupInfo> {
     let status = if is_viewer {
         if jpg_opt.is_none() {
@@ -764,8 +852,9 @@ fn assemble_group(
     if is_viewer {
         let jpg = jpg_opt.as_ref().expect("viewer guarantees JPG");
         let path_obj = Path::new(&jpg.path);
-        has_xmp = check_sidecar_exists(path_obj, false);
-        xmp_meta = if has_xmp {
+        let jpg_has_xmp = sidecars.has_xmp(path_obj);
+        has_xmp = jpg_has_xmp || sidecars.has_acr(path_obj);
+        xmp_meta = if jpg_has_xmp {
             let xmp_path = get_xmp_path(path_obj);
             read_xmp_full(&xmp_path)
         } else {
@@ -788,15 +877,19 @@ fn assemble_group(
                                flag: &mut String,
                                xmp_meta: &mut Option<XmpMetadata>| {
             let p = Path::new(path);
-            if !check_sidecar_exists(p, is_raw) {
+            let file_has_xmp = sidecars.has_xmp(p);
+            let file_has_sidecar = file_has_xmp || (!is_raw && sidecars.has_acr(p));
+            if !file_has_sidecar {
                 return;
             }
             *has_xmp = true;
-            if let Some(m) = read_xmp_full(&get_xmp_path(p)) {
-                *rating = m.rating;
-                // 统一映射（Rating=-1 / Label 约定见 xmp::flag_from_xmp）
-                *flag = flag_from_xmp(&m);
-                *xmp_meta = Some(m);
+            if file_has_xmp {
+                if let Some(m) = read_xmp_full(&get_xmp_path(p)) {
+                    *rating = m.rating;
+                    // 统一映射（Rating=-1 / Label 约定见 xmp::flag_from_xmp）
+                    *flag = flag_from_xmp(&m);
+                    *xmp_meta = Some(m);
+                }
             }
         };
 
@@ -902,14 +995,14 @@ fn assemble_group(
         .and(jpg_opt.as_ref())
         .map(|j| Path::new(&j.path));
     let acr_pair_evidence =
-        primary_path.is_some_and(|p| crate::xmp::acr_exists_with_pair(p, paired_path));
+        primary_path.is_some_and(|p| sidecars.acr_exists_with_pair(p, paired_path));
     let retouched = xmp_meta.as_ref().is_some_and(|m| m.acr_edited) || acr_pair_evidence;
     // issue #206：`.acr` 是挂在非 RAW 宿主上的编辑旁车 —— 只认配对 JPG（或
     // JPG-only 宿主）旁的同名 `.acr`；RAW 旁误放的 `.acr` 不计入（防冒充）。
     // 这条是导出复制的预测信号，与 `retouched`（徽章）判据相互独立。
     let group_has_acr = jpg_opt
         .as_ref()
-        .is_some_and(|j| crate::xmp::acr_sidecar_exists(Path::new(&j.path)));
+        .is_some_and(|j| sidecars.has_acr(Path::new(&j.path)));
     let edited = if jpg_opt.is_some() {
         jpg_edited.get(stem_lower).cloned()
     } else if raw_opt.is_some() {
@@ -1027,17 +1120,20 @@ fn scan_folders_inner(
         None => true,
         Some(p) => dirs_are_same(jpg_path, p),
     };
-    let (mut jpg_files, raw_files, jpg_edited, raw_edited_opt) = if scan_single_dir {
-        let (jpg_files, raw_files, edited_files) = scan_directory_dual(jpg_path, recursive, cancel);
-        (jpg_files, raw_files, edited_files, None)
+    let (mut jpg_files, raw_files, jpg_edited, raw_edited_opt, sidecars) = if scan_single_dir {
+        let (jpg_files, raw_files, edited_files, sidecars) =
+            scan_directory_dual(jpg_path, recursive, cancel);
+        (jpg_files, raw_files, edited_files, None, sidecars)
     } else {
-        let (jpg_files, jpg_edited) = scan_directory(jpg_path, JPG_EXTENSIONS, recursive, cancel);
+        let (jpg_files, jpg_edited, mut sidecars) =
+            scan_directory(jpg_path, JPG_EXTENSIONS, recursive, cancel);
         if cancel.load(Ordering::Relaxed) {
             return Err(TASK_CANCELLED.to_string());
         }
-        let (raw_files, raw_edited) =
+        let (raw_files, raw_edited, raw_sidecars) =
             scan_directory(raw_path_buf.unwrap(), RAW_EXTENSIONS, recursive, cancel);
-        (jpg_files, raw_files, jpg_edited, Some(raw_edited))
+        sidecars.merge(raw_sidecars);
+        (jpg_files, raw_files, jpg_edited, Some(raw_edited), sidecars)
     };
     let raw_edited_ref = raw_edited_opt.as_ref().unwrap_or(&jpg_edited);
     if cancel.load(Ordering::Relaxed) {
@@ -1080,6 +1176,7 @@ fn scan_folders_inner(
                 &store_cache,
                 &jpg_edited,
                 raw_edited_ref,
+                &sidecars,
             );
             if group.is_some() {
                 let mut cb = report_mutex.lock().unwrap_or_else(|e| e.into_inner());
@@ -1122,6 +1219,7 @@ fn scan_folders_inner(
                 &store_cache,
                 &jpg_edited,
                 raw_edited_ref,
+                &sidecars,
             );
             if group.is_some() {
                 let mut cb = report_mutex.lock().unwrap_or_else(|e| e.into_inner());
@@ -1501,6 +1599,7 @@ mod tests {
 
         let store_cache = DirStoreCache::default();
         let empty_edited = HashMap::new();
+        let empty_sidecars = SidecarIndex::default();
         let g = assemble_group(
             "z0001",
             "",
@@ -1510,6 +1609,7 @@ mod tests {
             &store_cache,
             &empty_edited,
             &empty_edited,
+            &empty_sidecars,
         );
         assert!(g.is_none(), "viewer 模式不得产出 RAW-only 组");
 
@@ -1523,6 +1623,7 @@ mod tests {
             &store_cache,
             &empty_edited,
             &empty_edited,
+            &empty_sidecars,
         );
         assert!(g2.is_none(), "pairing (None, None) 不得产出组");
     }
@@ -2193,7 +2294,7 @@ mod tests {
         fs::write(dir.join("DSC05212_LuminarAI-edit.tif"), b"edited").unwrap();
 
         let cancel = AtomicBool::new(false);
-        let (_, _, edited_map) = scan_directory_dual(&dir, false, &cancel);
+        let (_, _, edited_map, _) = scan_directory_dual(&dir, false, &cancel);
         let info = edited_map.get("dsc05212").expect("必须识别 Luminar 成果");
         assert_eq!(info.name, "DSC05212_LuminarAI-edit.tif");
         assert_eq!(info.extension, "tif");
@@ -2213,7 +2314,7 @@ mod tests {
         fs::write(dir.join("DSC05212_Luminar.tif"), b"old").unwrap();
 
         let cancel = AtomicBool::new(false);
-        let (_, _, edited_map) = scan_directory_dual(&dir, false, &cancel);
+        let (_, _, edited_map, _) = scan_directory_dual(&dir, false, &cancel);
         let info = edited_map.get("dsc05212").expect("必须识别 Luminar 成果");
         assert_eq!(
             info.name, "DSC05212_LuminarAI-edit.jpg",
@@ -2273,7 +2374,7 @@ mod tests {
                 fs::write(dir.join(filename), b"edited").unwrap();
             }
 
-            let (_, _, edited_map) = scan_directory_dual(&dir, false, &cancel);
+            let (_, _, edited_map, _) = scan_directory_dual(&dir, false, &cancel);
             let winner = edited_map
                 .get("dsc0001")
                 .unwrap_or_else(|| panic!("rank {i} 应命中已编辑文件"));
@@ -2441,6 +2542,7 @@ mod tests {
         raw_edited.insert("img_43".to_string(), raw_edited_info.clone());
 
         let store_cache = DirStoreCache::default();
+        let empty_sidecars = SidecarIndex::default();
         let g_jpg = assemble_group(
             "img_42",
             "",
@@ -2450,6 +2552,7 @@ mod tests {
             &store_cache,
             &jpg_edited,
             &raw_edited,
+            &empty_sidecars,
         )
         .expect("应组装 JPG 组");
         assert_eq!(
@@ -2468,6 +2571,7 @@ mod tests {
             &store_cache,
             &jpg_edited,
             &raw_edited,
+            &empty_sidecars,
         )
         .expect("应组装 RAW 组");
         assert_eq!(
@@ -3082,5 +3186,305 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&target_external);
+    }
+
+    /// 回归锁：`assemble_group` 必须纯粹从预构建的 `SidecarIndex` 解析 `has_xmp` /
+    /// `has_acr` / `retouched`，不触碰磁盘。
+    #[test]
+    fn assemble_group_resolves_sidecars_from_prebuilt_index_without_disk_probes() {
+        let non_existent_dir = "/tmp/gallery_nonexistent_sidecar_index_test_99999";
+        let mk_file = |name: &str, ext: &str| PhotoFileInfo {
+            name: name.to_string(),
+            extension: ext.to_string(),
+            path: format!("{non_existent_dir}/{name}"),
+            size: 100,
+            mtime: 1000,
+        };
+
+        let store_cache = DirStoreCache::default();
+        let empty_edited = HashMap::new();
+        let mut sidecars = SidecarIndex::default();
+
+        // 1. Viewer mode: jpg.xmp only
+        let v_xmp = mk_file("V_XMP.JPG", "jpg");
+        sidecars.insert_xmp_path(
+            Path::new(&format!("{non_existent_dir}/V_XMP.xmp")),
+            Some(100),
+        );
+        let g = assemble_group(
+            "v_xmp",
+            "",
+            Some(v_xmp),
+            None,
+            true,
+            &store_cache,
+            &empty_edited,
+            &empty_edited,
+            &sidecars,
+        )
+        .unwrap();
+        assert!(g.has_xmp);
+        assert!(!g.has_acr);
+        assert!(!g.retouched);
+
+        // 2. Viewer mode: jpg.acr only
+        let v_acr = mk_file("V_ACR.JPG", "jpg");
+        sidecars.insert_acr_path(Path::new(&format!("{non_existent_dir}/V_ACR.acr")));
+        let g = assemble_group(
+            "v_acr",
+            "",
+            Some(v_acr),
+            None,
+            true,
+            &store_cache,
+            &empty_edited,
+            &empty_edited,
+            &sidecars,
+        )
+        .unwrap();
+        assert!(g.has_xmp);
+        assert!(g.has_acr);
+        assert!(g.retouched);
+
+        // 3. Pairing mode: raw.acr only (has_xmp=false, has_acr=false, retouched=true)
+        let p_raw_acr_jpg = mk_file("P_RAW_ACR.JPG", "jpg");
+        let p_raw_acr_raw = mk_file("P_RAW_ACR.ARW", "arw");
+        sidecars.insert_acr_path(Path::new(&format!("{non_existent_dir}/P_RAW_ACR.acr")));
+        // Use separate subdirs so raw.acr does not share path with jpg.acr
+        let raw_sub = format!("{non_existent_dir}/raw");
+        let jpg_sub = format!("{non_existent_dir}/jpg");
+        let mut sep_sidecars = SidecarIndex::default();
+        sep_sidecars.insert_acr_path(Path::new(&format!("{raw_sub}/P_RAW_ACR.acr")));
+        let g = assemble_group(
+            "p_raw_acr",
+            "",
+            Some(PhotoFileInfo {
+                path: format!("{jpg_sub}/P_RAW_ACR.JPG"),
+                ..p_raw_acr_jpg
+            }),
+            Some(PhotoFileInfo {
+                path: format!("{raw_sub}/P_RAW_ACR.ARW"),
+                ..p_raw_acr_raw
+            }),
+            false,
+            &store_cache,
+            &empty_edited,
+            &empty_edited,
+            &sep_sidecars,
+        )
+        .unwrap();
+        assert!(!g.has_xmp, "RAW 旁误放的 .acr 不得点亮 has_xmp");
+        assert!(!g.has_acr, "RAW 旁误放的 .acr 不得计入 has_acr");
+        assert!(g.retouched, "RAW 旁 .acr 仍计入 retouched 证据");
+
+        // 4. Pairing mode: jpg.acr only (has_xmp=true, has_acr=true, retouched=true)
+        let mut jpg_acr_sidecars = SidecarIndex::default();
+        jpg_acr_sidecars.insert_acr_path(Path::new(&format!("{jpg_sub}/P_JPG_ACR.acr")));
+        let g = assemble_group(
+            "p_jpg_acr",
+            "",
+            Some(PhotoFileInfo {
+                name: "P_JPG_ACR.JPG".to_string(),
+                extension: "jpg".to_string(),
+                path: format!("{jpg_sub}/P_JPG_ACR.JPG"),
+                size: 100,
+                mtime: 1000,
+            }),
+            Some(PhotoFileInfo {
+                name: "P_JPG_ACR.ARW".to_string(),
+                extension: "arw".to_string(),
+                path: format!("{raw_sub}/P_JPG_ACR.ARW"),
+                size: 200,
+                mtime: 1000,
+            }),
+            false,
+            &store_cache,
+            &empty_edited,
+            &empty_edited,
+            &jpg_acr_sidecars,
+        )
+        .unwrap();
+        assert!(g.has_xmp);
+        assert!(g.has_acr);
+        assert!(g.retouched);
+
+        // 5. Pairing mode: no sidecars at all
+        let empty_sidecars = SidecarIndex::default();
+        let g = assemble_group(
+            "p_none",
+            "",
+            Some(mk_file("P_NONE.JPG", "jpg")),
+            Some(mk_file("P_NONE.ARW", "arw")),
+            false,
+            &store_cache,
+            &empty_edited,
+            &empty_edited,
+            &empty_sidecars,
+        )
+        .unwrap();
+        assert!(!g.has_xmp);
+        assert!(!g.has_acr);
+        assert!(!g.retouched);
+    }
+
+    /// 验证预构建旁车索引在配对模式下的全部域规则以及独立 JPG/RAW 目录递归子目录场景：
+    /// - `.xmp` 在 RAW 侧（优先读取）
+    /// - `.xmp` 在 JPG 侧兜底
+    /// - `.acr` 仅在 RAW 侧（`has_xmp == false`, `has_acr == false`, `retouched == true`）
+    /// - `.acr` 仅在 JPG 侧（`has_xmp == true`, `has_acr == true`, `retouched == true`）
+    #[test]
+    fn sidecar_index_preserves_paired_rules_in_separate_recursive_dirs() {
+        let root = unique_dir("sidecar_sep_recursive");
+        let jpg_root = root.join("JPG");
+        let raw_root = root.join("RAW");
+        let jpg_sub = jpg_root.join("Day1").join("Morning");
+        let raw_sub = raw_root.join("Day1").join("Morning");
+        fs::create_dir_all(&jpg_sub).unwrap();
+        fs::create_dir_all(&raw_sub).unwrap();
+
+        // 1) raw.xmp 优先（JPG 侧放不同星级确认不会被覆盖）
+        fs::write(jpg_sub.join("A01.JPG"), b"jpg").unwrap();
+        fs::write(raw_sub.join("A01.ARW"), b"raw").unwrap();
+        crate::xmp::write_xmp(&raw_sub.join("A01.ARW"), 5, "none", Some("Red")).unwrap();
+        crate::xmp::write_xmp(&jpg_sub.join("A01.JPG"), 1, "none", Some("Blue")).unwrap();
+
+        // 2) jpg.xmp 兜底
+        fs::write(jpg_sub.join("A02.JPG"), b"jpg").unwrap();
+        fs::write(raw_sub.join("A02.ARW"), b"raw").unwrap();
+        crate::xmp::write_xmp(&jpg_sub.join("A02.JPG"), 4, "none", Some("Yellow")).unwrap();
+
+        // 3) raw.acr 仅在 RAW 侧
+        fs::write(jpg_sub.join("A03.JPG"), b"jpg").unwrap();
+        fs::write(raw_sub.join("A03.ARW"), b"raw").unwrap();
+        fs::write(raw_sub.join("A03.acr"), b"acr").unwrap();
+
+        // 4) jpg.acr 仅在 JPG 侧
+        fs::write(jpg_sub.join("A04.JPG"), b"jpg").unwrap();
+        fs::write(raw_sub.join("A04.ARW"), b"raw").unwrap();
+        fs::write(jpg_sub.join("A04.acr"), b"acr").unwrap();
+
+        // 5) 根目录无旁车配对
+        fs::write(jpg_root.join("A05.JPG"), b"jpg").unwrap();
+        fs::write(raw_root.join("A05.ARW"), b"raw").unwrap();
+
+        let res = scan_folders_with_options(
+            jpg_root.to_str().unwrap(),
+            Some(raw_root.to_str().unwrap()),
+            "filename",
+            true,
+            &AtomicBool::new(false),
+            |_, _, _| {},
+        )
+        .unwrap();
+
+        assert_eq!(res.total_count, 5);
+        let by_name: HashMap<&str, &PhotoGroupInfo> = res
+            .groups
+            .iter()
+            .map(|g| (g.base_name.as_str(), g))
+            .collect();
+
+        let a01 = by_name["A01"];
+        assert!(a01.has_xmp);
+        assert!(!a01.has_acr);
+        assert!(!a01.retouched);
+        assert_eq!(a01.rating, 5, "RAW .xmp 应优先于 JPG .xmp");
+        assert_eq!(a01.label, "Red");
+        assert_eq!(a01.relative_dir.as_deref(), Some("Day1/Morning"));
+
+        let a02 = by_name["A02"];
+        assert!(a02.has_xmp);
+        assert!(!a02.has_acr);
+        assert!(!a02.retouched);
+        assert_eq!(a02.rating, 4, "RAW 无 .xmp 时应回退读取 JPG .xmp");
+        assert_eq!(a02.label, "Yellow");
+
+        let a03 = by_name["A03"];
+        assert!(!a03.has_xmp, "RAW 侧 .acr 不得点亮 has_xmp");
+        assert!(!a03.has_acr, "RAW 侧 .acr 不得计入 has_acr");
+        assert!(a03.retouched, "RAW 侧 .acr 应点亮 retouched");
+
+        let a04 = by_name["A04"];
+        assert!(a04.has_xmp, "JPG 侧 .acr 应点亮 has_xmp");
+        assert!(a04.has_acr, "JPG 侧 .acr 应点亮 has_acr");
+        assert!(a04.retouched, "JPG 侧 .acr 应点亮 retouched");
+
+        let a05 = by_name["A05"];
+        assert!(!a05.has_xmp);
+        assert!(!a05.has_acr);
+        assert!(!a05.retouched);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 性能基准（手工/对比用）：在 5,000 组配对 RAW+JPG（0% 与 20% sidecar）上
+    /// 测量 `scan_folders_with_options` + `xmprefresh::build_cursors` 端到端耗时。
+    #[test]
+    #[ignore]
+    fn benchmark_paired_scan_and_build_cursors() {
+        use std::time::Instant;
+
+        const PAIRS: usize = 5_000;
+        const RUNS: usize = 3;
+
+        for sidecar_pct in [0usize, 20usize] {
+            let dir = unique_dir(&format!("bench_sidecar_{sidecar_pct}pct"));
+            let sidecar_every = 100usize.checked_div(sidecar_pct);
+            let mut expected_cursors = 0usize;
+            for i in 0..PAIRS {
+                let stem = format!("IMG_{i:05}");
+                fs::write(dir.join(format!("{stem}.JPG")), b"jpg").unwrap();
+                fs::write(dir.join(format!("{stem}.ARW")), b"raw").unwrap();
+                if sidecar_every.is_some_and(|step| i % step == 0) {
+                    crate::xmp::write_xmp(&dir.join(format!("{stem}.ARW")), 3, "none", None)
+                        .unwrap();
+                    expected_cursors += 1;
+                }
+            }
+
+            let cancel = AtomicBool::new(false);
+            let mut scan_ms_runs = Vec::with_capacity(RUNS);
+            let mut cursor_ms_runs = Vec::with_capacity(RUNS);
+            let mut total_ms_runs = Vec::with_capacity(RUNS);
+
+            for _ in 0..RUNS {
+                let t0 = Instant::now();
+                let res = scan_folders_with_options(
+                    dir.to_str().unwrap(),
+                    None,
+                    "filename",
+                    false,
+                    &cancel,
+                    |_, _, _| {},
+                )
+                .unwrap();
+                let t1 = Instant::now();
+                let cursors = crate::xmprefresh::build_cursors(&res.groups);
+                let t2 = Instant::now();
+
+                assert_eq!(res.total_count, PAIRS);
+                assert_eq!(cursors.len(), expected_cursors);
+
+                scan_ms_runs.push(t1.duration_since(t0).as_secs_f64() * 1000.0);
+                cursor_ms_runs.push(t2.duration_since(t1).as_secs_f64() * 1000.0);
+                total_ms_runs.push(t2.duration_since(t0).as_secs_f64() * 1000.0);
+            }
+
+            scan_ms_runs.sort_by(f64::total_cmp);
+            cursor_ms_runs.sort_by(f64::total_cmp);
+            total_ms_runs.sort_by(f64::total_cmp);
+            println!(
+                "[bench {PAIRS} pairs, {sidecar_pct}% sidecars] median: scan={:.2}ms, build_cursors={:.2}ms, total={:.2}ms (all total={:?})",
+                scan_ms_runs[RUNS / 2],
+                cursor_ms_runs[RUNS / 2],
+                total_ms_runs[RUNS / 2],
+                total_ms_runs
+                    .iter()
+                    .map(|v| format!("{v:.2}ms"))
+                    .collect::<Vec<_>>(),
+            );
+
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
 }
