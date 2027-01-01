@@ -166,4 +166,100 @@ describe('useLumenToneActions —— 蒙版错误透传、中文化 toast 与切
     expect(onDivergentChange).not.toHaveBeenCalled();
     expect(onMasksLoaded).not.toHaveBeenCalled();
   });
+
+  it('打开调色面板读回状态时同步照片磁盘基线，且不把持久化值写入 toneMap', async () => {
+    const persisted = { ...DEFAULT_TONE, exposure: 0.75, contrast: 12 };
+    mockInvokeCommand('get_tone_state_cmd', {
+      tone: persisted,
+      xmpTone: persisted,
+      lumenTone: persisted,
+      divergent: false,
+      lumenAvailable: true,
+    });
+
+    const g1 = makeGroup('g1', { baseName: 'IMG_0001' });
+    const onToneChange = vi.fn<(t: ToneAdjustments) => void>();
+    const onGroupsPatched = vi.fn();
+    const onDivergentChange = vi.fn();
+
+    function Harness() {
+      useLumenToneActions({
+        currentGroup: g1,
+        showTonalPanel: true,
+        lumenCapsAiMasks: false,
+        toneMap: {},
+        onToneChange,
+        onGroupsPatched,
+        onMasksLoaded: vi.fn(),
+        onDivergentChange,
+      });
+      return null;
+    }
+
+    await act(async () => {
+      render(
+        <ToastProvider>
+          <Harness />
+        </ToastProvider>,
+      );
+    });
+
+    expect(onGroupsPatched).toHaveBeenCalledWith('g1', { tone: persisted });
+    expect(onToneChange).not.toHaveBeenCalled();
+    expect(onDivergentChange).toHaveBeenCalledWith(false);
+  });
+
+  it('getToneState 飞行中用户拖动滑杆：仍同步磁盘基线且绝不覆盖本地编辑', async () => {
+    let resolveState!: (v: unknown) => void;
+    mockInvokeCommand(
+      'get_tone_state_cmd',
+      () => new Promise((r) => (resolveState = r)),
+    );
+
+    const g1 = makeGroup('g1', { baseName: 'IMG_0001' });
+    const persisted = { ...DEFAULT_TONE, exposure: 0.5 };
+    const localEdit = { ...DEFAULT_TONE, exposure: 1.8 };
+    const onToneChange = vi.fn<(t: ToneAdjustments) => void>();
+    const onGroupsPatched = vi.fn();
+
+    function Harness({ toneMap }: { toneMap: Record<string, ToneAdjustments> }) {
+      useLumenToneActions({
+        currentGroup: g1,
+        showTonalPanel: true,
+        lumenCapsAiMasks: false,
+        toneMap,
+        onToneChange,
+        onGroupsPatched,
+        onMasksLoaded: vi.fn(),
+        onDivergentChange: vi.fn(),
+      });
+      return null;
+    }
+
+    const view = render(
+      <ToastProvider>
+        <Harness toneMap={{}} />
+      </ToastProvider>,
+    );
+
+    // 飞行中用户拖动滑杆写入 toneMap
+    view.rerender(
+      <ToastProvider>
+        <Harness toneMap={{ g1: localEdit }} />
+      </ToastProvider>,
+    );
+
+    await act(async () => {
+      resolveState({
+        tone: persisted,
+        xmpTone: persisted,
+        lumenTone: persisted,
+        divergent: false,
+        lumenAvailable: true,
+      });
+    });
+
+    expect(onGroupsPatched).toHaveBeenCalledWith('g1', { tone: persisted });
+    expect(onToneChange).not.toHaveBeenCalled();
+  });
 });

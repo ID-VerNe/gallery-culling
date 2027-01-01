@@ -136,11 +136,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleBrowseEditor = async (editorId: string) => {
     if (!settings) return;
-    const selected = await open({
-      multiple: false,
-      title: '选择外部编辑器可执行文件',
-      filters: [{ name: 'Executable', extensions: ['exe', 'app'] }],
-    });
+    let selected: string | string[] | null;
+    try {
+      selected = await open({
+        multiple: false,
+        title: '选择外部编辑器可执行文件',
+        filters: [{ name: 'Executable', extensions: ['exe', 'app'] }],
+      });
+    } catch (e) {
+      const msg = `无法打开文件对话框：${String(e)}`;
+      setModalAlert(msg);
+      onError?.(msg);
+      return;
+    }
     if (typeof selected === 'string') {
       const currentList = settings.externalEditors ?? [];
       const updated: ExternalEditorProfile[] = currentList.map((editor) => {
@@ -198,7 +206,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     ? `已连接 LUMEN RAW ${lumenStatus.foundVersion ?? ''}`.trim()
     : lumenStatus?.detail ?? '正在探测引擎…';
   const lumenStatusDisplay = lumenEnabledPending
-    ? `${lumenStatusText}（保存后生效）`
+    ? settings.lumenEnabled
+      ? `${lumenStatusText}（保存后生效）`
+      : '将停用 LUMEN RAW 引擎（保存后生效）'
     : lumenStatusText;
 
   return (
@@ -282,6 +292,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             lumenStatus={lumenStatus}
             capabilities={capabilities}
             effectiveSavedLumenEnabled={effectiveSavedLumenEnabled}
+            savedLumenCliPath={loadedRef.current?.lumenCliPath ?? ''}
             onSync={onSyncRatings ? () => onSyncRatings('') : undefined}
             onReport={(msg) => {
               if (msg.includes('失败')) setModalAlert(msg);

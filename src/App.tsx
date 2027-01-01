@@ -1543,6 +1543,7 @@ function AppShell() {
             isOpen={isSettingsOpen}
             onClose={() => setIsSettingsOpen(false)}
             onSettingsSaved={applySettings}
+            onError={(msg) => toast.error(msg)}
             lumenStatus={lumenStatus}
             capabilities={lumen.caps}
             onSyncRatings={lumenAvailable ? lumen.syncRatings : undefined}

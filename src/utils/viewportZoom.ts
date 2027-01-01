@@ -148,6 +148,49 @@ export function clampToPanePair(
   return clampTo(pos, max.x, max.y);
 }
 
+/** 缩放后夹紧边界描述：单栏或联动双栏。 */
+export type PostZoomBounds =
+  | {
+      kind: 'single';
+      pane: HTMLElement | null;
+      img: HTMLElement | null;
+    }
+  | {
+      kind: 'pair';
+      paneA: HTMLElement | null;
+      imgA: HTMLElement | null;
+      paneB: HTMLElement | null;
+      imgB: HTMLElement | null;
+      /** 缺省时两栏共用目标 scale。 */
+      scaleA?: number;
+      scaleB?: number;
+    };
+
+/**
+ * 按钮 / 滚轮缩放后的共享边界夹紧：
+ * - 单栏走 `clampToPane`；
+ * - 联动双栏走 `clampToPanePair`（公共边界）；
+ * - 已有偏移若仍在新倍率边界内则原样保留，DOM ref 缺失时退化为恒等。
+ */
+export function clampPostZoom(scale: number, pos: Vec2, bounds: PostZoomBounds): Vec2 {
+  const clamped =
+    bounds.kind === 'single'
+      ? clampToPane(bounds.pane, bounds.img, pos, scale)
+      : clampToPanePair(
+          bounds.paneA,
+          bounds.imgA,
+          bounds.scaleA ?? scale,
+          bounds.paneB,
+          bounds.imgB,
+          bounds.scaleB ?? scale,
+          pos,
+        );
+  return {
+    x: clamped.x === 0 ? 0 : clamped.x,
+    y: clamped.y === 0 ? 0 : clamped.y,
+  };
+}
+
 /**
  * 绝对系拖拽的抓取偏移：记「抓取点相对图像原点的偏移」，move 时由
  * 客户端坐标反解目标平移量（`client − grab`）。

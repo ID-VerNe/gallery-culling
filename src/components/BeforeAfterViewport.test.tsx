@@ -21,7 +21,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { BeforeAfterViewport } from './BeforeAfterViewport';
 import { jpgFile, makeGroup, rawFile } from '../test/factories';
-import { mockInvokeCommand } from '../test/setup';
+import { invokeCalls, mockInvokeCommand } from '../test/setup';
 import * as imageAnalysis from '../utils/imageAnalysis';
 import { DEFAULT_TONE } from '../utils/autoTone';
 import type { LumenStatus } from '../types';
@@ -359,5 +359,35 @@ describe('BeforeAfterViewport —— 溢出叠加层与直方图激活窗格上�
         paneLabel: '原片 (Before)',
       }),
     );
+  });
+});
+
+describe('BeforeAfterViewport —— Luminar 精修图跳过多余 After 预览请求', () => {
+  it('RAW-only 照片存在 group.edited.path 时仅触发一次 original=true 的 lumen_preview_cmd', async () => {
+    mockInvokeCommand('lumen_preview_cmd', {
+      previewPath: 'C:/cache/orig.jpg',
+      width: 1200,
+      original: true,
+      cached: false,
+    });
+    const rawWithLuminar = makeGroup('IMG_RAW_01', {
+      jpg: undefined,
+      raw: rawFile('IMG_RAW_01', 'NEF', 'D:/shoot/RAW'),
+      edited: {
+        path: 'D:/shoot/Edited/IMG_RAW_01_Luminar.jpg',
+        name: 'IMG_RAW_01_Luminar.jpg',
+        extension: 'jpg',
+        size: 123456,
+        mtime: 1700000000,
+      },
+    });
+
+    renderBA({ group: rawWithLuminar, lumenStatus: AVAILABLE });
+
+    await waitFor(() => expect(invokeCalls('lumen_preview_cmd')).toHaveLength(1));
+    expect(invokeCalls('lumen_preview_cmd')[0].args).toMatchObject({
+      filePath: 'D:/shoot/RAW/IMG_RAW_01.NEF',
+      original: true,
+    });
   });
 });

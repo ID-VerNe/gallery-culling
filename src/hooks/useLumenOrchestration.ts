@@ -75,17 +75,21 @@ export function useLumenOrchestration({
 
   const syncRatings = useCallback(
     async (folder: string): Promise<number> => {
-      const target = folder || defaultRawFolder || groupPath(currentGroup) || '';
-      if (!target) {
-        toast.error('没有可同步的路径，请先设置默认 RAW 目录。');
-        return 0;
+      const explicitDir = (folder || defaultRawFolder || '').trim();
+      let folderPath = explicitDir;
+      if (!folderPath) {
+        const fileTarget = groupPath(currentGroup) || '';
+        if (!fileTarget) {
+          toast.error('没有可同步的路径，请先设置默认 RAW 目录。');
+          return 0;
+        }
+        // 取所在目录（同时兼容 / 与 \ 分隔符）
+        const lastSlash = Math.max(
+          fileTarget.lastIndexOf('/'),
+          fileTarget.lastIndexOf(String.fromCharCode(92)),
+        );
+        folderPath = lastSlash > 0 ? fileTarget.slice(0, lastSlash) : '';
       }
-      // 取所在目录（同时兼容 / 与 \ 分隔符）
-      const lastSlash = Math.max(
-        target.lastIndexOf('/'),
-        target.lastIndexOf(String.fromCharCode(92)),
-      );
-      const folderPath = lastSlash > 0 ? target.slice(0, lastSlash) : '';
       if (!folderPath) {
         toast.error('无法确定所在目录，请先设置默认 RAW 目录。');
         return 0;
