@@ -25,15 +25,21 @@ fn orientation_from_exif(exif: &exif::Exif) -> u32 {
     1
 }
 
-/// 单次打开并解析 EXIF 容器，同时产出方向角（默认 1）与可供 IFD1 内嵌缩略图复用的 Exif 实例。
+/// 单次打开并解析 EXIF 容器，同时产出方向角（XMP `tiff:Orientation` 优先，缺省回落内嵌 EXIF，默认 1）与可供 IFD1 内嵌缩略图复用的 Exif 实例。
 fn read_exif_for_thumbnail(file_path: &Path) -> (u32, Option<exif::Exif>) {
+    let xmp_orientation = crate::xmp::read_xmp_orientation(file_path);
     let exif = crate::scanner::open_exif_reader(file_path);
-    let orientation = exif.as_ref().map(orientation_from_exif).unwrap_or(1);
+    let orientation = xmp_orientation
+        .or_else(|| exif.as_ref().map(orientation_from_exif))
+        .unwrap_or(1);
     (orientation, exif)
 }
 
-/// Read orientation from EXIF (default 1)
+/// Read orientation preferring XMP `tiff:Orientation` (1..=8), falling back to embedded EXIF (default 1)
 pub fn read_orientation(file_path: &Path) -> u32 {
+    if let Some(xmp_ori) = crate::xmp::read_xmp_orientation(file_path) {
+        return xmp_ori;
+    }
     // 打开+解析与 EXIF 主读法共用底层入口（issue #144）；「默认 1」语义留此处。
     let Some(exif) = crate::scanner::open_exif_reader(file_path) else {
         return 1;
@@ -116,12 +122,13 @@ pub fn resize_simd(img: &DynamicImage, target_width: u32) -> Result<RgbImage, St
 
 /* ------------------------------ issue #107 · PB：单飞 + 并发上限 ------------------------------ */
 
-/// 单飞键：规范化路径 + 宽度（Orientation 是缓存文件的一部分，但同一源文件
-/// 宽度固定时 Orientation 不变，故不进单飞键 —— 与索引键 `ThumbIndexKey` 同款）。
+/// 单飞键：规范化路径 + 宽度 + XMP 方向覆写（无覆写为 0，覆写时 1..=8），
+/// 与索引键 `ThumbIndexKey` 同款，旋转后绝不复用旧方向的单飞/缓存条目。
 #[derive(PartialEq, Eq, Hash, Clone, Debug)]
 struct FlightKey {
     path: std::path::PathBuf,
     width: u32,
+    orientation: u32,
 }
 
 /// 解码并发上限（issue #107 · PB）：200px 缩略图解码是 CPU 密集，Tokio
@@ -254,10 +261,12 @@ pub fn lookup_cached_thumbnail(file_path: &Path, target_width: u32) -> Option<St
         return None;
     }
     let (abs_path, mtime) = file_fingerprint(file_path);
+    let key_orientation = crate::xmp::read_xmp_orientation(file_path).unwrap_or(0);
     let index_key = ThumbIndexKey {
         path: abs_path,
         mtime,
         width: target_width,
+        orientation: key_orientation,
     };
     let cached = lookup_index(&index_key)?;
     if cache_file_usable(&cached) {
@@ -303,13 +312,22 @@ fn get_or_create_thumbnail_with_exif(
     }
 
     let (abs_path, mtime) = file_fingerprint(file_path);
+    let key_orientation = crate::xmp::read_xmp_orientation(file_path).unwrap_or(0);
     let flight_key = FlightKey {
         path: abs_path.clone(),
         width: target_width,
+        orientation: key_orientation,
     };
     // 同路径并发只让一个线程真正生成，其余等待后复用内存索引/磁盘缓存。
     run_thumbnail_flight(&flight_key, || {
-        get_or_create_thumbnail_single(file_path, target_width, &abs_path, mtime, &read_exif_fn)
+        get_or_create_thumbnail_single(
+            file_path,
+            target_width,
+            &abs_path,
+            mtime,
+            key_orientation,
+            &read_exif_fn,
+        )
     })
 }
 
@@ -318,12 +336,14 @@ fn get_or_create_thumbnail_single(
     target_width: u32,
     abs_path: &Path,
     mtime: u128,
+    key_orientation: u32,
     read_exif_fn: &impl Fn(&Path) -> (u32, Option<exif::Exif>),
 ) -> Result<String, String> {
     let index_key = ThumbIndexKey {
         path: abs_path.to_path_buf(),
         mtime,
         width: target_width,
+        orientation: key_orientation,
     };
 
     // ① 间接索引命中：跳过 orientation 重读与哈希，直接返回上次算好的缓存路径。
@@ -459,6 +479,7 @@ mod tests {
             path: abs,
             mtime,
             width: 200,
+            orientation: 0,
         };
         // 预置索引：把文件自身当作"已存在的非空缓存"，制造一次命中。
         remember_index(key.clone(), &src);
@@ -488,6 +509,7 @@ mod tests {
             path: abs,
             mtime,
             width: 200,
+            orientation: 0,
         });
 
         let reads = Cell::new(0u32);
@@ -509,25 +531,36 @@ mod tests {
             path: PathBuf::from("D:/x/a.CR3"),
             mtime: 10,
             width: 200,
+            orientation: 0,
         };
         let other_width = ThumbIndexKey {
             path: PathBuf::from("D:/x/a.CR3"),
             mtime: 10,
             width: 400,
+            orientation: 0,
         };
         let other_mtime = ThumbIndexKey {
             path: PathBuf::from("D:/x/a.CR3"),
             mtime: 11,
             width: 200,
+            orientation: 0,
+        };
+        let other_orientation = ThumbIndexKey {
+            path: PathBuf::from("D:/x/a.CR3"),
+            mtime: 10,
+            width: 200,
+            orientation: 6,
         };
         assert_ne!(base, other_width, "宽度变化必须换键");
         assert_ne!(base, other_mtime, "源文件 mtime 变化必须换键（自动失效）");
+        assert_ne!(base, other_orientation, "XMP 方向变化必须换键（自动失效）");
         assert_eq!(
             base.clone(),
             ThumbIndexKey {
                 path: PathBuf::from("D:/x/a.CR3"),
                 mtime: 10,
                 width: 200,
+                orientation: 0,
             }
         );
     }
@@ -560,6 +593,7 @@ mod tests {
         let key = FlightKey {
             path: PathBuf::from("D:/shoot/shared.CR3"),
             width: 200,
+            orientation: 0,
         };
         let mut handles = Vec::new();
         for _ in 0..4 {
@@ -593,10 +627,12 @@ mod tests {
             FlightKey {
                 path: PathBuf::from("D:/shoot/a.CR3"),
                 width: 200,
+                orientation: 0,
             },
             FlightKey {
                 path: PathBuf::from("D:/shoot/b.CR3"),
                 width: 200,
+                orientation: 0,
             },
         ];
         let mut handles = Vec::new();
@@ -669,6 +705,7 @@ mod tests {
             path: abs.clone(),
             mtime,
             width: 200,
+            orientation: 0,
         });
         // 等跨过文件系统 mtime 粒度（秒级）：若第二次真重写，mtime 必前进。
         std::thread::sleep(std::time::Duration::from_millis(1100));
@@ -945,6 +982,7 @@ mod tests {
                 path: abs,
                 mtime,
                 width: 200,
+                orientation: 0,
             };
             remember_index(key.clone(), &src);
 
@@ -963,6 +1001,56 @@ mod tests {
             drop_index(&key);
             cleanup_temp(&src);
         });
+    }
+
+    #[test]
+    fn read_orientation_prefers_xmp_and_invalidates_thumbnail_cache() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::SeqCst);
+        let root = std::env::temp_dir().join(format!("gfx_xmp_rot_{}_{}", std::process::id(), seq));
+        let data_dir = root.join("data");
+        let src_dir = root.join("src");
+        std::fs::create_dir_all(&src_dir).expect("create src dir");
+        let src = src_dir.join("rot_test.jpg");
+        let img =
+            DynamicImage::ImageRgb8(RgbImage::from_pixel(400, 300, image::Rgb([40, 80, 120])));
+        img.save(&src).expect("save source jpg");
+
+        let prev = std::env::var_os(crate::db::DATA_DIR_ENV);
+        std::env::set_var(crate::db::DATA_DIR_ENV, &data_dir);
+        struct EnvGuard(Option<std::ffi::OsString>);
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                match &self.0 {
+                    Some(v) => std::env::set_var(crate::db::DATA_DIR_ENV, v),
+                    None => std::env::remove_var(crate::db::DATA_DIR_ENV),
+                }
+            }
+        }
+        let _env = EnvGuard(prev);
+
+        assert_eq!(read_orientation(&src), 1);
+        let first =
+            get_or_create_thumbnail_with(&src, 200, read_orientation).expect("unrotated thumb");
+        assert!(first.ends_with("_200_rot1.jpg"), "actual: {first}");
+
+        // 写入 XMP tiff:Orientation = 6 后，read_orientation 优先取 XMP，且缩略图缓存必须换键重建
+        crate::xmp::write_orientation(&src, 6).expect("write orientation 6");
+        assert_eq!(read_orientation(&src), 6);
+        let second =
+            get_or_create_thumbnail_with(&src, 200, read_orientation).expect("rotated thumb");
+        assert!(second.ends_with("_200_rot6.jpg"), "actual: {second}");
+        assert_ne!(first, second, "旋转后必须生成新方向缓存，不得命中旧缓存");
+
+        let thumb_img = image::open(&second).expect("open rotated thumb");
+        assert!(
+            thumb_img.height() > thumb_img.width(),
+            "90° 旋转后的 400x300 缩略图应为竖图，实际 {}x{}",
+            thumb_img.width(),
+            thumb_img.height()
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 

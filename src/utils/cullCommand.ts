@@ -12,6 +12,8 @@ export interface MetaState {
   rating: number;
   flag: CullFlag;
   label: string;
+  /** 可选方向快照（1..=8），仅用于 `kind === 'orientation'` 的旋转撤销/重做。 */
+  orientation?: number;
 }
 
 /** 一条命令里的单张照片：改之前与改之后。 */
@@ -32,6 +34,8 @@ export interface CullItem {
  * 撤销栈只认命令，不认条目 —— 所以「撤销」永远回退到操作之前，而不是退一张。
  */
 export interface CullCommand {
+  /** 命令类型：缺省为 `'cull'`（星级/旗标/色标）；`'orientation'` 表示非破坏性 90° 旋转。 */
+  kind?: 'cull' | 'orientation';
   /** 底栏与 toast 的可读描述，如「淘汰 3 张」「设为 4 星」。 */
   summary: string;
   items: CullItem[];
@@ -58,4 +62,9 @@ export function summarizeLabel(label: string): string {
 
 export function summarizeClear(): string {
   return '清除星级与标记';
+}
+
+export function summarizeRotate(direction: 'cw' | 'ccw', count = 1): string {
+  const dirLabel = direction === 'cw' ? '顺时针旋转 90°' : '逆时针旋转 90°';
+  return count > 1 ? `${dirLabel}（${count} 张）` : dirLabel;
 }

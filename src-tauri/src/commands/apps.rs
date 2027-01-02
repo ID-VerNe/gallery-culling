@@ -485,17 +485,97 @@ pub async fn open_folder_cmd(app: tauri::AppHandle, path: String) -> Result<(), 
         .map_err(|e| format!("无法打开目录: {}", e))
 }
 
-#[tauri::command]
-pub async fn trash_photos_cmd(file_paths: Vec<String>) -> Result<usize, String> {
-    blocking("移动至回收站失败", move || {
-        let mut count = 0;
-        for path_str in file_paths {
-            let path = Path::new(&path_str);
-            if path.exists() && trash::delete(path).is_ok() {
-                count += 1;
+/// 单个文件移至回收站失败的明细。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashFailure {
+    pub path: String,
+    pub error: String,
+}
+
+/// 批量移至回收站的结果：逐个汇报成功、随行旁车与失败明细，绝不静默吞错。
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashOutcome {
+    pub trashed_paths: Vec<String>,
+    pub sidecars_trashed: Vec<String>,
+    pub failed: Vec<TrashFailure>,
+}
+
+/// 按宿主文件扩展名解析随行旁车路径（与 `commands::export` 同口径）：
+/// - RAW 宿主 → 同名 `.xmp`
+/// - 非 RAW 宿主（JPG / PNG / WEBP 等）→ 同名 `.acr`
+fn companion_sidecar_for_trash(path: &Path) -> Option<PathBuf> {
+    let ext = path.extension().and_then(|e| e.to_str())?;
+    if crate::scanner::is_raw_extension(ext) {
+        Some(path.with_extension("xmp"))
+    } else {
+        Some(path.with_extension(crate::xmp::ACR_SIDECAR_EXTENSION))
+    }
+}
+
+/// 移至回收站的核心循环（可注入删除器，便于无桌面回收站环境的单测验证）。
+fn trash_photos_with_deleter(
+    file_paths: Vec<String>,
+    deleter: impl Fn(&Path) -> Result<(), String>,
+) -> TrashOutcome {
+    let mut outcome = TrashOutcome::default();
+    let mut seen = std::collections::HashSet::new();
+
+    for path_str in file_paths {
+        if !seen.insert(path_str.clone()) {
+            continue;
+        }
+        let path = Path::new(&path_str);
+        if !path.exists() {
+            outcome.failed.push(TrashFailure {
+                path: path_str,
+                error: "文件不存在或已被移动".to_string(),
+            });
+            continue;
+        }
+        match deleter(path) {
+            Ok(()) => {
+                let sidecar_opt = companion_sidecar_for_trash(path);
+                outcome.trashed_paths.push(path_str);
+                if let Some(sidecar) = sidecar_opt {
+                    if sidecar.is_file() {
+                        let sidecar_str = sidecar.to_string_lossy().to_string();
+                        match deleter(&sidecar) {
+                            Ok(()) => outcome.sidecars_trashed.push(sidecar_str),
+                            Err(err) => outcome.failed.push(TrashFailure {
+                                path: sidecar_str,
+                                error: err,
+                            }),
+                        }
+                    }
+                }
+            }
+            Err(err) => {
+                outcome.failed.push(TrashFailure {
+                    path: path_str,
+                    error: err,
+                });
             }
         }
-        Ok::<_, String>(count)
+    }
+
+    outcome
+}
+
+#[tauri::command]
+pub async fn trash_photos_cmd(
+    state: State<'_, AppState>,
+    file_paths: Vec<String>,
+) -> Result<TrashOutcome, String> {
+    let _guard = state
+        .tasks
+        .try_begin(crate::taskgate::Activity::Trash)
+        .map_err(|e| e.to_string())?;
+    blocking("移动至回收站失败", move || {
+        Ok::<_, String>(trash_photos_with_deleter(file_paths, |p| {
+            trash::delete(p).map_err(|e| e.to_string())
+        }))
     })
     .await
 }
@@ -1371,5 +1451,89 @@ mod tests {
             }
             Err(e) => println!("[external-open] 令牌复制失败：{e}"),
         }
+    }
+
+    #[test]
+    fn trash_photos_moves_raw_xmp_and_jpg_acr_sidecars() {
+        let dir = std::env::temp_dir().join(format!("gc_trash_sidecars_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = dir.join("DSC001.ARW");
+        let xmp = dir.join("DSC001.xmp");
+        let raw_acr = dir.join("DSC001_rawonly.acr");
+        let raw2 = dir.join("DSC001_rawonly.ARW");
+        let jpg = dir.join("DSC002.JPG");
+        let acr = dir.join("DSC002.acr");
+        for p in [&raw, &xmp, &raw_acr, &raw2, &jpg, &acr] {
+            std::fs::write(p, b"data").unwrap();
+        }
+
+        let deleted = std::sync::Mutex::new(Vec::<std::path::PathBuf>::new());
+        let outcome = super::trash_photos_with_deleter(
+            vec![
+                raw.to_string_lossy().to_string(),
+                raw2.to_string_lossy().to_string(),
+                jpg.to_string_lossy().to_string(),
+            ],
+            |p| {
+                deleted.lock().unwrap().push(p.to_path_buf());
+                Ok(())
+            },
+        );
+
+        assert_eq!(outcome.trashed_paths.len(), 3);
+        assert_eq!(outcome.sidecars_trashed.len(), 2);
+        assert!(outcome
+            .sidecars_trashed
+            .contains(&xmp.to_string_lossy().to_string()));
+        assert!(outcome
+            .sidecars_trashed
+            .contains(&acr.to_string_lossy().to_string()));
+        // RAW 旁误放的 .acr 不得被当作 RAW 旁车删除
+        assert!(!outcome
+            .sidecars_trashed
+            .contains(&raw_acr.to_string_lossy().to_string()));
+        assert!(outcome.failed.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trash_photos_reports_failures_and_preserves_failed_host_sidecar() {
+        let dir = std::env::temp_dir().join(format!("gc_trash_fail_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let locked_raw = dir.join("LOCKED.ARW");
+        let locked_xmp = dir.join("LOCKED.xmp");
+        let ok_jpg = dir.join("OK.JPG");
+        let missing = dir.join("MISSING.JPG");
+        for p in [&locked_raw, &locked_xmp, &ok_jpg] {
+            std::fs::write(p, b"data").unwrap();
+        }
+
+        let outcome = super::trash_photos_with_deleter(
+            vec![
+                locked_raw.to_string_lossy().to_string(),
+                ok_jpg.to_string_lossy().to_string(),
+                missing.to_string_lossy().to_string(),
+            ],
+            |p| {
+                if p == locked_raw {
+                    Err("sharing violation".to_string())
+                } else {
+                    Ok(())
+                }
+            },
+        );
+
+        assert_eq!(
+            outcome.trashed_paths,
+            vec![ok_jpg.to_string_lossy().to_string()]
+        );
+        assert!(outcome.sidecars_trashed.is_empty());
+        assert_eq!(outcome.failed.len(), 2);
+        assert_eq!(outcome.failed[0].path, locked_raw.to_string_lossy());
+        assert!(outcome.failed[0].error.contains("sharing violation"));
+        assert_eq!(outcome.failed[1].path, missing.to_string_lossy());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

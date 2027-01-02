@@ -81,8 +81,12 @@ export function useCullUndo(): UseCullUndoResult {
 
       const stack = undoRef.current;
       const top = stack[stack.length - 1];
+      const topKind = top?.kind ?? 'cull';
+      const nextKind = command.kind ?? 'cull';
       const mergeable =
         top !== undefined &&
+        topKind === 'cull' &&
+        nextKind === 'cull' &&
         top.items.length === 1 &&
         command.items.length === 1 &&
         top.items[0].id === command.items[0].id;

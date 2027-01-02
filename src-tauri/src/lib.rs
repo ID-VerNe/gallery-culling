@@ -120,6 +120,7 @@ pub fn run() {
             commands::cancel_export_cmd,
             commands::batch_update_metadata_cmd,
             commands::cancel_metadata_batch_cmd,
+            commands::set_photo_orientation_cmd,
             commands::get_settings_cmd,
             commands::save_settings_cmd,
             commands::get_lens_presets_cmd,

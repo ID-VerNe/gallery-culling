@@ -89,9 +89,14 @@ export function isFitScale(s: number): boolean {
  */
 export function paneMaxPan(pane: HTMLElement | null, img: HTMLElement | null, scale: number): Vec2 {
   if (!pane || !img) return { x: Number.POSITIVE_INFINITY, y: Number.POSITIVE_INFINITY };
+  const quarterTurn = img.dataset?.quarterTurn === 'true';
+  const baseW = quarterTurn ? img.offsetHeight : img.offsetWidth;
+  const baseH = quarterTurn ? img.offsetWidth : img.offsetHeight;
+  const fitScale = quarterTurn ? Number(img.dataset?.rotatedFitScale) || 1 : 1;
+  const effScale = scale * fitScale;
   return {
-    x: Math.max(0, (img.offsetWidth * scale - pane.clientWidth) / 2),
-    y: Math.max(0, (img.offsetHeight * scale - pane.clientHeight) / 2),
+    x: Math.max(0, (baseW * effScale - pane.clientWidth) / 2),
+    y: Math.max(0, (baseH * effScale - pane.clientHeight) / 2),
   };
 }
 

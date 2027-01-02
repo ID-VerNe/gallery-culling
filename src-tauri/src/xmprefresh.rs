@@ -1198,6 +1198,7 @@ mod tests {
             has_acr: false,
             retouched: false,
             exif: None,
+            orientation: None,
             relative_dir: None,
         }
     }

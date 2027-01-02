@@ -75,6 +75,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   albumCount,
   onExitAlbum,
   onImportLrcat,
+  rejectedCount,
+  onOpenTrashModal,
 }) => (
   <header
     aria-label="Gallery Culling 应用工具栏"
@@ -152,6 +154,8 @@ export const TopBar: React.FC<TopBarProps> = ({
       albumCount={albumCount}
       onExitAlbum={onExitAlbum}
       onImportLrcat={onImportLrcat}
+      rejectedCount={rejectedCount}
+      onOpenTrashModal={onOpenTrashModal}
     />
   </header>
 );

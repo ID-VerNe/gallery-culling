@@ -1018,6 +1018,11 @@ fn assemble_group(
         Some(rel_dir.to_string())
     };
 
+    let orientation = xmp_meta
+        .as_ref()
+        .and_then(|m| m.orientation)
+        .or_else(|| exif.as_ref().and_then(|e| e.orientation));
+
     Some(PhotoGroupInfo {
         id,
         base_name,
@@ -1035,6 +1040,7 @@ fn assemble_group(
         has_acr: group_has_acr,
         retouched,
         exif,
+        orientation,
         relative_dir,
     })
 }
@@ -1824,6 +1830,7 @@ mod tests {
                 temperature: Some(8.0),
                 tint: Some(-3.0),
                 contrast: Some(12.0),
+                orientation: None,
             },
         )
         .expect("写入调色侧边栏应成功");

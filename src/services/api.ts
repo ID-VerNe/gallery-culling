@@ -24,10 +24,13 @@ import type {
   LrcatReadResult,
   LensPreset,
   MaskAdjustments,
+  OrientationUpdateItem,
   RenderFormat,
+  SetOrientationResult,
   ToneAdjustments,
   ToneState,
   ToneWriteReport,
+  TrashOutcome,
   WatermarkOptions,
   XmpConflictChoice,
   XmpRefreshReport,
@@ -209,11 +212,22 @@ export const api = {
   },
 
   /**
-   * Move photos to OS Recycle Bin
+   * Move photos (and matching .xmp/.acr sidecars) to OS Recycle Bin
    */
-  trashPhotos: async (filePaths: string[]): Promise<number> => {
-    return await invoke<number>('trash_photos_cmd', {
+  trashPhotos: async (filePaths: string[]): Promise<TrashOutcome> => {
+    return await invoke<TrashOutcome>('trash_photos_cmd', {
       filePaths,
+    });
+  },
+
+  /**
+   * Persist non-destructive tiff:Orientation (1..=8) to XMP sidecars for one or more photos
+   */
+  setPhotoOrientation: async (
+    items: OrientationUpdateItem[],
+  ): Promise<SetOrientationResult> => {
+    return await invoke<SetOrientationResult>('set_photo_orientation_cmd', {
+      items,
     });
   },
 
