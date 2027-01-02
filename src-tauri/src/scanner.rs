@@ -26,8 +26,7 @@ use crate::models::{
 };
 use crate::pathutil::normalize_dir_str;
 use crate::xmp::{
-    flag_from_xmp, get_xmp_path, legacy_flag_from_label, read_xmp_full, XmpMetadata,
-    ACR_SIDECAR_EXTENSION,
+    flag_from_xmp, get_xmp_path, legacy_flag_from_label, XmpMetadata, ACR_SIDECAR_EXTENSION,
 };
 
 /// 递归扫描最大子目录深度（根层为 0，最多下钻 8 层）。

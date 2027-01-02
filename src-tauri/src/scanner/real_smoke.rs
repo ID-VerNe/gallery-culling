@@ -12,6 +12,7 @@
 //! `GALLERY_REAL_ALBUM_DIR` 为可选的整本相册**只读**扫描（绝不写 `.gallerycull.json`）。
 
 use super::*;
+use crate::xmp::read_xmp_full;
 use std::time::Instant;
 
 /// 真实相册冒烟：用**真实相机 RAW**（不是合成占位文件）验证
