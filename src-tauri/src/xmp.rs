@@ -41,6 +41,7 @@ pub fn get_xmp_path(image_path: &Path) -> PathBuf {
 pub(crate) const ACR_SIDECAR_EXTENSION: &str = "acr";
 
 /// 宿主路径旁的同名 `.xmp` 侧边栏是否存在。
+#[allow(dead_code)]
 pub(crate) fn xmp_sidecar_exists(image_path: &Path) -> bool {
     image_path.with_extension("xmp").exists()
 }
@@ -49,6 +50,7 @@ pub(crate) fn xmp_sidecar_exists(image_path: &Path) -> bool {
 ///
 /// `.acr` 只属于非 RAW 宿主（JPG/TIFF 等）；RAW 不认 `.acr`，调用方必须先按
 /// 扩展名判宿主类型，RAW 旁误放的 `.acr` 不得当成有效旁车（issue #206）。
+#[allow(dead_code)]
 pub(crate) fn acr_sidecar_exists(image_path: &Path) -> bool {
     image_path.with_extension(ACR_SIDECAR_EXTENSION).exists()
 }
@@ -57,6 +59,7 @@ pub(crate) fn acr_sidecar_exists(image_path: &Path) -> bool {
 ///
 /// 宿主类型由调用方按扩展名给出：RAW 宿主只认 `.xmp`；非 RAW 宿主认 `.xmp` 与
 /// `.acr`（issue #206）。命名规则只在这里写一遍。
+#[allow(dead_code)]
 pub(crate) fn check_sidecar_exists(image_path: &Path, is_raw: bool) -> bool {
     xmp_sidecar_exists(image_path) || (!is_raw && acr_sidecar_exists(image_path))
 }
