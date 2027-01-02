@@ -11,7 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
-import { PhotoGroupInfo, ToneAdjustments, LumenStatus, PairSourceMode } from '../types';
+import { PhotoGroupInfo, ToneAdjustments, LumenStatus, PairSourceMode, LoupeOverlayMode } from '../types';
 import { getToneFilterString } from '../utils/autoTone';
 import { useViewportImage, type ViewportImage } from '../hooks/useViewportImage';
 import { useDualZoomPan } from '../hooks/useDualZoomPan';
@@ -64,6 +64,8 @@ interface SplitCompareViewportProps {
   ) => void;
   /** 集合级空状态（未加载/筛空/搜空/组合为空时整幅呈现，保留有图时的窗格占位）。 */
   emptyState?: ViewportEmptyState;
+  /** 信息浮层档位（off / compact / detailed），双窗格同步响应 `I` 键循环。 */
+  loupeOverlayMode?: LoupeOverlayMode;
 }
 
 /** 窗格级 LUMEN 渲染宽边（与单图视图一致）。 */
@@ -91,6 +93,7 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
   pairSourceMode = 'jpg',
   onPhotoContextMenu,
   emptyState,
+  loupeOverlayMode = 'compact',
 }) => {
   // 缩放/平移机器（联动/独立、绝对系拖拽、命中光标缩放、夹紧、分栏换图复位/锁定缩放）。
   // 分栏传入 [leftId, rightId]：推进未钉住候选图时绝不冲掉已钉住基准栏的缩放与平移。
@@ -376,16 +379,26 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
                   {group.relativeDir}
                 </span>
               )}
-              {group.exif && (
-                <span className="text-[11px] text-white/70 font-mono tabular-nums shrink-0">
+              {loupeOverlayMode !== 'off' && group.exif && (
+                <span
+                  data-testid={`split-exif-${pane}`}
+                  data-overlay-mode={loupeOverlayMode}
+                  className="text-[11px] text-white/70 font-mono tabular-nums shrink-0"
+                >
                   {[
+                    loupeOverlayMode === 'detailed'
+                      ? group.exif.cameraModel || group.exif.cameraMake
+                      : null,
+                    loupeOverlayMode === 'detailed' ? group.exif.lensModel : null,
                     group.exif.focalLength,
                     group.exif.aperture,
                     group.exif.shutterSpeed,
                     group.exif.iso ? `ISO${group.exif.iso}` : null,
+                    loupeOverlayMode === 'detailed' ? group.exif.exposureBias : null,
+                    loupeOverlayMode === 'detailed' ? group.exif.dateTime : null,
                   ]
                     .filter(Boolean)
-                    .join(' ')}
+                    .join(' · ')}
                 </span>
               )}
             </div>

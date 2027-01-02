@@ -6,7 +6,7 @@ import {
   Sparkles,
   Sliders,
 } from 'lucide-react';
-import { PhotoGroupInfo, ToneAdjustments, LumenStatus, PairSourceMode } from '../types';
+import { PhotoGroupInfo, ToneAdjustments, LumenStatus, PairSourceMode, LoupeOverlayMode } from '../types';
 import { api } from '../services/api';
 import { DEFAULT_TONE, getToneFilterString, toneEquals } from '../utils/autoTone';
 import { useViewportImage } from '../hooks/useViewportImage';
@@ -48,6 +48,8 @@ interface BeforeAfterViewportProps {
   pairSourceMode?: PairSourceMode;
   /** 视口右键 / 键盘上下文菜单回调。 */
   onPhotoContextMenu?: (point: ContextMenuPoint, group: PhotoGroupInfo) => void;
+  /** 信息浮层档位（off / compact / detailed），由宿主 `I` 键循环控制。 */
+  loupeOverlayMode?: LoupeOverlayMode;
 }
 
 const LUMEN_PANE_WIDTH = 1600;
@@ -69,6 +71,7 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
   onHistogramSourceChange,
   pairSourceMode = 'jpg',
   onPhotoContextMenu,
+  loupeOverlayMode = 'compact',
   emptyState = {
     title: '未加载照片',
     description: '请选择存放 JPG 的文件夹用于浏览与选片；RAW 文件夹可选。',
@@ -423,7 +426,12 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
             </div>
 
             {/* V-07：与 Preview 视口对齐的 EXIF 胶囊（行内模式参与弹性排版）。 */}
-            <ExifCapsule exif={group.exif} relativeDir={group.relativeDir} inline />
+            <ExifCapsule
+              exif={group.exif}
+              relativeDir={group.relativeDir}
+              mode={loupeOverlayMode}
+              inline
+            />
           </div>
         </div>
 

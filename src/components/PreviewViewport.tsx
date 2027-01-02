@@ -1,7 +1,7 @@
 import React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Lock, Sparkles, Wand2 } from 'lucide-react';
-import { PhotoGroupInfo, RecentFolderEntry, ToneAdjustments, LumenStatus, PairSourceMode } from '../types';
+import { PhotoGroupInfo, RecentFolderEntry, ToneAdjustments, LumenStatus, PairSourceMode, LoupeOverlayMode } from '../types';
 import { getToneFilterString } from '../utils/autoTone';
 import { isFitScale } from '../utils/viewportZoom';
 import type { ZoomPoint } from '../utils/zoom';
@@ -79,6 +79,8 @@ interface PreviewViewportProps {
   onActiveSourceChange?: (source: PairSourceMode | null) => void;
   /** 视口右键 / 键盘上下文菜单回调。 */
   onPhotoContextMenu?: (point: ContextMenuPoint, group: PhotoGroupInfo) => void;
+  /** 信息浮层档位（off / compact / detailed），由宿主 `I` 键循环控制。 */
+  loupeOverlayMode?: LoupeOverlayMode;
 }
 
 export type ViewportEmptyStateKind =
@@ -122,6 +124,7 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
   pairSourceMode = 'jpg',
   onActiveSourceChange,
   onPhotoContextMenu,
+  loupeOverlayMode = 'compact',
   emptyState = {
     title: '未加载照片',
     description: '请选择存放 JPG 的文件夹用于浏览与选片；RAW 文件夹可选。',
@@ -662,7 +665,11 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
         </div>
       )}
 
-      <ExifCapsule exif={group.exif} relativeDir={group.relativeDir} />
+      <ExifCapsule
+        exif={group.exif}
+        relativeDir={group.relativeDir}
+        mode={loupeOverlayMode}
+      />
 
       {/* Navigation Overlay Buttons — opaque enough to read over any photo */}
       <button

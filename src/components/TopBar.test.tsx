@@ -1,28 +1,17 @@
 /**
- * 顶部筛选下拉的「每档数量」（M-14）。
- *
- * 两条契约：传了 `filterCounts` 时计数必须挂在对应档位上；**没传时优雅降级**
- * （只显示文案、不显示 `(0)`、不崩溃）—— 这让 TopBar 能在宿主尚未接线时
- * 独立编译与测试。
+ * TopBar：目录识别标记 + 顶部筛选栏切换按钮（含激活计数与一键重置）。
  */
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { TopBar } from './TopBar';
-import { countByFilter } from '../utils/filterMatch';
-import { makeGroup } from '../test/factories';
-import type { FilterMode } from '../types';
 
-const GROUPS = [
-  makeGroup('a', { rating: 3, flag: 'pick', jpg: undefined }),
-  makeGroup('b', { flag: 'reject', jpg: undefined }),
-  makeGroup('c', { jpg: undefined }),
-  makeGroup('d', { rating: 5, jpg: undefined }),
-];
-
-function renderTopBar(
-  filterCounts?: Record<FilterMode, number>,
-  folderDetection?: import('../types').FolderProbe | null,
-) {
+function renderTopBar(options?: {
+  filterBarOpen?: boolean;
+  onToggleFilterBar?: () => void;
+  activeFilterCount?: number;
+  onResetFilters?: () => void;
+  folderDetection?: import('../types').FolderProbe | null;
+}) {
   return render(
     <TopBar
       jpgFolder="D:/shoot/JPG"
@@ -33,12 +22,13 @@ function renderTopBar(
       onBrowseJpg={vi.fn()}
       onBrowseRaw={vi.fn()}
       onBrowseAuto={vi.fn()}
-      folderDetection={folderDetection}
+      folderDetection={options?.folderDetection}
       onScan={vi.fn()}
       isLoading={false}
-      filterMode="all"
-      onFilterChange={vi.fn()}
-      filterCounts={filterCounts}
+      filterBarOpen={options?.filterBarOpen ?? false}
+      onToggleFilterBar={options?.onToggleFilterBar ?? vi.fn()}
+      activeFilterCount={options?.activeFilterCount ?? 0}
+      onResetFilters={options?.onResetFilters}
       sortOrder="time_filename"
       onSortChange={vi.fn()}
       viewMode="single"
@@ -49,18 +39,15 @@ function renderTopBar(
   );
 }
 
-const filterOptionTexts = () => {
-  const select = screen.getByLabelText('照片筛选过滤') as HTMLSelectElement;
-  return Array.from(select.options).map((o) => o.textContent ?? '');
-};
-
 describe('TopBar —— #66 单目录自动识别标记', () => {
   it('混合目录把 JPG / RAW 两侧计数画在顶栏', () => {
-    renderTopBar(undefined, {
-      mode: 'mixed',
-      jpgCount: 12,
-      rawCount: 4,
-      subdirCount: 0,
+    renderTopBar({
+      folderDetection: {
+        mode: 'mixed',
+        jpgCount: 12,
+        rawCount: 4,
+        subdirCount: 0,
+      },
     });
 
     expect(screen.getByTestId('topbar-folder-detection')).toHaveTextContent(
@@ -69,11 +56,13 @@ describe('TopBar —— #66 单目录自动识别标记', () => {
   });
 
   it('空目录文案说明「路径未改动」而不是假装识别成功', () => {
-    renderTopBar(undefined, {
-      mode: 'empty',
-      jpgCount: 0,
-      rawCount: 0,
-      subdirCount: 3,
+    renderTopBar({
+      folderDetection: {
+        mode: 'empty',
+        jpgCount: 0,
+        rawCount: 0,
+        subdirCount: 3,
+      },
     });
 
     expect(screen.getByTestId('topbar-folder-detection')).toHaveTextContent(
@@ -82,42 +71,41 @@ describe('TopBar —— #66 单目录自动识别标记', () => {
   });
 
   it('没有识别结果时不渲染标记（手动填路径不应挂着自动识别的牌子）', () => {
-    renderTopBar(undefined, null);
+    renderTopBar({ folderDetection: null });
     expect(screen.queryByTestId('topbar-folder-detection')).toBeNull();
   });
 });
 
-describe('TopBar —— 筛选每档数量', () => {
-  it('传入 filterCounts 时每档都带 (N)，且与 countByFilter 一致', () => {
-    renderTopBar(countByFilter(GROUPS));
+describe('TopBar —— 筛选栏切换按钮与激活计数', () => {
+  it('无激活筛选时不显示计数徽标和重置按钮', () => {
+    const onToggle = vi.fn();
+    renderTopBar({ filterBarOpen: false, onToggleFilterBar: onToggle, activeFilterCount: 0 });
 
-    const texts = filterOptionTexts();
-    expect(texts).toContain('全部照片 (4)');
-    expect(texts).toContain('仅已保留 (Pick) (1)');
-    expect(texts).toContain('已淘汰 (Reject) (1)');
-    expect(texts).toContain('未标记 (1)');
-    expect(texts).toContain('★3 星以上 (2)');
-    expect(texts).toContain('★5 星精选 (1)');
+    const btn = screen.getByRole('button', { name: '切换筛选栏' });
+    expect(btn).toHaveAttribute('aria-pressed', 'false');
+    expect(btn).toHaveAttribute('aria-expanded', 'false');
+    expect(btn).toHaveAttribute('aria-keyshortcuts', '\\');
+    expect(screen.queryByTestId('filter-active-count')).toBeNull();
+    expect(screen.queryByTestId('toolbar-filter-reset')).toBeNull();
+
+    fireEvent.click(btn);
+    expect(onToggle).toHaveBeenCalledTimes(1);
   });
 
-  it('计数为 0 也如实显示（空档提示用户别白跑一趟）', () => {
-    // 没有任何「未标记」照片
-    const groups = GROUPS.filter((g) => !(g.flag === 'none' && g.rating === 0));
-    renderTopBar(countByFilter(groups));
-    expect(filterOptionTexts()).toContain('未标记 (0)');
-  });
+  it('存在激活筛选时显示维度计数徽标与一键重置按钮', () => {
+    const onReset = vi.fn();
+    renderTopBar({
+      filterBarOpen: true,
+      activeFilterCount: 3,
+      onResetFilters: onReset,
+    });
 
-  it('未传 filterCounts 时优雅降级：只显示档位文案，无 (N)', () => {
-    renderTopBar(undefined);
-    const texts = filterOptionTexts();
-    expect(texts).toContain('全部照片');
-    expect(texts).toContain('★5 星精选');
-    // 关键：不能出现 `(0)` 这种「假信息」占位
-    expect(texts.some((t) => /\(\d+\)/.test(t))).toBe(false);
-  });
+    const toggle = screen.getByRole('button', { name: '切换筛选栏' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('filter-active-count')).toHaveTextContent('3');
 
-  it('筛选下拉始终可访问（有可读的 aria-label）', () => {
-    renderTopBar(undefined);
-    expect(screen.getByLabelText('照片筛选过滤')).toBeInTheDocument();
+    const resetBtn = screen.getByRole('button', { name: '重置全部筛选' });
+    fireEvent.click(resetBtn);
+    expect(onReset).toHaveBeenCalledTimes(1);
   });
 });

@@ -182,8 +182,8 @@ describe('键位目录（issue #51 / #61）', () => {
     expect(lrBarKeys).toEqual(['1 ~ 5', 'P', 'X', '6 ~ 9', 'T', '\\（按住）']);
   });
 
-  it('SEARCH_SYNTAX_GROUP 独立存放 15 条筛选语法，不混入 SHORTCUT_GROUPS，且 findShortcut 仍向后兼容', () => {
-    expect(SEARCH_SYNTAX_GROUP.items).toHaveLength(15);
+  it('SEARCH_SYNTAX_GROUP 独立存放 16 条筛选语法，不混入 SHORTCUT_GROUPS，且 findShortcut 仍向后兼容', () => {
+    expect(SEARCH_SYNTAX_GROUP.items).toHaveLength(16);
     expect(SHORTCUT_GROUPS.some((group) => group.title === SEARCH_SYNTAX_GROUP.title)).toBe(false);
     expect(
       getShortcutGroups('lightroom_classic').some((group) => group.title === SEARCH_SYNTAX_GROUP.title),

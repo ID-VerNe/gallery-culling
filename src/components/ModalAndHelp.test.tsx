@@ -301,7 +301,7 @@ describe('ShortcutHelpModal —— F1/? 关闭、方案切换器与双标签页'
     fireEvent.keyDown(shortcutsTab, { key: 'ArrowRight' });
     expect(syntaxTab).toHaveAttribute('aria-selected', 'true');
     expect(syntaxTab).toHaveFocus();
-    expect(screen.getByText('共 15 项')).toBeTruthy();
+    expect(screen.getByText('共 16 项')).toBeTruthy();
     expect(screen.getByText('rating>=3')).toBeTruthy();
 
     // Search shows per-tab match counts

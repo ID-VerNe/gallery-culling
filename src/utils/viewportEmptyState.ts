@@ -13,6 +13,8 @@ export interface SelectViewportEmptyStateInput {
   filteredCount: number;
   visibleCount?: number;
   filterMode?: FilterMode;
+  /** 顶部 Library Filter Bar 是否有激活的视觉筛选条件。 */
+  hasActiveFilter?: boolean;
   gridSearch?: string;
   onBrowseAuto: () => void;
   onShowAll: () => void;
@@ -42,9 +44,11 @@ export function selectViewportEmptyState(
 
   const visibleCount = input.visibleCount ?? input.filteredCount;
   const hasFilter =
-    input.filterMode !== undefined
-      ? input.filterMode !== 'all'
-      : input.filteredCount === 0;
+    input.hasActiveFilter !== undefined
+      ? input.hasActiveFilter
+      : input.filterMode !== undefined
+        ? input.filterMode !== 'all'
+        : input.filteredCount === 0;
   const hasSearch = (input.gridSearch ?? '').trim().length > 0;
 
   if (visibleCount === 0) {

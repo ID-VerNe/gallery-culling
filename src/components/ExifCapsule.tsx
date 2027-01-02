@@ -12,21 +12,45 @@
  */
 import React from 'react';
 import { Folder } from 'lucide-react';
-import type { ExifData } from '../types';
+import type { ExifData, LoupeOverlayMode } from '../types';
 
 export const ExifCapsule: React.FC<{
   exif: ExifData | undefined;
   relativeDir?: string;
   /** 为 true 时移除 absolute top-3 right-3，作为 flex 行内子项参与防碰撞排版。 */
   inline?: boolean;
-}> = ({ exif, relativeDir, inline = false }) => {
+  /** 信息浮层档位：off 隐藏 / compact 精简（默认） / detailed 详细。 */
+  mode?: LoupeOverlayMode;
+}> = ({ exif, relativeDir, inline = false, mode = 'compact' }) => {
+  if (mode === 'off') return null;
   if (!exif && !relativeDir) return null;
+
+  const isDetailed = mode === 'detailed';
+  const dimensions =
+    exif?.pixelWidth && exif?.pixelHeight
+      ? `${exif.pixelWidth} × ${exif.pixelHeight}`
+      : null;
+  const detailedMeta = isDetailed && exif
+    ? [
+        exif.exposureProgram,
+        exif.meteringMode,
+        exif.whiteBalance,
+        exif.flash,
+        exif.focalLength35mm ? `35mm: ${exif.focalLength35mm}` : null,
+        exif.colorSpace,
+        dimensions,
+      ].filter((v): v is string => Boolean(v))
+    : [];
 
   return (
     <div
+      data-testid="exif-capsule"
+      data-overlay-mode={mode}
       className={`${
         inline ? 'min-w-0 ' : 'absolute top-3 right-3 '
-      }bg-background-base/85 backdrop-blur-lg px-3.5 py-2.5 rounded-md text-xs text-white/85 flex flex-col gap-1 border border-border-default pointer-events-auto select-text max-w-[16rem]`}
+      }bg-background-base/85 backdrop-blur-lg px-3.5 py-2.5 rounded-md text-xs text-white/85 flex flex-col gap-1 border border-border-default pointer-events-auto select-text ${
+        isDetailed ? 'max-w-[20rem]' : 'max-w-[16rem]'
+      }`}
     >
       {exif && (
         <>
@@ -41,10 +65,21 @@ export const ExifCapsule: React.FC<{
             {exif.aperture && <span>{exif.aperture}</span>}
             {exif.shutterSpeed && <span>{exif.shutterSpeed}</span>}
             {exif.iso && <span>ISO{exif.iso}</span>}
+            {isDetailed && exif.exposureBias && <span>{exif.exposureBias}</span>}
           </div>
           {exif.dateTime && (
             <div className="text-[10px] text-white/70 font-mono tabular-nums mt-0.5">
               {exif.dateTime}
+            </div>
+          )}
+          {detailedMeta.length > 0 && (
+            <div
+              data-testid="exif-capsule-details"
+              className="mt-1 pt-1.5 border-t border-border-default flex flex-wrap gap-x-2 gap-y-0.5 text-[10px] text-white/70 font-mono tabular-nums"
+            >
+              {detailedMeta.map((item, idx) => (
+                <span key={`${idx}-${item}`}>{item}</span>
+              ))}
             </div>
           )}
         </>
