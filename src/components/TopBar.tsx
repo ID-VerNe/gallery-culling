@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React from 'react';
 import { SourceRow, type SourceRowProps } from './SourceRow';
 import { ToolbarRow, type ToolbarRowProps } from './ToolbarRow';
 
@@ -65,39 +65,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   albumCount,
   onExitAlbum,
   onImportLrcat,
-}) => {
-  const headerRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    const el = headerRef.current;
-    if (!el) return;
-
-    const syncHeight = () => {
-      const height = Math.round(el.getBoundingClientRect().height);
-      if (height > 0) {
-        document.documentElement.style.setProperty('--topbar-height', `${height}px`);
-      }
-    };
-
-    syncHeight();
-
-    if (typeof ResizeObserver === 'undefined') {
-      return () => {
-        document.documentElement.style.removeProperty('--topbar-height');
-      };
-    }
-
-    const observer = new ResizeObserver(syncHeight);
-    observer.observe(el);
-    return () => {
-      observer.disconnect();
-      document.documentElement.style.removeProperty('--topbar-height');
-    };
-  }, []);
-
-  return (
+}) => (
   <header
-    ref={headerRef}
     aria-label="Gallery Culling 应用工具栏"
     className="relative z-30 bg-background-base/80 backdrop-blur-md border-b border-border-default flex flex-col gap-1 px-3 py-1.5 shrink-0 text-xs"
   >
@@ -165,5 +134,4 @@ export const TopBar: React.FC<TopBarProps> = ({
       onImportLrcat={onImportLrcat}
     />
   </header>
-  );
-};
+);
