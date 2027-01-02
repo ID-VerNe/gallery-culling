@@ -103,6 +103,8 @@ interface KeyboardShortcutsProps {
    * 带修饰键的按键直接 return，晚一步就永远收不到。
    */
   onOpenExport?: () => void;
+  /** 打开原地批量重命名弹窗，绑定 `F2` 或 `Ctrl/Cmd+M`。 */
+  onOpenBatchRename?: () => void;
   /**
    * 多步撤销（FR-04），绑定 `Ctrl/Cmd+Z`。
    *
@@ -307,6 +309,20 @@ export function useKeyboardShortcuts(props: KeyboardShortcutsProps) {
         return;
       }
 
+      // 5.8 原地批量重命名：Ctrl/Cmd+M（不抢占输入框）。
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        (e.key === 'm' || e.key === 'M')
+      ) {
+        if (p.onOpenBatchRename) {
+          e.preventDefault();
+          p.onOpenBatchRename();
+        }
+        return;
+      }
+
       // 6 组合键让路（Ctrl+X/Ctrl+P 等不再误触评级/旗标并写盘）；Ctrl/Cmd+F 显式豁免。
       if ((e.ctrlKey || e.metaKey || e.altKey) && e.key !== 'f') return;
 
@@ -376,6 +392,15 @@ export function useKeyboardShortcuts(props: KeyboardShortcutsProps) {
         if (p.onOpenShortcutHelp) {
           e.preventDefault();
           p.onOpenShortcutHelp();
+        }
+        return;
+      }
+
+      // 6.8.5 F2 打开原地批量重命名。
+      if (e.key === 'F2' && !e.shiftKey) {
+        if (p.onOpenBatchRename) {
+          e.preventDefault();
+          p.onOpenBatchRename();
         }
         return;
       }

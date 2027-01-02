@@ -6,9 +6,11 @@
 //! 不需要在导入路径上再实现一遍）。
 
 use serde::Serialize;
+use tauri::State;
 
-use super::blocking;
+use super::{blocking, AppState};
 use crate::lrcat::{self, LrcatPhoto};
+use crate::models::XmpColorLabelSet;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,22 +25,36 @@ pub struct LrcatReadResult {
 
 #[tauri::command]
 pub async fn read_lrcat_cmd(
+    state: State<'_, AppState>,
     path: String,
     folders: Vec<String>,
 ) -> Result<LrcatReadResult, String> {
+    let db = state.db.clone();
     blocking("读取 Lightroom 目录任务异常", move || {
-        read_lrcat_impl(&path, &folders)
+        let label_set = db
+            .load_settings()
+            .map(|s| s.xmp_interop.color_labels)
+            .unwrap_or_default();
+        read_lrcat_impl_with_labels(&path, &folders, &label_set)
     })
     .await
 }
 
 pub(crate) fn read_lrcat_impl(path: &str, folders: &[String]) -> Result<LrcatReadResult, String> {
+    read_lrcat_impl_with_labels(path, folders, &XmpColorLabelSet::default())
+}
+
+pub(crate) fn read_lrcat_impl_with_labels(
+    path: &str,
+    folders: &[String],
+    label_set: &XmpColorLabelSet,
+) -> Result<LrcatReadResult, String> {
     // 校验放在 `_impl` 而不是命令外壳：外壳只是 tokio 包装，测试与将来的
     // 批量入口都走这里，校验留在外壳里等于「只有从 IPC 进来才检查」。
     if path.trim().is_empty() {
         return Err("未指定 Lightroom 目录".to_string());
     }
-    let got = lrcat::read_catalog(std::path::Path::new(path), folders)?;
+    let got = lrcat::read_catalog_with_labels(std::path::Path::new(path), folders, label_set)?;
     Ok(LrcatReadResult {
         catalog: path.to_string(),
         photos: got.photos,

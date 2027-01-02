@@ -12,6 +12,11 @@ import { normalizeExternalEditors } from './utils/externalEditors';
 import type { MovedFilesInfo } from './components/BatchExportModal';
 import type { AlbumSaveScope } from './components/AlbumDialog';
 import { applyBatchMetadataUpdate } from './utils/batchMetadataUpdate';
+import {
+  applyBatchRenameGroups,
+  remapGroupId,
+  remapSelectedIds,
+} from './utils/batchRenameUpdate';
 
 const BeforeAfterViewport = lazy(() =>
   import('./components/BeforeAfterViewport').then((m) => ({ default: m.BeforeAfterViewport })),
@@ -51,6 +56,9 @@ const AlbumDialog = lazy(() =>
 );
 const LrcatDialog = lazy(() =>
   import('./components/LrcatDialog').then((m) => ({ default: m.LrcatDialog })),
+);
+const BatchRenameModal = lazy(() =>
+  import('./components/BatchRenameModal').then((m) => ({ default: m.BatchRenameModal })),
 );
 
 /**
@@ -102,6 +110,8 @@ import {
 } from './utils/previewZoomStore';
 import { selectViewportEmptyState } from './utils/viewportEmptyState';
 import {
+  BatchRenameResult,
+  IptcPatch,
   LoupeOverlayMode,
   LumenEngineStatus,
   PairSourceMode,
@@ -188,10 +198,11 @@ function AppShell() {
     restoreSkipped,
   } = useAutoUpdate();
 
-  // 模态框开关（导出 / 设置 / 元数据 / 快捷键帮助）。
+  // 模态框开关（导出 / 设置 / 元数据 / 批量重命名 / 快捷键帮助）。
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isMetadataOpen, setIsMetadataOpen] = useState(false);
+  const [isBatchRenameOpen, setIsBatchRenameOpen] = useState(false);
   const [isShortcutHelpOpen, setIsShortcutHelpOpen] = useState(false);
 
   const collection = useCollection();
@@ -1287,20 +1298,40 @@ function AppShell() {
     hasScanned: !album.path && jpgFolder !== '' && isSameDir(scannedFolder, jpgFolder),
   });
 
-  // Metadata batch updated handler
+  // Metadata batch updated handler (EXIF lens and/or IPTC metadata)
   const handleMetadataUpdated = useCallback(
     (
       targetIds: string[],
       lensModel: string,
       focalLength: string,
       aperture: string,
+      iptc?: IptcPatch,
     ) => {
       setGroups((prev) =>
-        applyBatchMetadataUpdate(prev, targetIds, lensModel, focalLength, aperture),
+        applyBatchMetadataUpdate(prev, targetIds, lensModel, focalLength, aperture, iptc),
       );
     },
     [],
   );
+
+  // Batch rename in-place state update (no rescan needed)
+  const handleBatchRenamed = useCallback(
+    (result: BatchRenameResult) => {
+      if (result.mappings.length === 0) return;
+      setGroups((prev) => applyBatchRenameGroups(prev, result));
+      setSelectedIds((prev) => remapSelectedIds(prev, result));
+      setPinnedId((prev) => remapGroupId(prev, result));
+      clearCullUndo();
+    },
+    [clearCullUndo, setPinnedId],
+  );
+
+  const batchRenameSelectedGroups = useMemo(() => {
+    if (visibleSelectedIds.size > 0) {
+      return visibleGroups.filter((g) => visibleSelectedIds.has(g.id));
+    }
+    return currentGroup ? [currentGroup] : [];
+  }, [visibleSelectedIds, visibleGroups, currentGroup]);
 
   // C3：切图/选片也走保护 —— 调色有未保存改动时先确认，避免切走即丢失。
   const guardedPrev = useCallback(
@@ -1469,6 +1500,7 @@ function AppShell() {
     // SH-03：空格在按钮/链接/role=option 聚焦时不再静默，给一条可感知反馈。
     onNotify: (message) => toast.info(message),
     onOpenMetadataModal: () => setIsMetadataOpen(true),
+    onOpenBatchRename: () => setIsBatchRenameOpen(true),
     onToggleBeforeAfter: external.toggleBeforeAfter,
     onToggleTonalPanel: handleToggleTonalPanelExclusive,
     onCycleLoupeOverlay: handleCycleLoupeOverlay,
@@ -1538,6 +1570,7 @@ function AppShell() {
   const trashModalMounted = useHasOpened(isTrashModalOpen);
   const settingsMounted = useHasOpened(isSettingsOpen);
   const metadataMounted = useHasOpened(isMetadataOpen);
+  const batchRenameMounted = useHasOpened(isBatchRenameOpen);
   const albumMounted = useHasOpened(isAlbumOpen);
   const lrcatMounted = useHasOpened(isLrcatOpen);
   const shortcutHelpMounted = useHasOpened(isShortcutHelpOpen);
@@ -2008,6 +2041,7 @@ function AppShell() {
                 : undefined
         }
         onEditMetadata={() => setIsMetadataOpen(true)}
+        onBatchRename={() => setIsBatchRenameOpen(true)}
         onOpenExternal={() => {
           if (!contextMenu) return;
           void external.openExternal({ targetGroups: contextMenu.targetGroups });
@@ -2086,7 +2120,7 @@ function AppShell() {
         </Suspense>
       )}
 
-      {/* Manual Lens Metadata Editor Modal */}
+      {/* Manual Lens & IPTC Metadata Editor Modal */}
       {metadataMounted && (
         <Suspense fallback={null}>
           <MetadataEditorModal
@@ -2096,6 +2130,21 @@ function AppShell() {
             filteredGroups={filteredGroups}
             allGroups={groups}
             onMetadataUpdated={handleMetadataUpdated}
+          />
+        </Suspense>
+      )}
+
+      {/* Transactional In-Place Batch Rename Modal */}
+      {batchRenameMounted && (
+        <Suspense fallback={null}>
+          <BatchRenameModal
+            isOpen={isBatchRenameOpen}
+            onClose={() => setIsBatchRenameOpen(false)}
+            selectedGroups={batchRenameSelectedGroups}
+            filteredGroups={filteredGroups}
+            allGroups={groups}
+            onRenamed={handleBatchRenamed}
+            onError={toast.error}
           />
         </Suspense>
       )}

@@ -113,6 +113,16 @@ export interface PhotoGroupInfo {
    */
   retouched: boolean;
   exif?: ExifData;
+  /** XMP/IPTC 关键词（dc:subject）。 */
+  keywords?: string[];
+  /** XMP/IPTC 说明/图注（dc:description）。 */
+  caption?: string;
+  /** XMP/IPTC 标题（photoshop:Headline）。 */
+  headline?: string;
+  /** XMP/IPTC 创作者（dc:creator）。 */
+  creator?: string;
+  /** XMP/IPTC 版权（dc:rights）。 */
+  copyright?: string;
   /** 生效方向（1..=8）：优先取 XMP `tiff:Orientation`，缺省回退内嵌 EXIF Orientation。 */
   orientation?: number;
   /** 递归扫描时的相对子目录路径（如 `"Day1/CardA"`）；根目录平铺扫描时缺省。 */
@@ -132,6 +142,75 @@ export interface ExternalEditorProfile {
   name: string;
   path: string;
   isDefault: boolean;
+}
+
+export type XmpLabelSetPreset = 'lightroom_en' | 'lightroom_zh_cn' | 'adobe_bridge' | 'custom';
+export type UrgencyReadPrecedence = 'xmp_label' | 'photoshop_urgency';
+export type PickHandoffMode = 'local_only' | 'xmp_keyword' | 'fallback_rating';
+
+export interface XmpColorLabelSet {
+  red: string;
+  yellow: string;
+  green: string;
+  blue: string;
+  purple: string;
+}
+
+export interface XmpInteropConfig {
+  labelSetPreset: XmpLabelSetPreset;
+  colorLabels: XmpColorLabelSet;
+  urgencyDualSync: boolean;
+  urgencyReadPrecedence: UrgencyReadPrecedence;
+  pickHandoffMode: PickHandoffMode;
+  pickHandoffKeyword: string;
+  pickHandoffRating: number;
+}
+
+export interface IptcTemplate {
+  id: string;
+  name: string;
+  keywords: string[];
+  caption: string;
+  headline: string;
+  creator: string;
+  copyright: string;
+}
+
+export type KeywordMergeMode = 'append' | 'replace';
+
+export interface IptcPatch {
+  keywords?: string[];
+  keywordMergeMode?: KeywordMergeMode;
+  caption?: string;
+  headline?: string;
+  creator?: string;
+  copyright?: string;
+}
+
+export interface RenameGroupRequest {
+  groupId: string;
+  oldBaseName: string;
+  newBaseName: string;
+  jpgPath?: string;
+  rawPath?: string;
+  editedPath?: string;
+}
+
+export interface RenamedGroupMapping {
+  oldGroupId: string;
+  newGroupId: string;
+  oldBaseName: string;
+  newBaseName: string;
+  jpgPath?: string | null;
+  rawPath?: string | null;
+  editedPath?: string | null;
+}
+
+export interface BatchRenameResult {
+  renamedGroups: number;
+  renamedFiles: number;
+  mappings: RenamedGroupMapping[];
+  canUndo: boolean;
 }
 
 export interface AppSettings {
@@ -163,6 +242,8 @@ export interface AppSettings {
   includeSubfolders?: boolean;
   /** 最近打开的文件夹历史（最多 10 条，按最近打开时间倒序）。 */
   recentFolders?: RecentFolderEntry[];
+  /** XMP 与 Lightroom/Photo Mechanic 互通配置（色标集、Urgency 双写、Pick 旗标交接）。 */
+  xmpInterop?: XmpInteropConfig;
 }
 
 /**

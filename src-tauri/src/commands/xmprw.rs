@@ -21,7 +21,9 @@ use crate::lumen;
 use crate::syncqueue::{Coalescer, Intent, IntentSink, Outcome};
 use crate::taskgate::Activity;
 use crate::xmp;
-use crate::xmp::{update_xmp_metadata_returning, write_xmp, XmpMetadata};
+use crate::xmp::{
+    update_xmp_metadata_with_iptc_returning, write_xmp_with_config, IptcPatch, XmpMetadata,
+};
 
 use super::{blocking, lumen_exe, AppState, ProgressThrottle};
 
@@ -51,7 +53,18 @@ impl IntentSink for DiskSink {
             // 色标是**整组状态**的一部分（与星级/旗标同进同退）：调用方每次都传
             // 当前值，`""` 表示这张照片现在没有色标。只传增量会让折叠后的意图
             // 丢掉被覆盖那次改动里的色标。
-            write_xmp(path, intent.rating, &intent.flag, Some(&intent.label))?;
+            let interop = self
+                .db
+                .load_settings()
+                .map(|s| s.xmp_interop)
+                .unwrap_or_default();
+            write_xmp_with_config(
+                path,
+                intent.rating,
+                &intent.flag,
+                Some(&intent.label),
+                &interop,
+            )?;
 
             // FR-08：写盘成功后立刻推进增量游标。
             //
@@ -125,9 +138,14 @@ fn submit_rating_flag(
     }
     cullstore::validate_flag(&flag)?;
     validate_rating_flag_pair(rating, &flag)?;
-    // 色标先归一（小写/别名 → Lightroom 的规范色名），非法值直接拒。
+    // 色标先归一（按当前设置的色标集归一到规范色名），非法值直接拒。
     // `None` 按"无色标"处理：命令契约是**整组状态**，不是增量补丁。
-    let label = xmp::validate_label(label.as_deref().unwrap_or(""))?.to_string();
+    let label_set = db
+        .load_settings()
+        .map(|s| s.xmp_interop.color_labels)
+        .unwrap_or_default();
+    let label =
+        xmp::validate_label_with_set(label.as_deref().unwrap_or(""), &label_set)?.to_string();
 
     // 先记意图（同步、极快），再交给合并队列。进程在这里被杀也不丢。
     db.enqueue_pending(
@@ -311,12 +329,40 @@ pub fn batch_update_metadata_inner(
     focal_length: Option<&str>,
     aperture: Option<&str>,
     cancel: &AtomicBool,
+    on_progress: impl FnMut(usize, usize, &str),
+) -> BatchMetadataResult {
+    batch_update_metadata_with_iptc_inner(
+        db,
+        file_paths,
+        lens_model,
+        focal_length,
+        aperture,
+        None,
+        cancel,
+        on_progress,
+    )
+}
+
+/// 批量写入镜头 EXIF 与可选 IPTC 元数据的核心实现。
+#[allow(clippy::too_many_arguments)]
+pub fn batch_update_metadata_with_iptc_inner(
+    db: &Database,
+    file_paths: Vec<String>,
+    lens_model: Option<&str>,
+    focal_length: Option<&str>,
+    aperture: Option<&str>,
+    iptc: Option<&IptcPatch>,
+    cancel: &AtomicBool,
     mut on_progress: impl FnMut(usize, usize, &str),
 ) -> BatchMetadataResult {
     let total = file_paths.len();
     let mut result = BatchMetadataResult::default();
     let mut cursors: Vec<XmpCursor> = Vec::new();
     let mut processed = 0usize;
+    let interop = db
+        .load_settings()
+        .map(|s| s.xmp_interop)
+        .unwrap_or_default();
 
     let sidecar_paths: Vec<String> = file_paths
         .iter()
@@ -348,7 +394,14 @@ pub fn batch_update_metadata_inner(
                 reason: "文件不存在".to_string(),
             });
         } else {
-            match update_xmp_metadata_returning(path, lens_model, focal_length, aperture) {
+            match update_xmp_metadata_with_iptc_returning(
+                path,
+                lens_model,
+                focal_length,
+                aperture,
+                iptc,
+                &interop,
+            ) {
                 Ok((xmp_path, meta)) => {
                     result.succeeded.push(file_path.clone());
                     if let Some(cursor) =
@@ -388,6 +441,7 @@ pub async fn batch_update_metadata_cmd(
     lens_model: Option<String>,
     focal_length: Option<String>,
     aperture: Option<String>,
+    iptc: Option<IptcPatch>,
 ) -> Result<BatchMetadataResult, String> {
     let _guard = state
         .tasks
@@ -400,12 +454,13 @@ pub async fn batch_update_metadata_cmd(
 
     blocking("批量更新元数据任务异常", move || {
         let mut throttle = ProgressThrottle::new();
-        let res = batch_update_metadata_inner(
+        let res = batch_update_metadata_with_iptc_inner(
             &db,
             file_paths,
             lens_model.as_deref(),
             focal_length.as_deref(),
             aperture.as_deref(),
+            iptc.as_ref(),
             &cancel,
             |processed, total, current| {
                 if throttle.should_emit("metadata", processed, total) {

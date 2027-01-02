@@ -1,3 +1,5 @@
+use crate::models::{XmpColorLabelSet, XmpInteropConfig};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,6 +34,201 @@ pub struct XmpMetadata {
     pub acr_edited: bool,
     /// 非破坏性方向覆写（`tiff:Orientation`，取值 1..=8）。
     pub orientation: Option<u32>,
+    /// Photo Mechanic 色标等级（`photoshop:Urgency`，1..=8；1-5 映射红/黄/绿/蓝/紫）。
+    pub urgency: Option<u8>,
+    /// IPTC 关键词（`dc:subject`）。
+    pub keywords: Vec<String>,
+    /// IPTC 说明/描述（`dc:description`）。
+    pub caption: Option<String>,
+    /// IPTC 标题（`photoshop:Headline`）。
+    pub headline: Option<String>,
+    /// IPTC 作者（`dc:creator`）。
+    pub creator: Option<String>,
+    /// IPTC 版权（`dc:rights`）。
+    pub copyright: Option<String>,
+}
+
+/// 批量关键词写入模式：追加去重或整体替换。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KeywordMergeMode {
+    Append,
+    Replace,
+}
+
+impl Default for KeywordMergeMode {
+    fn default() -> Self {
+        Self::Append
+    }
+}
+
+/// 批量 IPTC 元数据更新补丁：`None` 表示本次不修改该字段，`Some` 表示写入（空串/空数组表示清除）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IptcPatch {
+    pub keywords: Option<Vec<String>>,
+    #[serde(default)]
+    pub keyword_merge_mode: KeywordMergeMode,
+    pub caption: Option<String>,
+    pub headline: Option<String>,
+    pub creator: Option<String>,
+    pub copyright: Option<String>,
+}
+
+impl IptcPatch {
+    pub fn has_any(&self) -> bool {
+        self.keywords.is_some()
+            || self.caption.is_some()
+            || self.headline.is_some()
+            || self.creator.is_some()
+            || self.copyright.is_some()
+    }
+}
+
+/// 标记本次写入显式托管的扩展字段（未勾选/未触及的第三方块字段一律原样保留）。
+#[derive(Debug, Clone, Copy, Default)]
+struct ManagedFields {
+    urgency: bool,
+    keywords: bool,
+    caption: bool,
+    headline: bool,
+    creator: bool,
+    copyright: bool,
+}
+
+const DC_NS_URI: &str = "http://purl.org/dc/elements/1.1/";
+const PHOTOSHOP_NS_URI: &str = "http://ns.adobe.com/photoshop/1.0/";
+
+/// 内部规范色标 -> Photo Mechanic `photoshop:Urgency`（1..=5）。
+pub(crate) fn canonical_to_urgency(canonical: &str) -> Option<u8> {
+    match canonical.trim().to_ascii_lowercase().as_str() {
+        "red" => Some(1),
+        "yellow" => Some(2),
+        "green" => Some(3),
+        "blue" => Some(4),
+        "purple" => Some(5),
+        _ => None,
+    }
+}
+
+/// Photo Mechanic `photoshop:Urgency`（1..=5）-> 内部规范色标。
+pub(crate) fn urgency_to_canonical(urgency: u8) -> Option<&'static str> {
+    match urgency {
+        1 => Some("Red"),
+        2 => Some("Yellow"),
+        3 => Some("Green"),
+        4 => Some("Blue"),
+        5 => Some("Purple"),
+        _ => None,
+    }
+}
+
+fn resolve_label_with_config(
+    raw_label: &str,
+    urgency: Option<u8>,
+    config: &XmpInteropConfig,
+) -> String {
+    let from_label = config.color_labels.xmp_to_canonical(raw_label);
+    let from_urgency = if config.urgency_dual_sync {
+        urgency.and_then(urgency_to_canonical)
+    } else {
+        None
+    };
+
+    let resolved = if config.urgency_dual_sync
+        && config.urgency_read_precedence == "photoshop_urgency"
+    {
+        from_urgency.or(from_label)
+    } else {
+        from_label.or(from_urgency)
+    };
+
+    match resolved {
+        Some(canonical) => canonical.to_string(),
+        None => raw_label.trim().to_string(),
+    }
+}
+
+fn dedupe_keywords(items: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for item in items {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if seen.insert(trimmed.to_lowercase()) {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
+}
+
+/// 提取 `<tag>...</tag>` 内的 `<rdf:li ...>value</rdf:li>` 列表（用于 `dc:subject` / `dc:description` / `dc:creator` / `dc:rights`）。
+fn extract_rdf_list_items(content: &str, tag_name: &str) -> Vec<String> {
+    let open_prefix = format!("<{}", tag_name);
+    let close_tag = format!("</{}>", tag_name);
+    let Some(start) = content.find(&open_prefix) else {
+        return Vec::new();
+    };
+    let after_prefix = &content[start + open_prefix.len()..];
+    // 确保不是前缀误匹配（如 `<dc:subjectFoo>`）
+    let Some(next_char) = after_prefix.chars().next() else {
+        return Vec::new();
+    };
+    if !matches!(next_char, '>' | ' ' | '\t' | '\r' | '\n') {
+        return Vec::new();
+    }
+    let Some(gt_rel) = after_prefix.find('>') else {
+        return Vec::new();
+    };
+    let body_start = start + open_prefix.len() + gt_rel + 1;
+    let Some(close_rel) = content[body_start..].find(&close_tag) else {
+        return Vec::new();
+    };
+    let inner = &content[body_start..body_start + close_rel];
+
+    let mut out = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(li_rel) = inner[cursor..].find("<rdf:li") {
+        let li_start = cursor + li_rel;
+        let after_li = &inner[li_start + "<rdf:li".len()..];
+        let Some(li_gt) = after_li.find('>') else {
+            break;
+        };
+        let val_start = li_start + "<rdf:li".len() + li_gt + 1;
+        let Some(li_end_rel) = inner[val_start..].find("</rdf:li>") else {
+            break;
+        };
+        let raw_val = inner[val_start..val_start + li_end_rel].trim();
+        if !raw_val.is_empty() {
+            out.push(unescape_xml(raw_val));
+        }
+        cursor = val_start + li_end_rel + "</rdf:li>".len();
+    }
+    out
+}
+
+fn extract_rdf_alt_first(content: &str, tag_name: &str) -> Option<String> {
+    extract_rdf_list_items(content, tag_name)
+        .into_iter()
+        .next()
+        .or_else(|| extract_tag_value(content, tag_name))
+}
+
+fn extract_dc_creator(content: &str) -> Option<String> {
+    let items = extract_rdf_list_items(content, "dc:creator");
+    if !items.is_empty() {
+        Some(items.join(", "))
+    } else {
+        extract_tag_value(content, "dc:creator")
+    }
+}
+
+fn extract_urgency(content: &str) -> Option<u8> {
+    extract_tag_value(content, "photoshop:Urgency")
+        .and_then(|s| s.parse::<u8>().ok())
+        .filter(|v| (1..=8).contains(v))
 }
 
 /// Get the expected .xmp sidecar path for a given image file
@@ -212,8 +409,16 @@ fn extract_tag_value(content: &str, tag_name: &str) -> Option<String> {
     None
 }
 
-/// Read full metadata (rating, label, lens, focal length, aperture) from an existing XMP sidecar
+/// Read full metadata (rating, label, lens, focal length, aperture, urgency, IPTC) from an existing XMP sidecar
 pub fn read_xmp_full(xmp_path: &Path) -> Option<XmpMetadata> {
+    read_xmp_full_with_config(xmp_path, &XmpInteropConfig::default())
+}
+
+/// Read full metadata using the active XMP interoperability configuration (label set + urgency precedence).
+pub fn read_xmp_full_with_config(
+    xmp_path: &Path,
+    config: &XmpInteropConfig,
+) -> Option<XmpMetadata> {
     let content = fs::read_to_string(xmp_path).ok()?;
     let has_acr = has_acr_settings_block(&content);
 
@@ -231,11 +436,20 @@ pub fn read_xmp_full(xmp_path: &Path) -> Option<XmpMetadata> {
     // the old bare digit scan turned -1 into 1 star (silent data corruption).
     let (rejected, rating) = parse_rating(&content);
 
-    let label = extract_tag_value(&content, "xmp:Label").unwrap_or_default();
+    let raw_label = extract_tag_value(&content, "xmp:Label").unwrap_or_default();
+    let urgency = extract_urgency(&content);
+    let label = resolve_label_with_config(&raw_label, urgency, config);
+
     let lens_model = extract_tag_value(&content, "aux:LensModel")
         .or_else(|| extract_tag_value(&content, "aux:Lens"));
     let focal_length = extract_tag_value(&content, "exif:FocalLength");
     let aperture = extract_tag_value(&content, "exif:FNumber");
+
+    let keywords = dedupe_keywords(extract_rdf_list_items(&content, "dc:subject"));
+    let caption = extract_rdf_alt_first(&content, "dc:description");
+    let headline = extract_tag_value(&content, "photoshop:Headline");
+    let creator = extract_dc_creator(&content);
+    let copyright = extract_rdf_alt_first(&content, "dc:rights");
 
     let exposure = extract_f32(&content, "crs:Exposure2012");
     let highlights = extract_f32(&content, "crs:Highlights2012");
@@ -282,6 +496,12 @@ pub fn read_xmp_full(xmp_path: &Path) -> Option<XmpMetadata> {
         contrast,
         acr_edited,
         orientation,
+        urgency,
+        keywords,
+        caption,
+        headline,
+        creator,
+        copyright,
     })
 }
 
@@ -384,6 +604,7 @@ const FOREIGN_NS_PREFIXES: [&str; 8] = [
 ];
 
 /// Lightroom 约定的五色色标。大小写不敏感匹配，写出的永远是这里的大小写。
+#[allow(dead_code)]
 pub(crate) const LABEL_VALUES: [&str; 5] = ["Red", "Yellow", "Green", "Blue", "Purple"];
 
 /// 校验色标取值，返回规范写法。空串表示"无/清除"。
@@ -391,20 +612,24 @@ pub(crate) const LABEL_VALUES: [&str; 5] = ["Red", "Yellow", "Green", "Blue", "P
 /// 只认 Lightroom 的五个英文色名：写别的值 Lightroom 读不出来，等于把用户的
 /// 标记藏进一个没人认识的字符串里。前端快捷键与本函数共用这份清单。
 pub(crate) fn validate_label(label: &str) -> Result<&'static str, String> {
+    validate_label_with_set(label, &XmpColorLabelSet::default())
+}
+
+/// 按当前色标集校验并归一色标值到内部规范色名（`Red` / `Yellow` / `Green` / `Blue` / `Purple` / `""`）。
+pub(crate) fn validate_label_with_set(
+    label: &str,
+    label_set: &XmpColorLabelSet,
+) -> Result<&'static str, String> {
     let trimmed = label.trim();
     if trimmed.is_empty() {
         return Ok("");
     }
-    LABEL_VALUES
-        .iter()
-        .find(|v| v.eq_ignore_ascii_case(trimmed))
-        .copied()
-        .ok_or_else(|| {
-            format!(
-                "未知的色标值: {}（可选 Red / Yellow / Green / Blue / Purple，或空串清除）",
-                trimmed
-            )
-        })
+    label_set.xmp_to_canonical(trimmed).ok_or_else(|| {
+        format!(
+            "未知的色标值: {}（可选 Red / Yellow / Green / Blue / Purple 或当前色标集对应名称，或空串清除）",
+            trimmed
+        )
+    })
 }
 
 /// 一个 `rdf:Description` 开标签是否是 ACR 的 settings 块。
@@ -630,7 +855,244 @@ fn merge_acr_tone(existing: &str, meta: &XmpMetadata) -> Option<String> {
 /// - 块内同名旧元素先清后写，避免一处字段两处值。
 ///
 /// `write_label` 沿用写入层既有去重口径：本方块之外已有色标时不在主块再写一份。
-fn merge_acr_metadata(existing: &str, meta: &XmpMetadata, write_label: bool) -> Option<String> {
+/// 删除开标签里的某个属性（如 `photoshop:Urgency="1"`），找不到则原样返回。
+fn remove_attribute(open_tag: &str, name: &str) -> String {
+    let prefix = format!("{}=\"", name);
+    let Some(start) = open_tag.find(&prefix) else {
+        return open_tag.to_string();
+    };
+    let val_start = start + prefix.len();
+    let Some(end_rel) = open_tag[val_start..].find('"') else {
+        return open_tag.to_string();
+    };
+    let end = val_start + end_rel + 1;
+    // 同时清理属性前多余的空白/换行缩进
+    let mut cut_start = start;
+    while cut_start > 0 && matches!(open_tag.as_bytes()[cut_start - 1], b' ' | b'\t') {
+        cut_start -= 1;
+    }
+    if cut_start > 0 && open_tag.as_bytes()[cut_start - 1] == b'\n' {
+        cut_start -= 1;
+    }
+    format!("{}{}", &open_tag[..cut_start], &open_tag[end..])
+}
+
+/// 删除文档区间内指定的标签元素与属性（支持多行嵌套如 `<dc:subject>...</dc:subject>`）。
+fn strip_tags_in_slice(slice: &str, tags: &[&str]) -> String {
+    let mut out = slice.to_string();
+    for tag in tags {
+        let open_prefix = format!("<{}", tag);
+        let close_tag = format!("</{}>", tag);
+        loop {
+            let Some(start) = out.find(&open_prefix) else {
+                break;
+            };
+            let after = &out[start + open_prefix.len()..];
+            let valid_delim = after
+                .chars()
+                .next()
+                .is_some_and(|c| matches!(c, '>' | ' ' | '\t' | '\r' | '\n'));
+            if !valid_delim {
+                break;
+            }
+            let Some(close_rel) = out[start..].find(&close_tag) else {
+                break;
+            };
+            let mut end = start + close_rel + close_tag.len();
+            if out[end..].starts_with('\r') {
+                end += 1;
+            }
+            if out[end..].starts_with('\n') {
+                end += 1;
+            }
+            let line_start = out[..start].rfind('\n').map(|i| i + 1).unwrap_or(0);
+            let cut = if out[line_start..start]
+                .chars()
+                .all(|c| c == ' ' || c == '\t')
+            {
+                line_start
+            } else {
+                start
+            };
+            out = format!("{}{}", &out[..cut], &out[end..]);
+        }
+
+        // 属性形式（如 `photoshop:Urgency="1"`、`photoshop:Headline="Title"`）
+        let attr_prefix = format!("{}=\"", tag);
+        loop {
+            let Some(start) = out.find(&attr_prefix) else {
+                break;
+            };
+            let val_start = start + attr_prefix.len();
+            let Some(end_rel) = out[val_start..].find('"') else {
+                break;
+            };
+            let end = val_start + end_rel + 1;
+            let mut cut = start;
+            while cut > 0 && matches!(out.as_bytes()[cut - 1], b' ' | b'\t') {
+                cut -= 1;
+            }
+            out = format!("{}{}", &out[..cut], &out[end..]);
+        }
+    }
+    out
+}
+
+/// 仅在本方 `rdf:Description` 块之外清理指定的托管标签，保留其余第三方命名空间与内容。
+fn strip_managed_tags_outside_our_block(doc: &str, tags: &[&str]) -> String {
+    if tags.is_empty() {
+        return doc.to_string();
+    }
+    match find_our_block_range(doc) {
+        Some((start, end)) => {
+            let before = strip_tags_in_slice(&doc[..start], tags);
+            let after = strip_tags_in_slice(&doc[end..], tags);
+            format!("{}{}{}", before, &doc[start..end], after)
+        }
+        None => strip_tags_in_slice(doc, tags),
+    }
+}
+
+fn format_iptc_and_urgency_tags(
+    meta: &XmpMetadata,
+    managed: ManagedFields,
+) -> (String, bool, bool) {
+    let mut out = String::new();
+    let mut uses_dc = false;
+    let mut uses_photoshop = false;
+
+    if managed.urgency {
+        if let Some(u) = meta.urgency.filter(|v| (1..=8).contains(v)) {
+            uses_photoshop = true;
+            out.push_str(&format!(
+                "      <photoshop:Urgency>{}</photoshop:Urgency>\n",
+                u
+            ));
+        }
+    }
+
+    if managed.headline {
+        if let Some(headline) = meta
+            .headline
+            .as_deref()
+            .map(|h| escape_xml(h.trim()))
+            .filter(|h| !h.is_empty())
+        {
+            uses_photoshop = true;
+            out.push_str(&format!(
+                "      <photoshop:Headline>{}</photoshop:Headline>\n",
+                headline
+            ));
+        }
+    }
+
+    if managed.keywords {
+        let keywords = dedupe_keywords(meta.keywords.clone());
+        if !keywords.is_empty() {
+            uses_dc = true;
+            out.push_str("      <dc:subject>\n        <rdf:Bag>\n");
+            for kw in keywords {
+                let escaped = escape_xml(&kw);
+                if !escaped.is_empty() {
+                    out.push_str(&format!("          <rdf:li>{}</rdf:li>\n", escaped));
+                }
+            }
+            out.push_str("        </rdf:Bag>\n      </dc:subject>\n");
+        }
+    }
+
+    if managed.caption {
+        if let Some(caption) = meta
+            .caption
+            .as_deref()
+            .map(|c| escape_xml(c.trim()))
+            .filter(|c| !c.is_empty())
+        {
+            uses_dc = true;
+            out.push_str(&format!(
+                "      <dc:description>\n        <rdf:Alt>\n          <rdf:li xml:lang=\"x-default\">{}</rdf:li>\n        </rdf:Alt>\n      </dc:description>\n",
+                caption
+            ));
+        }
+    }
+
+    if managed.creator {
+        if let Some(creator) = meta
+            .creator
+            .as_deref()
+            .map(|c| escape_xml(c.trim()))
+            .filter(|c| !c.is_empty())
+        {
+            uses_dc = true;
+            out.push_str(&format!(
+                "      <dc:creator>\n        <rdf:Seq>\n          <rdf:li>{}</rdf:li>\n        </rdf:Seq>\n      </dc:creator>\n",
+                creator
+            ));
+        }
+    }
+
+    if managed.copyright {
+        if let Some(copyright) = meta
+            .copyright
+            .as_deref()
+            .map(|c| escape_xml(c.trim()))
+            .filter(|c| !c.is_empty())
+        {
+            uses_dc = true;
+            out.push_str(&format!(
+                "      <dc:rights>\n        <rdf:Alt>\n          <rdf:li xml:lang=\"x-default\">{}</rdf:li>\n        </rdf:Alt>\n      </dc:rights>\n",
+                copyright
+            ));
+        }
+    }
+
+    (out, uses_dc, uses_photoshop)
+}
+
+fn effective_managed_for_existing(existing: Option<&str>, explicit: ManagedFields) -> ManagedFields {
+    let our_slice = existing.and_then(|doc| {
+        find_our_block_range(doc).map(|(s, e)| &doc[s..e])
+    });
+    let has_in_ours = |tag: &str| our_slice.is_some_and(|s| s.contains(tag));
+    ManagedFields {
+        urgency: explicit.urgency || has_in_ours("photoshop:Urgency"),
+        keywords: explicit.keywords || has_in_ours("dc:subject"),
+        caption: explicit.caption || has_in_ours("dc:description"),
+        headline: explicit.headline || has_in_ours("photoshop:Headline"),
+        creator: explicit.creator || has_in_ours("dc:creator"),
+        copyright: explicit.copyright || has_in_ours("dc:rights"),
+    }
+}
+
+fn managed_tag_names(managed: ManagedFields) -> Vec<&'static str> {
+    let mut tags = Vec::new();
+    if managed.urgency {
+        tags.push("photoshop:Urgency");
+    }
+    if managed.keywords {
+        tags.push("dc:subject");
+    }
+    if managed.caption {
+        tags.push("dc:description");
+    }
+    if managed.headline {
+        tags.push("photoshop:Headline");
+    }
+    if managed.creator {
+        tags.push("dc:creator");
+    }
+    if managed.copyright {
+        tags.push("dc:rights");
+    }
+    tags
+}
+
+fn merge_acr_metadata(
+    existing: &str,
+    meta: &XmpMetadata,
+    write_label: bool,
+    managed: ManagedFields,
+) -> Option<String> {
     let (open_start, _) = find_acr_settings_block_open(existing)?;
     let (_, block_end) = find_acr_settings_block_range(existing)?;
 
@@ -691,6 +1153,13 @@ fn merge_acr_metadata(existing: &str, meta: &XmpMetadata, write_label: bool) -> 
         ));
     }
 
+    let (iptc_body, uses_dc, uses_photoshop) = format_iptc_and_urgency_tags(meta, managed);
+    let managed_tags = managed_tag_names(managed);
+    for t in &managed_tags {
+        remove_tags.push(t);
+    }
+    body.push_str(&iptc_body);
+
     let orientation = meta.orientation.filter(|&v| (1..=8).contains(&v));
     if let Some(orientation) = orientation {
         remove_tags.push("tiff:Orientation");
@@ -704,6 +1173,12 @@ fn merge_acr_metadata(existing: &str, meta: &XmpMetadata, write_label: bool) -> 
 
     let (start, open_end) = find_acr_settings_block_open(&cleaned)?;
     let mut open_tag = cleaned[start..open_end].to_string();
+    if managed.urgency {
+        open_tag = remove_attribute(&open_tag, "photoshop:Urgency");
+    }
+    if managed.headline {
+        open_tag = remove_attribute(&open_tag, "photoshop:Headline");
+    }
 
     // 若 ACR 开标签上原有 tiff:Orientation="..." 属性，写入新方向时同步清除旧属性避免双值冲突。
     if orientation.is_some() {
@@ -736,6 +1211,15 @@ fn merge_acr_metadata(existing: &str, meta: &XmpMetadata, write_label: bool) -> 
             open_tag = insert_attribute(&open_tag, &format!("xmlns:{}=\"{}\"", prefix, uri));
         }
     }
+    if uses_dc && !open_tag.contains("xmlns:dc=\"") {
+        open_tag = insert_attribute(&open_tag, &format!("xmlns:dc=\"{}\"", DC_NS_URI));
+    }
+    if uses_photoshop && !open_tag.contains("xmlns:photoshop=\"") {
+        open_tag = insert_attribute(
+            &open_tag,
+            &format!("xmlns:photoshop=\"{}\"", PHOTOSHOP_NS_URI),
+        );
+    }
 
     let mut out = String::with_capacity(cleaned.len() + open_tag.len() + body.len());
     out.push_str(&cleaned[..start]);
@@ -763,11 +1247,38 @@ fn remove_our_block(doc: &str) -> String {
     format!("{}{}", &doc[..cut], &doc[end..])
 }
 
+fn xmlns_declarations_with_extras(uses_dc: bool, uses_photoshop: bool) -> String {
+    if !uses_dc && !uses_photoshop {
+        return xmlns_declarations();
+    }
+    let mut extra: Vec<(&str, &str)> = OURS_NAMESPACES.to_vec();
+    if uses_dc {
+        extra.push(("dc", DC_NS_URI));
+    }
+    if uses_photoshop {
+        extra.push(("photoshop", PHOTOSHOP_NS_URI));
+    }
+    let total = extra.len();
+    extra
+        .iter()
+        .enumerate()
+        .map(|(i, (prefix, uri))| {
+            let closer = if i + 1 == total { ">\n" } else { "\n" };
+            format!("        xmlns:{}=\"{}\"{}", prefix, uri, closer)
+        })
+        .collect()
+}
+
 /// 构造本方 `rdf:Description` 块文本（与历史写出的字节完全一致）。
 ///
 /// `write_label = false` 用于「本方块之外已经有一份 `xmp:Label`」的情形：
 /// `xmp:Label` 是单值属性，两边各写一份等于同一属性两个值，读谁取决于实现细节。
-fn build_our_description(meta: &XmpMetadata, write_label: bool, acr_settings: bool) -> String {
+fn build_our_description(
+    meta: &XmpMetadata,
+    write_label: bool,
+    acr_settings: bool,
+    managed: ManagedFields,
+) -> String {
     // reject 用 -1（Lightroom 惯例）；LUMEN RAW 与 Lightroom 都按此读回
     let rating: i32 = if meta.rejected {
         -1
@@ -862,25 +1373,36 @@ fn build_our_description(meta: &XmpMetadata, write_label: bool, acr_settings: bo
         }
     }
 
-    let orientation_tag = if let Some(orientation) = meta.orientation.filter(|&v| (1..=8).contains(&v))
-    {
-        format!("      <tiff:Orientation>{}</tiff:Orientation>\n", orientation)
-    } else {
-        String::new()
-    };
+    let (iptc_tags, uses_dc, uses_photoshop) = format_iptc_and_urgency_tags(meta, managed);
+    let orientation_tag =
+        if let Some(orientation) = meta.orientation.filter(|&v| (1..=8).contains(&v)) {
+            format!(
+                "      <tiff:Orientation>{}</tiff:Orientation>\n",
+                orientation
+            )
+        } else {
+            String::new()
+        };
 
     format!(
         "\x20   <rdf:Description rdf:about=\"\"\n\
         {}\x20     <xmp:Rating>{}</xmp:Rating>\n\
-        {}{}{}{}{}{}\
+        {}{}{}{}{}{}{}\
         \x20   </rdf:Description>\n",
-        xmlns_declarations(),
-        rating, label_tag, lens_tag, focal_tag, aperture_tag, orientation_tag, crs_tags
+        xmlns_declarations_with_extras(uses_dc, uses_photoshop),
+        rating,
+        label_tag,
+        lens_tag,
+        focal_tag,
+        aperture_tag,
+        orientation_tag,
+        crs_tags,
+        iptc_tags
     )
 }
 
 /// 无旧文件/不可合并时的完整模板（与历史输出逐字节一致）。
-fn build_fresh_document(meta: &XmpMetadata, write_label: bool) -> String {
+fn build_fresh_document(meta: &XmpMetadata, write_label: bool, managed: ManagedFields) -> String {
     format!(
         "<?xpacket begin=\"\u{feff}\" id=\"{}\"?>\n\
         <x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"GalleryCulling\">\n\
@@ -890,7 +1412,7 @@ fn build_fresh_document(meta: &XmpMetadata, write_label: bool) -> String {
         </x:xmpmeta>\n\
         <?xpacket end=\"w\"?>\n",
         XPACKET_UUID,
-        build_our_description(meta, write_label, false)
+        build_our_description(meta, write_label, false, managed)
     )
 }
 
@@ -906,14 +1428,21 @@ fn is_our_description(desc: &str) -> bool {
     let crs = ns_at(3);
     let tiff = ns_at(4);
     let has_foreign = FOREIGN_NS_PREFIXES.iter().any(|p| desc.contains(p));
+    // 本方 4/5 命名空间模板按需追加 dc/photoshop（IPTC / Urgency），其余前缀仍判第三方块。
+    let has_strictly_foreign = FOREIGN_NS_PREFIXES
+        .iter()
+        .filter(|&&p| p != "xmlns:dc=" && p != "xmlns:photoshop=")
+        .any(|p| desc.contains(p));
 
     match (xmp, aux, exif, crs, tiff) {
-        // 当前模板：xmp → aux → exif → crs → tiff
+        // 当前模板：xmp → aux → exif → crs → tiff（可按需附带 dc/photoshop）
         (Some(a), Some(b), Some(c), Some(d), Some(e)) => {
-            a < b && b < c && c < d && d < e && !has_foreign
+            a < b && b < c && c < d && d < e && !has_strictly_foreign
         }
-        // 旧模板（tiff 尚未引入）：xmp → aux → exif → crs
-        (Some(a), Some(b), Some(c), Some(d), None) => a < b && b < c && c < d && !has_foreign,
+        // 旧模板（tiff 尚未引入）：xmp → aux → exif → crs（可按需附带 dc/photoshop）
+        (Some(a), Some(b), Some(c), Some(d), None) => {
+            a < b && b < c && c < d && !has_strictly_foreign
+        }
         // 更早模板（crs 尚未引入）：xmp → aux → exif，且不得夹带第三方命名空间
         (Some(a), Some(b), Some(c), None, None) => a < b && b < c && !has_foreign,
         // 命名空间齐全但顺序不符，或缺少中间某个 → 一律当第三方，追加而非替换
@@ -1045,7 +1574,12 @@ fn splice_our_block(existing: &str, our_block: &str) -> Option<String> {
 /// - 旧文件含本方块 → 原地替换该块，其余字节不变。
 pub(crate) fn write_xmp_preserving(image_path: &Path, meta: &XmpMetadata) -> Result<PathBuf, String> {
     let existing = fs::read_to_string(get_xmp_path(image_path)).ok();
-    write_meta_with_existing(image_path, meta, existing.as_deref())
+    write_meta_with_existing(
+        image_path,
+        meta,
+        existing.as_deref(),
+        ManagedFields::default(),
+    )
 }
 
 /// `write_xmp_preserving` 的实际实现：允许调用方传入**已读出的文档**。
@@ -1056,15 +1590,17 @@ fn write_meta_with_existing(
     image_path: &Path,
     meta: &XmpMetadata,
     existing: Option<&str>,
+    explicit_managed: ManagedFields,
 ) -> Result<PathBuf, String> {
     let xmp_path = get_xmp_path(image_path);
+    let managed = effective_managed_for_existing(existing, explicit_managed);
     // `xmp:Label` 是单值属性：本方块之外已经有一份时，本方块不再写。
     // 否则同一文件里出现两个色标，Lightroom / Bridge 取哪个取决于实现细节。
     let write_label = existing
         .map(|doc| label_outside(doc, find_our_block_range(doc)).is_none())
         .unwrap_or(true);
     let acr_settings = existing.is_some_and(|doc| find_acr_settings_block_open(doc).is_some());
-    let our_block = build_our_description(meta, write_label, acr_settings);
+    let our_block = build_our_description(meta, write_label, acr_settings, managed);
 
     let merged = match existing {
         Some(doc) => {
@@ -1073,21 +1609,23 @@ fn write_meta_with_existing(
             let doc = if acr_settings {
                 let doc = merge_acr_tone(doc, meta)
                     .ok_or_else(|| "已定位 ACR settings 块但合并失败".to_string())?;
-                // 评级/色标/镜头/焦距/光圈一并并入 ACR 主块（issue #209 R1），
+                // 评级/色标/镜头/焦距/光圈/IPTC 一并并入 ACR 主块（issue #209 R1），
                 // 再删除独立 App 块：ACR 回写会删掉第二块，留着它只会丢字段。
-                let doc = merge_acr_metadata(&doc, meta, write_label)
+                let doc = merge_acr_metadata(&doc, meta, write_label, managed)
                     .ok_or_else(|| "已定位 ACR settings 块但元数据合并失败".to_string())?;
                 remove_our_block(&doc)
             } else {
-                match splice_our_block(&doc, &our_block) {
+                let cleaned_doc =
+                    strip_managed_tags_outside_our_block(doc, &managed_tag_names(explicit_managed));
+                match splice_our_block(&cleaned_doc, &our_block) {
                     Some(spliced) => spliced,
                     // 畸形文档：拒写并把原因往上传，绝不降级成"重建空模板"。
-                    None => append_our_block(&doc, &our_block)?,
+                    None => append_our_block(&cleaned_doc, &our_block)?,
                 }
             };
             doc
         }
-        None => build_fresh_document(meta, write_label),
+        None => build_fresh_document(meta, write_label, managed),
     };
 
     // 原子写：写同目录临时文件 → rename 覆盖最终名。
@@ -1186,47 +1724,105 @@ pub(crate) fn write_xmp(
     flag: &str,
     label: Option<&str>,
 ) -> Result<PathBuf, String> {
+    write_xmp_with_config(
+        image_path,
+        rating,
+        flag,
+        label,
+        &XmpInteropConfig::default(),
+    )
+}
+
+/// 写评级、淘汰、色标与互操作规则（本地化色标集、`photoshop:Urgency` 双写、Pick XMP 交接）。
+pub(crate) fn write_xmp_with_config(
+    image_path: &Path,
+    rating: u8,
+    flag: &str,
+    label: Option<&str>,
+    config: &XmpInteropConfig,
+) -> Result<PathBuf, String> {
     // 先验参再读盘：非法色标不该留下任何副作用（包括"读到一半"的临时文件）。
-    let label = match label {
-        Some(l) => Some(validate_label(l)?),
+    let canonical_label = match label {
+        Some(l) => Some(validate_label_with_set(l, &config.color_labels)?),
         None => None,
     };
 
-    let (xmp_path, mut meta) = read_sidecar(image_path);
-    meta.rating = rating;
+    let xmp_path = get_xmp_path(image_path);
+    let mut meta = read_xmp_full_with_config(&xmp_path, config).unwrap_or_default();
+    let mut managed = ManagedFields::default();
+
+    // Pick 交接：fallback_rating 仅在 flag=="pick" 且用户未显式打星（rating==0）时写备用星级。
     if flag == "reject" {
-        // 复用上面已读出的 meta，**不要**另造空壳：reject 只是把评级归零，
-        // 镜头/调色/第三方命名空间都必须原样存活。原实现走
-        // write_xmp_rating_minus_one（XmpMetadata::default()），每次 reject
-        // 都会静默清空用户已写好的镜头与调色参数，且不可恢复。
         meta.rating = 0;
         meta.rejected = true;
     } else {
-        // 非 reject 分支必须显式清掉 `rejected`。
-        //
-        // `read_xmp_full` 见到 Rating=-1 会把 `rejected` 置真，而
-        // `build_our_description` 只看 `rejected`、不看 `rating`：
-        // 不清就会把 -1 原样写回去，**淘汰状态一旦落盘就再也解除不掉**
-        // （界面显示 0 星，磁盘仍是 -1，Lightroom 里也仍是"已淘汰"）。
-        // 调用方已经用 `flag` 显式声明了旗标意图，这里以它为准。
         meta.rejected = false;
+        if config.pick_handoff_mode == "fallback_rating" && flag == "pick" && rating == 0 {
+            meta.rating = config.pick_handoff_rating.clamp(1, 5);
+        } else {
+            meta.rating = rating;
+        }
+    }
+
+    // Pick 交接：xmp_keyword 仅增删托管关键词，绝不擦除用户既有无关关键词。
+    if config.pick_handoff_mode == "xmp_keyword" {
+        let kw = config.pick_handoff_keyword.trim();
+        if !kw.is_empty() {
+            let kw_lower = kw.to_lowercase();
+            if flag == "pick" {
+                if !meta
+                    .keywords
+                    .iter()
+                    .any(|k| k.trim().to_lowercase() == kw_lower)
+                {
+                    meta.keywords.push(kw.to_string());
+                    managed.keywords = true;
+                }
+            } else {
+                let before_len = meta.keywords.len();
+                meta.keywords
+                    .retain(|k| k.trim().to_lowercase() != kw_lower);
+                if meta.keywords.len() != before_len {
+                    managed.keywords = true;
+                }
+            }
+        }
     }
 
     let existing = fs::read_to_string(&xmp_path).ok();
-    let Some(value) = label else {
-        // 不动色标：写入层会自动去重（外部已有一份时本方块不再写）。
-        return write_meta_with_existing(image_path, &meta, existing.as_deref());
+    let Some(canonical) = canonical_label else {
+        // 不动色标：保持已有标签映射写入（仅在启用 urgency 且之前读到 canonical 时保持一致）。
+        if !meta.label.is_empty() {
+            if let Some(xmp_str) = config.color_labels.canonical_to_xmp(&meta.label) {
+                meta.label = xmp_str.to_string();
+            }
+        }
+        return write_meta_with_existing(image_path, &meta, existing.as_deref(), managed);
     };
+
+    let xmp_label_str = if canonical.is_empty() {
+        ""
+    } else {
+        config
+            .color_labels
+            .canonical_to_xmp(canonical)
+            .unwrap_or(canonical)
+    };
+
+    if config.urgency_dual_sync {
+        meta.urgency = canonical_to_urgency(canonical);
+        managed.urgency = true;
+    }
 
     // 设值/清除：文档里若已有色标（通常在 Lightroom 自己的方块里），就地改那一份。
     // 本方块稍后会被整体重建，它原来那份自然消失，不会留下第二份。
     let patched = existing.as_ref().and_then(|doc| {
         let our = find_our_block_range(doc);
-        label_outside(doc, our).map(|occ| patch_label(doc, &occ, value))
+        label_outside(doc, our).map(|occ| patch_label(doc, &occ, xmp_label_str))
     });
-    meta.label = value.to_string();
+    meta.label = xmp_label_str.to_string();
     let doc = patched.or(existing);
-    write_meta_with_existing(image_path, &meta, doc.as_deref())
+    write_meta_with_existing(image_path, &meta, doc.as_deref(), managed)
 }
 
 /// Update tone adjustments in XMP sidecar, preserving rating, label, and lens info
@@ -1258,7 +1854,29 @@ pub(crate) fn update_xmp_metadata_returning(
     focal_length: Option<&str>,
     aperture: Option<&str>,
 ) -> Result<(PathBuf, XmpMetadata), String> {
-    let (_xmp_path, mut meta) = read_sidecar(image_path);
+    update_xmp_metadata_with_iptc_returning(
+        image_path,
+        lens_model,
+        focal_length,
+        aperture,
+        None,
+        &XmpInteropConfig::default(),
+    )
+}
+
+/// Update lens metadata and/or IPTC fields in XMP, preserving rating, flag, label,
+/// untouched IPTC fields, and ACR `crs:*` develop blocks.
+pub(crate) fn update_xmp_metadata_with_iptc_returning(
+    image_path: &Path,
+    lens_model: Option<&str>,
+    focal_length: Option<&str>,
+    aperture: Option<&str>,
+    iptc: Option<&IptcPatch>,
+    config: &XmpInteropConfig,
+) -> Result<(PathBuf, XmpMetadata), String> {
+    let xmp_path = get_xmp_path(image_path);
+    let existing = fs::read_to_string(&xmp_path).ok();
+    let mut meta = read_xmp_full_with_config(&xmp_path, config).unwrap_or_default();
     if let Some(l) = lens_model {
         meta.lens_model = Some(l.to_string());
     }
@@ -1268,7 +1886,67 @@ pub(crate) fn update_xmp_metadata_returning(
     if let Some(a) = aperture {
         meta.aperture = Some(a.to_string());
     }
-    let written = write_xmp_preserving(image_path, &meta)?;
+
+    let mut managed = ManagedFields::default();
+    if let Some(patch) = iptc {
+        if let Some(ref new_keywords) = patch.keywords {
+            managed.keywords = true;
+            meta.keywords = match patch.keyword_merge_mode {
+                KeywordMergeMode::Append => {
+                    let mut combined = meta.keywords.clone();
+                    combined.extend(new_keywords.iter().cloned());
+                    dedupe_keywords(combined)
+                }
+                KeywordMergeMode::Replace => dedupe_keywords(new_keywords.clone()),
+            };
+        }
+        if let Some(ref caption) = patch.caption {
+            managed.caption = true;
+            let trimmed = caption.trim();
+            meta.caption = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+        }
+        if let Some(ref headline) = patch.headline {
+            managed.headline = true;
+            let trimmed = headline.trim();
+            meta.headline = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+        }
+        if let Some(ref creator) = patch.creator {
+            managed.creator = true;
+            let trimmed = creator.trim();
+            meta.creator = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+        }
+        if let Some(ref copyright) = patch.copyright {
+            managed.copyright = true;
+            let trimmed = copyright.trim();
+            meta.copyright = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+        }
+    }
+
+    // 写盘时将 canonical label 映回当前色标集字符串，返回给调用方前再保留 canonical 语义。
+    let canonical_label = meta.label.clone();
+    if !meta.label.is_empty() {
+        if let Some(xmp_str) = config.color_labels.canonical_to_xmp(&meta.label) {
+            meta.label = xmp_str.to_string();
+        }
+    }
+    let written = write_meta_with_existing(image_path, &meta, existing.as_deref(), managed)?;
+    meta.label = canonical_label;
     Ok((written, meta))
 }
 
@@ -1343,7 +2021,7 @@ mod tests {
             temperature: Some(8.0),
             tint: Some(-3.0),
             contrast: Some(12.0),
-            orientation: None,
+            ..Default::default()
         };
         write_xmp_preserving(&img, &seeded).expect("预置侧边栏应成功");
 
@@ -2498,7 +3176,7 @@ mod tests {
             temperature: Some(8.0),
             tint: Some(-3.0),
             contrast: Some(12.0),
-            orientation: None,
+            ..Default::default()
         };
         write_xmp_preserving(&img, &toned).expect("写入调色侧边栏应成功");
 
@@ -3143,6 +3821,193 @@ mod tests {
 
         let inserted = set_attribute(open, "gc:Custom", "x\"&<y>\x00");
         assert!(inserted.contains("gc:Custom=\"x&quot;&amp;&lt;y&gt;\""));
+    }
+
+    #[test]
+    fn chinese_color_label_set_roundtrip() {
+        let (img, xmp) = temp_img("zh_cn_labels");
+        let cfg = crate::models::XmpInteropConfig {
+            color_labels: crate::models::XmpColorLabelSet::lightroom_zh_cn(),
+            ..Default::default()
+        };
+        write_xmp_with_config(&img, 4, "none", Some("Red"), &cfg).expect("写中文红色标");
+        let raw_xml = fs::read_to_string(&xmp).expect("读 XMP");
+        assert!(
+            raw_xml.contains("<xmp:Label>红色</xmp:Label>"),
+            "应写出中文色标: {}",
+            raw_xml
+        );
+
+        let meta = read_xmp_full_with_config(&xmp, &cfg).expect("读回中文色标");
+        assert_eq!(meta.label, "Red");
+        assert_eq!(meta.rating, 4);
+
+        write_xmp_with_config(&img, 4, "none", Some("紫色"), &cfg).expect("按中文输入写紫色");
+        let raw_xml2 = fs::read_to_string(&xmp).expect("读 XMP");
+        assert!(raw_xml2.contains("<xmp:Label>紫色</xmp:Label>"));
+        assert_eq!(
+            read_xmp_full_with_config(&xmp, &cfg).unwrap().label,
+            "Purple"
+        );
+        let _ = fs::remove_file(&xmp);
+    }
+
+    #[test]
+    fn photoshop_urgency_dual_sync_and_read_precedence() {
+        let (img, xmp) = temp_img("urgency_sync");
+        let cfg_sync = crate::models::XmpInteropConfig {
+            color_labels: crate::models::XmpColorLabelSet::lightroom_english(),
+            urgency_dual_sync: true,
+            urgency_read_precedence: "xmp_label".to_string(),
+            ..Default::default()
+        };
+        write_xmp_with_config(&img, 3, "none", Some("Green"), &cfg_sync).expect("双写色标");
+        let raw_xml = fs::read_to_string(&xmp).expect("读 XMP");
+        assert!(raw_xml.contains("<xmp:Label>Green</xmp:Label>"));
+        assert!(raw_xml.contains("<photoshop:Urgency>3</photoshop:Urgency>"));
+
+        // 构造冲突：xmp:Label=Red, photoshop:Urgency=4 (Blue)
+        let conflict_xml = raw_xml
+            .replace("<xmp:Label>Green</xmp:Label>", "<xmp:Label>Red</xmp:Label>")
+            .replace(
+                "<photoshop:Urgency>3</photoshop:Urgency>",
+                "<photoshop:Urgency>4</photoshop:Urgency>",
+            );
+        fs::write(&xmp, conflict_xml).unwrap();
+
+        assert_eq!(
+            read_xmp_full_with_config(&xmp, &cfg_sync).unwrap().label,
+            "Red",
+            "xmp_label 优先时应读到 Red"
+        );
+        let cfg_urgency_first = crate::models::XmpInteropConfig {
+            urgency_read_precedence: "photoshop_urgency".to_string(),
+            ..cfg_sync.clone()
+        };
+        assert_eq!(
+            read_xmp_full_with_config(&xmp, &cfg_urgency_first)
+                .unwrap()
+                .label,
+            "Blue",
+            "urgency 优先时应读到 Blue"
+        );
+
+        let _ = fs::remove_file(&xmp);
+    }
+
+    #[test]
+    fn pick_handoff_xmp_keyword_and_fallback_rating_preserve_user_data() {
+        let (img, xmp) = temp_img("pick_handoff");
+        let cfg_kw = crate::models::XmpInteropConfig {
+            pick_handoff_mode: "xmp_keyword".to_string(),
+            pick_handoff_keyword: "GC_Picked".to_string(),
+            ..Default::default()
+        };
+
+        // 先写入用户自定义关键词和色标
+        let patch = IptcPatch {
+            keywords: Some(vec!["Portrait".to_string(), "Studio".to_string()]),
+            keyword_merge_mode: KeywordMergeMode::Replace,
+            ..Default::default()
+        };
+        update_xmp_metadata_with_iptc_returning(&img, None, None, None, Some(&patch), &cfg_kw)
+            .expect("预置关键词");
+        write_xmp_with_config(&img, 0, "pick", Some("Yellow"), &cfg_kw).expect("写 pick");
+        let m1 = read_xmp_full_with_config(&xmp, &cfg_kw).expect("读回");
+        assert!(m1.keywords.contains(&"GC_Picked".to_string()));
+        assert!(m1.keywords.contains(&"Portrait".to_string()));
+        assert_eq!(m1.label, "Yellow");
+
+        // 取消 pick：只移走受管关键词，保留用户关键词与色标
+        write_xmp_with_config(&img, 0, "none", Some("Yellow"), &cfg_kw).expect("取消 pick");
+        let m2 = read_xmp_full_with_config(&xmp, &cfg_kw).expect("读回");
+        assert!(!m2.keywords.contains(&"GC_Picked".to_string()));
+        assert!(m2.keywords.contains(&"Portrait".to_string()));
+        assert!(m2.keywords.contains(&"Studio".to_string()));
+        assert_eq!(m2.label, "Yellow");
+
+        // fallback_rating 模式：0 星 + pick 写入 1 星；取消 pick 恢复 0 星
+        let cfg_fb = crate::models::XmpInteropConfig {
+            pick_handoff_mode: "fallback_rating".to_string(),
+            pick_handoff_rating: 1,
+            ..Default::default()
+        };
+        write_xmp_with_config(&img, 0, "pick", Some("Yellow"), &cfg_fb).expect("写 fallback");
+        assert_eq!(read_xmp_full_with_config(&xmp, &cfg_fb).unwrap().rating, 1);
+        write_xmp_with_config(&img, 0, "none", Some("Yellow"), &cfg_fb).expect("清 fallback");
+        assert_eq!(read_xmp_full_with_config(&xmp, &cfg_fb).unwrap().rating, 0);
+
+        let _ = fs::remove_file(&xmp);
+    }
+
+    #[test]
+    fn iptc_patch_append_replace_and_preserves_third_party_namespaces() {
+        let (img, xmp) = temp_img("iptc_preserve");
+        let acr_xmp = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+    xmlns:lr="http://ns.adobe.com/lightroom/1.0/"
+    crs:HasSettings="True"
+    crs:Exposure2012="+1.25">
+   <lr:hierarchicalSubject>
+    <rdf:Bag>
+     <rdf:li>Places|Tokyo</rdf:li>
+    </rdf:Bag>
+   </lr:hierarchicalSubject>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>"#;
+        fs::write(&xmp, acr_xmp).unwrap();
+
+        let cfg = crate::models::XmpInteropConfig::default();
+        let patch1 = IptcPatch {
+            keywords: Some(vec!["Night".to_string(), "Street".to_string()]),
+            keyword_merge_mode: KeywordMergeMode::Append,
+            caption: Some("Shibuya crossing at night".to_string()),
+            headline: Some("Tokyo Night".to_string()),
+            creator: Some("Alice".to_string()),
+            copyright: Some("© 2026 Alice".to_string()),
+        };
+        let (_, m1) =
+            update_xmp_metadata_with_iptc_returning(&img, None, None, None, Some(&patch1), &cfg)
+                .expect("第一次 IPTC 写入");
+        assert_eq!(m1.keywords, vec!["Night", "Street"]);
+        assert_eq!(m1.caption.as_deref(), Some("Shibuya crossing at night"));
+        assert_eq!(m1.headline.as_deref(), Some("Tokyo Night"));
+        assert_eq!(m1.creator.as_deref(), Some("Alice"));
+        assert_eq!(m1.copyright.as_deref(), Some("© 2026 Alice"));
+
+        // Append 合并去重
+        let patch2 = IptcPatch {
+            keywords: Some(vec!["street".to_string(), "Neon".to_string()]),
+            keyword_merge_mode: KeywordMergeMode::Append,
+            ..Default::default()
+        };
+        let (_, m2) =
+            update_xmp_metadata_with_iptc_returning(&img, None, None, None, Some(&patch2), &cfg)
+                .expect("追加关键词");
+        assert_eq!(m2.keywords, vec!["Night", "Street", "Neon"]);
+        assert_eq!(m2.caption.as_deref(), Some("Shibuya crossing at night"));
+
+        // Replace 覆盖
+        let patch3 = IptcPatch {
+            keywords: Some(vec!["Final".to_string()]),
+            keyword_merge_mode: KeywordMergeMode::Replace,
+            ..Default::default()
+        };
+        let (_, m3) =
+            update_xmp_metadata_with_iptc_returning(&img, None, None, None, Some(&patch3), &cfg)
+                .expect("替换关键词");
+        assert_eq!(m3.keywords, vec!["Final"]);
+
+        // 第三方命名空间和 ACR 块完整保留
+        let final_xml = fs::read_to_string(&xmp).unwrap();
+        assert!(final_xml.contains("crs:HasSettings=\"True\""));
+        assert!(final_xml.contains("crs:Exposure2012=\"+1.25\""));
+        assert!(final_xml.contains("Places|Tokyo"));
+
+        let _ = fs::remove_file(&xmp);
     }
 
     #[test]

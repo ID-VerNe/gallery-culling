@@ -35,6 +35,8 @@ export type QueryField =
   | 'aperture'
   | 'shutter'
   | 'focal'
+  | 'keyword'
+  | 'caption'
   | 'date';
 
 export type QueryOp = '=' | '>=' | '<=' | '>' | '<' | 'contains' | 'glob' | 'exact';
@@ -139,7 +141,14 @@ const FIELDS: Record<QueryField, FieldSpec> = {
   aperture: { kind: 'number', example: 'aperture>=2.8' },
   shutter: { kind: 'number', example: 'shutter<=1/500' },
   focal: { kind: 'number', example: 'focal>=85' },
+  keyword: { kind: 'text', example: 'kw:人像（或 keyword:portrait）' },
+  caption: { kind: 'text', example: 'caption:日落' },
   date: { kind: 'text', example: 'date:2024-06-15' },
+};
+
+/** 字段别名映射：`kw:` 作为 `keyword:` 的快捷前缀。 */
+const FIELD_ALIASES: Record<string, QueryField> = {
+  kw: 'keyword',
 };
 
 /**
@@ -190,8 +199,14 @@ const TERM_RE = /^([a-zA-Z]+)(>=|<=|>|<|=|:)(.*)$/;
 
 const AVAILABLE_FIELDS = FIELD_NAMES.join(' / ');
 
-function isQueryField(name: string): name is QueryField {
-  return Object.prototype.hasOwnProperty.call(FIELDS, name);
+function resolveQueryField(name: string): QueryField | null {
+  if (Object.prototype.hasOwnProperty.call(FIELDS, name)) {
+    return name as QueryField;
+  }
+  if (Object.prototype.hasOwnProperty.call(FIELD_ALIASES, name)) {
+    return FIELD_ALIASES[name];
+  }
+  return null;
 }
 
 /**
@@ -337,8 +352,9 @@ export function parseQuery(input: string): QueryParseResult {
       }
 
       // 已知字段却不带值：`iso` 单独出现是漏了比较符，不是文件名。
-      if (isQueryField(lower)) {
-        const spec = FIELDS[lower];
+      const bareField = resolveQueryField(lower);
+      if (bareField) {
+        const spec = FIELDS[bareField];
         errors.push(
           spec.kind === 'bool'
             ? `「${lower}」不需要值，直接写 ${lower}。`
@@ -356,11 +372,11 @@ export function parseQuery(input: string): QueryParseResult {
     const opToken = m[2];
     const rawValue = m[3].trim();
 
-    if (!isQueryField(fieldName)) {
+    const field = resolveQueryField(fieldName);
+    if (!field) {
       errors.push(`未知字段「${fieldName}」。可用字段：${AVAILABLE_FIELDS}。`);
       continue;
     }
-    const field = fieldName;
     const spec = FIELDS[field];
 
     if (!rawValue) {
@@ -427,6 +443,9 @@ interface CachedQueryFields {
   aperture?: number | null;
   shutter?: number | null;
   focal?: number | null;
+  keywordsLower?: string[];
+  captionLower?: string;
+  headlineLower?: string;
 }
 
 /**
@@ -624,6 +643,28 @@ function evalTerm(g: PhotoGroupInfo, term: QueryTerm): boolean {
       return term.op === 'exact'
         ? cached.dateNormalized === want
         : cached.dateNormalized.includes(want);
+    }
+
+    case 'keyword': {
+      const want = term.value as string;
+      const cached = getCachedFields(g);
+      if (cached.keywordsLower === undefined) {
+        cached.keywordsLower = (g.keywords ?? []).map((k) => k.toLowerCase());
+      }
+      return cached.keywordsLower.some((k) => k.includes(want));
+    }
+
+    case 'caption': {
+      const want = term.value as string;
+      const cached = getCachedFields(g);
+      if (cached.captionLower === undefined) {
+        cached.captionLower = (g.caption || '').toLowerCase();
+      }
+      if (cached.captionLower.includes(want)) return true;
+      if (cached.headlineLower === undefined) {
+        cached.headlineLower = (g.headline || '').toLowerCase();
+      }
+      return cached.headlineLower.includes(want);
     }
 
     default:

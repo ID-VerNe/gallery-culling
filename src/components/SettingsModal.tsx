@@ -7,6 +7,7 @@ import {
   ShortcutPresetSection,
   ThumbnailSection,
   ToneAutoSaveSection,
+  XmpInteropSection,
   type UpdateCheckState,
 } from './SettingsSections';
 import { AppSettings, ExternalEditorProfile, LumenCapabilities, LumenStatus } from '../types';
@@ -18,6 +19,11 @@ import {
   syncLegacyPhotoshopPath,
 } from '../utils/externalEditors';
 import { resolveShortcutPreset } from '../utils/shortcutCatalog';
+import {
+  resolveXmpInterop,
+  validateColorLabelSet,
+  xmpInteropEqual,
+} from '../utils/xmpInterop';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Modal, ModalFooterButton } from './Modal';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -87,15 +93,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       .getSettings()
       .then((s) => {
         const externalEditors = normalizeExternalEditors(s.externalEditors, s.photoshopPath);
+        const xmpInterop = resolveXmpInterop(s);
         const normalized: AppSettings = {
           ...s,
           shortcutPreset: resolveShortcutPreset(s),
           externalEditors,
+          xmpInterop,
         };
         setSettings(normalized);
         loadedRef.current = {
           ...normalized,
           externalEditors: externalEditors.map((editor) => ({ ...editor })),
+          xmpInterop: {
+            ...xmpInterop,
+            colorLabels: { ...xmpInterop.colorLabels },
+          },
         };
       })
       .catch((e) => {
@@ -119,6 +131,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         return !areExternalEditorsEqual(
           settings.externalEditors,
           loadedRef.current!.externalEditors,
+        );
+      }
+      if (k === 'xmpInterop') {
+        return !xmpInteropEqual(
+          resolveXmpInterop(settings),
+          resolveXmpInterop(loadedRef.current),
         );
       }
       return settings[k] !== loadedRef.current![k];
@@ -167,8 +185,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const xmpLabelError = settings
+    ? validateColorLabelSet(resolveXmpInterop(settings).colorLabels)
+    : null;
+
   const handleSave = async () => {
     if (!settings) return;
+    if (xmpLabelError) {
+      setModalAlert(xmpLabelError);
+      return;
+    }
     setModalAlert(null);
     const committedWidth = thumbnailCommitRef.current?.() ?? settings.thumbnailWidth;
     const cleanedEditors = normalizeExternalEditors(settings.externalEditors, '');
@@ -177,6 +203,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       thumbnailWidth: committedWidth,
       externalEditors: cleanedEditors,
       photoshopPath: syncLegacyPhotoshopPath(cleanedEditors),
+      xmpInterop: resolveXmpInterop(settings),
     };
     setIsSaving(true);
     try {
@@ -236,7 +263,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <ModalFooterButton
             variant="primary"
             onClick={handleSave}
-            disabled={isSaving || !settings}
+            disabled={isSaving || !settings || !!xmpLabelError}
           >
             <Save className="w-3.5 h-3.5" aria-hidden="true" />
             <span>{isSaving ? '保存中…' : '保存设置'}</span>
@@ -313,6 +340,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onChange={(v) =>
               setSettings({ ...settings, toneAutoSave: v })
             }
+          />
+
+          <XmpInteropSection
+            value={resolveXmpInterop(settings)}
+            onChange={(xmpInterop) => setSettings({ ...settings, xmpInterop })}
           />
 
           <AboutSection

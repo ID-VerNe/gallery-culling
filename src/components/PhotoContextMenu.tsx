@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   FolderOpen,
+  Pencil,
   Pin,
   RotateCcw,
   Sliders,
@@ -60,6 +61,8 @@ export interface PhotoContextMenuProps {
   onRevealInFileManager?: () => void;
   /** 复制文件路径。 */
   onCopyFilePaths?: () => void;
+  /** 打开原地批量重命名弹窗。 */
+  onBatchRename?: () => void;
   /** 打开批量导出弹窗。 */
   onExport?: () => void;
 }
@@ -85,6 +88,7 @@ export const PhotoContextMenu: React.FC<PhotoContextMenuProps> = ({
   onOpenWithEditor,
   onRevealInFileManager,
   onCopyFilePaths,
+  onBatchRename,
   onExport,
 }) => {
   const preset = useShortcutPreset();
@@ -119,6 +123,7 @@ export const PhotoContextMenu: React.FC<PhotoContextMenuProps> = ({
   const metaKeys = findShortcut('lens-meta', preset)?.keys ?? 'G';
   const openKeys = findShortcut('open-external', preset)?.keys ?? 'W';
   const revealKeys = findShortcut('reveal-in-finder', preset)?.keys ?? 'Ctrl/⌘ + R';
+  const renameKeys = findShortcut('batch-rename', preset)?.keys ?? 'F2 / Ctrl/⌘ + M';
   const exportKeys = findShortcut('batch-export', preset)?.keys ?? 'Ctrl/⌘ + E';
 
   // Reset submenu state whenever menu opens or target changes.
@@ -548,21 +553,37 @@ export const PhotoContextMenu: React.FC<PhotoContextMenuProps> = ({
         </button>
       )}
 
-      {onExport && (
+      {(onBatchRename || onExport) && (
         <>
           <div role="separator" className="my-1 border-t border-border-subtle" />
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => runAndClose(onExport, { restoreFocus: false })}
-            className="focus-ring w-full px-3 py-1.5 text-left flex items-center justify-between gap-3 hover:bg-white/10 transition-colors"
-          >
-            <span className="flex items-center gap-2">
-              <Download className="w-3.5 h-3.5 text-white/60 shrink-0" aria-hidden="true" />
-              <span>{isBatch ? `导出已选 ${targetCount} 张…` : '批量导出…'}</span>
-            </span>
-            <span className="font-mono text-[10px] text-white/45 shrink-0">{exportKeys}</span>
-          </button>
+          {onBatchRename && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => runAndClose(onBatchRename, { restoreFocus: false })}
+              className="focus-ring w-full px-3 py-1.5 text-left flex items-center justify-between gap-3 hover:bg-white/10 transition-colors"
+            >
+              <span className="flex items-center gap-2">
+                <Pencil className="w-3.5 h-3.5 text-white/60 shrink-0" aria-hidden="true" />
+                <span>{isBatch ? `批量重命名 ${targetCount} 张…` : '重命名 / 批量重命名…'}</span>
+              </span>
+              <span className="font-mono text-[10px] text-white/45 shrink-0">{renameKeys}</span>
+            </button>
+          )}
+          {onExport && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => runAndClose(onExport, { restoreFocus: false })}
+              className="focus-ring w-full px-3 py-1.5 text-left flex items-center justify-between gap-3 hover:bg-white/10 transition-colors"
+            >
+              <span className="flex items-center gap-2">
+                <Download className="w-3.5 h-3.5 text-white/60 shrink-0" aria-hidden="true" />
+                <span>{isBatch ? `导出已选 ${targetCount} 张…` : '批量导出…'}</span>
+              </span>
+              <span className="font-mono text-[10px] text-white/45 shrink-0">{exportKeys}</span>
+            </button>
+          )}
         </>
       )}
     </div>

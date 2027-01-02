@@ -14,12 +14,14 @@ mod state;
 mod thumbnail;
 
 pub use settings::{
-    __cmd__get_lens_presets_cmd, __cmd__get_settings_cmd, __cmd__load_session_cmd,
-    __cmd__save_lens_presets_cmd, __cmd__save_session_cmd, __cmd__save_settings_cmd,
+    __cmd__get_iptc_templates_cmd, __cmd__get_lens_presets_cmd, __cmd__get_settings_cmd,
+    __cmd__load_session_cmd, __cmd__save_iptc_templates_cmd, __cmd__save_lens_presets_cmd,
+    __cmd__save_session_cmd, __cmd__save_settings_cmd, __tauri_command_name_get_iptc_templates_cmd,
     __tauri_command_name_get_lens_presets_cmd, __tauri_command_name_get_settings_cmd,
-    __tauri_command_name_load_session_cmd, __tauri_command_name_save_lens_presets_cmd,
-    __tauri_command_name_save_session_cmd, __tauri_command_name_save_settings_cmd,
-    get_lens_presets_cmd, get_settings_cmd, load_session_cmd, save_lens_presets_cmd,
+    __tauri_command_name_load_session_cmd, __tauri_command_name_save_iptc_templates_cmd,
+    __tauri_command_name_save_lens_presets_cmd, __tauri_command_name_save_session_cmd,
+    __tauri_command_name_save_settings_cmd, get_iptc_templates_cmd, get_lens_presets_cmd,
+    get_settings_cmd, load_session_cmd, save_iptc_templates_cmd, save_lens_presets_cmd,
     save_session_cmd, save_settings_cmd,
 };
 
@@ -85,17 +87,21 @@ pub use apps::{
 mod cullcheck;
 mod albumcmds;
 mod lrcatcmds;
+mod rename;
 mod xmprw;
 mod xmprefresh;
+
+pub use rename::{
+    __cmd__batch_rename_cmd, __cmd__undo_batch_rename_cmd, __tauri_command_name_batch_rename_cmd,
+    __tauri_command_name_undo_batch_rename_cmd, batch_rename_cmd, undo_batch_rename_cmd,
+};
 
 pub use albumcmds::{
     __cmd__open_album_cmd, __cmd__save_album_cmd, __tauri_command_name_open_album_cmd,
     __tauri_command_name_save_album_cmd, open_album_cmd, save_album_cmd,
 };
 
-pub use lrcatcmds::{
-    __cmd__read_lrcat_cmd, __tauri_command_name_read_lrcat_cmd, read_lrcat_cmd,
-};
+pub use lrcatcmds::{__cmd__read_lrcat_cmd, __tauri_command_name_read_lrcat_cmd, read_lrcat_cmd};
 
 pub use cullcheck::{
     __cmd__check_cull_state_cmd, __tauri_command_name_check_cull_state_cmd,

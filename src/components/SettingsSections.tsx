@@ -7,8 +7,17 @@ import type {
   ExternalEditorProfile,
   LumenCapabilities,
   LumenStatus,
+  PickHandoffMode,
   ShortcutPreset,
+  UrgencyReadPrecedence,
+  XmpColorLabelSet,
+  XmpInteropConfig,
+  XmpLabelSetPreset,
 } from '../types';
+import {
+  XMP_LABEL_SET_PRESETS,
+  validateColorLabelSet,
+} from '../utils/xmpInterop';
 import { buildExternalEditorId } from '../utils/externalEditors';
 import { useNumericDraft } from '../hooks/useNumericDraft';
 import { useFieldA11y } from './FormA11y';
@@ -793,5 +802,228 @@ export const AboutSection: React.FC<{
       </div>
       {statusLine}
     </div>
+  );
+};
+
+const COLOR_SLOT_META: Array<{
+  key: keyof XmpColorLabelSet;
+  label: string;
+  dotClass: string;
+}> = [
+  { key: 'red', label: '红', dotClass: 'bg-rose-500' },
+  { key: 'yellow', label: '黄', dotClass: 'bg-amber-400' },
+  { key: 'green', label: '绿', dotClass: 'bg-emerald-500' },
+  { key: 'blue', label: '蓝', dotClass: 'bg-sky-500' },
+  { key: 'purple', label: '紫', dotClass: 'bg-purple-500' },
+];
+
+export const XmpInteropSection: React.FC<{
+  value: XmpInteropConfig;
+  onChange: (next: XmpInteropConfig) => void;
+}> = ({ value, onChange }) => {
+  const labelError = validateColorLabelSet(value.colorLabels);
+
+  const handlePresetChange = (preset: XmpLabelSetPreset) => {
+    if (preset === 'custom') {
+      onChange({ ...value, labelSetPreset: 'custom' });
+      return;
+    }
+    const presetValues = XMP_LABEL_SET_PRESETS[preset].values;
+    onChange({
+      ...value,
+      labelSetPreset: preset,
+      colorLabels: { ...presetValues },
+    });
+  };
+
+  const handleSlotChange = (key: keyof XmpColorLabelSet, nextVal: string) => {
+    onChange({
+      ...value,
+      labelSetPreset: 'custom',
+      colorLabels: {
+        ...value.colorLabels,
+        [key]: nextVal,
+      },
+    });
+  };
+
+  return (
+    <section
+      aria-label="XMP 与 Lightroom 互通"
+      className="flex flex-col gap-3 rounded-lg border border-border-default bg-background-base/40 p-3"
+    >
+      <div className="flex flex-col gap-0.5">
+        <h3 className="text-white/90 font-medium text-xs">XMP 与 Lightroom 互通</h3>
+        <p className="text-[11px] leading-snug text-white/60">
+          配置色标集、Photo Mechanic 兼容的 Urgency 字段与保留旗标（Pick）的 XMP 交接方式。保存后立即生效。
+        </p>
+      </div>
+
+      {/* Color Label Set */}
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <label
+            htmlFor="settings-xmp-label-preset"
+            className="text-white/80 font-medium text-xs"
+          >
+            色标集预设（xmp:Label）
+          </label>
+          <select
+            id="settings-xmp-label-preset"
+            value={value.labelSetPreset}
+            onChange={(e) => handlePresetChange(e.target.value as XmpLabelSetPreset)}
+            className="focus-ring bg-background-input border border-border-default rounded-md px-2.5 py-1 text-white text-xs outline-none focus:border-white/40"
+          >
+            <option value="lightroom_en">{XMP_LABEL_SET_PRESETS.lightroom_en.label}</option>
+            <option value="lightroom_zh_cn">{XMP_LABEL_SET_PRESETS.lightroom_zh_cn.label}</option>
+            <option value="adobe_bridge">{XMP_LABEL_SET_PRESETS.adobe_bridge.label}</option>
+            <option value="custom">自定义</option>
+          </select>
+        </div>
+
+        <div className="grid grid-cols-5 gap-1.5">
+          {COLOR_SLOT_META.map(({ key, label, dotClass }) => (
+            <label key={key} className="flex flex-col gap-1">
+              <span className="flex items-center gap-1 text-[10px] text-white/70">
+                <span className={`w-2 h-2 rounded-full ${dotClass}`} aria-hidden="true" />
+                {label}
+              </span>
+              <input
+                type="text"
+                aria-label={`${label}色标文字`}
+                value={value.colorLabels[key]}
+                onChange={(e) => handleSlotChange(key, e.target.value)}
+                className="focus-ring w-full bg-background-input border border-border-default rounded-md px-2 py-1 text-white text-xs outline-none focus:border-white/40"
+              />
+            </label>
+          ))}
+        </div>
+
+        {labelError && (
+          <p role="alert" className="text-[11px] leading-snug text-rose-300">
+            {labelError}
+          </p>
+        )}
+      </div>
+
+      {/* photoshop:Urgency dual-sync */}
+      <div className="flex flex-col gap-1.5 pt-1 border-t border-border-subtle">
+        <label
+          htmlFor="settings-xmp-urgency-sync"
+          className="text-white/80 font-medium text-xs cursor-pointer flex items-center gap-2"
+        >
+          <input
+            id="settings-xmp-urgency-sync"
+            type="checkbox"
+            checked={value.urgencyDualSync}
+            onChange={(e) =>
+              onChange({ ...value, urgencyDualSync: e.target.checked })
+            }
+            className="focus-ring w-4 h-4 accent-white"
+          />
+          同步写入 photoshop:Urgency（Photo Mechanic / Capture One 兼容）
+        </label>
+        {value.urgencyDualSync && (
+          <div className="flex items-center justify-between gap-2 pl-6">
+            <label
+              htmlFor="settings-xmp-urgency-precedence"
+              className="text-[11px] leading-snug text-white/70"
+            >
+              两者冲突时的读取优先级
+            </label>
+            <select
+              id="settings-xmp-urgency-precedence"
+              value={value.urgencyReadPrecedence}
+              onChange={(e) =>
+                onChange({
+                  ...value,
+                  urgencyReadPrecedence: e.target.value as UrgencyReadPrecedence,
+                })
+              }
+              className="focus-ring bg-background-input border border-border-default rounded-md px-2 py-1 text-white text-xs outline-none focus:border-white/40"
+            >
+              <option value="xmp_label">优先读取 xmp:Label</option>
+              <option value="photoshop_urgency">优先读取 photoshop:Urgency</option>
+            </select>
+          </div>
+        )}
+      </div>
+
+      {/* Pick flag XMP handoff */}
+      <div className="flex flex-col gap-2 pt-1 border-t border-border-subtle">
+        <div className="flex items-center justify-between gap-2">
+          <label
+            htmlFor="settings-xmp-pick-handoff"
+            className="text-white/80 font-medium text-xs"
+          >
+            保留旗标（Pick）XMP 交接方式
+          </label>
+          <select
+            id="settings-xmp-pick-handoff"
+            value={value.pickHandoffMode}
+            onChange={(e) =>
+              onChange({
+                ...value,
+                pickHandoffMode: e.target.value as PickHandoffMode,
+              })
+            }
+            className="focus-ring bg-background-input border border-border-default rounded-md px-2.5 py-1 text-white text-xs outline-none focus:border-white/40"
+          >
+            <option value="local_only">仅本地保存（默认）</option>
+            <option value="xmp_keyword">写入 XMP 关键词（dc:subject）</option>
+            <option value="fallback_rating">无星级时写入回退星级</option>
+          </select>
+        </div>
+
+        {value.pickHandoffMode === 'xmp_keyword' && (
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="settings-xmp-pick-keyword"
+              className="text-[11px] leading-snug text-white/70"
+            >
+              受管关键词（取消 Pick 时仅移除该词）
+            </label>
+            <input
+              id="settings-xmp-pick-keyword"
+              type="text"
+              value={value.pickHandoffKeyword}
+              onChange={(e) =>
+                onChange({ ...value, pickHandoffKeyword: e.target.value })
+              }
+              placeholder="Pick"
+              className="focus-ring w-40 bg-background-input border border-border-default rounded-md px-2.5 py-1 text-white text-xs outline-none focus:border-white/40"
+            />
+          </div>
+        )}
+
+        {value.pickHandoffMode === 'fallback_rating' && (
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="settings-xmp-pick-rating"
+              className="text-[11px] leading-snug text-white/70"
+            >
+              回退星级（仅在照片为 0 星时写入）
+            </label>
+            <select
+              id="settings-xmp-pick-rating"
+              value={value.pickHandoffRating}
+              onChange={(e) =>
+                onChange({
+                  ...value,
+                  pickHandoffRating: Number(e.target.value),
+                })
+              }
+              className="focus-ring bg-background-input border border-border-default rounded-md px-2.5 py-1 text-white text-xs outline-none focus:border-white/40"
+            >
+              {[1, 2, 3, 4, 5].map((star) => (
+                <option key={star} value={star}>
+                  {star} 星
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+      </div>
+    </section>
   );
 };

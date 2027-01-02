@@ -34,6 +34,182 @@ pub struct ExternalEditorProfile {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct XmpColorLabelSet {
+    pub red: String,
+    pub yellow: String,
+    pub green: String,
+    pub blue: String,
+    pub purple: String,
+}
+
+impl XmpColorLabelSet {
+    pub fn lightroom_english() -> Self {
+        Self {
+            red: "Red".to_string(),
+            yellow: "Yellow".to_string(),
+            green: "Green".to_string(),
+            blue: "Blue".to_string(),
+            purple: "Purple".to_string(),
+        }
+    }
+
+    pub fn lightroom_zh_cn() -> Self {
+        Self {
+            red: "红色".to_string(),
+            yellow: "黄色".to_string(),
+            green: "绿色".to_string(),
+            blue: "蓝色".to_string(),
+            purple: "紫色".to_string(),
+        }
+    }
+
+    pub fn adobe_bridge() -> Self {
+        Self {
+            red: "Select".to_string(),
+            yellow: "Second".to_string(),
+            green: "Approved".to_string(),
+            blue: "Review".to_string(),
+            purple: "To Do".to_string(),
+        }
+    }
+
+    pub fn slots(&self) -> [(&'static str, &str); 5] {
+        [
+            ("Red", self.red.as_str()),
+            ("Yellow", self.yellow.as_str()),
+            ("Green", self.green.as_str()),
+            ("Blue", self.blue.as_str()),
+            ("Purple", self.purple.as_str()),
+        ]
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        let mut seen = std::collections::HashSet::new();
+        for (slot, raw) in self.slots() {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(format!("色标「{}」不能为空", slot));
+            }
+            let lower = trimmed.to_lowercase();
+            if !seen.insert(lower) {
+                return Err(format!("色标名称重复：「{}」，五个色标必须唯一", trimmed));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn canonical_to_xmp(&self, canonical: &str) -> Option<&str> {
+        match canonical.trim().to_ascii_lowercase().as_str() {
+            "red" => Some(self.red.trim()),
+            "yellow" => Some(self.yellow.trim()),
+            "green" => Some(self.green.trim()),
+            "blue" => Some(self.blue.trim()),
+            "purple" => Some(self.purple.trim()),
+            _ => None,
+        }
+    }
+
+    pub fn xmp_to_canonical(&self, raw: &str) -> Option<&'static str> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let lower = trimmed.to_lowercase();
+        for (canonical, value) in self.slots() {
+            if value.trim().to_lowercase() == lower {
+                return Some(canonical);
+            }
+        }
+        // 回落：兼容既有英文 XMP 侧边栏，避免切换语言集后原有英文色标丢失。
+        match lower.as_str() {
+            "red" => Some("Red"),
+            "yellow" => Some("Yellow"),
+            "green" => Some("Green"),
+            "blue" => Some("Blue"),
+            "purple" => Some("Purple"),
+            _ => None,
+        }
+    }
+}
+
+impl Default for XmpColorLabelSet {
+    fn default() -> Self {
+        Self::lightroom_english()
+    }
+}
+
+fn default_label_set_preset() -> String {
+    "lightroom_en".to_string()
+}
+
+fn default_urgency_read_precedence() -> String {
+    "xmp_label".to_string()
+}
+
+fn default_pick_handoff_mode() -> String {
+    "local_only".to_string()
+}
+
+fn default_pick_handoff_keyword() -> String {
+    "Pick".to_string()
+}
+
+fn default_pick_handoff_rating() -> u8 {
+    1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct XmpInteropConfig {
+    #[serde(default = "default_label_set_preset")]
+    pub label_set_preset: String,
+    #[serde(default)]
+    pub color_labels: XmpColorLabelSet,
+    #[serde(default)]
+    pub urgency_dual_sync: bool,
+    #[serde(default = "default_urgency_read_precedence")]
+    pub urgency_read_precedence: String,
+    #[serde(default = "default_pick_handoff_mode")]
+    pub pick_handoff_mode: String,
+    #[serde(default = "default_pick_handoff_keyword")]
+    pub pick_handoff_keyword: String,
+    #[serde(default = "default_pick_handoff_rating")]
+    pub pick_handoff_rating: u8,
+}
+
+impl Default for XmpInteropConfig {
+    fn default() -> Self {
+        Self {
+            label_set_preset: default_label_set_preset(),
+            color_labels: XmpColorLabelSet::default(),
+            urgency_dual_sync: false,
+            urgency_read_precedence: default_urgency_read_precedence(),
+            pick_handoff_mode: default_pick_handoff_mode(),
+            pick_handoff_keyword: default_pick_handoff_keyword(),
+            pick_handoff_rating: default_pick_handoff_rating(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct IptcTemplate {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    #[serde(default)]
+    pub caption: String,
+    #[serde(default)]
+    pub headline: String,
+    #[serde(default)]
+    pub creator: String,
+    #[serde(default)]
+    pub copyright: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct RecentFolderEntry {
     pub jpg_folder: String,
     pub raw_folder: String,
@@ -79,6 +255,9 @@ pub struct AppSettings {
     /// 自定义外部编辑器配置列表（多编辑器切换与默认编辑器）。
     #[serde(default)]
     pub external_editors: Vec<ExternalEditorProfile>,
+    /// XMP / Lightroom / Photo Mechanic 互操作配置（色标集、Urgency 双写、Pick 交接）。
+    #[serde(default)]
+    pub xmp_interop: XmpInteropConfig,
 }
 
 impl Default for AppSettings {
@@ -99,6 +278,7 @@ impl Default for AppSettings {
             include_subfolders: false,
             recent_folders: Vec::new(),
             external_editors: Vec::new(),
+            xmp_interop: XmpInteropConfig::default(),
         }
     }
 }

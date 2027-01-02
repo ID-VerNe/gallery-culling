@@ -101,6 +101,11 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
         // issue #80（SH-08）：裸 `E` 是调色面板，必须显式区分。
         label: '打开批量导出（裸 E 是调色面板）',
       },
+      {
+        id: 'batch-rename',
+        keys: 'F2 / Ctrl/⌘ + M',
+        label: '原地批量重命名（同步配对 RAW/JPG/XMP）',
+      },
     ],
   },
   {
@@ -180,6 +185,8 @@ export const SEARCH_SYNTAX_GROUP: ShortcutGroup = {
     { id: 'filter-focal', keys: 'focal>=85', label: '焦距（mm）' },
     { id: 'filter-camera', keys: 'camera:sony', label: '机身（厂商或型号包含）' },
     { id: 'filter-lens', keys: 'lens:85mm', label: '镜头型号包含' },
+    { id: 'filter-keyword', keys: 'kw:人像 / keyword:人像', label: 'IPTC 关键词包含（支持 -kw: 取反）' },
+    { id: 'filter-caption', keys: 'caption:日落', label: 'IPTC 说明或标题包含' },
     { id: 'filter-date', keys: 'date:2024-06-15', label: '拍摄日期（支持前缀与 | 或匹配）' },
     { id: 'filter-negate', keys: '-flag:reject', label: '任意条件前加 - 取反' },
     { id: 'filter-flag-short', keys: 'picked / rejected / unflagged', label: '旗标简写' },

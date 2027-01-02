@@ -387,3 +387,59 @@ describe('MetadataEditorModal —— 结构化失败反馈、重试、取消与�
     });
   });
 });
+
+describe('MetadataEditorModal —— IPTC 元数据标签页、模板与关键词合并', () => {
+  it('切换到 IPTC 标签页后支持关键词芯片、追加/覆盖模式与字段勾选提交', async () => {
+    mockInvokeCommand('get_iptc_templates_cmd', [
+      {
+        id: 'tpl-1',
+        name: '商拍模板',
+        keywords: ['商业', '人像'],
+        caption: '外景商拍',
+        headline: '春季系列',
+        creator: '摄影师A',
+        copyright: '© 2026 Studio',
+      },
+    ]);
+    mockInvokeCommand('save_iptc_templates_cmd', null);
+
+    const { user, onMetadataUpdated } = setup();
+
+    // 默认在手动镜头 EXIF 标签页
+    expect(screen.getByRole('tab', { name: /手动镜头 EXIF/ })).toHaveAttribute('aria-selected', 'true');
+
+    // 切换到 IPTC 元数据标签页
+    await user.click(screen.getByRole('tab', { name: /IPTC 元数据/ }));
+    expect(screen.getByRole('tab', { name: /IPTC 元数据/ })).toHaveAttribute('aria-selected', 'true');
+
+    // 一键应用预设模板
+    const tplButton = await screen.findByRole('button', { name: '商拍模板' });
+    await user.click(tplButton);
+
+    // 关键词芯片与字段均已填入并勾选
+    expect(screen.getByText('商业')).toBeInTheDocument();
+    expect(screen.getByText('人像')).toBeInTheDocument();
+
+    // 切换合并模式为覆盖替换
+    await user.click(screen.getByRole('button', { name: /覆盖替换/ }));
+
+    // 提交当前照片
+    await user.click(primaryButton());
+
+    await waitFor(() => expect(invokeCount(BATCH_CMD)).toBe(1));
+    expect(onMetadataUpdated).toHaveBeenCalledWith(
+      [GROUP_1.id],
+      '',
+      '',
+      '',
+      expect.objectContaining({
+        keywords: ['商业', '人像'],
+        keywordMergeMode: 'replace',
+        caption: '外景商拍',
+        headline: '春季系列',
+        creator: '摄影师A',
+        copyright: '© 2026 Studio',
+      }),
+    );
+  });
+});

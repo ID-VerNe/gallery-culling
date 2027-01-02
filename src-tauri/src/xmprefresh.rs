@@ -105,6 +105,33 @@ pub trait SidecarProbe: Send + Sync {
     fn acr_exists(&self, photo: &Path) -> bool;
 }
 
+/// 带 XMP 互通配置的真实文件系统探测（支持自定义色标集与 Urgency 优先级）。
+pub struct FsProbeWithConfig(pub crate::models::XmpInteropConfig);
+
+impl SidecarProbe for FsProbeWithConfig {
+    fn mtime_ms(&self, sidecar: &Path) -> Option<i64> {
+        crate::db::file_mtime_ms(sidecar)
+    }
+
+    fn read_xmp(&self, photo: &Path) -> Option<DiskXmp> {
+        let xmp_path = xmp::get_xmp_path(photo);
+        if !xmp_path.exists() {
+            return None;
+        }
+        let meta = xmp::read_xmp_full_with_config(&xmp_path, &self.0)?;
+        Some(DiskXmp {
+            rating: meta.rating,
+            rejected: meta.rejected,
+            label: meta.label,
+            retouched: meta.acr_edited,
+        })
+    }
+
+    fn acr_exists(&self, photo: &Path) -> bool {
+        photo.with_extension("acr").is_file()
+    }
+}
+
 /// 真实文件系统探测。
 pub struct FsProbe;
 
@@ -1198,6 +1225,11 @@ mod tests {
             has_acr: false,
             retouched: false,
             exif: None,
+            keywords: Vec::new(),
+            caption: None,
+            headline: None,
+            creator: None,
+            copyright: None,
             orientation: None,
             relative_dir: None,
         }

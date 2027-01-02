@@ -142,10 +142,52 @@ pub fn upsert(folder: &Path, base_name: &str, flag: &str) -> Result<PathBuf, Str
     entry.flag = flag.to_string();
     file.entries.insert(key, entry);
 
-    let text = serde_json::to_string_pretty(&file)
-        .map_err(|e| format!("序列化旗标文件失败: {}", e))?;
+    let text =
+        serde_json::to_string_pretty(&file).map_err(|e| format!("序列化旗标文件失败: {}", e))?;
     write_atomic(folder, &text)?;
     Ok(store_path(folder))
+}
+
+/// 批量重命名本地 `.gallerycull.json` 中的条目键，支持互换循环且在文件不存在时无副作用返回。
+pub fn rename_entries(folder: &Path, renames: &[(String, String)]) -> Result<(), String> {
+    if renames.is_empty() || !store_path(folder).is_file() {
+        return Ok(());
+    }
+    let _guard = WRITE_LOCK
+        .lock()
+        .map_err(|e| format!("旗标写入锁异常: {}", e))?;
+
+    let mut file = read_strict(folder)?;
+    if file.version > STORE_VERSION {
+        return Err(format!(
+            "旗标文件版本（{}）高于本程序支持的版本（{}），拒绝改写；请升级程序",
+            file.version, STORE_VERSION
+        ));
+    }
+
+    let mut moved: Vec<(String, Entry)> = Vec::new();
+    for (old_base, new_base) in renames {
+        let old_key = normalize_key(old_base);
+        let new_key = normalize_key(new_base);
+        if old_key.is_empty() || new_key.is_empty() || old_key == new_key {
+            continue;
+        }
+        if let Some(entry) = file.entries.remove(&old_key) {
+            moved.push((new_key, entry));
+        }
+    }
+    if moved.is_empty() {
+        return Ok(());
+    }
+    for (new_key, entry) in moved {
+        file.entries.insert(new_key, entry);
+    }
+    file.version = STORE_VERSION;
+    file.updated_at = now_secs();
+    let text =
+        serde_json::to_string_pretty(&file).map_err(|e| format!("序列化旗标文件失败: {}", e))?;
+    write_atomic(folder, &text)?;
+    Ok(())
 }
 
 /// 决定一张照片的旗标。**唯一**的优先级真值，扫描与 LUMEN 同步都必须走这里。
