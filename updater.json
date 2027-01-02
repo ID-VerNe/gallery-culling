@@ -1,11 +1,11 @@
 {
-  "version": "v2026.1229.1323",
-  "notes": "## 更新内容\n\n- fix(release): 发版打包仅保留 NSIS 避开 WiX 版本上限（issue #330） (d5ed9e4)\n- feat(release): 时间戳版本号与 push master 自动发版（issue #328） (1d1faa5)",
-  "pub_date": "2026-12-29T05:29:52.782Z",
+  "version": "v2027.102.1017",
+  "notes": "## 更新内容\n\n- feat: add I-key loupe overlay cycle, EXIF inspector sidebar, and collapsible Library Filter Bar (4cf4a8e)",
+  "pub_date": "2027-01-02T02:24:25.078Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSUk44QnMyVGNzNHJYTXd0S2RnR2VZeGFnbVZod0Qya0xDakxhUGE0UDlocU1UNDhGQ3N0SUlORnJQanNrOVgzeFhMbEtSQkd2V0QzNVZRbmt0WVcwaHBteitnbndrVEF3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTIyMTkyCWZpbGU6Z2FsbGVyeS1jdWxsaW5nXzIwMjYuMTIyOS4xMzIzX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoyMDI2LjEyMjkuMTMyMwpPV3hVbGNOVEhlOUJ2Y0w4dy9iVUdMUFZGSnNhZkI0ZzR0dHI3VEE1VWU2NzF2Y05PYkcveHg0RHJoYjRHekdVRThiaHdWR3E3eHMwZm5UalZxRk1BUT09Cg==",
-      "url": "https://github.com/ID-VerNe/gallery-culling/releases/download/v2026.1229.1323/gallery-culling_2026.1229.1323_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSUk44QnMyVGNzNGhmdHM1bUt3cDRTTUt3RG8wWHd3SndNZmQ1akZLQkI5ZWdXTmoxWUlxOFBmSEtzcVdramp3b2ZPMWtXa0hvMVlubjNOdUlJc2wxdlNhZGRhajZiYlFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4ODU2NjY1CWZpbGU6Z2FsbGVyeS1jdWxsaW5nXzIwMjcuMTAyLjEwMTdfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjIwMjcuMTAyLjEwMTcKbVhETnYwby8rNTdFYWJYSVgydUZsQVpYY1lIMUFTNExWNHNucTgvUnlJRVczQzBpcEpmeXY2LzNNVjlOakFXYzRLTXBNY2djZVR3QkUyaUZTalV2RFE9PQo=",
+      "url": "https://github.com/ID-VerNe/gallery-culling/releases/download/v2027.102.1017/gallery-culling_2027.102.1017_x64-setup.exe"
     }
   }
 }
