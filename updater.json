@@ -1,11 +1,11 @@
 {
-  "version": "v2027.102.1017",
-  "notes": "## 更新内容\n\n- feat: add I-key loupe overlay cycle, EXIF inspector sidebar, and collapsible Library Filter Bar (4cf4a8e)",
-  "pub_date": "2027-01-02T02:24:25.078Z",
+  "version": "v2027.102.1029",
+  "notes": "## 更新内容\n\n- feat: add rejected-photo trash cleanup dialog and non-destructive XMP 90° rotation (cbacb12)",
+  "pub_date": "2027-01-02T02:37:03.370Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSUk44QnMyVGNzNGhmdHM1bUt3cDRTTUt3RG8wWHd3SndNZmQ1akZLQkI5ZWdXTmoxWUlxOFBmSEtzcVdramp3b2ZPMWtXa0hvMVlubjNOdUlJc2wxdlNhZGRhajZiYlFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4ODU2NjY1CWZpbGU6Z2FsbGVyeS1jdWxsaW5nXzIwMjcuMTAyLjEwMTdfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjIwMjcuMTAyLjEwMTcKbVhETnYwby8rNTdFYWJYSVgydUZsQVpYY1lIMUFTNExWNHNucTgvUnlJRVczQzBpcEpmeXY2LzNNVjlOakFXYzRLTXBNY2djZVR3QkUyaUZTalV2RFE9PQo=",
-      "url": "https://github.com/ID-VerNe/gallery-culling/releases/download/v2027.102.1017/gallery-culling_2027.102.1017_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSUk44QnMyVGNzNHF4OGtGVmxXRDJmNFhrMHJqWTM4bm1tSit0TzFYdHQrVFVwdHVMcCs1Um9OVEhiRm50aCtUdWM2c2poWkFOYm5qejFtTmxYQzh6U0Q4Nkp0RlArL1FjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4ODU3NDIzCWZpbGU6Z2FsbGVyeS1jdWxsaW5nXzIwMjcuMTAyLjEwMjlfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjIwMjcuMTAyLjEwMjkKZzRiQzlDK1BOTzgwcjhBTkFCbU1TeGFjanQxRFdVN1pXV2wxOXZKeEkwdVdicFFzN2xVMnF4UmMyQ0ZzWklCdFVaV3NIWmdjVWZzN2dpZ1R0SjVpQkE9PQo=",
+      "url": "https://github.com/ID-VerNe/gallery-culling/releases/download/v2027.102.1029/gallery-culling_2027.102.1029_x64-setup.exe"
     }
   }
 }
