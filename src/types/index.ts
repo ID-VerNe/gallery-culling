@@ -36,7 +36,7 @@ export type CullFlag = 'none' | 'pick' | 'reject';
  * 写别的字符串等于把标记藏进没人认识的角落。空串表示无色标。
  */
 export type ColorLabel = 'Red' | 'Yellow' | 'Green' | 'Blue' | 'Purple';
-export type ViewMode = 'single' | 'split' | 'before_after';
+export type ViewMode = 'single' | 'split' | 'before_after' | 'survey';
 /** 配对照片（RAW+JPG）的视口图像源模式：默认高速 JPG，按需切到 LUMEN 解码 RAW。 */
 export type PairSourceMode = 'jpg' | 'raw';
 export type SortDirection = 'asc' | 'desc';

@@ -48,6 +48,12 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleSortDirection,
   viewMode,
   onViewModeChange,
+  focusPeakingEnabled,
+  focusPeakingSensitivity,
+  focusPeakingColor,
+  onToggleFocusPeaking,
+  onFocusPeakingSensitivityChange,
+  onFocusPeakingColorChange,
   pairSourceMode,
   onPairSourceModeChange,
   pairSourceDisabled,
@@ -148,6 +154,12 @@ export const TopBar: React.FC<TopBarProps> = ({
       onToggleSortDirection={onToggleSortDirection}
       viewMode={viewMode}
       onViewModeChange={onViewModeChange}
+      focusPeakingEnabled={focusPeakingEnabled}
+      focusPeakingSensitivity={focusPeakingSensitivity}
+      focusPeakingColor={focusPeakingColor}
+      onToggleFocusPeaking={onToggleFocusPeaking}
+      onFocusPeakingSensitivityChange={onFocusPeakingSensitivityChange}
+      onFocusPeakingColorChange={onFocusPeakingColorChange}
       pairSourceMode={pairSourceMode}
       onPairSourceModeChange={onPairSourceModeChange}
       pairSourceDisabled={pairSourceDisabled}

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   SlidersHorizontal,
   Download,
@@ -14,8 +14,12 @@ import {
   ArrowDownWideNarrow,
   Trash2,
   X,
+  LayoutGrid,
+  Focus,
+  ChevronDown,
 } from 'lucide-react';
 import type { FilterMode, PairSourceMode, SortDirection, SortOrder, ViewMode } from '../types';
+import type { FocusPeakingColor, FocusPeakingSensitivity } from '../utils/imageAnalysis';
 import { FILTER_OPTIONS } from '../utils/filterMatch';
 import { SORT_ORDER_OPTIONS, sortDirectionLabel } from '../utils/sortPhotoGroups';
 
@@ -46,6 +50,28 @@ const VIEW_MODES: ViewModeOption[] = [
     hint: '本张照片前后对照 (快捷键 T)',
     icon: <Split className="w-3.5 h-3.5" aria-hidden="true" />,
   },
+  {
+    mode: 'survey',
+    label: '多图',
+    hint: '多图筛选视图 (快捷键 N)',
+    icon: <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />,
+  },
+];
+
+const PEAKING_SENSITIVITY_OPTIONS: readonly { value: FocusPeakingSensitivity; label: string }[] = [
+  { value: 'low', label: '低' },
+  { value: 'medium', label: '中' },
+  { value: 'high', label: '高' },
+];
+
+const PEAKING_COLOR_OPTIONS: readonly {
+  value: FocusPeakingColor;
+  label: string;
+  dotClass: string;
+}[] = [
+  { value: 'emerald', label: '翡翠绿', dotClass: 'bg-emerald-400' },
+  { value: 'magenta', label: '洋红', dotClass: 'bg-fuchsia-400' },
+  { value: 'yellow', label: '明黄', dotClass: 'bg-yellow-400' },
 ];
 
 /**
@@ -67,6 +93,15 @@ export interface ToolbarRowProps {
   onToggleSortDirection?: () => void;
   viewMode: ViewMode;
   onViewModeChange: (val: ViewMode) => void;
+  /** 是否开启实时峰值对焦叠加层（快捷键 K）。 */
+  focusPeakingEnabled?: boolean;
+  /** 峰值对焦灵敏度预设（低 / 中 / 高）。 */
+  focusPeakingSensitivity?: FocusPeakingSensitivity;
+  /** 峰值对焦高亮配色（翡翠绿 / 洋红 / 明黄）。 */
+  focusPeakingColor?: FocusPeakingColor;
+  onToggleFocusPeaking?: () => void;
+  onFocusPeakingSensitivityChange?: (val: FocusPeakingSensitivity) => void;
+  onFocusPeakingColorChange?: (val: FocusPeakingColor) => void;
   /** 配对照片（RAW+JPG）的图像源模式（默认 jpg）。 */
   pairSourceMode?: PairSourceMode;
   onPairSourceModeChange?: (mode: PairSourceMode) => void;
@@ -141,6 +176,12 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
   onToggleSortDirection,
   viewMode,
   onViewModeChange,
+  focusPeakingEnabled = false,
+  focusPeakingSensitivity = 'medium',
+  focusPeakingColor = 'emerald',
+  onToggleFocusPeaking,
+  onFocusPeakingSensitivityChange,
+  onFocusPeakingColorChange,
   pairSourceMode = 'jpg',
   onPairSourceModeChange,
   pairSourceDisabled = false,
@@ -169,6 +210,36 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
     sortOrder,
     sortDirection === 'asc' ? 'desc' : 'asc',
   );
+
+  const [peakingPopoverOpen, setPeakingPopoverOpen] = useState(false);
+  const peakingContainerRef = useRef<HTMLDivElement | null>(null);
+  const peakingTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!peakingPopoverOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (
+        peakingContainerRef.current &&
+        !peakingContainerRef.current.contains(e.target as Node)
+      ) {
+        setPeakingPopoverOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setPeakingPopoverOpen(false);
+        peakingTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [peakingPopoverOpen]);
 
   return (
     <div className="flex items-center gap-2 flex-wrap min-w-0">
@@ -264,21 +335,126 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
           {VIEW_MODES.map((v) => (
             <button
               key={v.mode}
+              type="button"
               onClick={() => onViewModeChange(v.mode)}
-              className={`focus-ring flex items-center gap-1 px-2 py-0.5 rounded text-[11px] whitespace-nowrap ${
+              className={`focus-ring press tap-target flex items-center gap-1 px-2 py-0.5 rounded text-[11px] whitespace-nowrap ${
                 viewMode === v.mode
                   ? 'bg-white text-black font-medium shadow-sm'
                   : 'text-white/60 hover:text-white hover:bg-white/10'
-              } active:scale-[0.96] transition-transform`}
+              } active:scale-[0.96]`}
               title={v.hint}
               aria-label={v.hint}
               aria-pressed={viewMode === v.mode}
+              aria-keyshortcuts={
+                v.mode === 'split'
+                  ? 'C'
+                  : v.mode === 'before_after'
+                    ? 'T'
+                    : v.mode === 'survey'
+                      ? 'N'
+                      : undefined
+              }
             >
               {v.icon}
               <span className="pb-[1px]">{v.label}</span>
             </button>
           ))}
         </div>
+
+        {/* Focus Peaking Toggle (K) + Compact Settings Popover */}
+        {onToggleFocusPeaking && (
+          <div ref={peakingContainerRef} className="relative flex items-center">
+            <div className="flex items-center bg-background-surface-hover rounded-md border border-border-default">
+              <button
+                type="button"
+                onClick={onToggleFocusPeaking}
+                className={`focus-ring press tap-target flex items-center gap-1.5 px-2.5 py-0.5 rounded-l-md text-[11px] font-medium whitespace-nowrap active:scale-[0.96] ${
+                  focusPeakingEnabled
+                    ? focusPeakingColor === 'magenta'
+                      ? 'bg-fuchsia-500/20 text-fuchsia-200'
+                      : focusPeakingColor === 'yellow'
+                        ? 'bg-yellow-500/20 text-yellow-200'
+                        : 'bg-emerald-500/20 text-emerald-200'
+                    : 'text-white/80 hover:text-white hover:bg-white/10'
+                }`}
+                title="切换实时峰值对焦叠加层 (快捷键 K)"
+                aria-label="峰值对焦"
+                aria-pressed={focusPeakingEnabled}
+                aria-keyshortcuts="K"
+              >
+                <Focus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="pb-[1px]">峰值对焦</span>
+              </button>
+              <button
+                ref={peakingTriggerRef}
+                type="button"
+                onClick={() => setPeakingPopoverOpen((prev) => !prev)}
+                className="focus-ring press tap-target flex items-center justify-center px-1.5 py-0.5 rounded-r-md border-l border-border-default text-white/70 hover:text-white hover:bg-white/10 active:scale-[0.96]"
+                title="峰值对焦灵敏度与颜色设置"
+                aria-label="峰值对焦设置"
+                aria-haspopup="true"
+                aria-expanded={peakingPopoverOpen}
+              >
+                <ChevronDown className="w-3 h-3" aria-hidden="true" />
+              </button>
+            </div>
+
+            {peakingPopoverOpen && (
+              <div
+                role="region"
+                aria-label="峰值对焦设置面板"
+                data-testid="focus-peaking-popover"
+                className="absolute right-0 top-full mt-1.5 z-50 w-56 rounded-md bg-background-panel border border-border-default shadow-xl p-2.5 flex flex-col gap-2.5 text-xs"
+              >
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11px] text-white/60 font-medium">灵敏度</span>
+                  <div className="grid grid-cols-3 gap-1" role="group" aria-label="峰值对焦灵敏度">
+                    {PEAKING_SENSITIVITY_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => onFocusPeakingSensitivityChange?.(opt.value)}
+                        aria-pressed={focusPeakingSensitivity === opt.value}
+                        className={`focus-ring press tap-target px-2 py-1 rounded text-[11px] font-medium active:scale-[0.96] ${
+                          focusPeakingSensitivity === opt.value
+                            ? 'bg-white text-black shadow-sm'
+                            : 'bg-background-surface-hover text-white/80 hover:text-white hover:bg-white/10'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11px] text-white/60 font-medium">高亮颜色</span>
+                  <div className="grid grid-cols-3 gap-1" role="group" aria-label="峰值对焦颜色">
+                    {PEAKING_COLOR_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => onFocusPeakingColorChange?.(opt.value)}
+                        aria-pressed={focusPeakingColor === opt.value}
+                        className={`focus-ring press tap-target flex items-center justify-center gap-1 px-1.5 py-1 rounded text-[11px] font-medium active:scale-[0.96] ${
+                          focusPeakingColor === opt.value
+                            ? 'bg-white text-black shadow-sm'
+                            : 'bg-background-surface-hover text-white/80 hover:text-white hover:bg-white/10'
+                        }`}
+                      >
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${opt.dotClass}`}
+                          aria-hidden="true"
+                        />
+                        <span>{opt.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Pair source segmented control (JPG | RAW, Shift+R) */}
         {(() => {

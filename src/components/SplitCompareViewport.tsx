@@ -28,6 +28,8 @@ import { ViewportEmptyStateView } from './ViewportEmptyState';
 import { ViewportZoomBar } from './ViewportZoomBar';
 import { RawRenderingBanner } from './RawRenderingBanner';
 import { ClippingOverlayCanvas } from './ClippingOverlayCanvas';
+import { FocusPeakingOverlayCanvas } from './FocusPeakingOverlayCanvas';
+import type { FocusPeakingColor, FocusPeakingSensitivity } from '../utils/imageAnalysis';
 import { rawOnlyEmptyState } from '../utils/viewportRawCopy';
 import { useShortcutPreset } from '../contexts/ShortcutPresetContext';
 import { formatShortcutKeys } from '../utils/shortcutCatalog';
@@ -56,6 +58,12 @@ interface SplitCompareViewportProps {
   showHighlightClipping?: boolean;
   /** 是否显示暗部溢出警告（蓝色遮罩）。 */
   showShadowClipping?: boolean;
+  /** 是否开启实时峰值对焦叠加层（快捷键 K）。 */
+  focusPeakingEnabled?: boolean;
+  /** 峰值对焦灵敏度预设（默认 medium）。 */
+  focusPeakingSensitivity?: FocusPeakingSensitivity;
+  /** 峰值对焦高亮配色（默认 emerald）。 */
+  focusPeakingColor?: FocusPeakingColor;
   /** 上报当前激活窗格的直方图采样源（跟随左/右窗格聚焦与基准切换）。 */
   onHistogramSourceChange?: (source: ActiveHistogramSource | null) => void;
   /** 锁定缩放的触发通道：视口把 toggleZoomLock 注册进此 ref，供全局快捷键转发。 */
@@ -92,6 +100,9 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
   onNext,
   showHighlightClipping = false,
   showShadowClipping = false,
+  focusPeakingEnabled = false,
+  focusPeakingSensitivity = 'medium',
+  focusPeakingColor = 'emerald',
   onHistogramSourceChange,
   zoomLockRef,
   pairSourceMode = 'jpg',
@@ -365,6 +376,21 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
           isHoldOriginal={false}
           showHighlights={showHighlightClipping}
           showShadows={showShadowClipping}
+          transform={paneTransform}
+          transition={zoom.transition}
+          pane={pane}
+        />
+
+        <FocusPeakingOverlayCanvas
+          imgRef={paneImgElRef}
+          src={image.src}
+          photoId={group.id}
+          imageLoadToken={paneLoadToken}
+          toneFilter={toneFilter}
+          isHoldOriginal={false}
+          enabled={focusPeakingEnabled}
+          sensitivity={focusPeakingSensitivity}
+          color={focusPeakingColor}
           transform={paneTransform}
           transition={zoom.transition}
           pane={pane}
