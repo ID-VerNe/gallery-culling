@@ -76,6 +76,10 @@ interface KeyboardShortcutsProps {
   onToggleExifInspector?: () => void;
   /** 显示 / 隐藏顶部 Library Filter Bar，绑定 `\`。 */
   onToggleFilterBar?: () => void;
+  /** 切换实时峰值对焦叠加层，绑定 `K`。 */
+  onToggleFocusPeaking?: () => void;
+  /** 切换多图筛选视图（Survey），绑定 `N`。 */
+  onToggleSurvey?: () => void;
   /** 切换配对照片图像源（JPG / RAW），绑定 `Shift + R`。 */
   onTogglePairSource?: () => void;
   /**
@@ -367,13 +371,13 @@ export function useKeyboardShortcuts(props: KeyboardShortcutsProps) {
           p.onNext();
           break;
         case 'ArrowLeft':
-          if (isLightroom && !e.shiftKey) {
+          if (isLightroom && !e.shiftKey && !e.defaultPrevented) {
             e.preventDefault();
             p.onPrev();
           }
           break;
         case 'ArrowRight':
-          if (isLightroom && !e.shiftKey) {
+          if (isLightroom && !e.shiftKey && !e.defaultPrevented) {
             e.preventDefault();
             p.onNext();
           }
@@ -583,6 +587,26 @@ export function useKeyboardShortcuts(props: KeyboardShortcutsProps) {
           if (p.onToggleFilterBar) {
             e.preventDefault();
             p.onToggleFilterBar();
+          }
+          break;
+
+        // Real-Time Focus Peaking Overlay Toggle (K)
+        case 'k':
+        case 'K':
+          if (e.repeat) break;
+          if (p.onToggleFocusPeaking) {
+            e.preventDefault();
+            p.onToggleFocusPeaking();
+          }
+          break;
+
+        // Multi-Photo Survey View Toggle (N)
+        case 'n':
+        case 'N':
+          if (e.repeat) break;
+          if (p.onToggleSurvey) {
+            e.preventDefault();
+            p.onToggleSurvey();
           }
           break;
 

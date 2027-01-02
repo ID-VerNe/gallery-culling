@@ -107,6 +107,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     title: '视图',
     items: [
       { id: 'compare', keys: 'C', label: '切换单图 / 双图对比' },
+      { id: 'survey', keys: 'N', label: '切换多图筛选视图（Survey）', barLabel: '多图' },
       { id: 'before-after', keys: 'T', label: '切换前后对照', barLabel: '前后' },
       // issue #80（SH-08）：`E` / `Z` 与 `Ctrl+E` / `Ctrl+Z` 同字母，文案互指。
       { id: 'tone', keys: 'E', label: '打开 / 关闭调色面板（裸 E；批量导出要按 Ctrl/⌘ + E）' },
@@ -125,6 +126,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { id: 'loupe-overlay', keys: 'I', label: '循环切换信息浮层（精简 / 详细 / 隐藏）' },
       { id: 'exif-inspector', keys: 'Shift + I', label: '打开 / 关闭右侧 EXIF 信息面板' },
       { id: 'filter-bar', keys: '\\', label: '显示 / 隐藏顶部筛选栏' },
+      { id: 'focus-peaking', keys: 'K', label: '切换实时峰值对焦叠加层', barLabel: '峰值对焦' },
       {
         id: 'pair-source',
         keys: 'Shift + R',
