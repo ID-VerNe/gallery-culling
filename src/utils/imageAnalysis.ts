@@ -41,6 +41,37 @@ export interface ClippingOverlayOptions {
   imageLoadToken?: number;
 }
 
+export type FocusPeakingSensitivity = 'low' | 'medium' | 'high';
+export type FocusPeakingColor = 'emerald' | 'magenta' | 'yellow';
+
+/**
+ * 3x3 Sobel 梯度幅值阈值（基于 8-bit Rec. 709 亮度，理论最大幅值 ~1442）：
+ * - high（高灵敏度）：较低阈值，检出较细微的合焦边缘；
+ * - medium（中灵敏度，默认）：平衡日常人像/风景对焦判断；
+ * - low（低灵敏度）：较高阈值，仅高亮最锐利的强边缘，抑制高 ISO 噪点误触发。
+ */
+export const FOCUS_PEAKING_THRESHOLDS: Record<FocusPeakingSensitivity, number> = {
+  low: 280,
+  medium: 180,
+  high: 100,
+};
+
+/** 高对比度峰值对焦配色 RGB（Emerald / Magenta / Yellow）。 */
+export const FOCUS_PEAKING_COLORS: Record<FocusPeakingColor, readonly [number, number, number]> = {
+  emerald: [16, 185, 129],
+  magenta: [217, 70, 239],
+  yellow: [250, 204, 21],
+};
+
+export interface FocusPeakingOverlayOptions {
+  enabled: boolean;
+  sensitivity: FocusPeakingSensitivity;
+  color: FocusPeakingColor;
+  toneFilter?: string;
+  maxDimension?: number;
+  imageLoadToken?: number;
+}
+
 interface FilteredPixelCacheEntry {
   imageData: ImageData;
   width: number;
@@ -94,8 +125,9 @@ function getPooledOutputImageData(
   outCtx: CanvasRenderingContext2D,
   width: number,
   height: number,
+  namespace = 'clip',
 ): ImageData {
-  const key = `${width}x${height}`;
+  const key = `${namespace}:${width}x${height}`;
   const existing = outputImageDataPool.get(key);
   if (existing) {
     outputImageDataPool.delete(key);
@@ -473,7 +505,7 @@ export function renderClippingOverlay(
     const outCtx = canvas.getContext('2d');
     if (!outCtx) return false;
 
-    const outImageData = getPooledOutputImageData(outCtx, width, height);
+    const outImageData = getPooledOutputImageData(outCtx, width, height, 'clip');
     writeClippingMaskPixels(srcImageData.data, outImageData.data, {
       showHighlights,
       showShadows,
@@ -484,6 +516,189 @@ export function renderClippingOverlay(
   } catch (err) {
     console.warn('Failed to render clipping overlay:', err);
     clearClippingOverlay(canvas);
+    return false;
+  }
+}
+
+/**
+ * 纯函数：从 RGBA 像素数组计算 Rec. 709 感知亮度缓冲（`0.2126 R + 0.7152 G + 0.0722 B`）。
+ */
+export function computeLuminanceBuffer(
+  rgbaData: Uint8ClampedArray,
+  width: number,
+  height: number,
+): Float32Array {
+  const total = Math.max(0, width * height);
+  const luma = new Float32Array(total);
+  const maxPixels = Math.min(total, rgbaData.length >> 2);
+  for (let p = 0; p < maxPixels; p++) {
+    const off = p << 2;
+    luma[p] = 0.2126 * rgbaData[off] + 0.7152 * rgbaData[off + 1] + 0.0722 * rgbaData[off + 2];
+  }
+  return luma;
+}
+
+/**
+ * 纯函数：对 RGBA 源像素计算 Rec. 709 亮度与 3x3 Sobel 梯度幅值，
+ * 将超过灵敏度阈值的锐利边缘写入目标 RGBA 缓冲，返回高亮像素数。
+ */
+export function writeFocusPeakingMaskPixels(
+  srcData: Uint8ClampedArray,
+  dstData: Uint8ClampedArray,
+  width: number,
+  height: number,
+  options: { sensitivity: FocusPeakingSensitivity; color: FocusPeakingColor },
+): number {
+  const totalPixels = Math.max(0, width * height);
+  const byteLen = Math.min(totalPixels * 4, dstData.length);
+  dstData.fill(0, 0, byteLen);
+
+  if (width < 3 || height < 3 || srcData.length < totalPixels * 4) {
+    return 0;
+  }
+
+  const threshold = FOCUS_PEAKING_THRESHOLDS[options.sensitivity] ?? FOCUS_PEAKING_THRESHOLDS.medium;
+  const [cr, cg, cb] = FOCUS_PEAKING_COLORS[options.color] ?? FOCUS_PEAKING_COLORS.emerald;
+  const luma = computeLuminanceBuffer(srcData, width, height);
+  const thresholdSq = threshold * threshold;
+  let highlighted = 0;
+
+  for (let y = 1; y < height - 1; y++) {
+    const rowAbove = (y - 1) * width;
+    const rowCurr = y * width;
+    const rowBelow = (y + 1) * width;
+
+    for (let x = 1; x < width - 1; x++) {
+      const idx = rowCurr + x;
+      const off = idx << 2;
+      if (srcData[off + 3] === 0) continue;
+
+      const tl = luma[rowAbove + x - 1];
+      const tc = luma[rowAbove + x];
+      const tr = luma[rowAbove + x + 1];
+      const ml = luma[rowCurr + x - 1];
+      const mr = luma[rowCurr + x + 1];
+      const bl = luma[rowBelow + x - 1];
+      const bc = luma[rowBelow + x];
+      const br = luma[rowBelow + x + 1];
+
+      const gx = -tl + tr - 2 * ml + 2 * mr - bl + br;
+      const gy = -tl - 2 * tc - tr + bl + 2 * bc + br;
+      const magSq = gx * gx + gy * gy;
+
+      if (magSq >= thresholdSq) {
+        const mag = Math.sqrt(magSq);
+        const strength = Math.min(1, (mag - threshold) / (threshold * 1.5 + 1));
+        dstData[off] = cr;
+        dstData[off + 1] = cg;
+        dstData[off + 2] = cb;
+        dstData[off + 3] = Math.round(185 + strength * 60);
+        highlighted++;
+      }
+    }
+  }
+
+  return highlighted;
+}
+
+/**
+ * 清空峰值对焦叠加层画布（关闭或采样失败时避免残留旧图遮罩）。
+ */
+export function clearFocusPeakingOverlay(canvas: HTMLCanvasElement): void {
+  const ctx = canvas.getContext('2d');
+  if (ctx && canvas.width > 0 && canvas.height > 0) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
+}
+
+/**
+ * 将实时峰值对焦叠加层绘制到目标 `<canvas>` 上，复用离屏像素缓存（最大长边受限于 `DEFAULT_CLIPPING_MAX_DIM`）。
+ * 成功返回 `true`；关闭时清空并返回 `true`；未加载或采样失败时清空并返回 `false`。
+ */
+export function renderFocusPeakingOverlay(
+  canvas: HTMLCanvasElement,
+  imgElement: HTMLImageElement,
+  options: FocusPeakingOverlayOptions,
+): boolean {
+  const {
+    enabled,
+    sensitivity,
+    color,
+    toneFilter,
+    maxDimension = DEFAULT_CLIPPING_MAX_DIM,
+  } = options;
+
+  if (!enabled) {
+    clearFocusPeakingOverlay(canvas);
+    return true;
+  }
+
+  if (!imgElement || !imgElement.complete || imgElement.naturalWidth <= 0 || imgElement.naturalHeight <= 0) {
+    clearFocusPeakingOverlay(canvas);
+    return false;
+  }
+
+  const { width, height } = computeClippingCanvasSize(
+    imgElement.naturalWidth,
+    imgElement.naturalHeight,
+    maxDimension,
+  );
+  if (width <= 0 || height <= 0) {
+    clearFocusPeakingOverlay(canvas);
+    return false;
+  }
+
+  try {
+    const cacheKey = getFilteredCacheKey(imgElement, toneFilter, options.imageLoadToken);
+    let srcImageData: ImageData | null = null;
+    if (cacheKey) {
+      const cached = readFilteredPixelCache(cacheKey);
+      if (cached && cached.width === width && cached.height === height) {
+        srcImageData = cached.imageData;
+      }
+    }
+
+    if (!srcImageData) {
+      const scratch = getClippingScratchCanvas(width, height);
+      const scratchCtx = scratch.getContext('2d', { willReadFrequently: true });
+      if (!scratchCtx) {
+        clearFocusPeakingOverlay(canvas);
+        return false;
+      }
+
+      scratchCtx.filter = normalizeToneFilter(toneFilter);
+      scratchCtx.drawImage(imgElement, 0, 0, width, height);
+      srcImageData = scratchCtx.getImageData(0, 0, width, height);
+
+      if (cacheKey && srcImageData) {
+        writeFilteredPixelCache(cacheKey, {
+          imageData: srcImageData,
+          width,
+          height,
+          kind: 'clipping',
+        });
+      }
+    }
+
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+
+    const outCtx = canvas.getContext('2d');
+    if (!outCtx) {
+      clearFocusPeakingOverlay(canvas);
+      return false;
+    }
+
+    const outImageData = getPooledOutputImageData(outCtx, width, height, 'peaking');
+    writeFocusPeakingMaskPixels(srcImageData.data, outImageData.data, width, height, {
+      sensitivity,
+      color,
+    });
+    outCtx.putImageData(outImageData, 0, 0);
+    return true;
+  } catch (err) {
+    console.warn('Failed to render focus peaking overlay:', err);
+    clearFocusPeakingOverlay(canvas);
     return false;
   }
 }

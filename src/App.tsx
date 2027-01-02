@@ -17,6 +17,9 @@ const BeforeAfterViewport = lazy(() =>
 const SplitCompareViewport = lazy(() =>
   import('./components/SplitCompareViewport').then((m) => ({ default: m.SplitCompareViewport })),
 );
+const SurveyViewport = lazy(() =>
+  import('./components/SurveyViewport').then((m) => ({ default: m.SurveyViewport })),
+);
 const TonalAdjuster = lazy(() =>
   import('./components/TonalAdjuster').then((m) => ({ default: m.TonalAdjuster })),
 );
@@ -102,7 +105,11 @@ import {
   SortDirection,
   SortOrder,
   ToneAdjustments,
+  ViewMode,
 } from './types';
+import type { FocusPeakingColor, FocusPeakingSensitivity } from './utils/imageAnalysis';
+/** 多图筛选（Survey）视图最多同时渲染 12 张，与 SurveyViewport.SURVEY_MAX_TILES 保持一致。 */
+const SURVEY_MAX_TILES = 12;
 import { DEFAULT_TONE } from './utils/autoTone';
 import { isToneAutoSaveEnabled } from './utils/toneAutoSave';
 import { resolveShortcutPreset } from './utils/shortcutCatalog';
@@ -472,6 +479,11 @@ function AppShell() {
     useState<ActiveHistogramSource | null>(null);
   const [showHighlightClipping, setShowHighlightClipping] = useState(false);
   const [showShadowClipping, setShowShadowClipping] = useState(false);
+  const [focusPeakingEnabled, setFocusPeakingEnabled] = useState(false);
+  const [focusPeakingSensitivity, setFocusPeakingSensitivity] =
+    useState<FocusPeakingSensitivity>('medium');
+  const [focusPeakingColor, setFocusPeakingColor] = useState<FocusPeakingColor>('emerald');
+  const [surveyFocusedId, setSurveyFocusedId] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [missingRecentEntry, setMissingRecentEntry] = useState<RecentFolderEntry | null>(null);
 
@@ -936,6 +948,130 @@ function AppShell() {
     setShowShadowClipping((prev) => !prev);
   }, []);
 
+  const handleToggleFocusPeaking = useCallback(() => {
+    setFocusPeakingEnabled((prev) => !prev);
+  }, []);
+
+  // Multi-Photo Survey View (N) state & orchestration
+  const surveyGroups = useMemo(
+    () => visibleGroups.filter((g) => visibleSelectedIds.has(g.id)),
+    [visibleGroups, visibleSelectedIds],
+  );
+  const displayedSurveyGroups = useMemo(
+    () => surveyGroups.slice(0, SURVEY_MAX_TILES),
+    [surveyGroups],
+  );
+  const focusedSurveyGroup = useMemo(() => {
+    if (displayedSurveyGroups.length === 0) return undefined;
+    if (surveyFocusedId) {
+      const found = displayedSurveyGroups.find((g) => g.id === surveyFocusedId);
+      if (found) return found;
+    }
+    return displayedSurveyGroups[0];
+  }, [displayedSurveyGroups, surveyFocusedId]);
+
+  const enterSurveyMode = useCallback(() => {
+    // Keep right sidebar ThumbnailGrid visible so users can Ctrl/Cmd+Click or Shift+Click live
+    setShowTonalPanel(false);
+    if (visibleSelectedIds.size < 2 && visibleGroups.length >= 2) {
+      const start = selectedVisibleIndex >= 0 ? selectedVisibleIndex : 0;
+      let autoSlice = visibleGroups.slice(start, start + 4);
+      if (autoSlice.length < 2) {
+        autoSlice = visibleGroups.slice(Math.max(0, visibleGroups.length - 4));
+      }
+      setSelectedIds(new Set(autoSlice.map((g) => g.id)));
+      setSurveyFocusedId(currentGroup?.id ?? autoSlice[0]?.id ?? null);
+    } else if (visibleSelectedIds.size > 0) {
+      const initialFocus =
+        currentGroup && visibleSelectedIds.has(currentGroup.id)
+          ? currentGroup.id
+          : visibleGroups.find((g) => visibleSelectedIds.has(g.id))?.id ?? null;
+      setSurveyFocusedId(initialFocus);
+    }
+    external.setViewMode('survey');
+  }, [
+    setShowTonalPanel,
+    visibleSelectedIds,
+    visibleGroups,
+    selectedVisibleIndex,
+    setSelectedIds,
+    currentGroup,
+    external,
+  ]);
+
+  const handleViewModeChange = useCallback(
+    (nextMode: ViewMode) => {
+      if (nextMode === 'survey' && external.viewMode !== 'survey') {
+        enterSurveyMode();
+      } else {
+        external.setViewMode(nextMode);
+      }
+    },
+    [external, enterSurveyMode],
+  );
+
+  const handleToggleSurvey = useCallback(() => {
+    if (external.viewMode === 'survey') {
+      if (focusedSurveyGroup) {
+        const idx = filteredGroups.findIndex((g) => g.id === focusedSurveyGroup.id);
+        if (idx >= 0) setSelectedIndex(idx);
+      }
+      external.setViewMode('single');
+    } else {
+      enterSurveyMode();
+    }
+  }, [external, focusedSurveyGroup, filteredGroups, setSelectedIndex, enterSurveyMode]);
+
+  const handleDismissSurveyTile = useCallback(
+    (id: string) => {
+      const currentIdx = displayedSurveyGroups.findIndex((g) => g.id === id);
+      if (id === focusedSurveyGroup?.id && displayedSurveyGroups.length > 1) {
+        const nextTile =
+          displayedSurveyGroups[currentIdx + 1] ?? displayedSurveyGroups[currentIdx - 1];
+        setSurveyFocusedId(nextTile?.id ?? null);
+      }
+      setSelectedIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    },
+    [displayedSurveyGroups, focusedSurveyGroup?.id, setSelectedIds],
+  );
+
+  const handleOpenSurveyTileInSingle = useCallback(
+    (id: string) => {
+      const idx = filteredGroups.findIndex((g) => g.id === id);
+      if (idx >= 0) setSelectedIndex(idx);
+      external.setViewMode('single');
+    },
+    [filteredGroups, setSelectedIndex, external],
+  );
+
+  const handleExitSurvey = useCallback(() => {
+    if (focusedSurveyGroup) {
+      const idx = filteredGroups.findIndex((g) => g.id === focusedSurveyGroup.id);
+      if (idx >= 0) setSelectedIndex(idx);
+    }
+    external.setViewMode('single');
+  }, [focusedSurveyGroup, filteredGroups, setSelectedIndex, external]);
+
+  const handleSurveyStepFocus = useCallback(
+    (delta: number) => {
+      if (displayedSurveyGroups.length === 0) return;
+      const curIdx = focusedSurveyGroup
+        ? displayedSurveyGroups.findIndex((g) => g.id === focusedSurveyGroup.id)
+        : 0;
+      const nextIdx = Math.max(
+        0,
+        Math.min(displayedSurveyGroups.length - 1, (curIdx >= 0 ? curIdx : 0) + delta),
+      );
+      setSurveyFocusedId(displayedSurveyGroups[nextIdx].id);
+    },
+    [displayedSurveyGroups, focusedSurveyGroup],
+  );
+
   const activeHistogramSource: ActiveHistogramSource =
     external.viewMode === 'single'
       ? {
@@ -1078,6 +1214,7 @@ function AppShell() {
         toneMap,
         currentGroup,
         currentTone,
+        surveyFocusedGroup: focusedSurveyGroup,
         applyRating,
         applyFlag,
         applyLabel,
@@ -1092,6 +1229,7 @@ function AppShell() {
     toneMap,
     currentGroup,
     currentTone,
+    focusedSurveyGroup,
     handleRate,
     handleFlag,
     setLabel,
@@ -1121,19 +1259,36 @@ function AppShell() {
   }, [pairSourceDisabled]);
 
   // Register keyboard shortcuts (left-hand default or Lightroom Classic preset)
+  const isSurveyMode = external.viewMode === 'survey';
   useKeyboardShortcuts({
-    onPrev: guardedPrev,
-    onNext: guardedNext,
-    // B1：打分/旗标入口分流 —— 多选 ≥2 时弹批量确认，否则单张即时写入。
-    onRate: applyRating,
-    onFlag: applyFlag,
-    // 左手 Shift+1…5 设红/黄/绿/蓝/紫；重复按同一个色标 = 取消（issue #61）。
-    onLabel: applyLabel,
-    // B2：`R` 走合并后的单次写盘（清除评级 + 旗标）。
-    onClear: () => void handleClearRatingFlag(),
+    onPrev: isSurveyMode ? () => handleSurveyStepFocus(-1) : guardedPrev,
+    onNext: isSurveyMode ? () => handleSurveyStepFocus(1) : guardedNext,
+    // Survey 模式下单键评级/旗标/色标仅作用于当前聚焦卡片，绝不触发全选批量写盘；
+    // 其它模式保持原有 B1 分流（多选 >=2 弹批量确认）。
+    onRate: isSurveyMode
+      ? (r) => {
+          if (focusedSurveyGroup) void handleRate(r, focusedSurveyGroup);
+        }
+      : applyRating,
+    onFlag: isSurveyMode
+      ? (f) => {
+          if (focusedSurveyGroup) void handleFlag(f, focusedSurveyGroup);
+        }
+      : applyFlag,
+    onLabel: isSurveyMode
+      ? (l) => {
+          if (focusedSurveyGroup) void setLabel(l, focusedSurveyGroup);
+        }
+      : applyLabel,
+    onClear: isSurveyMode
+      ? () => {
+          if (focusedSurveyGroup) void handleClearRatingFlag(focusedSurveyGroup);
+        }
+      : () => void handleClearRatingFlag(),
     onOpenExternal: () => void external.openExternal(),
     onRevealInFileManager: () => void external.revealInFileManager(),
     onToggleCompare: external.toggleCompare,
+    onToggleSurvey: handleToggleSurvey,
     onSwapCompare: handleSwapCompare,
     onTogglePinReference: handleTogglePinBenchmark,
     onPinLeft: handleTogglePinLeft,
@@ -1145,6 +1300,7 @@ function AppShell() {
     onToggleBeforeAfter: external.toggleBeforeAfter,
     onToggleTonalPanel: handleToggleTonalPanel,
     onToggleClipping: handleToggleClipping,
+    onToggleFocusPeaking: handleToggleFocusPeaking,
     onTogglePairSource: handleTogglePairSource,
     onToggleOneToOne: handleToggleOneToOne,
     onToggleZoomLock: handleToggleZoomLock,
@@ -1247,7 +1403,13 @@ function AppShell() {
         onSortChange={handleSortChange}
         onToggleSortDirection={handleSortDirectionToggle}
         viewMode={external.viewMode}
-        onViewModeChange={external.setViewMode}
+        onViewModeChange={handleViewModeChange}
+        focusPeakingEnabled={focusPeakingEnabled}
+        focusPeakingSensitivity={focusPeakingSensitivity}
+        focusPeakingColor={focusPeakingColor}
+        onToggleFocusPeaking={handleToggleFocusPeaking}
+        onFocusPeakingSensitivityChange={setFocusPeakingSensitivity}
+        onFocusPeakingColorChange={setFocusPeakingColor}
         pairSourceMode={pairSourceMode}
         onPairSourceModeChange={setPairSourceMode}
         pairSourceDisabled={pairSourceDisabled}
@@ -1329,6 +1491,9 @@ function AppShell() {
             onImageLoaded={handlePreviewImageLoaded}
             showHighlightClipping={showHighlightClipping}
             showShadowClipping={showShadowClipping}
+            focusPeakingEnabled={focusPeakingEnabled}
+            focusPeakingSensitivity={focusPeakingSensitivity}
+            focusPeakingColor={focusPeakingColor}
             oneToOneRef={oneToOneRef}
             zoomLockRef={zoomLockRef}
             pairSourceMode={pairSourceMode}
@@ -1376,13 +1541,33 @@ function AppShell() {
               emptyState={viewportEmptyState}
               showHighlightClipping={showHighlightClipping}
               showShadowClipping={showShadowClipping}
+              focusPeakingEnabled={focusPeakingEnabled}
+              focusPeakingSensitivity={focusPeakingSensitivity}
+              focusPeakingColor={focusPeakingColor}
               onHistogramSourceChange={setCompareHistogramSource}
               zoomLockRef={zoomLockRef}
               pairSourceMode={pairSourceMode}
               onPhotoContextMenu={handleSplitPhotoContextMenu}
             />
           </Suspense>
-        )}        {/* Right Sidebar (Thumbnail Grid OR Tonal Adjuster) */}
+        )}        {external.viewMode === 'survey' && (
+          <Suspense fallback={<div className="flex-1 bg-background-base" aria-hidden="true" />}>
+            <SurveyViewport
+              groups={surveyGroups}
+              totalAvailable={visibleGroups.length}
+              focusedId={focusedSurveyGroup?.id ?? null}
+              onFocusTile={setSurveyFocusedId}
+              onDismissTile={handleDismissSurveyTile}
+              onOpenSingle={handleOpenSurveyTileInSingle}
+              onExitSurvey={handleExitSurvey}
+              lumenStatus={lumenStatus}
+              getTone={(g) => toneMap[g.id] || g.tone}
+              pairSourceMode={pairSourceMode}
+            />
+          </Suspense>
+        )}
+
+        {/* Right Sidebar (Thumbnail Grid OR Tonal Adjuster) */}
         {/* PB-13：交叉淡入。容器相对定位，两面绝对叠放，opacity 过渡；退场面板
             在 EXIT_MS 内仍挂载并标 data-exiting，由 useSidebarCrossFade 管理。
             duration-200 与状态栏的过渡同速（issue #62：底栏不再有随悬停变化的几何）。 */}
@@ -1519,15 +1704,26 @@ function AppShell() {
         // issue #32 / SH-15 + SH-06：双图里「当前照片」语义歧义，且 V 不作用于
         // 双图视口 —— 这两个入口只给单图 / 前后对照接线。
         isPinnedCurrent={
-          external.viewMode !== 'split' && !!currentGroup && pinnedId === currentGroup.id
+          external.viewMode !== 'split' &&
+          external.viewMode !== 'survey' &&
+          !!currentGroup &&
+          pinnedId === currentGroup.id
         }
         onTogglePinCurrent={
-          external.viewMode !== 'split' ? handleTogglePinCurrent : undefined
+          external.viewMode !== 'split' && external.viewMode !== 'survey'
+            ? handleTogglePinCurrent
+            : undefined
         }
         onHoldOriginalStart={
-          external.viewMode !== 'split' ? handleHoldOriginalStart : undefined
+          external.viewMode !== 'split' && external.viewMode !== 'survey'
+            ? handleHoldOriginalStart
+            : undefined
         }
-        onHoldOriginalEnd={external.viewMode !== 'split' ? handleHoldOriginalEnd : undefined}
+        onHoldOriginalEnd={
+          external.viewMode !== 'split' && external.viewMode !== 'survey'
+            ? handleHoldOriginalEnd
+            : undefined
+        }
         shortcutPreset={shortcutPreset}
         showHighlightClipping={showHighlightClipping}
         showShadowClipping={showShadowClipping}
