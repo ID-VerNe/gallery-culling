@@ -11,6 +11,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { LrcatDialog } from './LrcatDialog';
+import { TaskMutexProvider, useActivity } from '../hooks/useTaskMutex';
+import { blockReason, type TaskActivity } from '../utils/taskMutex';
 import { planLrcatImport } from '../utils/lrcatMatch';
 import { makeGroup, rawFile } from '../test/factories';
 import type { LrcatPhoto, LrcatReadResult, PhotoGroupInfo } from '../types';
@@ -47,9 +49,18 @@ const PHOTOS = [
   photo({ path: 'D:/shoot/GONE.ARW', rating: 1 }),
 ];
 
-function setup(overrides: Partial<React.ComponentProps<typeof LrcatDialog>> = {}) {
+function ActiveBlocker({ activity }: { activity?: TaskActivity }) {
+  useActivity(activity ?? 'scan', Boolean(activity));
+  return null;
+}
+
+function setup(
+  overrides: Partial<React.ComponentProps<typeof LrcatDialog>> = {},
+  options?: { activeBlocker?: TaskActivity },
+) {
   const onPick = vi.fn();
   const onApply = vi.fn();
+  const onRetryFailed = vi.fn();
   const onCancel = vi.fn();
   const onClose = vi.fn();
   const props: React.ComponentProps<typeof LrcatDialog> = {
@@ -64,11 +75,17 @@ function setup(overrides: Partial<React.ComponentProps<typeof LrcatDialog>> = {}
     cancelling: false,
     onPick,
     onApply,
+    onRetryFailed,
     onCancel,
     ...overrides,
   };
-  const view = render(<LrcatDialog {...props} />);
-  return { ...view, onPick, onApply, onCancel, onClose, props };
+  const view = render(
+    <TaskMutexProvider>
+      <ActiveBlocker activity={options?.activeBlocker} />
+      <LrcatDialog {...props} />
+    </TaskMutexProvider>,
+  );
+  return { ...view, onPick, onApply, onRetryFailed, onCancel, onClose, props };
 }
 
 describe('LrcatDialog —— 入口与统计', () => {
@@ -107,11 +124,17 @@ describe('LrcatDialog —— 覆盖开关与写入张数', () => {
     expect(onApply).not.toHaveBeenCalled();
   });
 
-  it('勾上覆盖后张数跟着变（2 张）', async () => {
+  it('勾上覆盖后点击导入先弹二次确认框（带精确张数），确认后才调用 onApply(true)', async () => {
     const { onApply } = setup();
     await userEvent.click(screen.getByRole('checkbox'));
     const btn = screen.getByRole('button', { name: '导入 2 张' });
     await userEvent.click(btn);
+
+    // 确认前尚未调用 onApply
+    expect(onApply).not.toHaveBeenCalled();
+    expect(screen.getByText('将覆盖 2 张照片的现有判断')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: '确认覆盖并导入 2 张' }));
     expect(onApply).toHaveBeenCalledWith(true);
   });
 
@@ -139,25 +162,68 @@ describe('LrcatDialog —— 未匹配与失败', () => {
     expect(screen.getByText(/其中 1 张是「同目录同名」对上的/)).toBeTruthy();
   });
 
-  it('失败列表带文件名与原因', () => {
-    setup({
+  it('失败列表通过 BatchOutcomePanel 展示文件名、原因与重试按钮', async () => {
+    const { onRetryFailed } = setup({
+      outcome: {
+        status: 'failed',
+        written: 1,
+        skipped: 0,
+        failed: [{ name: 'A', path: 'D:/shoot/A.ARW', reason: 'sidecar 只读' }],
+        cancelled: false,
+      },
       failures: [{ name: 'A', path: 'D:/shoot/A.ARW', reason: 'sidecar 只读' }],
     });
-    const box = screen.getByLabelText('导入失败报告');
-    expect(within(box).getByText('A')).toBeTruthy();
-    expect(within(box).getByText(/sidecar 只读/)).toBeTruthy();
+    const box = screen.getByRole('alert', { name: '导入失败报告' });
+    expect(within(box).getByText(/部分失败：已导入 1 张，1 张写盘失败/)).toBeTruthy();
+    expect(within(box).getByText(/A（sidecar 只读）/)).toBeTruthy();
+
+    await userEvent.click(within(box).getByRole('button', { name: /重试失败的 1 张/ }));
+    expect(onRetryFailed).toHaveBeenCalledTimes(1);
   });
 
-  it('应用中出现进度与取消按钮', () => {
+  it('全部成功后留在已加载目录视图并展示绿色成功 BatchOutcomePanel', () => {
+    setup({
+      outcome: {
+        status: 'succeeded',
+        written: 2,
+        skipped: 0,
+        failed: [],
+        cancelled: false,
+      },
+    });
+    expect(screen.getByText(/库里 3 张/)).toBeTruthy();
+    expect(screen.getByText('已从 Lightroom 导入 2 张。')).toBeInTheDocument();
+  });
+
+  it('应用中通过 TaskProgressBar 展示进度与取消按钮', async () => {
     const { onCancel } = setup({
       applying: true,
-      progress: { processed: 1, total: 4 },
+      progress: { processed: 1, total: 4, current: 'A' },
     });
-    expect(screen.getByText('1 / 4')).toBeTruthy();
+    expect(screen.getByRole('progressbar')).toBeInTheDocument();
+    expect(screen.getByText('1 / 4（25%）')).toBeTruthy();
     const cancel = screen.getByRole('button', { name: '取消' });
-    return userEvent.click(cancel).then(() => {
-      expect(onCancel).toHaveBeenCalledTimes(1);
-    });
+    await userEvent.click(cancel);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('batch-write 被互斥阻塞时禁用导入与重试按钮并在 footer 展示原因', () => {
+    setup(
+      {
+        outcome: {
+          status: 'failed',
+          written: 0,
+          skipped: 0,
+          failed: [{ name: 'A', path: 'D:/shoot/A.ARW', reason: '只读' }],
+          cancelled: false,
+        },
+      },
+      { activeBlocker: 'scan' },
+    );
+    const expectedReason = blockReason('batch-write', ['scan'])!;
+    expect(screen.getByText(expectedReason)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '导入 1 张' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /重试失败的 1 张/ })).toBeDisabled();
   });
 
   it('读取/导入中不允许关闭（防止半截状态）', () => {
@@ -173,8 +239,16 @@ describe('LrcatDialog —— 未匹配与失败', () => {
     expect(screen.getByText('shoot/GONE.ARW')).toBeTruthy();
 
     // 关闭再打开
-    rerender(<LrcatDialog {...props} isOpen={false} />);
-    rerender(<LrcatDialog {...props} isOpen={true} />);
+    rerender(
+      <TaskMutexProvider>
+        <LrcatDialog {...props} isOpen={false} />
+      </TaskMutexProvider>,
+    );
+    rerender(
+      <TaskMutexProvider>
+        <LrcatDialog {...props} isOpen={true} />
+      </TaskMutexProvider>,
+    );
     expect(screen.getByRole('checkbox')).not.toBeChecked();
     expect(screen.queryByText('shoot/GONE.ARW')).toBeNull();
 
@@ -184,10 +258,12 @@ describe('LrcatDialog —— 未匹配与失败', () => {
     expect(screen.getByRole('checkbox')).toBeChecked();
 
     rerender(
-      <LrcatDialog
-        {...props}
-        report={report({ catalog: 'D:/LR/Other.lrcat', photos: PHOTOS, total: 3 })}
-      />,
+      <TaskMutexProvider>
+        <LrcatDialog
+          {...props}
+          report={report({ catalog: 'D:/LR/Other.lrcat', photos: PHOTOS, total: 3 })}
+        />
+      </TaskMutexProvider>,
     );
     expect(screen.getByRole('checkbox')).not.toBeChecked();
     expect(screen.queryByText('shoot/GONE.ARW')).toBeNull();

@@ -25,12 +25,14 @@ import {
   planLrcatImport,
   selectLrcatWrites,
   type LrcatPlan,
+  type LrcatWrite,
 } from '../utils/lrcatMatch';
 import type { LrcatReadResult, PhotoGroupInfo } from '../types';
 
 export interface LrcatProgress {
   processed: number;
   total: number;
+  current?: string;
 }
 
 /** 一张写失败：谁、为什么。UI 直接照着念。 */
@@ -38,6 +40,15 @@ export interface LrcatFailure {
   name: string;
   path: string;
   reason: string;
+}
+
+/** 最近一次写盘的结构化结果（成功 / 取消 / 失败），供弹窗内 BatchOutcomePanel 持久展示。 */
+export interface LrcatOutcome {
+  status: 'succeeded' | 'cancelled' | 'failed';
+  written: number;
+  skipped: number;
+  failed: LrcatFailure[];
+  cancelled: boolean;
 }
 
 export interface UseLrcatImportOptions {
@@ -51,7 +62,7 @@ export interface UseLrcatImportOptions {
   markSynced?: (id: string) => void;
   /** 单张写盘失败时打上「未同步」角标。 */
   markUnsynced?: (id: string) => void;
-  /** When true, route operation errors to `error` state for in-dialog display instead of global toast.error. */
+  /** When true, route operation errors and notices to `error` state for in-dialog display instead of global toasts. */
   inlineErrors?: boolean;
 }
 
@@ -60,21 +71,29 @@ export interface LrcatApi {
   applying: boolean;
   /** 读出来的原始结果；`null` = 没读或已关闭。 */
   report: LrcatReadResult | null;
-  /** 匹配计划（报告与按钮文案都从它取数）。 */
+  /** 匹配计划（报告与按钮文案都从它取数；写盘过程中保持不变，不缩水）。 */
   plan: LrcatPlan | null;
+  /** 本次会话中已成功写入的分组 ID（与 plan 分开追踪，避免重复写盘也不缩水匹配计数）。 */
+  completedIds: ReadonlySet<string>;
+  /** 最近一次写入的结构化结果。 */
+  outcome: LrcatOutcome | null;
   progress: LrcatProgress | null;
   failures: LrcatFailure[] | null;
   cancelling: boolean;
-  /** Latest in-dialog error message from read/apply failures. */
+  /** Latest in-dialog error/notice message from read/apply failures or guards. */
   error: string | null;
   /** 选文件 + 读 + 匹配。返回是否读到了东西（取消 / 失败 → false）。 */
   pick: () => Promise<boolean>;
   /** 按「覆盖与否」写盘，返回真正写入的张数。 */
   apply: (overwrite: boolean) => Promise<number>;
+  /** 仅重试上一次写入中失败的条目，返回本次新写入的张数。 */
+  retryFailed: () => Promise<number>;
   cancel: () => void;
   dismiss: () => void;
   dismissError: () => void;
 }
+
+const EMPTY_COMPLETED_IDS: ReadonlySet<string> = new Set();
 
 export function useLrcatImport({
   groups,
@@ -91,6 +110,8 @@ export function useLrcatImport({
   const [applying, setApplying] = useState(false);
   const [report, setReport] = useState<LrcatReadResult | null>(null);
   const [plan, setPlan] = useState<LrcatPlan | null>(null);
+  const [completedIds, setCompletedIds] = useState<ReadonlySet<string>>(EMPTY_COMPLETED_IDS);
+  const [outcome, setOutcome] = useState<LrcatOutcome | null>(null);
   const [progress, setProgress] = useState<LrcatProgress | null>(null);
   const [failures, setFailures] = useState<LrcatFailure[] | null>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -104,11 +125,24 @@ export function useLrcatImport({
     [inlineErrors, toast],
   );
 
+  const reportNotice = useCallback(
+    (msg: string) => {
+      if (inlineErrors) {
+        setError(msg);
+      } else {
+        toast.info(msg);
+      }
+    },
+    [inlineErrors, toast],
+  );
+
   /** 重入保护：读与写各自挡连点。 */
   const busyRef = useRef(false);
   const cancelledRef = useRef(false);
   /** 上一次选的目录作为下次的起点。 */
   const lastPathRef = useRef<string | null>(null);
+  const completedIdsRef = useRef<ReadonlySet<string>>(EMPTY_COMPLETED_IDS);
+  const failedWritesRef = useRef<LrcatWrite[]>([]);
 
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
@@ -125,7 +159,7 @@ export function useLrcatImport({
     if (busyRef.current) return false;
     const current = groupsRef.current;
     if (current.length === 0) {
-      toast.info('先扫描一个目录再导入 —— 导入是把 LR 的评级对齐到当前照片。');
+      reportNotice('先扫描一个目录再导入 —— 导入是把 LR 的评级对齐到当前照片。');
       return false;
     }
 
@@ -152,6 +186,10 @@ export function useLrcatImport({
     busyRef.current = true;
     setReading(true);
     setFailures(null);
+    setOutcome(null);
+    failedWritesRef.current = [];
+    completedIdsRef.current = EMPTY_COMPLETED_IDS;
+    setCompletedIds(EMPTY_COMPLETED_IDS);
     try {
       const res = await api.readLrcat(target, [...folders]);
       lastPathRef.current = target;
@@ -159,7 +197,7 @@ export function useLrcatImport({
       setReport(res);
       setPlan(next);
       if (res.photos.length === 0) {
-        toast.info(
+        reportNotice(
           '这个 Lightroom 目录里没有落在当前文件夹的照片。' +
             '导入只对齐当前扫描的目录，不会把整库搬过来。',
         );
@@ -173,45 +211,30 @@ export function useLrcatImport({
       busyRef.current = false;
       setReading(false);
     }
-  }, [reportError, toast]);
+  }, [reportError, reportNotice]);
 
-  const apply = useCallback(
-    async (overwrite: boolean): Promise<number> => {
-      if (busyRef.current) return 0;
-      const currentPlan = plan;
-      if (!currentPlan) return 0;
-      if (!mutex.canStart('batch-write')) {
-        toast.info(mutex.blockReason('batch-write') ?? '现在不能写盘。');
-        return 0;
-      }
-
-      const { writes, skipped } = selectLrcatWrites(currentPlan.items, overwrite);
-      if (writes.length === 0) {
-        toast.info(
-          skipped > 0
-            ? `没有需要写入的照片：${skipped} 张已有判断（勾「覆盖」才会改）。`
-            : '没有需要写入的照片。',
-        );
-        return 0;
-      }
-
+  const executeWrites = useCallback(
+    async (writes: LrcatWrite[], skipped: number): Promise<number> => {
       busyRef.current = true;
       cancelledRef.current = false;
       setApplying(true);
       setCancelling(false);
       setFailures(null);
+      setOutcome(null);
       setError(null);
       setProgress({ processed: 0, total: writes.length });
       const release = mutex.begin('batch-write');
 
       const failed: LrcatFailure[] = [];
+      const nextFailedWrites: LrcatWrite[] = [];
       const succeededIds = new Set<string>();
       const undoItems: CullItem[] = [];
       let written = 0;
       try {
         for (let i = 0; i < writes.length; i += 1) {
           if (cancelledRef.current) break;
-          const { group, photo } = writes[i];
+          const entry = writes[i];
+          const { group, photo } = entry;
           const path = groupPath(group);
           if (!path) {
             failed.push({
@@ -219,7 +242,8 @@ export function useLrcatImport({
               path: '',
               reason: '这一组没有可写的文件路径',
             });
-            setProgress({ processed: i + 1, total: writes.length });
+            nextFailedWrites.push(entry);
+            setProgress({ processed: i + 1, total: writes.length, current: group.baseName });
             continue;
           }
           const before = {
@@ -265,8 +289,9 @@ export function useLrcatImport({
               path,
               reason: String(err),
             });
+            nextFailedWrites.push(entry);
           }
-          setProgress({ processed: i + 1, total: writes.length });
+          setProgress({ processed: i + 1, total: writes.length, current: group.baseName });
         }
       } finally {
         release();
@@ -283,38 +308,100 @@ export function useLrcatImport({
         });
       }
 
+      if (succeededIds.size > 0) {
+        const merged = new Set(completedIdsRef.current);
+        for (const id of succeededIds) merged.add(id);
+        completedIdsRef.current = merged;
+        setCompletedIds(merged);
+      }
+
+      failedWritesRef.current = nextFailedWrites;
+
       if (failed.length > 0) {
-        if (succeededIds.size > 0) {
-          setPlan((prev) =>
-            prev
-              ? { ...prev, items: prev.items.filter((item) => !succeededIds.has(item.group.id)) }
-              : null,
-          );
-        }
         setFailures(failed);
-        reportError(`导入完成：写入 ${written} 张，失败 ${failed.length} 张。`);
+        setOutcome({
+          status: 'failed',
+          written,
+          skipped,
+          failed,
+          cancelled: cancelledRef.current,
+        });
+        if (!inlineErrors) {
+          toast.error(`导入完成：写入 ${written} 张，失败 ${failed.length} 张。`);
+        }
       } else if (cancelledRef.current) {
-        if (succeededIds.size > 0) {
-          setPlan((prev) =>
-            prev
-              ? { ...prev, items: prev.items.filter((item) => !succeededIds.has(item.group.id)) }
-              : null,
+        setFailures(null);
+        setOutcome({
+          status: 'cancelled',
+          written,
+          skipped,
+          failed: [],
+          cancelled: true,
+        });
+        if (!inlineErrors) {
+          toast.info(`已取消：写入 ${written} 张，其余未处理。`);
+        }
+      } else {
+        setFailures(null);
+        setOutcome({
+          status: 'succeeded',
+          written,
+          skipped,
+          failed: [],
+          cancelled: false,
+        });
+        if (!inlineErrors) {
+          toast.success(
+            skipped > 0
+              ? `已从 Lightroom 导入 ${written} 张（${skipped} 张已有判断，未覆盖）。`
+              : `已从 Lightroom 导入 ${written} 张。`,
           );
         }
-        toast.info(`已取消：写入 ${written} 张，其余未处理。`);
-      } else {
-        toast.success(
-          skipped > 0
-            ? `已从 Lightroom 导入 ${written} 张（${skipped} 张已有判断，未覆盖）。`
-            : `已从 Lightroom 导入 ${written} 张。`,
-        );
-        setReport(null);
-        setPlan(null);
       }
       return written;
     },
-    [mutex, plan, reportError, toast],
+    [inlineErrors, mutex, toast],
   );
+
+  const apply = useCallback(
+    async (overwrite: boolean): Promise<number> => {
+      if (busyRef.current) return 0;
+      const currentPlan = plan;
+      if (!currentPlan) return 0;
+      if (!mutex.canStart('batch-write')) {
+        reportNotice(mutex.blockReason('batch-write') ?? '现在不能写盘。');
+        return 0;
+      }
+
+      const remainingItems =
+        completedIdsRef.current.size > 0
+          ? currentPlan.items.filter((item) => !completedIdsRef.current.has(item.group.id))
+          : currentPlan.items;
+      const { writes, skipped } = selectLrcatWrites(remainingItems, overwrite);
+      if (writes.length === 0) {
+        reportNotice(
+          skipped > 0
+            ? `没有需要写入的照片：${skipped} 张已有判断（勾「覆盖」才会改）。`
+            : '没有需要写入的照片。',
+        );
+        return 0;
+      }
+
+      return executeWrites(writes, skipped);
+    },
+    [executeWrites, mutex, plan, reportNotice],
+  );
+
+  const retryFailed = useCallback(async (): Promise<number> => {
+    if (busyRef.current) return 0;
+    const toRetry = failedWritesRef.current;
+    if (toRetry.length === 0) return 0;
+    if (!mutex.canStart('batch-write')) {
+      reportNotice(mutex.blockReason('batch-write') ?? '现在不能写盘。');
+      return 0;
+    }
+    return executeWrites(toRetry, 0);
+  }, [executeWrites, mutex, reportNotice]);
 
   const cancel = useCallback(() => {
     if (!applying) return;
@@ -329,7 +416,11 @@ export function useLrcatImport({
     setReport(null);
     setPlan(null);
     setFailures(null);
+    setOutcome(null);
     setError(null);
+    failedWritesRef.current = [];
+    completedIdsRef.current = EMPTY_COMPLETED_IDS;
+    setCompletedIds(EMPTY_COMPLETED_IDS);
   }, [applying]);
 
   return {
@@ -337,12 +428,15 @@ export function useLrcatImport({
     applying,
     report,
     plan,
+    completedIds,
+    outcome,
     progress,
     failures,
     cancelling,
     error,
     pick,
     apply,
+    retryFailed,
     cancel,
     dismiss,
     dismissError,

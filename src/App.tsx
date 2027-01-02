@@ -95,6 +95,7 @@ import {
 import { selectViewportEmptyState } from './utils/viewportEmptyState';
 import {
   FilterMode,
+  LumenEngineStatus,
   PairSourceMode,
   PhotoGroupInfo,
   RecentFolderEntry,
@@ -521,12 +522,25 @@ function AppShell() {
   // LUMEN RAW engine handshake (P0). Zero requests while disabled — the hook
   // itself owns the 1.5s delay and the silent degradation.
   // N-12：主动重探令牌。`useLumenStatus` 依赖 `enabled`/`cliPath`，但用户可能在
-  // 弹窗里改了路径又撤销，或引擎在运行中才装好——保存设置后自增这个令牌，让
-  // 引擎状态**当场刷新**，而不是停留在启动时的陈旧快照。
+  // 弹窗里改了路径又撤销，或引擎在运行中才装好——保存设置或后台下载/重试进入
+  // `ready` 时自增令牌，让引擎状态**当场刷新**，而不是停留在启动时的陈旧快照。
+  const [engineReadyRefreshToken, setEngineReadyRefreshToken] = useState(0);
+  const prevEnginePhaseRef = useRef<LumenEngineStatus['phase'] | null>(null);
+  useEffect(() => {
+    const phase = lumenEngine.status?.phase ?? null;
+    const prevPhase = prevEnginePhaseRef.current;
+    prevEnginePhaseRef.current = phase;
+    // 仅在从非 ready 阶段（如 downloading / verifying / failed / missing）过渡到 ready 时重探，
+    // 避免应用启动直接落入 ready 时触发重复探测。
+    if (phase === 'ready' && prevPhase !== null && prevPhase !== 'ready') {
+      setEngineReadyRefreshToken((t) => t + 1);
+    }
+  }, [lumenEngine.status?.phase]);
+
   const lumenStatus = useLumenStatus(
     settings?.lumenEnabled ?? false,
     settings?.lumenCliPath ?? '',
-    lumenRefreshToken,
+    lumenRefreshToken + engineReadyRefreshToken,
   );
   // 只有握手成功（版本 1.6.0 匹配）才出现 LUMEN RAW 专属入口
   const lumenAvailable = lumenStatus.available;
@@ -548,6 +562,8 @@ function AppShell() {
     currentGroup,
     selectedIds: visibleSelectedIds,
     visibleGroups,
+    allGroups: groups,
+    currentFolder: scannedFolder || jpgFolder,
     externalEditors: configuredExternalEditors,
     photoshopPath: settings?.photoshopPath,
     onGroupPatched: patchGroup,
@@ -1258,6 +1274,7 @@ function AppShell() {
         status={lumenEngine.status}
         retrying={lumenEngine.retrying}
         onRetry={lumenEngine.retry}
+        onOpenSettings={() => setIsSettingsOpen(true)}
       />
 
       {/* Scan progress (M-05) — 空闲时不渲染，不留空白条 */}
@@ -1689,6 +1706,8 @@ function AppShell() {
             applying={lrcat.applying}
             report={lrcat.report}
             plan={lrcat.plan}
+            completedIds={lrcat.completedIds}
+            outcome={lrcat.outcome}
             progress={lrcat.progress}
             failures={lrcat.failures}
             cancelling={lrcat.cancelling}
@@ -1696,6 +1715,7 @@ function AppShell() {
             onDismissError={lrcat.dismissError}
             onPick={() => void lrcat.pick()}
             onApply={(overwrite) => void lrcat.apply(overwrite)}
+            onRetryFailed={() => void lrcat.retryFailed()}
             onCancel={lrcat.cancel}
           />
         </Suspense>

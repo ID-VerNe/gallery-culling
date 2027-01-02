@@ -111,6 +111,67 @@ describe('writeClippingMaskPixels', () => {
     expect(dstOnlyShadows[3]).toBe(0);
     expect(dstOnlyShadows[7]).toBeGreaterThan(0);
   });
+
+  it('paints opposing +45° highlight and -45° shadow diagonal stripes when width is provided, with minimum alpha >= 120', () => {
+    const width = 8;
+    const height = 8;
+    const pixelCount = width * height;
+
+    const allHighlights = new Uint8ClampedArray(pixelCount * 4);
+    const allShadows = new Uint8ClampedArray(pixelCount * 4);
+    for (let p = 0; p < pixelCount; p++) {
+      const off = p * 4;
+      allHighlights[off] = 255;
+      allHighlights[off + 1] = 255;
+      allHighlights[off + 2] = 255;
+      allHighlights[off + 3] = 255;
+
+      allShadows[off] = 0;
+      allShadows[off + 1] = 0;
+      allShadows[off + 2] = 0;
+      allShadows[off + 3] = 255;
+    }
+
+    const dstHi = new Uint8ClampedArray(pixelCount * 4);
+    const dstSh = new Uint8ClampedArray(pixelCount * 4);
+    writeClippingMaskPixels(allHighlights, dstHi, {
+      showHighlights: true,
+      showShadows: false,
+      width,
+    });
+    writeClippingMaskPixels(allShadows, dstSh, {
+      showHighlights: false,
+      showShadows: true,
+      width,
+    });
+
+    const alphaAt = (buf: Uint8ClampedArray, x: number, y: number) => buf[(y * width + x) * 4 + 3];
+
+    // Every clipped pixel keeps alpha >= 120 so isolated pixels remain visible
+    const hiAlphas = new Set<number>();
+    const shAlphas = new Set<number>();
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const ha = alphaAt(dstHi, x, y);
+        const sa = alphaAt(dstSh, x, y);
+        expect(ha).toBeGreaterThanOrEqual(120);
+        expect(sa).toBeGreaterThanOrEqual(120);
+        hiAlphas.add(ha);
+        shAlphas.add(sa);
+      }
+    }
+    // Two distinct alternating stripe alpha levels
+    expect(hiAlphas.size).toBe(2);
+    expect(shAlphas.size).toBe(2);
+
+    // Highlight stripes follow (x + y) % 8 < 4 (+45°): (3, 0) is on-stripe, (3, 1) is off-stripe
+    expect(alphaAt(dstHi, 3, 0)).toBeGreaterThan(alphaAt(dstHi, 3, 1));
+    // Shadow stripes follow ((x - y) % 8 + 8) % 8 < 4 (-45°): (3, 0) is on-stripe, (3, 1) is also on-stripe, (0, 1) is off-stripe
+    expect(alphaAt(dstSh, 3, 0)).toBe(alphaAt(dstSh, 3, 1));
+    expect(alphaAt(dstSh, 0, 0)).toBeGreaterThan(alphaAt(dstSh, 0, 1));
+    // Verify opposing stripe difference at (3, 1) vs (0, 1)
+    expect(alphaAt(dstHi, 3, 1)).not.toBe(alphaAt(dstSh, 3, 1));
+  });
 });
 
 describe('computeClippingCanvasSize', () => {

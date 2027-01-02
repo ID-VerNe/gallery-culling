@@ -2,7 +2,7 @@
  * issue #75：引擎下载横幅的三种可见状态。
  */
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { LumenEngineBanner } from './LumenEngineBanner';
 
 const base = {
@@ -69,5 +69,66 @@ describe('LumenEngineBanner', () => {
     );
     const button = screen.getByRole('button', { name: /正在重试/ });
     expect(button).toBeDisabled();
+  });
+
+  it('失败态提供可点击的「打开设置」与「关闭提示」按钮，重试或新失败事件会复位关闭态', () => {
+    const onRetry = vi.fn();
+    const onOpenSettings = vi.fn();
+    const onDismiss = vi.fn();
+    const firstFailure = { ...base, phase: 'failed' as const, detail: '网络超时' };
+
+    const { rerender } = render(
+      <LumenEngineBanner
+        status={firstFailure}
+        onRetry={onRetry}
+        onOpenSettings={onOpenSettings}
+        onDismiss={onDismiss}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '打开设置' }));
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭引擎下载失败提示' }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    // 同一次失败对象重渲染仍保持隐藏
+    rerender(
+      <LumenEngineBanner
+        status={firstFailure}
+        onRetry={onRetry}
+        onOpenSettings={onOpenSettings}
+        onDismiss={onDismiss}
+      />,
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    // 新的失败事件到来时自动重新显示
+    const secondFailure = { ...base, phase: 'failed' as const, detail: 'HTTP 502' };
+    rerender(
+      <LumenEngineBanner
+        status={secondFailure}
+        onRetry={onRetry}
+        onOpenSettings={onOpenSettings}
+        onDismiss={onDismiss}
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('HTTP 502');
+
+    // 再次关闭后，进入 retrying=true 也复位显示
+    fireEvent.click(screen.getByRole('button', { name: '关闭引擎下载失败提示' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    rerender(
+      <LumenEngineBanner
+        status={secondFailure}
+        retrying
+        onRetry={onRetry}
+        onOpenSettings={onOpenSettings}
+        onDismiss={onDismiss}
+      />,
+    );
+    expect(screen.getByRole('alert')).toBeInTheDocument();
   });
 });

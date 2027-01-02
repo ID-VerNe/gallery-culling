@@ -247,22 +247,24 @@ describe('Modal & Form A11y Unification', () => {
     const dismissLrcat = vi.fn();
     render(
       <ToastProvider>
-        <LrcatDialog
-          isOpen
-          onClose={vi.fn()}
-          reading={false}
-          applying={false}
-          report={null}
-          plan={null}
-          progress={null}
-          failures={null}
-          cancelling={false}
-          error="读取 Lightroom 目录失败：文件损坏"
-          onDismissError={dismissLrcat}
-          onPick={vi.fn()}
-          onApply={vi.fn()}
-          onCancel={vi.fn()}
-        />
+        <TaskMutexProvider>
+          <LrcatDialog
+            isOpen
+            onClose={vi.fn()}
+            reading={false}
+            applying={false}
+            report={null}
+            plan={null}
+            progress={null}
+            failures={null}
+            cancelling={false}
+            error="读取 Lightroom 目录失败：文件损坏"
+            onDismissError={dismissLrcat}
+            onPick={vi.fn()}
+            onApply={vi.fn()}
+            onCancel={vi.fn()}
+          />
+        </TaskMutexProvider>
       </ToastProvider>,
     );
 

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type React from 'react';
 import { api } from '../services/api';
 import type {
@@ -8,8 +8,10 @@ import type {
   ViewMode,
 } from '../types';
 import { useToast } from '../components/Toast';
+import { useTaskMutex } from './useTaskMutex';
 import { groupPath } from '../utils/groupPath';
 import { getDefaultExternalEditor } from '../utils/externalEditors';
+import { isSameDir } from '../utils/pathNormalize';
 
 export interface OpenExternalOptions {
   /** 指定外部编辑器可执行文件路径；缺省时使用默认外部编辑器或回落 Photoshop / 系统默认程序。 */
@@ -27,6 +29,10 @@ export interface UseExternalAppsArgs {
   selectedIds?: Set<string>;
   /** 当前可见分组列表（用于按展示顺序解析 selectedIds）。 */
   visibleGroups?: PhotoGroupInfo[];
+  /** 当前目录全部照片分组（用于往返完成时确认源照片是否仍在当前目录）。 */
+  allGroups?: PhotoGroupInfo[];
+  /** 当前所在文件夹路径（用于往返完成时确认未切换目录）。 */
+  currentFolder?: string;
   /** 设置里的外部编辑器配置列表。 */
   externalEditors?: ExternalEditorProfile[];
   /** 设置里的 Photoshop 路径（向后兼容）；缺失时直接用默认程序打开。 */
@@ -71,13 +77,26 @@ export function useExternalApps({
   currentGroup,
   selectedIds,
   visibleGroups,
+  allGroups,
+  currentFolder,
   externalEditors,
   photoshopPath,
   onGroupPatched,
 }: UseExternalAppsArgs): UseExternalAppsResult {
   const toast = useToast();
+  const mutex = useTaskMutex();
   const [viewMode, setViewMode] = useState<ViewMode>('single');
   const [isLuminarRunning, setIsLuminarRunning] = useState(false);
+
+  const luminarInFlightRef = useRef(false);
+  const currentGroupIdRef = useRef<string | null>(currentGroup?.id ?? null);
+  currentGroupIdRef.current = currentGroup?.id ?? null;
+  const groupsRef = useRef<PhotoGroupInfo[] | undefined>(allGroups ?? visibleGroups);
+  groupsRef.current = allGroups ?? visibleGroups;
+  const currentFolderRef = useRef<string | undefined>(currentFolder);
+  currentFolderRef.current = currentFolder;
+  const onGroupPatchedRef = useRef(onGroupPatched);
+  onGroupPatchedRef.current = onGroupPatched;
 
   const resolveTargetGroups = useCallback(
     (explicit?: PhotoGroupInfo[]): PhotoGroupInfo[] => {
@@ -204,10 +223,22 @@ export function useExternalApps({
   );
 
   const openLuminar = useCallback(async () => {
+    if (luminarInFlightRef.current) return;
     if (!currentGroup) return;
     const targetPath = groupPath(currentGroup);
     if (!targetPath) return;
 
+    if (!mutex.canStart('external-edit')) {
+      toast.info(mutex.blockReason('external-edit') ?? '当前有其他任务正在进行，暂时不能外部编辑。');
+      return;
+    }
+
+    const originGroupId = currentGroup.id;
+    const originBaseName = currentGroup.baseName;
+    const originFolder = currentFolderRef.current;
+
+    luminarInFlightRef.current = true;
+    const release = mutex.begin('external-edit');
     setIsLuminarRunning(true);
     try {
       const editedPath = await api.openInLuminarRoundtrip(targetPath);
@@ -220,11 +251,37 @@ export function useExternalApps({
         mtime: Date.now() / 1000,
       };
 
-      onGroupPatched(currentGroup.id, { edited: editedInfo });
+      const latestFolder = currentFolderRef.current;
+      const folderMatches =
+        originFolder === undefined || latestFolder === undefined
+          ? true
+          : originFolder === '' || latestFolder === ''
+            ? originFolder === latestFolder
+            : isSameDir(originFolder, latestFolder);
 
-      // Automatically switch to Before/After comparison view to review result!
-      setViewMode('before_after');
-      toast.success('Luminar AI 精修完成，已切换到前后对照视图查看效果。');
+      const latestGroups = groupsRef.current;
+      const groupStillExists =
+        folderMatches &&
+        (latestGroups === undefined || latestGroups.some((g) => g.id === originGroupId));
+
+      if (!groupStillExists) {
+        toast.info(
+          `Luminar AI 精修已完成（${originBaseName}），但当前已离开原目录或该照片不在列表中，未切换当前视图。`,
+        );
+        return;
+      }
+
+      onGroupPatchedRef.current(originGroupId, { edited: editedInfo });
+
+      if (currentGroupIdRef.current === originGroupId) {
+        // Automatically switch to Before/After comparison view only when still viewing the same photo.
+        setViewMode('before_after');
+        toast.success('Luminar AI 精修完成，已切换到前后对照视图查看效果。');
+      } else {
+        toast.info(
+          `Luminar AI 精修完成，已将精修结果关联到「${originBaseName}」，当前视图保持不变。`,
+        );
+      }
     } catch (err) {
       console.error('Luminar roundtrip failed:', err);
       // issue #225：进程能启动却崩掉时，不能怪「未安装 / 插件设置」。
@@ -233,9 +290,11 @@ export function useExternalApps({
         `调用 Luminar AI 失败或未完成：${String(err)}\n请重试；若持续失败，请查看 Windows「事件查看器 → Windows 日志 → 应用程序」中 Luminar AI 的错误记录并反馈。`,
       );
     } finally {
+      luminarInFlightRef.current = false;
+      release();
       setIsLuminarRunning(false);
     }
-  }, [currentGroup, toast, onGroupPatched]);
+  }, [currentGroup, mutex, toast]);
 
   const toggleCompare = useCallback(() => {
     setViewMode((m) => (m === 'split' ? 'single' : 'split'));

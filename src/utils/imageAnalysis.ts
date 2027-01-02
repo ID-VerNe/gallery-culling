@@ -330,15 +330,20 @@ export function computeClippingCanvasSize(
 }
 
 /**
- * 纯函数：根据源像素写入高光（红）与暗部（蓝）溢出遮罩到目标 RGBA 缓冲。
+ * 纯函数：根据源像素写入高光（红 +45° 正向斜纹）与暗部（蓝 -45° 反向斜纹）溢出遮罩到目标 RGBA 缓冲。
  * 高光阈值：任一通道 >= 255；暗部阈值：三通道 <= 0。
+ *
+ * 条纹采用双档高对比度透明度（235 / 135，始终 >= 120 > 0），既在色盲/灰度下可凭斜纹方向区分
+ * 高光与暗部溢出（WCAG 2.2 SC 1.4.1），又确保孤立单像素溢出在预览画布上仍然可见。
+ * 未传 `width` 时退回线性像素索引，保持向后兼容。
  */
 export function writeClippingMaskPixels(
   srcData: Uint8ClampedArray,
   dstData: Uint8ClampedArray,
-  options: { showHighlights: boolean; showShadows: boolean },
+  options: { showHighlights: boolean; showShadows: boolean; width?: number },
 ): void {
   const { showHighlights, showShadows } = options;
+  const rowWidth = options.width && options.width > 0 ? Math.floor(options.width) : 0;
   const len = Math.min(srcData.length, dstData.length);
 
   for (let i = 0; i < len; i += 4) {
@@ -354,27 +359,32 @@ export function writeClippingMaskPixels(
     const r = srcData[i];
     const g = srcData[i + 1];
     const b = srcData[i + 2];
+    const pixelIndex = i >> 2;
+    const x = rowWidth > 0 ? pixelIndex % rowWidth : pixelIndex;
+    const y = rowWidth > 0 ? (pixelIndex - x) / rowWidth : 0;
 
     if (
       showHighlights &&
       (r >= HIGHLIGHT_CLIP_THRESHOLD || g >= HIGHLIGHT_CLIP_THRESHOLD || b >= HIGHLIGHT_CLIP_THRESHOLD)
     ) {
-      // Vivid red highlight clipping mask (#ef4444 @ ~86% opacity)
+      // Vivid red highlight clipping mask (#ef4444) with +45° diagonal stripes
+      const onStripe = (x + y) % 8 < 4;
       dstData[i] = 239;
       dstData[i + 1] = 68;
       dstData[i + 2] = 68;
-      dstData[i + 3] = 220;
+      dstData[i + 3] = onStripe ? 235 : 135;
     } else if (
       showShadows &&
       r <= SHADOW_CLIP_THRESHOLD &&
       g <= SHADOW_CLIP_THRESHOLD &&
       b <= SHADOW_CLIP_THRESHOLD
     ) {
-      // Cobalt blue shadow clipping mask (#2563eb @ ~86% opacity)
+      // Cobalt blue shadow clipping mask (#2563eb) with -45° diagonal stripes
+      const onStripe = (((x - y) % 8) + 8) % 8 < 4;
       dstData[i] = 37;
       dstData[i + 1] = 99;
       dstData[i + 2] = 235;
-      dstData[i + 3] = 220;
+      dstData[i + 3] = onStripe ? 235 : 135;
     } else {
       dstData[i] = 0;
       dstData[i + 1] = 0;
@@ -467,6 +477,7 @@ export function renderClippingOverlay(
     writeClippingMaskPixels(srcImageData.data, outImageData.data, {
       showHighlights,
       showShadows,
+      width,
     });
     outCtx.putImageData(outImageData, 0, 0);
     return true;
