@@ -26,15 +26,25 @@ impl<T: LineTransport> McpClient<T> {
         }
     }
 
-    /// 发一次请求并等待 id 匹配的应答（跳过通知与异 id 帧）。
+    /// 发一次请求并等待 id 匹配的应答（跳过通知与异 id 帧），使用默认 `READ_TIMEOUT`。
     pub fn request(&mut self, method: &str, params: Value) -> Result<Value, LumenError> {
+        self.request_with_timeout(method, params, READ_TIMEOUT)
+    }
+
+    /// 发一次请求并等待 id 匹配的应答（跳过通知与异 id 帧），支持调用方指定超时。
+    pub fn request_with_timeout(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: std::time::Duration,
+    ) -> Result<Value, LumenError> {
         let id = self.next_id;
         self.next_id += 1;
         self.transport
             .write_line(&rpc_encode(method, &params, id))?;
 
         loop {
-            match self.transport.read_line(READ_TIMEOUT)? {
+            match self.transport.read_line(timeout)? {
                 // 超时：进程还在，可原样重试。
                 None => return Err(LumenError::Timeout),
                 // 进程已退出：read_line 已返回 ProcessExited，此处不重复包装。
@@ -103,11 +113,22 @@ impl<T: LineTransport> McpClient<T> {
         Ok(())
     }
 
-    /// tools/call：双错误通道（JSON-RPC error 与 result.isError）。
+    /// tools/call：双错误通道（JSON-RPC error 与 result.isError），使用默认 `READ_TIMEOUT`。
     pub fn call_tool(&mut self, name: &str, args: &Value) -> Result<Value, LumenError> {
-        let result = self.request(
+        self.call_tool_with_timeout(name, args, READ_TIMEOUT)
+    }
+
+    /// tools/call：支持调用方指定读行超时（如重活导出使用 600s `EXPORT_TIMEOUT`）。
+    pub fn call_tool_with_timeout(
+        &mut self,
+        name: &str,
+        args: &Value,
+        timeout: std::time::Duration,
+    ) -> Result<Value, LumenError> {
+        let result = self.request_with_timeout(
             "tools/call",
             serde_json::json!({"name": name, "arguments": args}),
+            timeout,
         )?;
         if result.get("isError").and_then(Value::as_bool) == Some(true) {
             // 业务错误：content[].text 即 str(exc)（mcp.py:185）
@@ -143,6 +164,14 @@ impl<T: LineTransport> McpClient<T> {
             })
     }
 
+    /// 握手缓存的 `tools/list` 是否声明了指定工具名。
+    pub fn has_tool(&self, name: &str) -> bool {
+        self.tools.as_ref().is_some_and(|list| {
+            list.iter()
+                .any(|t| t.get("name").and_then(Value::as_str) == Some(name))
+        })
+    }
+
     /// 服务器版本（握手成功后有值）。
     pub fn server_version(&self) -> Option<&str> {
         self.server_version.as_deref()
@@ -170,10 +199,11 @@ mod tests {
 
 // ---- Step 3: scripted 传输层 + MCP 客户端 ----
 
-/// 测试用传输层：预写应答队列，记录发出的行；读空 → 模拟超时。
+/// 测试用传输层：预写应答队列，记录发出的行与读行超时；读空 → 模拟超时。
 struct ScriptedTransport {
     incoming: StdMutex<VecDeque<String>>,
     outgoing: StdMutex<Vec<String>>,
+    timeouts: StdMutex<Vec<std::time::Duration>>,
 }
 
 impl ScriptedTransport {
@@ -181,10 +211,14 @@ impl ScriptedTransport {
         Self {
             incoming: StdMutex::new(script.into_iter().map(String::from).collect()),
             outgoing: StdMutex::new(Vec::new()),
+            timeouts: StdMutex::new(Vec::new()),
         }
     }
     fn sent(&self) -> Vec<String> {
         self.outgoing.lock().unwrap().clone()
+    }
+    fn read_timeouts(&self) -> Vec<std::time::Duration> {
+        self.timeouts.lock().unwrap().clone()
     }
 }
 
@@ -193,7 +227,8 @@ impl LineTransport for ScriptedTransport {
         self.outgoing.lock().unwrap().push(line.to_string());
         Ok(())
     }
-    fn read_line(&self, _timeout: std::time::Duration) -> Result<Option<String>, LumenError> {
+    fn read_line(&self, timeout: std::time::Duration) -> Result<Option<String>, LumenError> {
+        self.timeouts.lock().unwrap().push(timeout);
         Ok(self.incoming.lock().unwrap().pop_front())
     }
 }
@@ -353,6 +388,32 @@ fn call_tool_missing_text_block_is_protocol() {
         .call_tool("render_preview", &serde_json::json!({}))
         .expect_err("无 text 块应 Err");
     assert!(matches!(err, LumenError::Protocol(_)), "实际: {:?}", err);
+}
+
+#[test]
+fn call_tool_with_timeout_forwards_custom_duration_and_has_tool_checks_list() {
+    let t = ScriptedTransport::new(vec![
+        r#"{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"version":"1.6.0"}}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"export_photo"},{"name":"get_edits"}]}}"#,
+        r#"{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"{\"output\":\"out.jpg\"}"}]}}"#,
+    ]);
+    let mut client = McpClient::new(t);
+    client.handshake().unwrap();
+    assert!(client.has_tool("export_photo"));
+    assert!(client.has_tool("get_edits"));
+    assert!(!client.has_tool("nonexistent_tool"));
+
+    let custom = std::time::Duration::from_secs(600);
+    let got = client
+        .call_tool_with_timeout("export_photo", &serde_json::json!({"path":"a.ARW"}), custom)
+        .expect("600s 超时调用应成功");
+    assert_eq!(got["output"], serde_json::json!("out.jpg"));
+
+    let timeouts = client.transport_ref_for_test().read_timeouts();
+    assert_eq!(timeouts.len(), 3);
+    assert_eq!(timeouts[0], READ_TIMEOUT);
+    assert_eq!(timeouts[1], READ_TIMEOUT);
+    assert_eq!(timeouts[2], custom);
 }
 
 }

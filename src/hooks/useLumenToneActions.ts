@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { api } from '../services/api';
+import { getSharedLumenPreviewLoader } from '../services/lumenPreviewLoader';
 import { useToast } from '../components/Toast';
 import { groupPath } from '../utils/groupPath';
 import { getMaskRegionLabel } from '../utils/maskRegions';
 import type { PhotoGroupInfo, ToneAdjustments } from '../types';
+
+/** 打开调色面板期间快速切图时的稳定防抖窗口（ms），避免连续触发后端读工程。 */
+export const TONE_STATE_DEBOUNCE_MS = 120;
 
 /**
  * LUMEN 预设 / 蒙版动作管线（issue #113：自 `useToneEditing` 按管线拆出）。
@@ -43,38 +47,71 @@ export function useLumenToneActions(opts: {
   toneMapRef.current = toneMap;
   const presetSeqRef = useRef(0);
   const maskSeqRef = useRef(0);
+  const wasPanelOpenRef = useRef(false);
+  const lastLoadedGroupIdRef = useRef<string | undefined>(undefined);
 
   /**
-   * 打开调色面板时读回统一状态：生效值 + XMP 真值 + lumen 工程真值 + 是否分歧。
-   * 引擎关闭时只读 XMP（零请求）。
+   * 打开调色面板或切图时，用单次 `getToneState(targetPath, Boolean(lumenCapsAiMasks))`
+   * 统一读回生效调色、XMP/LUMEN 真值、分歧标记与 AI 蒙版列表。
+   * - 面板关闭或无当前分组时立即清空分歧标记与蒙版；
+   * - 面板已打开且切换照片时施加 120ms 稳定防抖，折叠快速翻片请求风暴；
+   * - 首次打开面板保持立即读回。
    */
   useEffect(() => {
     if (!showTonalPanel || !currentGroup) {
+      wasPanelOpenRef.current = false;
+      lastLoadedGroupIdRef.current = undefined;
       onDivergentChange(false);
+      onMasksLoaded([]);
       return;
     }
     const targetPath = groupPath(currentGroup);
     if (!targetPath) return;
     const photoId = currentGroup.id;
+    const includeMasks = Boolean(lumenCapsAiMasks);
+    const isPhotoSwitch =
+      wasPanelOpenRef.current &&
+      lastLoadedGroupIdRef.current !== undefined &&
+      lastLoadedGroupIdRef.current !== photoId;
+    wasPanelOpenRef.current = true;
+    lastLoadedGroupIdRef.current = photoId;
+
     let active = true;
-    api
-      .getToneState(targetPath)
-      .then((st) => {
-        if (!active) return;
-        onDivergentChange(st.divergent);
-        // 同步磁盘基线，与 handleApplyLumenPreset 口径一致：
-        // 未编辑的照片不写入 toneMap（currentTone 自动回落到 currentGroup.tone），
-        // 避免产生假的 toneDirty；若飞行中用户已拖动滑杆，toneMapRef 里已有本地编辑，
-        // 同样不覆盖用户改动，只更新磁盘基线。
-        onGroupsPatched(photoId, { tone: st.tone });
-        void toneMapRef.current[photoId];
-      })
-      .catch((e) => console.warn('读取调色状态失败:', e));
+    const fetchState = () => {
+      api
+        .getToneState(targetPath, includeMasks)
+        .then((st) => {
+          if (!active) return;
+          onDivergentChange(st.divergent);
+          // 同步磁盘基线，与 handleApplyLumenPreset 口径一致：
+          // 未编辑的照片不写入 toneMap（currentTone 自动回落到 currentGroup.tone），
+          // 避免产生假的 toneDirty；若飞行中用户已拖动滑杆，toneMapRef 里已有本地编辑，
+          // 同样不覆盖用户改动，只更新磁盘基线。
+          onGroupsPatched(photoId, { tone: st.tone });
+          if (includeMasks) {
+            onMasksLoaded(st.masks ?? []);
+          } else {
+            onMasksLoaded([]);
+          }
+          void toneMapRef.current[photoId];
+        })
+        .catch((e) => console.warn('读取调色状态失败:', e));
+    };
+
+    if (isPhotoSwitch) {
+      const timer = setTimeout(fetchState, TONE_STATE_DEBOUNCE_MS);
+      return () => {
+        active = false;
+        clearTimeout(timer);
+      };
+    }
+
+    fetchState();
     return () => {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showTonalPanel, currentGroup?.id]);
+  }, [showTonalPanel, currentGroup?.id, lumenCapsAiMasks]);
 
   /**
    * 应用 LUMEN RAW 内置预设（编辑态是进程内 session，后端保证 apply+save 同进程）。
@@ -91,6 +128,7 @@ export function useLumenToneActions(opts: {
       const seq = ++presetSeqRef.current;
       try {
         await api.applyLumenPreset(targetPath, name, 100);
+        getSharedLumenPreviewLoader().invalidateEdited(targetPath);
         const st = await api.getToneState(targetPath);
         // 磁盘基线始终按原照片 id 回写；UI 态仅在仍停留在原照片且未过期时更新。
         onGroupsPatched(photoId, { tone: st.tone });
@@ -130,6 +168,7 @@ export function useLumenToneActions(opts: {
           saturation: 0,
           temperature: 0,
         });
+        getSharedLumenPreviewLoader().invalidateEdited(targetPath);
         if (currentGroupIdRef.current === photoId && maskSeqRef.current === seq) {
           onMasksLoaded(result.masks);
         }
@@ -144,28 +183,6 @@ export function useLumenToneActions(opts: {
     },
     [currentGroup, toast, onMasksLoaded],
   );
-
-  /** 读回工程里现有的 AI 蒙版（面板打开时）。 */
-  useEffect(() => {
-    if (!showTonalPanel || !currentGroup) {
-      onMasksLoaded([]);
-      return;
-    }
-    const targetPath = groupPath(currentGroup);
-    if (!targetPath || !lumenCapsAiMasks) return;
-    let active = true;
-    api
-      .listLumenMasks(targetPath)
-      .then((m) => active && onMasksLoaded(m))
-      // 读回失败不要静默吞掉：至少留一条 console.warn，比兄弟 getLumenCapabilities
-      // /getToneState 都更不透明。完全静默会让「面板里没有蒙版」看起来像
-      // 「这张图本来就没蒙版」，无法区分。
-      .catch((e) => console.warn('listLumenMasks failed', e));
-    return () => {
-      active = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showTonalPanel, currentGroup?.id, lumenCapsAiMasks]);
 
   return { handleApplyLumenPreset, handleApplyLumenMask };
 }

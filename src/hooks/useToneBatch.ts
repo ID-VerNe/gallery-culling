@@ -14,6 +14,7 @@
  */
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { api } from '../services/api';
+import { getSharedLumenPreviewLoader } from '../services/lumenPreviewLoader';
 import { useToast } from '../components/Toast';
 import { groupPath } from '../utils/groupPath';
 import { normalizeFilePath } from '../utils/pathNormalize';
@@ -184,6 +185,9 @@ export function useToneBatch({
           }
           try {
             const report = await api.applyTone(path, tone, writeLumen);
+            if (report.lumenApplied) {
+              getSharedLumenPreviewLoader().invalidateEdited(path);
+            }
             onGroupPatched(g.id, { tone, hasXmp: report.xmpWritten });
             succeeded.push(g.id);
             ok++;

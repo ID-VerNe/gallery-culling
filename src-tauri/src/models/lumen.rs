@@ -89,6 +89,9 @@ pub struct ToneState {
     /// 两侧不一致 —— 前端必须提示，绝不静默取舍
     pub divergent: bool,
     pub lumen_available: bool,
+    /// `include_masks=true` 时随同返回工程里的 AI 蒙版列表（默认省略，保持向后兼容）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub masks: Option<Vec<serde_json::Value>>,
 }
 
 /// `lumen_apply_mask_cmd` 的结果。

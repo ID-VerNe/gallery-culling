@@ -107,46 +107,76 @@ pub async fn apply_tone_cmd(
 }
 
 /// 统一调色读取：XMP（互操作真值）+ lumen 工程（渲染真值），并报告是否分歧。
+///
+/// `include_masks = Some(true)` 时从同一次 `read_project_state` 中同时解析蒙版列表，
+/// 避免打开调色面板或切图时并发发起两次侧车读取。
 #[tauri::command]
 pub async fn get_tone_state_cmd(
     state: State<'_, AppState>,
     file_path: String,
+    include_masks: Option<bool>,
 ) -> Result<ToneState, String> {
     let db = state.db.clone();
     let runtime = state.lumen.clone();
+    let include_masks = include_masks.unwrap_or(false);
 
     blocking("读取调色状态任务异常", move || {
         let settings = db.load_settings()?;
-        let path = PathBuf::from(&file_path);
-        let xmp_tone = read_xmp_tone(&xmp::get_xmp_path(&path));
-
-        let mut result = ToneState {
-            tone: xmp_tone.clone(),
-            xmp_tone,
-            ..Default::default()
-        };
-
-        let Some(exe) = lumen_exe(&settings) else {
-            return Ok::<_, String>(result); // 不可用 → 零请求，沿用 XMP 读回的状态
-        };
-        let lumen_tone = runtime.read_project_tone(&exe, &file_path);
-
-        match lumen_tone {
-            Some(t) => {
-                result.divergent = lumen::LumenRuntime::tone_diverges(&result.xmp_tone, &t);
-                // 引擎可用时以 lumen 为准（它决定实际渲染），分歧另行提示
-                result.tone = t.clone();
-                result.lumen_tone = Some(t);
-                result.lumen_available = true;
-            }
-            None => {
-                // 没有 .lumen 工程 → 引擎是"在的但这张没调过色"，仍算可用
-                result.lumen_available = true;
-            }
-        }
-        Ok(result)
+        let exe = lumen_exe(&settings);
+        Ok::<_, String>(get_tone_state_impl(
+            exe.as_deref(),
+            &runtime,
+            &file_path,
+            include_masks,
+        ))
     })
     .await
+}
+
+pub(crate) fn get_tone_state_impl(
+    exe: Option<&std::path::Path>,
+    runtime: &lumen::LumenRuntime,
+    file_path: &str,
+    include_masks: bool,
+) -> ToneState {
+    let path = PathBuf::from(file_path);
+    let xmp_tone = read_xmp_tone(&xmp::get_xmp_path(&path));
+
+    let mut result = ToneState {
+        tone: xmp_tone.clone(),
+        xmp_tone,
+        masks: if include_masks {
+            Some(Vec::new())
+        } else {
+            None
+        },
+        ..Default::default()
+    };
+
+    let Some(exe) = exe else {
+        return result; // 不可用 → 零请求，沿用 XMP 读回的状态
+    };
+
+    let project_out = runtime.read_project_state(exe, file_path);
+    match project_out {
+        Some(out) => {
+            let state_val = out.get("state").unwrap_or(&serde_json::Value::Null);
+            let t = lumen::recipe_to_tone(state_val);
+            result.divergent = lumen::LumenRuntime::tone_diverges(&result.xmp_tone, &t);
+            // 引擎可用时以 lumen 为准（它决定实际渲染），分歧另行提示
+            result.tone = t.clone();
+            result.lumen_tone = Some(t);
+            result.lumen_available = true;
+            if include_masks {
+                result.masks = Some(lumen::project_masks(state_val));
+            }
+        }
+        None => {
+            // 没有 .lumen 工程 → 引擎是"在的但这张没调过色"，仍算可用
+            result.lumen_available = true;
+        }
+    }
+    result
 }
 
 /// 从 XMP 读回六滑杆（缺失按 0，与滑杆零点一致）。
@@ -215,5 +245,54 @@ mod tests {
         assert_eq!(t.temperature, 0.0, "缺项按 0");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn get_tone_state_impl_reads_tone_and_masks_in_single_call_when_include_masks_true() {
+        use crate::lumen::test_support::{create_mock_lumen_fixture, MockLumenConfig};
+
+        let fixture = create_mock_lumen_fixture("tone_cmd_masks", MockLumenConfig::default());
+        let photo = fixture.dir.join("IMG_0010.CR3");
+        std::fs::write(&photo, b"raw").unwrap();
+        std::fs::write(photo.with_extension("lumen"), b"{}").unwrap();
+
+        let rt = lumen::LumenRuntime::new();
+        let state = get_tone_state_impl(Some(&fixture.exe), &rt, &photo.to_string_lossy(), true);
+
+        assert!(state.lumen_available);
+        assert_eq!(state.tone.exposure, 0.75);
+        assert_eq!(state.lumen_tone.as_ref().map(|t| t.exposure), Some(0.75));
+        assert!(state.divergent);
+        let masks = state.masks.expect("include_masks=true 必须返回 masks");
+        assert_eq!(masks.len(), 1);
+        assert_eq!(masks[0]["name"], "sky");
+        assert_eq!(
+            fixture.calls(),
+            vec!["mcp:get_edits".to_string()],
+            "同时读取调色与蒙版只应触发一次 read_project_state"
+        );
+
+        rt.shutdown();
+    }
+
+    #[test]
+    fn get_tone_state_impl_preserves_semantics_without_spawn_when_lumen_missing() {
+        use crate::lumen::test_support::{create_mock_lumen_fixture, MockLumenConfig};
+
+        let fixture = create_mock_lumen_fixture("tone_cmd_miss", MockLumenConfig::default());
+        let photo = fixture.dir.join("IMG_0011.CR3");
+        std::fs::write(&photo, b"raw").unwrap();
+
+        let rt = lumen::LumenRuntime::new();
+        let state = get_tone_state_impl(Some(&fixture.exe), &rt, &photo.to_string_lossy(), true);
+
+        assert!(state.lumen_available);
+        assert!(state.lumen_tone.is_none());
+        assert!(!state.divergent);
+        assert_eq!(state.masks, Some(Vec::new()));
+        assert!(
+            fixture.spawns().is_empty(),
+            "无 .lumen 工程时不得 spawn 子进程"
+        );
     }
 }

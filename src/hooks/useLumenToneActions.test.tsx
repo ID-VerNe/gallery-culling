@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import { ToastProvider } from '../components/Toast';
-import { useLumenToneActions } from './useLumenToneActions';
-import { mockInvokeCommand, mockInvokeError } from '../test/setup';
+import { useLumenToneActions, TONE_STATE_DEBOUNCE_MS } from './useLumenToneActions';
+import { invokeCalls, invokeCount, mockInvokeCommand, mockInvokeError } from '../test/setup';
 import { makeGroup } from '../test/factories';
 import { DEFAULT_TONE } from '../utils/autoTone';
 import type { PhotoGroupInfo, ToneAdjustments } from '../types';
@@ -261,5 +261,89 @@ describe('useLumenToneActions —— 蒙版错误透传、中文化 toast 与切
 
     expect(onGroupsPatched).toHaveBeenCalledWith('g1', { tone: persisted });
     expect(onToneChange).not.toHaveBeenCalled();
+  });
+
+  it('面板已打开时在防抖窗口内连续切换 5 张照片：只发 1 次 get_tone_state_cmd 且零次 lumen_list_masks_cmd', async () => {
+    vi.useFakeTimers();
+    try {
+      const persisted = { ...DEFAULT_TONE, exposure: 0.9 };
+      mockInvokeCommand('get_tone_state_cmd', (args) => ({
+        tone: persisted,
+        xmpTone: DEFAULT_TONE,
+        lumenTone: persisted,
+        divergent: true,
+        lumenAvailable: true,
+        masks: args?.includeMasks ? [{ index: 0, name: 'sky', kind: 'sky' }] : undefined,
+      }));
+
+      const groups = ['g0', 'g1', 'g2', 'g3', 'g4', 'g5'].map((id, i) =>
+        makeGroup(id, { baseName: `IMG_000${i}` }),
+      );
+      const onGroupsPatched = vi.fn();
+      const onMasksLoaded = vi.fn();
+      const onDivergentChange = vi.fn();
+
+      function Harness({ group }: { group: PhotoGroupInfo }) {
+        useLumenToneActions({
+          currentGroup: group,
+          showTonalPanel: true,
+          lumenCapsAiMasks: true,
+          toneMap: {},
+          onToneChange: vi.fn(),
+          onGroupsPatched,
+          onMasksLoaded,
+          onDivergentChange,
+        });
+        return null;
+      }
+
+      const view = render(
+        <ToastProvider>
+          <Harness group={groups[0]} />
+        </ToastProvider>,
+      );
+
+      // 首次打开面板的读回先落地
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const initialCalls = invokeCount('get_tone_state_cmd');
+      expect(initialCalls).toBe(1);
+      expect(invokeCount('lumen_list_masks_cmd')).toBe(0);
+
+      // 在防抖窗口内连续切换 5 张照片（g1 -> g5）
+      for (let i = 1; i <= 5; i++) {
+        view.rerender(
+          <ToastProvider>
+            <Harness group={groups[i]} />
+          </ToastProvider>,
+        );
+        act(() => {
+          vi.advanceTimersByTime(20);
+        });
+      }
+
+      // 防抖未到期前不应发出额外请求
+      expect(invokeCount('get_tone_state_cmd')).toBe(initialCalls);
+
+      // 到达防抖窗口后，只为最终停留的 g5 发出 1 次合并请求
+      await act(async () => {
+        vi.advanceTimersByTime(TONE_STATE_DEBOUNCE_MS);
+        await Promise.resolve();
+      });
+
+      const calls = invokeCalls('get_tone_state_cmd');
+      expect(calls).toHaveLength(initialCalls + 1);
+      expect(calls[calls.length - 1].args).toMatchObject({
+        filePath: expect.stringContaining('IMG_0005'),
+        includeMasks: true,
+      });
+      expect(invokeCount('lumen_list_masks_cmd')).toBe(0);
+      expect(onGroupsPatched).toHaveBeenLastCalledWith('g5', { tone: persisted });
+      expect(onMasksLoaded).toHaveBeenLastCalledWith([{ index: 0, name: 'sky', kind: 'sky' }]);
+      expect(onDivergentChange).toHaveBeenLastCalledWith(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -15,6 +15,9 @@ use super::LumenError;
 /// request 的读行超时（预览 60s / 重活 600s / 其他 120s 由上层决定，这里取默认）。
 pub(crate) const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// 重活（批量成片导出 `export_photo`）的读行超时：大图/TIFF 渲染可能超过 120s。
+pub(crate) const EXPORT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+
 /// A 通道读写边界（生产实现 = stdin/stdout 线程；测试 = scripted 内存队列）。
 ///
 /// 被测逻辑（RPC 循环）不含真实 IO —— 本 trait 即进程边界。
@@ -492,6 +495,7 @@ fn tool_names_map_to_command_ids() {
     assert_eq!(tool_to_command_id("rate_photos"), "library.rate");
     assert_eq!(tool_to_command_id("flag_photos"), "library.flag");
     assert_eq!(tool_to_command_id("render_preview"), "render.preview");
+    assert_eq!(tool_to_command_id("export_photo"), "photo.export");
     // 未知工具兜底到一个必然存在的只读命令
     assert_eq!(tool_to_command_id("nope"), "app.status");
 }

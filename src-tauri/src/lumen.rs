@@ -31,7 +31,7 @@ mod runtime;
 mod status;
 mod sync;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 mod tone;
 mod tools;
 mod transport;
@@ -56,9 +56,10 @@ pub(crate) use detail::{
 pub(crate) use engine::{
     pinned_engine_spec, EngineManager, EnginePhase, EngineStatus, HttpFetcher, ENGINE_STATUS_EVENT,
 };
-pub(crate) use runtime::export_photo;
+pub(crate) use runtime::ExportWorkerSession;
 pub(crate) use status::{lumen_status_from, lumen_status_with_error};
-pub(crate) use tone::recipe_hash;
+pub(crate) use tone::{recipe_hash, recipe_to_tone};
+pub(crate) use tools::project_masks;
 pub(crate) use transport::READ_TIMEOUT;
 
 /// 预览变体：Edited = 应用 recipe 后的渲染；Original = 显影原片（未编辑）。
