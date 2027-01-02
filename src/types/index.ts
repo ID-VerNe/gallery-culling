@@ -123,6 +123,8 @@ export interface PhotoGroupInfo {
   creator?: string;
   /** XMP/IPTC 版权（dc:rights）。 */
   copyright?: string;
+  /** 生效方向（1..=8）：优先取 XMP `tiff:Orientation`，缺省回退内嵌 EXIF Orientation。 */
+  orientation?: number;
   /** 递归扫描时的相对子目录路径（如 `"Day1/CardA"`）；根目录平铺扫描时缺省。 */
   relativeDir?: string;
 }
@@ -730,4 +732,29 @@ export interface LrcatReadResult {
   total: number;
   /** 原地读失败、走了复制副本（LR 正在运行）。 */
   copied: boolean;
+}
+
+/* -------------------------------------------------------------------------- */
+/* 废片回收站清理（TrashRejectedModal）与非破坏性 XMP 方向旋转                     */
+/* -------------------------------------------------------------------------- */
+
+export interface TrashFailure {
+  path: string;
+  error: string;
+}
+
+export interface TrashOutcome {
+  trashedPaths: string[];
+  sidecarsTrashed: number;
+  failed: TrashFailure[];
+}
+
+export interface OrientationUpdateItem {
+  filePath: string;
+  orientation: number;
+}
+
+export interface SetOrientationResult {
+  succeeded: number;
+  failed: { path: string; reason: string }[];
 }

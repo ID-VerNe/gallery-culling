@@ -1056,6 +1056,10 @@ fn assemble_group_with_interop(
     let headline = xmp_meta.as_ref().and_then(|m| m.headline.clone());
     let creator = xmp_meta.as_ref().and_then(|m| m.creator.clone());
     let copyright = xmp_meta.as_ref().and_then(|m| m.copyright.clone());
+    let orientation = xmp_meta
+        .as_ref()
+        .and_then(|m| m.orientation)
+        .or_else(|| exif.as_ref().and_then(|e| e.orientation));
 
     Some(PhotoGroupInfo {
         id,
@@ -1079,6 +1083,7 @@ fn assemble_group_with_interop(
         headline,
         creator,
         copyright,
+        orientation,
         relative_dir,
     })
 }

@@ -32,6 +32,8 @@ pub struct XmpMetadata {
     /// `crs:Exposure2012` 等，但用的是元素形式、且不带 `HasSettings`（见
     /// `our_own_tone_edit_is_not_acr_edited`）。
     pub acr_edited: bool,
+    /// 非破坏性方向覆写（`tiff:Orientation`，取值 1..=8）。
+    pub orientation: Option<u32>,
     /// Photo Mechanic 色标等级（`photoshop:Urgency`，1..=8；1-5 映射红/黄/绿/蓝/紫）。
     pub urgency: Option<u8>,
     /// IPTC 关键词（`dc:subject`）。
@@ -475,6 +477,9 @@ pub fn read_xmp_full_with_config(
             extract_f32(&content, "crs:Temperature")
                 .filter(|v| (-100.0..=100.0).contains(v))
         });
+    let orientation = extract_tag_value(&content, "tiff:Orientation")
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|&v| (1..=8).contains(&v));
 
     Some(XmpMetadata {
         rating,
@@ -490,6 +495,7 @@ pub fn read_xmp_full_with_config(
         tint,
         contrast,
         acr_edited,
+        orientation,
         urgency,
         keywords,
         caption,
@@ -497,6 +503,15 @@ pub fn read_xmp_full_with_config(
         creator,
         copyright,
     })
+}
+
+/// 轻量读取图片同名 `.xmp` 中的 `tiff:Orientation`（1..=8）；缺失或非法返回 `None`。
+pub(crate) fn read_xmp_orientation(image_path: &Path) -> Option<u32> {
+    let xmp_path = get_xmp_path(image_path);
+    let content = fs::read_to_string(&xmp_path).ok()?;
+    extract_tag_value(&content, "tiff:Orientation")
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|&v| (1..=8).contains(&v))
 }
 
 /// 主路径或配对 JPG 旁是否存在同名 `.acr`（issue #203）。
@@ -528,11 +543,12 @@ pub(crate) fn is_acr_edited_with_pair(primary: &Path, paired: Option<&Path>) -> 
 /// `splice_our_block` 认本方块，两处都从这里取。此前三处各写一份字面量
 /// （含一个 `short_prefix` 反查表），改一处漏两处会让写出的块与认回的块对不上。
 /// 反查表随该重复一并删除 —— 有了成对的 (prefix, uri) 就不需要反查。
-const OURS_NAMESPACES: [(/* prefix */ &str, /* uri */ &str); 4] = [
+const OURS_NAMESPACES: [(/* prefix */ &str, /* uri */ &str); 5] = [
     ("xmp", "http://ns.adobe.com/xap/1.0/"),
     ("aux", "http://ns.adobe.com/exif/1.0/aux/"),
     ("exif", "http://ns.adobe.com/exif/1.0/"),
     ("crs", "http://ns.adobe.com/camera-raw-settings/1.0/"),
+    ("tiff", "http://ns.adobe.com/tiff/1.0/"),
 ];
 
 /// Adobe Camera Raw settings 命名空间（`crs`）。
@@ -576,11 +592,10 @@ fn xmlns_declarations() -> String {
 /// 旧模板（只有 xmp → aux → exif 三个核心命名空间）的护栏：认到顺序一致还不够，
 /// 还得确认它没夹带第三方命名空间——否则可能吞掉 Lightroom 的 develop 数据。
 /// 两个模板都不含下列前缀，命中即判第三方块（保持追加，对第三方零风险）。
-const FOREIGN_NS_PREFIXES: [&str; 9] = [
+const FOREIGN_NS_PREFIXES: [&str; 8] = [
     "xmlns:lr=",
     "xmlns:dc=",
     "xmlns:xmpRights=",
-    "xmlns:tiff=",
     "xmlns:photoshop=",
     "xmlns:Iptc4xmpCore=",
     "xmlns:stEvt=",
@@ -1145,6 +1160,15 @@ fn merge_acr_metadata(
     }
     body.push_str(&iptc_body);
 
+    let orientation = meta.orientation.filter(|&v| (1..=8).contains(&v));
+    if let Some(orientation) = orientation {
+        remove_tags.push("tiff:Orientation");
+        body.push_str(&format!(
+            "      <tiff:Orientation>{}</tiff:Orientation>\n",
+            orientation
+        ));
+    }
+
     let cleaned = remove_elements_in_range(existing, open_start, block_end, &remove_tags);
 
     let (start, open_end) = find_acr_settings_block_open(&cleaned)?;
@@ -1156,12 +1180,24 @@ fn merge_acr_metadata(
         open_tag = remove_attribute(&open_tag, "photoshop:Headline");
     }
 
+    // 若 ACR 开标签上原有 tiff:Orientation="..." 属性，写入新方向时同步清除旧属性避免双值冲突。
+    if orientation.is_some() {
+        if let Some(attr_start) = open_tag.find("tiff:Orientation=\"") {
+            let val_start = attr_start + "tiff:Orientation=\"".len();
+            if let Some(val_end_rel) = open_tag[val_start..].find('"') {
+                let attr_end = val_start + val_end_rel + 1;
+                open_tag = format!("{}{}", &open_tag[..attr_start], &open_tag[attr_end..]);
+            }
+        }
+    }
+
     // 补齐元素用到的命名空间声明；crs 由 ACR 块自带，不在此列。
-    for prefix in ["xmp", "aux", "exif"] {
+    for prefix in ["xmp", "aux", "exif", "tiff"] {
         let used = match prefix {
             "xmp" => true,
             "aux" => lens.is_some(),
             "exif" => focal.is_some() || aperture.is_some(),
+            "tiff" => orientation.is_some(),
             _ => false,
         };
         if !used {
@@ -1338,14 +1374,30 @@ fn build_our_description(
     }
 
     let (iptc_tags, uses_dc, uses_photoshop) = format_iptc_and_urgency_tags(meta, managed);
+    let orientation_tag =
+        if let Some(orientation) = meta.orientation.filter(|&v| (1..=8).contains(&v)) {
+            format!(
+                "      <tiff:Orientation>{}</tiff:Orientation>\n",
+                orientation
+            )
+        } else {
+            String::new()
+        };
 
     format!(
         "\x20   <rdf:Description rdf:about=\"\"\n\
         {}\x20     <xmp:Rating>{}</xmp:Rating>\n\
-        {}{}{}{}{}{}\
+        {}{}{}{}{}{}{}\
         \x20   </rdf:Description>\n",
         xmlns_declarations_with_extras(uses_dc, uses_photoshop),
-        rating, label_tag, lens_tag, focal_tag, aperture_tag, crs_tags, iptc_tags
+        rating,
+        label_tag,
+        lens_tag,
+        focal_tag,
+        aperture_tag,
+        orientation_tag,
+        crs_tags,
+        iptc_tags
     )
 }
 
@@ -1374,14 +1426,25 @@ fn is_our_description(desc: &str) -> bool {
     let aux = ns_at(1);
     let exif = ns_at(2);
     let crs = ns_at(3);
+    let tiff = ns_at(4);
+    let has_foreign = FOREIGN_NS_PREFIXES.iter().any(|p| desc.contains(p));
+    // 本方 4/5 命名空间模板按需追加 dc/photoshop（IPTC / Urgency），其余前缀仍判第三方块。
+    let has_strictly_foreign = FOREIGN_NS_PREFIXES
+        .iter()
+        .filter(|&&p| p != "xmlns:dc=" && p != "xmlns:photoshop=")
+        .any(|p| desc.contains(p));
 
-    match (xmp, aux, exif, crs) {
-        // 当前模板：xmp → aux → exif → crs
-        (Some(a), Some(b), Some(c), Some(d)) => a < b && b < c && c < d,
-        // 旧模板（crs 尚未引入）：xmp → aux → exif，且不得夹带第三方命名空间
-        (Some(a), Some(b), Some(c), None) => {
-            a < b && b < c && !FOREIGN_NS_PREFIXES.iter().any(|p| desc.contains(p))
+    match (xmp, aux, exif, crs, tiff) {
+        // 当前模板：xmp → aux → exif → crs → tiff（可按需附带 dc/photoshop）
+        (Some(a), Some(b), Some(c), Some(d), Some(e)) => {
+            a < b && b < c && c < d && d < e && !has_strictly_foreign
         }
+        // 旧模板（tiff 尚未引入）：xmp → aux → exif → crs（可按需附带 dc/photoshop）
+        (Some(a), Some(b), Some(c), Some(d), None) => {
+            a < b && b < c && c < d && !has_strictly_foreign
+        }
+        // 更早模板（crs 尚未引入）：xmp → aux → exif，且不得夹带第三方命名空间
+        (Some(a), Some(b), Some(c), None, None) => a < b && b < c && !has_foreign,
         // 命名空间齐全但顺序不符，或缺少中间某个 → 一律当第三方，追加而非替换
         _ => false,
     }
@@ -1631,6 +1694,19 @@ fn read_sidecar(image_path: &Path) -> (PathBuf, XmpMetadata) {
 pub(crate) fn read_disk_state(image_path: &Path) -> (u8, bool, String) {
     let (_, meta) = read_sidecar(image_path);
     (meta.rating, meta.rejected, meta.label)
+}
+
+/// 写入非破坏性方向覆写 `tiff:Orientation`（1..=8），保留所有既有 XMP / ACR 字段。
+pub fn write_orientation(image_path: &Path, orientation: u32) -> Result<PathBuf, String> {
+    if !(1..=8).contains(&orientation) {
+        return Err(format!(
+            "非法的 EXIF/TIFF 方向值: {}（允许范围 1..=8）",
+            orientation
+        ));
+    }
+    let (_, mut meta) = read_sidecar(image_path);
+    meta.orientation = Some(orientation);
+    write_xmp_preserving(image_path, &meta)
 }
 
 /// 写评级、淘汰与色标到 XMP 侧边栏。
@@ -2190,10 +2266,11 @@ mod tests {
         }
 
         // 末条声明必须顺带闭合 `<rdf:Description` 开标签
+        let (last_prefix, last_uri) = OURS_NAMESPACES.last().expect("non-empty namespaces");
         assert!(
             after.contains(&format!(
-                "        xmlns:crs=\"{}\">\n",
-                OURS_NAMESPACES[3].1
+                "        xmlns:{}=\"{}\">\n",
+                last_prefix, last_uri
             )),
             "末条 namespace 声明未闭合 <rdf:Description 开标签：\n{}",
             after
@@ -3929,6 +4006,59 @@ mod tests {
         assert!(final_xml.contains("crs:HasSettings=\"True\""));
         assert!(final_xml.contains("crs:Exposure2012=\"+1.25\""));
         assert!(final_xml.contains("Places|Tokyo"));
+
+        let _ = fs::remove_file(&xmp);
+    }
+
+    #[test]
+    fn tiff_orientation_round_trip_and_preserves_acr_settings() {
+        let (img, xmp) = temp_img("orient_acr");
+        // Seed an ACR-edited XMP file with crs:ProcessVersion & custom edits
+        let acr_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:tiff="http://ns.adobe.com/tiff/1.0/"
+    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+    tiff:Orientation="1"
+    crs:Version="15.0"
+    crs:ProcessVersion="11.0"
+    crs:Exposure2012="+0.75"
+    crs:HasSettings="True"
+    crs:CustomKeep="PreserveMe">
+    <xmp:Rating>4</xmp:Rating>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>"#;
+        fs::write(&xmp, acr_xml).unwrap();
+
+        write_orientation(&img, 6).expect("write_orientation(6) should succeed");
+        let after6 = read_xmp_full(&xmp).expect("XMP should remain readable");
+        assert_eq!(after6.orientation, Some(6));
+        assert_eq!(after6.rating, 4);
+        assert!(after6.acr_edited);
+        assert_eq!(after6.exposure, Some(0.75));
+        let raw6 = fs::read_to_string(&xmp).unwrap();
+        assert!(raw6.contains("<tiff:Orientation>6</tiff:Orientation>"));
+        assert!(!raw6.contains("tiff:Orientation=\"1\""));
+        assert!(raw6.contains("crs:CustomKeep=\"PreserveMe\""));
+        assert!(raw6.contains("crs:ProcessVersion=\"11.0\""));
+
+        // Rotate again to 3 and verify it updates cleanly without duplicating
+        write_orientation(&img, 3).expect("write_orientation(3) should succeed");
+        let after3 = read_xmp_full(&xmp).expect("XMP should remain readable after second write");
+        assert_eq!(after3.orientation, Some(3));
+        assert_eq!(after3.rating, 4);
+        assert!(after3.acr_edited);
+        let raw3 = fs::read_to_string(&xmp).unwrap();
+        assert!(raw3.contains("<tiff:Orientation>3</tiff:Orientation>"));
+        assert!(!raw3.contains("<tiff:Orientation>6</tiff:Orientation>"));
+        assert!(raw3.contains("crs:CustomKeep=\"PreserveMe\""));
+
+        // Invalid orientations must be rejected
+        assert!(write_orientation(&img, 0).is_err());
+        assert!(write_orientation(&img, 9).is_err());
 
         let _ = fs::remove_file(&xmp);
     }

@@ -13,6 +13,12 @@ import {
 } from 'lucide-react';
 import { PhotoGroupInfo, ToneAdjustments, LumenStatus, PairSourceMode, LoupeOverlayMode } from '../types';
 import { getToneFilterString } from '../utils/autoTone';
+import {
+  applyOrientationToTransform,
+  computeRotatedFitScale,
+  effectiveOrientation,
+  relativeOrientationTransform,
+} from '../utils/orientation';
 import { useViewportImage, type ViewportImage } from '../hooks/useViewportImage';
 import { useDualZoomPan } from '../hooks/useDualZoomPan';
 import { LUMEN_UNAVAILABLE } from '../hooks/useLumenStatus';
@@ -271,6 +277,22 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
     const paneImgElRef = isLeft ? leftImgElRef : rightImgElRef;
     const setPaneImgRef = isLeft ? setLeftCombinedRef : setRightCombinedRef;
     const paneLoadToken = isLeft ? leftLoadToken : rightLoadToken;
+    const paneOrient = relativeOrientationTransform(
+      group.exif?.orientation,
+      effectiveOrientation(group),
+    );
+    const paneImg = paneImgElRef.current;
+    const paneFitScale =
+      paneOrient.isQuarterTurn && paneImg && paneImg.parentElement
+        ? computeRotatedFitScale(
+            paneImg.naturalWidth || paneImg.offsetWidth,
+            paneImg.naturalHeight || paneImg.offsetHeight,
+            paneImg.parentElement.clientWidth,
+            paneImg.parentElement.clientHeight,
+            true,
+          )
+        : 1;
+    const paneTransform = applyOrientationToTransform(transform, paneOrient, paneFitScale);
     const handlePaneImgLoad = isLeft
       ? () => {
           setLeftLoadToken((t) => t + 1);
@@ -334,10 +356,12 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
             draggable={false}
             crossOrigin="anonymous"
             data-lumen-active={image.lumenActive ? 'true' : undefined}
+            data-quarter-turn={paneOrient.isQuarterTurn ? 'true' : undefined}
+            data-rotated-fit-scale={paneOrient.isQuarterTurn ? String(paneFitScale) : undefined}
             onLoad={handlePaneImgLoad}
             onError={image.markBroken}
             style={{
-              transform,
+              transform: paneTransform,
               transition: zoom.transition,
               imageOrientation: 'from-image',
               filter: toneFilter,
@@ -355,7 +379,7 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
           isHoldOriginal={false}
           showHighlights={showHighlightClipping}
           showShadows={showShadowClipping}
-          transform={transform}
+          transform={paneTransform}
           transition={zoom.transition}
           pane={pane}
         />
@@ -370,7 +394,7 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
           enabled={focusPeakingEnabled}
           sensitivity={focusPeakingSensitivity}
           color={focusPeakingColor}
-          transform={transform}
+          transform={paneTransform}
           transition={zoom.transition}
           pane={pane}
         />

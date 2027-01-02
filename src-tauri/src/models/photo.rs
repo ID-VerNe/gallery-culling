@@ -105,6 +105,9 @@ pub struct PhotoGroupInfo {
     /// IPTC 版权（来自 XMP `dc:rights`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copyright: Option<String>,
+    /// 生效方向（1..=8）：优先取 XMP `tiff:Orientation`，缺省回落内嵌 EXIF `Orientation`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orientation: Option<u32>,
     /// 递归扫描时照片所在的相对子目录路径（如 `"Day1/CardA"`）；根目录平铺扫描时为 `None`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relative_dir: Option<String>,

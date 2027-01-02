@@ -1230,6 +1230,7 @@ mod tests {
             headline: None,
             creator: None,
             copyright: None,
+            orientation: None,
             relative_dir: None,
         }
     }
