@@ -1144,7 +1144,7 @@ mod tests {
             .iter()
             .map(|p| {
                 (
-                    p.path.rsplit('/').next().unwrap_or(&p.path),
+                    p.path.rsplit(['/', '\\']).next().unwrap_or(&p.path),
                     p.label.as_str(),
                 )
             })
