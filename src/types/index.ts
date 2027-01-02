@@ -25,7 +25,19 @@ export interface ExifData {
   cameraModel?: string;
   lensModel?: string;
   orientation?: number;
+  exposureBias?: string;
+  meteringMode?: string;
+  whiteBalance?: string;
+  flash?: string;
+  exposureProgram?: string;
+  focalLength35mm?: string;
+  colorSpace?: string;
+  pixelWidth?: number;
+  pixelHeight?: number;
 }
+
+/** 视口右上角 EXIF 信息浮层的显示档位（快捷键 I 循环切换）。 */
+export type LoupeOverlayMode = 'off' | 'compact' | 'detailed';
 
 export type CullFlag = 'none' | 'pick' | 'reject';
 

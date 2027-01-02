@@ -13,13 +13,15 @@ import {
   ArrowUpNarrowWide,
   ArrowDownWideNarrow,
   X,
+  Filter,
+  Info,
+  RotateCcw,
   LayoutGrid,
   Focus,
   ChevronDown,
 } from 'lucide-react';
-import type { FilterMode, PairSourceMode, SortDirection, SortOrder, ViewMode } from '../types';
+import type { PairSourceMode, SortDirection, SortOrder, ViewMode } from '../types';
 import type { FocusPeakingColor, FocusPeakingSensitivity } from '../utils/imageAnalysis';
-import { FILTER_OPTIONS } from '../utils/filterMatch';
 import { SORT_ORDER_OPTIONS, sortDirectionLabel } from '../utils/sortPhotoGroups';
 
 interface ViewModeOption {
@@ -79,13 +81,13 @@ const PEAKING_COLOR_OPTIONS: readonly {
  * 与 `SourceRow` 的边界见该文件的说明：按语义切分，两行不共享局部变量。
  */
 export interface ToolbarRowProps {
-  filterMode: FilterMode;
-  onFilterChange: (val: FilterMode) => void;
-  /**
-   * 各筛选档的计数（M-14）。缺省时**优雅降级**：只显示档位文案，不显示 `(N)`，
-   * 既不显示 0 也不崩溃 —— 让本行在宿主尚未接线时也可独立编译/测试。
-   */
-  filterCounts?: Record<FilterMode, number>;
+  /** 顶部 Library Filter Bar 展开态（快捷键 `\`）。 */
+  filterBarOpen?: boolean;
+  onToggleFilterBar?: () => void;
+  /** 当前生效的筛选维度数（属性胶囊 + EXIF 列 + 文本查询）。 */
+  activeFilterCount?: number;
+  /** 一键重置全部筛选条件。 */
+  onResetFilters?: () => void;
   sortOrder: SortOrder;
   sortDirection?: SortDirection;
   onSortChange: (val: SortOrder) => void;
@@ -121,6 +123,12 @@ export interface ToolbarRowProps {
   tonalPanelVisible: boolean;
   /** 当前筛选没有照片：按钮置灰并说明这是 no-op，而不是"按了没反应"。 */
   tonalToggleDisabled?: boolean;
+  /** 右侧栏 EXIF 信息检查面板开关（快捷键 Shift+I）。 */
+  onToggleExifInspector?: () => void;
+  /** EXIF 信息面板的派生真值（用户意图 && 当前有照片）。 */
+  exifPanelVisible?: boolean;
+  /** 当前无照片时置灰 EXIF 信息按钮。 */
+  exifToggleDisabled?: boolean;
   onOpenLuminar?: () => void;
   isLuminarRunning?: boolean;
   /**
@@ -162,9 +170,10 @@ export interface ToolbarRowProps {
 }
 
 export const ToolbarRow: React.FC<ToolbarRowProps> = ({
-  filterMode,
-  onFilterChange,
-  filterCounts,
+  filterBarOpen = false,
+  onToggleFilterBar,
+  activeFilterCount = 0,
+  onResetFilters,
   sortOrder,
   sortDirection = 'asc',
   onSortChange,
@@ -185,6 +194,9 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
   onToggleTonalAdjuster,
   tonalPanelVisible,
   tonalToggleDisabled,
+  onToggleExifInspector,
+  exifPanelVisible = false,
+  exifToggleDisabled,
   onOpenLuminar,
   isLuminarRunning,
   onRefreshXmp,
@@ -198,6 +210,9 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
   // M-10：按下态由宿主传入的派生真值决定（用户意图 && 当前有可调对象）。
   const tonalVisible = tonalPanelVisible;
   const tonalDisabled = !!tonalToggleDisabled;
+  const exifVisible = !!exifPanelVisible;
+  const exifDisabled = !!exifToggleDisabled;
+  const hasActiveFilters = activeFilterCount > 0;
   const currentSortDirLabel = sortDirectionLabel(sortOrder, sortDirection);
   const nextSortDirLabel = sortDirectionLabel(
     sortOrder,
@@ -236,27 +251,55 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
 
   return (
     <div className="flex items-center gap-2 flex-wrap min-w-0">
-      {/* Filter */}
-      <div className="flex items-center gap-1.5 bg-background-base border border-border-default rounded-md px-2 py-1 text-white/80">
-        <SlidersHorizontal className="w-3.5 h-3.5 text-white/60" aria-hidden="true" />
-        <select
-          value={filterMode}
-          onChange={(e) => onFilterChange(e.target.value as FilterMode)}
-          aria-label="照片筛选过滤"
-          title="按保留 / 淘汰 / 星级 / 色标筛选照片"
-          className="focus-ring bg-transparent border-none outline-none text-white cursor-pointer text-xs max-w-[12rem]"
+      {/* Library Filter Bar Toggle + One-click Reset (`\`) */}
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          data-testid="filter-bar-toggle"
+          onClick={onToggleFilterBar}
+          aria-label="切换筛选栏"
+          aria-pressed={filterBarOpen}
+          aria-expanded={filterBarOpen}
+          aria-controls="library-filter-bar"
+          aria-keyshortcuts={'\\'}
+          title="展开 / 收起图库筛选栏 (快捷键 \)"
+          className={`focus-ring flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-medium whitespace-nowrap active:scale-[0.96] press ${
+            filterBarOpen
+              ? 'bg-white text-black border-white shadow-sm'
+              : hasActiveFilters
+                ? 'bg-sky-500/15 border-sky-400/40 text-sky-100 hover:bg-sky-500/25'
+                : 'bg-background-base border-border-default text-white/85 hover:text-white hover:bg-white/10'
+          }`}
         >
-          {FILTER_OPTIONS.map(({ mode, label }) => {
-            // 计数缺省时不显示 `(N)`（优雅降级）；有计数时即使是 0 也显示，
-            // 因为「这一档有 0 张」本身就是用户决策要的信息。
-            const count = filterCounts?.[mode];
-            return (
-              <option key={mode} value={mode} className="bg-background-base">
-                {count === undefined ? label : `${label} (${count})`}
-              </option>
-            );
-          })}
-        </select>
+          <Filter className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span className="pb-[1px]">筛选</span>
+          {hasActiveFilters && (
+            <span
+              data-testid="filter-active-count"
+              className={`inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full text-[10px] font-mono font-semibold ${
+                filterBarOpen
+                  ? 'bg-black/15 text-black'
+                  : 'bg-sky-400/25 text-sky-100'
+              }`}
+            >
+              {activeFilterCount}
+            </span>
+          )}
+        </button>
+
+        {hasActiveFilters && onResetFilters && (
+          <button
+            type="button"
+            data-testid="toolbar-filter-reset"
+            onClick={onResetFilters}
+            aria-label="重置全部筛选"
+            title="一键清空所有筛选条件"
+            className="focus-ring flex items-center gap-1 px-2 py-1 rounded-md bg-background-base border border-border-default text-white/75 hover:text-white hover:bg-white/10 text-xs whitespace-nowrap active:scale-[0.96] press"
+          >
+            <RotateCcw className="w-3 h-3 shrink-0" aria-hidden="true" />
+            <span>重置</span>
+          </button>
+        )}
       </div>
 
       {/* Sort */}
@@ -504,6 +547,32 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
             </div>
           );
         })()}
+
+        {/* EXIF Inspector Toggle (Shift+I) */}
+        {onToggleExifInspector && (
+          <button
+            type="button"
+            data-testid="exif-inspector-toggle"
+            onClick={onToggleExifInspector}
+            disabled={exifDisabled}
+            className={`focus-ring flex items-center gap-1.5 px-3 py-1 rounded-md active:scale-[0.96] press font-medium whitespace-nowrap ${
+              exifDisabled
+                ? 'bg-background-surface-hover text-white/40 cursor-not-allowed'
+                : exifVisible
+                  ? 'bg-white text-black shadow-sm'
+                  : 'bg-background-surface-hover hover:bg-white/10 text-white'
+            }`}
+            title={exifDisabled ? '当前筛选没有照片' : 'EXIF 信息面板 (快捷键 Shift+I)'}
+            aria-label="EXIF 信息面板"
+            aria-pressed={exifVisible}
+            aria-expanded={exifVisible}
+            aria-controls="exif-inspector-panel"
+            aria-keyshortcuts="Shift+I"
+          >
+            <Info className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="pb-[1px]">信息</span>
+          </button>
+        )}
 
         {/* Tonal Adjuster Toggle */}
         {onToggleTonalAdjuster && (

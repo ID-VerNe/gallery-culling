@@ -185,9 +185,10 @@ describe('App —— 调色面板离开保护与手动保存错误出口', () =>
     fireEvent.click(within(dlg).getByRole('button', { name: '继续编辑' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
-    // 4. 切换筛选下拉 -> 弹未保存确认框
-    const filterSelect = screen.getByLabelText('照片筛选过滤');
-    fireEvent.change(filterSelect, { target: { value: 'picked' } });
+    // 4. 在筛选栏切换属性筛选 -> 弹未保存确认框
+    fireEvent.click(screen.getByRole('button', { name: '切换筛选栏' }));
+    const filterBar = screen.getByTestId('library-filter-bar');
+    fireEvent.click(within(filterBar).getByRole('button', { name: /保留 \(Pick\)/ }));
     dlg = await screen.findByRole('dialog');
     expect(dlg).toHaveTextContent('调色改动尚未保存');
     fireEvent.click(within(dlg).getByRole('button', { name: '继续编辑' }));

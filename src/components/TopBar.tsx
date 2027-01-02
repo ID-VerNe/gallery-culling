@@ -39,9 +39,10 @@ export const TopBar: React.FC<TopBarProps> = ({
   scanBlockedReason,
 
   // Row 2 — ToolbarRow
-  filterMode,
-  onFilterChange,
-  filterCounts,
+  filterBarOpen,
+  onToggleFilterBar,
+  activeFilterCount,
+  onResetFilters,
   sortOrder,
   sortDirection,
   onSortChange,
@@ -62,6 +63,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleTonalAdjuster,
   tonalPanelVisible,
   tonalToggleDisabled,
+  onToggleExifInspector,
+  exifPanelVisible,
+  exifToggleDisabled,
   onOpenLuminar,
   isLuminarRunning,
   onRefreshXmp,
@@ -112,9 +116,10 @@ export const TopBar: React.FC<TopBarProps> = ({
         Wraps instead of clipping when the window is narrow.
         ----------------------------------------------------------- */}
     <ToolbarRow
-      filterMode={filterMode}
-      onFilterChange={onFilterChange}
-      filterCounts={filterCounts}
+      filterBarOpen={filterBarOpen}
+      onToggleFilterBar={onToggleFilterBar}
+      activeFilterCount={activeFilterCount}
+      onResetFilters={onResetFilters}
       sortOrder={sortOrder}
       sortDirection={sortDirection}
       onSortChange={onSortChange}
@@ -135,6 +140,9 @@ export const TopBar: React.FC<TopBarProps> = ({
       onToggleTonalAdjuster={onToggleTonalAdjuster}
       tonalPanelVisible={tonalPanelVisible}
       tonalToggleDisabled={tonalToggleDisabled}
+      onToggleExifInspector={onToggleExifInspector}
+      exifPanelVisible={exifPanelVisible}
+      exifToggleDisabled={exifToggleDisabled}
       onOpenLuminar={onOpenLuminar}
       isLuminarRunning={isLuminarRunning}
       onRefreshXmp={onRefreshXmp}

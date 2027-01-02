@@ -58,37 +58,37 @@ async function scanFive() {
 }
 
 describe('WP7 接线 —— M-14 筛选档位计数', () => {
-  it('下拉每档显示计数', async () => {
+  it('筛选栏属性胶囊显示准确计数', async () => {
     mockStartup();
     await scanFive();
 
-    const select = screen.getByRole('combobox', { name: '照片筛选过滤' });
-    expect(within(select).getByRole('option', { name: '全部照片 (5)' })).toBeInTheDocument();
-    expect(
-      within(select).getByRole('option', { name: '仅已保留 (Pick) (1)' }),
-    ).toBeInTheDocument();
-    expect(within(select).getByRole('option', { name: '已淘汰 (Reject) (1)' })).toBeInTheDocument();
-    expect(within(select).getByRole('option', { name: '★3 星以上 (2)' })).toBeInTheDocument();
-    expect(within(select).getByRole('option', { name: '★5 星精选 (1)' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '切换筛选栏' }));
+    const bar = screen.getByTestId('library-filter-bar');
+    expect(within(bar).getByRole('button', { name: /保留 \(Pick\)/ })).toHaveTextContent('1');
+    expect(within(bar).getByRole('button', { name: /淘汰 \(Reject\)/ })).toHaveTextContent('1');
+    expect(within(bar).getByRole('button', { name: '3 星 (1)' })).toBeInTheDocument();
+    expect(within(bar).getByRole('button', { name: '5 星 (1)' })).toBeInTheDocument();
   });
 
-  it('切到「★3 星以上」后宫格实际张数 == 下拉里承诺的 N', async () => {
+  it('切到「≥ 3 星」后宫格实际张数 == 匹配张数', async () => {
     mockStartup();
     await scanFive();
 
-    const select = screen.getByRole('combobox', { name: '照片筛选过滤' });
-    fireEvent.change(select, { target: { value: 'star3' } });
+    fireEvent.click(screen.getByRole('button', { name: '切换筛选栏' }));
+    const bar = screen.getByTestId('library-filter-bar');
+    fireEvent.click(within(bar).getByRole('button', { name: '3 星 (1)' }));
 
     const grid = screen.getByRole('listbox');
     await waitFor(() => expect(within(grid).getAllByRole('option')).toHaveLength(2));
   });
 
-  it('切到「已淘汰」后宫格实际张数 == 下拉里承诺的 N', async () => {
+  it('切到「已淘汰」后宫格实际张数 == 胶囊里承诺的 N', async () => {
     mockStartup();
     await scanFive();
 
-    const select = screen.getByRole('combobox', { name: '照片筛选过滤' });
-    fireEvent.change(select, { target: { value: 'reject' } });
+    fireEvent.click(screen.getByRole('button', { name: '切换筛选栏' }));
+    const bar = screen.getByTestId('library-filter-bar');
+    fireEvent.click(within(bar).getByRole('button', { name: /淘汰 \(Reject\)/ }));
 
     const grid = screen.getByRole('listbox');
     await waitFor(() => expect(within(grid).getAllByRole('option')).toHaveLength(1));

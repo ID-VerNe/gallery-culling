@@ -13,14 +13,14 @@ import { useEffect, useRef, useState } from 'react';
  * 与未来 PB-12 的实现冲突。
  *
  * 契约：
- * - `active`：当前应展示哪一面（'grid' | 'tonal'）。
+ * - `active`：当前应展示哪一面（'grid' | 'tonal' | 'exif'）。
  * - 退场面板在 `EXIT_MS` 后才从 DOM 卸载，期间标 `data-exiting="true"`，
  *   让 CSS 把它淡出（`opacity-0`）。进场面板挂载即 `opacity-100`。
  * - 切换瞬间两面都在 DOM 里（绝对定位叠放），交叉淡入。
  * - 不在测试里改时长：测试用 `vi.useFakeTimers` + `advanceTimersByTime` 推进，
  *   时长仍是 200ms（`EXIT_MS`），保持与真实一致。
  */
-export type SidebarPanel = 'grid' | 'tonal';
+export type SidebarPanel = 'grid' | 'tonal' | 'exif';
 
 /** 退场面板延迟卸载的时间（ms）。与 CSS `duration-200` 配对——200ms 是本仓
  *  `viewportBarStyles.ts:83` 底栏的既定标准，右侧栏与之同层同速。 */

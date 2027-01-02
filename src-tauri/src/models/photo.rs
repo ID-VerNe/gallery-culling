@@ -36,6 +36,24 @@ pub struct ExifData {
     pub camera_model: Option<String>,
     pub lens_model: Option<String>,
     pub orientation: Option<u32>,
+    #[serde(default)]
+    pub exposure_bias: Option<String>,
+    #[serde(default)]
+    pub metering_mode: Option<String>,
+    #[serde(default)]
+    pub white_balance: Option<String>,
+    #[serde(default)]
+    pub flash: Option<String>,
+    #[serde(default)]
+    pub exposure_program: Option<String>,
+    #[serde(default)]
+    pub focal_length_35mm: Option<String>,
+    #[serde(default)]
+    pub color_space: Option<String>,
+    #[serde(default)]
+    pub pixel_width: Option<u32>,
+    #[serde(default)]
+    pub pixel_height: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

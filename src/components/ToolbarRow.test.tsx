@@ -10,6 +10,13 @@ import { ToolbarRow } from './ToolbarRow';
 import type { SortDirection, SortOrder } from '../types';
 
 function renderToolbar(overrides?: {
+  filterBarOpen?: boolean;
+  onToggleFilterBar?: () => void;
+  activeFilterCount?: number;
+  onResetFilters?: () => void;
+  exifPanelVisible?: boolean;
+  exifToggleDisabled?: boolean;
+  onToggleExifInspector?: () => void;
   sortOrder?: SortOrder;
   sortDirection?: SortDirection;
   onSortChange?: (val: SortOrder) => void;
@@ -20,8 +27,10 @@ function renderToolbar(overrides?: {
 }) {
   return render(
     <ToolbarRow
-      filterMode="all"
-      onFilterChange={vi.fn()}
+      filterBarOpen={overrides?.filterBarOpen ?? false}
+      onToggleFilterBar={overrides?.onToggleFilterBar ?? vi.fn()}
+      activeFilterCount={overrides?.activeFilterCount ?? 0}
+      onResetFilters={overrides?.onResetFilters}
       sortOrder={overrides?.sortOrder ?? 'time_filename'}
       sortDirection={overrides?.sortDirection ?? 'asc'}
       onSortChange={overrides?.onSortChange ?? vi.fn()}
@@ -30,6 +39,9 @@ function renderToolbar(overrides?: {
       onViewModeChange={vi.fn()}
       onOpenExportModal={vi.fn()}
       tonalPanelVisible={false}
+      onToggleExifInspector={overrides?.onToggleExifInspector}
+      exifPanelVisible={overrides?.exifPanelVisible}
+      exifToggleDisabled={overrides?.exifToggleDisabled}
       albumName={overrides?.albumName}
       albumCount={overrides?.albumCount}
       onExitAlbum={overrides?.onExitAlbum}
@@ -91,8 +103,6 @@ describe('ToolbarRow —— 排序键与升降序切换按钮', () => {
 
     rerender(
       <ToolbarRow
-        filterMode="all"
-        onFilterChange={vi.fn()}
         sortOrder="rating"
         sortDirection="desc"
         onSortChange={vi.fn()}
@@ -110,8 +120,6 @@ describe('ToolbarRow —— 排序键与升降序切换按钮', () => {
 
     rerender(
       <ToolbarRow
-        filterMode="all"
-        onFilterChange={vi.fn()}
         sortOrder="flag"
         sortDirection="asc"
         onSortChange={vi.fn()}
@@ -128,8 +136,6 @@ describe('ToolbarRow —— 排序键与升降序切换按钮', () => {
 
     rerender(
       <ToolbarRow
-        filterMode="all"
-        onFilterChange={vi.fn()}
         sortOrder="color_label"
         sortDirection="desc"
         onSortChange={vi.fn()}
@@ -175,8 +181,6 @@ describe('ToolbarRow —— 配对照片 JPG | RAW 图像源切换', () => {
     const onChange = vi.fn();
     const { rerender } = render(
       <ToolbarRow
-        filterMode="all"
-        onFilterChange={vi.fn()}
         sortOrder="time_filename"
         onSortChange={vi.fn()}
         viewMode="single"
@@ -200,8 +204,6 @@ describe('ToolbarRow —— 配对照片 JPG | RAW 图像源切换', () => {
 
     rerender(
       <ToolbarRow
-        filterMode="all"
-        onFilterChange={vi.fn()}
         sortOrder="time_filename"
         onSortChange={vi.fn()}
         viewMode="single"
@@ -227,8 +229,6 @@ describe('ToolbarRow —— 配对照片 JPG | RAW 图像源切换', () => {
     const reason = 'LUMEN RAW 引擎未启用或不可用，无法切换到 RAW 预览';
     render(
       <ToolbarRow
-        filterMode="all"
-        onFilterChange={vi.fn()}
         sortOrder="time_filename"
         onSortChange={vi.fn()}
         viewMode="single"
@@ -260,8 +260,8 @@ describe('ToolbarRow —— 多图筛选 (N) 与峰值对焦 (K) 控件', () => 
     const onViewModeChange = vi.fn();
     render(
       <ToolbarRow
-        filterMode="all"
-        onFilterChange={vi.fn()}
+        filterBarOpen={false}
+        onToggleFilterBar={vi.fn()}
         sortOrder="time_filename"
         onSortChange={vi.fn()}
         viewMode="survey"
@@ -287,8 +287,8 @@ describe('ToolbarRow —— 多图筛选 (N) 与峰值对焦 (K) 控件', () => 
 
     render(
       <ToolbarRow
-        filterMode="all"
-        onFilterChange={vi.fn()}
+        filterBarOpen={false}
+        onToggleFilterBar={vi.fn()}
         sortOrder="time_filename"
         onSortChange={vi.fn()}
         viewMode="single"

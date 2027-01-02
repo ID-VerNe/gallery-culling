@@ -1,7 +1,14 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from '../components/Toast';
 import { countByFilter, matchesFilter } from '../utils/filterMatch';
-import { matchesParsedQuery, parseQuery } from '../utils/queryMatch';
+import { parseQuery } from '../utils/queryMatch';
+import {
+  countActiveFilters,
+  EMPTY_LIBRARY_FILTER,
+  evaluateLibraryFilter,
+  isLibraryFilterActive,
+  type LibraryFilterState,
+} from '../utils/libraryFilter';
 import type { FilterMode, PhotoGroupInfo } from '../types';
 
 /**
@@ -23,6 +30,8 @@ export function useCollection() {
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
   const [compareIndex, setCompareIndex] = useState<number>(1);
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
+  const [libraryFilter, setLibraryFilter] = useState<LibraryFilterState>(EMPTY_LIBRARY_FILTER);
+  const [filterBarOpen, setFilterBarOpen] = useState<boolean>(false);
 
   /**
    * B1：宫格多选集合（受控）。空集 = 沿用单选取值。
@@ -36,24 +45,17 @@ export function useCollection() {
   const [gridSearch, setGridSearch] = useState('');
   const [gridSearchFocusToken, setGridSearchFocusToken] = useState(0);
 
-  // Filtered list of groups — the app's current working set.
+  // Legacy filterMode working set (defaults to 'all' when using Library Filter Bar).
   const filteredGroups = useMemo(
-    () => groups.filter((g) => matchesFilter(g, filterMode)),
+    () => (filterMode === 'all' ? groups : groups.filter((g) => matchesFilter(g, filterMode))),
     [groups, filterMode],
   );
 
-  // M-14：每档计数。与 `filteredGroups` **共用同一个谓词**（`matchesFilter`），
-  // 所以下拉里的 `(N)` 与实际切档后的张数不可能漂移——这正是把它们抽成
-  // `utils/filterMatch` 的唯一原因。O(n) 单遍，万张规模亚毫秒级。
+  // M-14：每档计数（保持向后兼容）。
   const filterCounts = useMemo(() => countByFilter(groups), [groups]);
 
   /**
-   * FR-06：搜索框升级为查询语法（`rating>=3 label:red -flag:reject`）。
-   *
-   * 解析放在 `filteredGroups` 之后而不是并进它：chips（固定档位）与语法是
-   * **AND 关系**，chips 决定「工作集」，语法在这个工作集里再收窄。这样
-   * `selectedIndex` 的坐标系仍是 `filteredGroups` 的下标，`filteredIndices`
-   * 只负责「可见位置 → 工作集下标」的映射 —— 与升级前完全一致。
+   * FR-06：搜索框查询语法（`rating>=3 label:red|yellow date:2024-06 -flag:reject`）。
    */
   const queryParse = useMemo(() => parseQuery(gridSearch), [gridSearch]);
 
@@ -64,30 +66,20 @@ export function useCollection() {
     [deferredGridSearch, gridSearch, queryParse],
   );
 
-  // Search narrowing applied inside the filtered set.
-  //
-  // 裸词仍是文件名子串（`parseQuery` 把它变成 name/contains 词条），所以
-  // 老用户的 `DSC0` 输入不需要改写就能继续工作。
-  const filteredIndices = useMemo(() => {
-    // 只在**既无词条也无错误**时短路（空查询是最常见的路径，省一次遍历）。
-    // 有错误时不短路：与短路的行为等价（都是放行全部），但短路会让
-    // `matchesParsedQuery` 的错误分支变成死代码 —— 未来改错误策略时没有
-    // 任何测试能守住它。多一次遍历换一条活路径，值得。
-    if (deferredQueryParse.terms.length === 0 && deferredQueryParse.errors.length === 0) {
-      return filteredGroups.map((_, i) => i);
-    }
-    const indices: number[] = [];
-    for (let i = 0; i < filteredGroups.length; i++) {
-      if (matchesParsedQuery(filteredGroups[i], deferredQueryParse)) {
-        indices.push(i);
-      }
-    }
-    return indices;
-  }, [filteredGroups, deferredQueryParse]);
+  // 单遍 O(n) 统一求值：视觉筛选（属性胶囊 + 四列级联 EXIF）+ 文本查询在同一次遍历内完成，
+  // 同时产出过滤下标、属性计数、四列级联分面计数与缺 EXIF 统计。
+  const filterEvaluation = useMemo(
+    () => evaluateLibraryFilter(filteredGroups, libraryFilter, deferredQueryParse),
+    [filteredGroups, libraryFilter, deferredQueryParse],
+  );
 
-  const visibleGroups = useMemo(
-    () => filteredIndices.map((i) => filteredGroups[i]),
-    [filteredIndices, filteredGroups],
+  const filteredIndices = filterEvaluation.filteredIndices;
+  const visibleGroups = filterEvaluation.visibleGroups;
+  const hasVisualFilter = useMemo(() => isLibraryFilterActive(libraryFilter), [libraryFilter]);
+  const activeFilterCount = useMemo(
+    () =>
+      countActiveFilters(libraryFilter, gridSearch) + (filterMode !== 'all' ? 1 : 0),
+    [libraryFilter, gridSearch, filterMode],
   );
 
   const visibleIdSet = useMemo(
@@ -164,10 +156,10 @@ export function useCollection() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filteredGroups]);
 
-  // Drop a selection that a new search no longer contains onto the first
-  // visible item, so the counter and the highlight never disagree.
+  // Drop a selection that a new search or visual filter no longer contains onto
+  // the first visible item, so the counter and the highlight never disagree.
   useEffect(() => {
-    if (deferredGridSearch.trim() && filteredIndices.length > 0) {
+    if ((deferredGridSearch.trim() || hasVisualFilter) && filteredIndices.length > 0) {
       setSelectedIndex((prev) =>
         filteredIndices.includes(prev) ? prev : filteredIndices[0],
       );
@@ -178,7 +170,7 @@ export function useCollection() {
         filteredIndices.includes(prev) ? prev : filteredIndices[0],
       );
     }
-  }, [filteredIndices, deferredGridSearch]);
+  }, [filteredIndices, deferredGridSearch, hasVisualFilter]);
 
   const currentGroup =
     visibleGroups.length === 0 ? undefined : filteredGroups[selectedIndex] || undefined;
@@ -196,6 +188,25 @@ export function useCollection() {
     },
     [filteredGroups, selectedIndex],
   );
+
+  /** 更新视觉筛选栏状态（保留当前照片 id 以便恢复选区）。 */
+  const handleLibraryFilterChange = useCallback(
+    (next: LibraryFilterState | ((prev: LibraryFilterState) => LibraryFilterState)) => {
+      preferredSelectIdRef.current = filteredGroups[selectedIndex]?.id ?? null;
+      setSelectedIds(new Set());
+      setLibraryFilter(next);
+    },
+    [filteredGroups, selectedIndex],
+  );
+
+  /** 一键重置全部筛选（视觉筛选 + 文本查询 + 旧 filterMode），尽量保留当前照片选中。 */
+  const resetAllFilters = useCallback(() => {
+    preferredSelectIdRef.current = filteredGroups[selectedIndex]?.id ?? null;
+    setSelectedIds(new Set());
+    setLibraryFilter(EMPTY_LIBRARY_FILTER);
+    setFilterMode('all');
+    setGridSearch('');
+  }, [filteredGroups, selectedIndex]);
 
   /**
    * 内存重排（切换排序键或升降序）：记下当前选中照片的 id，重排后由
@@ -268,6 +279,11 @@ export function useCollection() {
     compareIndex,
     currentGroup,
     filterMode,
+    libraryFilter,
+    filterBarOpen,
+    filterEvaluation,
+    hasVisualFilter,
+    activeFilterCount,
     /** FR-06：查询解析结果，供宫格显示「N 个条件 / 错误提示」。 */
     queryParse,
     selectedIds,
@@ -276,6 +292,8 @@ export function useCollection() {
     gridSearchOpen,
     gridSearchFocusToken,
     handleFilterChange,
+    handleLibraryFilterChange,
+    resetAllFilters,
     reorderGroups,
     handlePrev,
     handleNext,
@@ -285,6 +303,8 @@ export function useCollection() {
     setCompareIndex,
     setSelectedIds,
     setFilterMode,
+    setLibraryFilter,
+    setFilterBarOpen,
     setGridSearch,
     setGridSearchOpen,
     setGridSearchFocusToken,

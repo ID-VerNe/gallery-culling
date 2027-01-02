@@ -2,8 +2,10 @@ import { useState, useMemo, useCallback, useEffect, useRef, lazy, Suspense } fro
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { FolderOpen } from 'lucide-react';
 import { TopBar } from './components/TopBar';
+import { LibraryFilterBar } from './components/LibraryFilterBar';
 import { ThumbnailGrid } from './components/ThumbnailGrid';
 import { PreviewViewport } from './components/PreviewViewport';
+import { ExifInspectorPanel } from './components/ExifInspectorPanel';
 import { BottomBar } from './components/BottomBar';
 import { PhotoContextMenu } from './components/PhotoContextMenu';
 import { normalizeExternalEditors } from './utils/externalEditors';
@@ -97,7 +99,7 @@ import {
 } from './utils/previewZoomStore';
 import { selectViewportEmptyState } from './utils/viewportEmptyState';
 import {
-  FilterMode,
+  LoupeOverlayMode,
   LumenEngineStatus,
   PairSourceMode,
   PhotoGroupInfo,
@@ -107,6 +109,11 @@ import {
   ToneAdjustments,
   ViewMode,
 } from './types';
+import {
+  EMPTY_LIBRARY_FILTER,
+  type LibraryFilterState,
+  type LibraryFilterTab,
+} from './utils/libraryFilter';
 import type { FocusPeakingColor, FocusPeakingSensitivity } from './utils/imageAnalysis';
 /** 多图筛选（Survey）视图最多同时渲染 12 张，与 SurveyViewport.SURVEY_MAX_TILES 保持一致。 */
 const SURVEY_MAX_TILES = 12;
@@ -187,19 +194,24 @@ function AppShell() {
   const {
     groups,
     filteredGroups,
-    filterCounts,
     visibleGroups,
     selectedVisibleIndex,
     selectedIndex,
     compareIndex,
     currentGroup,
     filterMode,
+    libraryFilter,
+    filterBarOpen,
+    filterEvaluation,
+    hasVisualFilter,
+    activeFilterCount,
     queryParse,
     visibleSelectedIds,
     gridSearch,
     gridSearchOpen,
     gridSearchFocusToken,
-    handleFilterChange: applyFilterChange,
+    handleLibraryFilterChange: applyLibraryFilterChange,
+    resetAllFilters: applyResetAllFilters,
     reorderGroups,
     handlePrev: selectPrev,
     handleNext: selectNext,
@@ -209,10 +221,16 @@ function AppShell() {
     setCompareIndex,
     setSelectedIds,
     setFilterMode,
+    setLibraryFilter,
+    setFilterBarOpen,
     setGridSearch,
     setGridSearchOpen,
     setGridSearchFocusToken,
   } = collection;
+
+  const [loupeOverlayMode, setLoupeOverlayMode] = useState<LoupeOverlayMode>('compact');
+  const [showExifInspector, setShowExifInspector] = useState(false);
+  const [filterBarTab, setFilterBarTab] = useState<LibraryFilterTab>('both');
 
 
   /**
@@ -701,13 +719,66 @@ function AppShell() {
     });
   };
 
+  const exifPanelVisible = showExifInspector && !!currentGroup;
+
+  const handleCycleLoupeOverlay = useCallback(() => {
+    setLoupeOverlayMode((prev) =>
+      prev === 'compact' ? 'detailed' : prev === 'detailed' ? 'off' : 'compact',
+    );
+  }, []);
+
+  const handleToggleTonalPanelExclusive = useCallback(() => {
+    if (!tonalPanelVisible) {
+      setShowExifInspector(false);
+    }
+    handleToggleTonalPanel();
+  }, [tonalPanelVisible, handleToggleTonalPanel]);
+
+  const handleToggleExifInspector = useCallback(() => {
+    if (exifPanelVisible) {
+      setShowExifInspector(false);
+      return;
+    }
+    if (!currentGroup) return;
+    guardToneLeave(() => {
+      setShowTonalPanel(false);
+      setShowExifInspector(true);
+    });
+  }, [exifPanelVisible, currentGroup, guardToneLeave, setShowTonalPanel]);
+
+  // Esc 关闭右侧 EXIF 检查面板并退回缩略图宫格（有模态框打开时不拦截）。
+  useEffect(() => {
+    if (!exifPanelVisible) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      setShowExifInspector(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [exifPanelVisible]);
+
   /**
-   * PB-13：右侧栏交叉淡入。
-   * `tonalPanelVisible` 是面板可见真值；切换时退场面板在 EXIT_MS 内仍挂载、
-   * 标 `data-exiting`，进场面板同位叠放，由 CSS opacity 过渡完成交叉淡入。
-   * 不做位移（390px 位移会过冲）。presence 机制见 `useSidebarCrossFade`。
+   * PB-13：右侧栏交叉淡入（grid / tonal / exif 三态共享 EXIT_MS = 200ms 过渡）。
+   * 切换时退场面板在 EXIT_MS 内仍挂载、标 `data-exiting`，进场面板同位叠放，
+   * 由 CSS opacity 过渡完成交叉淡入，不做位移。
    */
-  const sidebarActive: SidebarPanel = tonalPanelVisible ? 'tonal' : 'grid';
+  const sidebarActive: SidebarPanel = tonalPanelVisible
+    ? 'tonal'
+    : exifPanelVisible
+      ? 'exif'
+      : 'grid';
   const sidebarFade = useSidebarCrossFade(sidebarActive);
 
   /**
@@ -773,6 +844,7 @@ function AppShell() {
       // 调色基线必须一起灌：少了它面板显示全 0，一点保存就把真实调色覆盖成 0。
       toneSeed(load.tones);
       setFilterMode('all');
+      setLibraryFilter(EMPTY_LIBRARY_FILTER);
       setGridSearch('');
       setGridSearchOpen(false);
       setSelectedIndex(0);
@@ -804,6 +876,7 @@ function AppShell() {
       setScannedFolder('');
       toneSeed({});
       setFilterMode('all');
+      setLibraryFilter(EMPTY_LIBRARY_FILTER);
       setGridSearch('');
       setGridSearchOpen(false);
       setSelectedIndex(0);
@@ -823,6 +896,7 @@ function AppShell() {
     setGroups,
     toneSeed,
     setFilterMode,
+    setLibraryFilter,
     setGridSearch,
     setGridSearchOpen,
     setSelectedIndex,
@@ -1153,17 +1227,22 @@ function AppShell() {
     guardToneLeave(() => {
       // The grid has to be mounted for the field to exist.
       setShowTonalPanel(false);
+      setShowExifInspector(false);
       setGridSearchOpen(true);
       setGridSearchFocusToken((t) => t + 1);
     });
   }, [guardToneLeave, setShowTonalPanel, setGridSearchOpen, setGridSearchFocusToken]);
 
-  const handleFilterChange = useCallback(
-    (m: FilterMode) => {
-      guardToneLeave(() => applyFilterChange(m));
+  const handleLibraryFilterChange = useCallback(
+    (next: LibraryFilterState) => {
+      guardToneLeave(() => applyLibraryFilterChange(next));
     },
-    [guardToneLeave, applyFilterChange],
+    [guardToneLeave, applyLibraryFilterChange],
   );
+
+  const handleToggleFilterBar = useCallback(() => {
+    setFilterBarOpen((prev) => !prev);
+  }, [setFilterBarOpen]);
 
   // FR-05：`Z` = 1:1 细节。缩放状态属于视口，App 只做键位 → 视口的转发，
   // 因此用 ref 通道（而不是把 zoom 提到 App：双栏/前后对照各有一份，提上来
@@ -1184,8 +1263,8 @@ function AppShell() {
   const previewZoomStore = previewZoomStoreRef.current;
 
   const handleFilterReset = useCallback(() => {
-    guardToneLeave(() => setFilterMode('all'));
-  }, [guardToneLeave, setFilterMode]);
+    guardToneLeave(() => applyResetAllFilters());
+  }, [guardToneLeave, applyResetAllFilters]);
 
   const handleClearSearch = useCallback(() => {
     setGridSearch('');
@@ -1298,7 +1377,10 @@ function AppShell() {
     onNotify: (message) => toast.info(message),
     onOpenMetadataModal: () => setIsMetadataOpen(true),
     onToggleBeforeAfter: external.toggleBeforeAfter,
-    onToggleTonalPanel: handleToggleTonalPanel,
+    onToggleTonalPanel: handleToggleTonalPanelExclusive,
+    onCycleLoupeOverlay: handleCycleLoupeOverlay,
+    onToggleExifInspector: handleToggleExifInspector,
+    onToggleFilterBar: handleToggleFilterBar,
     onToggleClipping: handleToggleClipping,
     onToggleFocusPeaking: handleToggleFocusPeaking,
     onTogglePairSource: handleTogglePairSource,
@@ -1323,6 +1405,7 @@ function AppShell() {
         filteredCount: filteredGroups.length,
         visibleCount: visibleGroups.length,
         filterMode,
+        hasActiveFilter: hasVisualFilter || filterMode !== 'all',
         gridSearch,
         onBrowseAuto: handleBrowseAuto,
         onShowAll: handleFilterReset,
@@ -1335,6 +1418,7 @@ function AppShell() {
       filteredGroups.length,
       visibleGroups.length,
       filterMode,
+      hasVisualFilter,
       gridSearch,
       handleBrowseAuto,
       handleFilterReset,
@@ -1395,9 +1479,10 @@ function AppShell() {
         }
         scanError={scanError}
         onDismissScanError={dismissScanError}
-        filterMode={filterMode}
-        onFilterChange={handleFilterChange}
-        filterCounts={filterCounts}
+        filterBarOpen={filterBarOpen}
+        onToggleFilterBar={handleToggleFilterBar}
+        activeFilterCount={activeFilterCount}
+        onResetFilters={handleFilterReset}
         sortOrder={sortOrder}
         sortDirection={sortDirection}
         onSortChange={handleSortChange}
@@ -1416,9 +1501,12 @@ function AppShell() {
         pairSourceDisabledReason={pairSourceDisabledReason}
         onOpenExportModal={() => setIsExportOpen(true)}
         onOpenSettingsModal={() => setIsSettingsOpen(true)}
-        onToggleTonalAdjuster={handleToggleTonalPanel}
+        onToggleTonalAdjuster={handleToggleTonalPanelExclusive}
         tonalPanelVisible={tonalPanelVisible}
         tonalToggleDisabled={!currentGroup}
+        onToggleExifInspector={handleToggleExifInspector}
+        exifPanelVisible={exifPanelVisible}
+        exifToggleDisabled={!currentGroup}
         onOpenLuminar={external.openLuminar}
         isLuminarRunning={external.isLuminarRunning}
         onRefreshXmp={handleRefreshXmp}
@@ -1429,6 +1517,23 @@ function AppShell() {
         albumCount={album.path ? groups.length : undefined}
         onExitAlbum={album.path ? handleExitAlbum : undefined}
         onImportLrcat={() => setIsLrcatOpen(true)}
+      />
+
+      {/* 顶部可折叠 Library Filter Bar（快捷键 `\`） */}
+      <LibraryFilterBar
+        isOpen={filterBarOpen}
+        onClose={() => setFilterBarOpen(false)}
+        activeTab={filterBarTab}
+        onTabChange={setFilterBarTab}
+        filter={libraryFilter}
+        onFilterChange={handleLibraryFilterChange}
+        onResetAll={handleFilterReset}
+        evaluation={filterEvaluation}
+        totalCount={groups.length}
+        visibleCount={visibleGroups.length}
+        gridSearch={gridSearch}
+        onGridSearchChange={setGridSearch}
+        queryParse={queryParse}
       />
 
       {/* 引擎下载状态（issue #75）：进度/失败常驻在顶栏下方，不阻塞任何操作 */}
@@ -1499,6 +1604,7 @@ function AppShell() {
             pairSourceMode={pairSourceMode}
             onActiveSourceChange={setPreviewActiveSource}
             onPhotoContextMenu={handleViewportPhotoContextMenu}
+            loupeOverlayMode={loupeOverlayMode}
           />
         )}
 
@@ -1509,7 +1615,7 @@ function AppShell() {
               tone={currentTone}
               isHoldOriginal={isHoldOriginal}
               onOpenLuminar={external.openLuminar}
-              onToggleTonalAdjuster={handleToggleTonalPanel}
+              onToggleTonalAdjuster={handleToggleTonalPanelExclusive}
               isTonalPanelOpen={tonalPanelVisible}
               isLuminarRunning={external.isLuminarRunning}
               emptyState={viewportEmptyState}
@@ -1519,6 +1625,7 @@ function AppShell() {
               onHistogramSourceChange={setCompareHistogramSource}
               pairSourceMode={pairSourceMode}
               onPhotoContextMenu={handleViewportPhotoContextMenu}
+              loupeOverlayMode={loupeOverlayMode}
             />
           </Suspense>
         )}
@@ -1548,6 +1655,7 @@ function AppShell() {
               zoomLockRef={zoomLockRef}
               pairSourceMode={pairSourceMode}
               onPhotoContextMenu={handleSplitPhotoContextMenu}
+              loupeOverlayMode={loupeOverlayMode}
             />
           </Suspense>
         )}        {external.viewMode === 'survey' && (
@@ -1634,6 +1742,23 @@ function AppShell() {
                       onToggleShadowClipping={handleToggleShadowClipping}
                     />
                   </Suspense>
+                </div>
+              );
+            }
+            if (panel.key === 'exif') {
+              return (
+                <div
+                  key="exif"
+                  data-testid="sidebar-exif"
+                  data-exiting={dataExiting}
+                  className={layerClass}
+                  aria-hidden={isExiting ? 'true' : undefined}
+                >
+                  <ExifInspectorPanel
+                    group={currentGroup}
+                    onClose={() => setShowExifInspector(false)}
+                    onOpenMetadataEditor={() => setIsMetadataOpen(true)}
+                  />
                 </div>
               );
             }
@@ -1818,6 +1943,7 @@ function AppShell() {
             onOpenSettings={() => setIsSettingsOpen(true)}
             onError={toast.error}
             filterMode={filterMode}
+            libraryFilter={libraryFilter}
             queryParse={queryParse}
             selectedIds={visibleSelectedIds}
             onFilesMoved={handleFilesMoved}
