@@ -105,3 +105,37 @@ describe('ExifCapsule —— 嵌套子目录路径显示', () => {
     expect(queryByTestId('exif-relative-dir')?.textContent).toContain('Day2/Ceremony');
   });
 });
+
+describe('ExifCapsule —— Loupe 叠加层三态模式 (off / compact / detailed)', () => {
+  const extendedExif = {
+    ...exif,
+    exposureBias: '+0.7 EV',
+    meteringMode: 'Pattern',
+    whiteBalance: 'Auto',
+    exposureProgram: 'Aperture Priority',
+    focalLength35mm: '85mm',
+    colorSpace: 'sRGB',
+    pixelWidth: 7008,
+    pixelHeight: 4672,
+    dateTime: '2024:06:15 09:12:00',
+  };
+
+  it('mode="off" 时完全隐藏（无遮挡视口）', () => {
+    const { container } = render(<ExifCapsule exif={extendedExif} mode="off" />);
+    expect(container.firstElementChild).toBeNull();
+  });
+
+  it('mode="compact" 显示基础参数但不渲染扩展详情行', () => {
+    const { queryByTestId } = render(<ExifCapsule exif={extendedExif} mode="compact" />);
+    expect(queryByTestId('exif-capsule-details')).toBeNull();
+  });
+
+  it('mode="detailed" 渲染扩展 EXIF 参数与尺寸', () => {
+    const { getByTestId, container } = render(<ExifCapsule exif={extendedExif} mode="detailed" />);
+    expect(container.textContent).toContain('+0.7 EV');
+    const detailed = getByTestId('exif-capsule-details');
+    expect(detailed.textContent).toContain('Pattern');
+    expect(detailed.textContent).toContain('Aperture Priority');
+    expect(detailed.textContent).toContain('sRGB');
+  });
+});

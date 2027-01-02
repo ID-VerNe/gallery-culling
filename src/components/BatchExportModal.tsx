@@ -25,6 +25,7 @@ import { ExportResultPanel } from './export/ExportResultPanel';
 import { EXPORT_FILTERS } from './export/exportFilters';
 import { EXPORT_MODES, formatUsesWatermark } from './export/exportConfig';
 import type { QueryParseResult } from '../utils/queryMatch';
+import type { LibraryFilterState } from '../utils/libraryFilter';
 
 export interface MovedFilesInfo {
   movedGroups: PhotoGroupInfo[];
@@ -52,6 +53,7 @@ interface BatchExportModalProps {
    * 供「当前筛选结果」这一档复用宫格的谓词（报告 §5.5 第 5 点）。
    */
   filterMode?: FilterMode;
+  libraryFilter?: LibraryFilterState;
   queryParse?: QueryParseResult;
   /** 宫格当前多选的照片组 ID 集合。 */
   selectedIds?: ReadonlySet<string>;
@@ -78,6 +80,7 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
   onOpenSettings,
   onError,
   filterMode,
+  libraryFilter,
   queryParse,
   selectedIds,
   onFilesMoved,
@@ -99,6 +102,7 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
     lumenAvailable,
     lumenDetail,
     filterMode,
+    libraryFilter,
     queryParse,
     selectedIds,
     enabled: isOpen,

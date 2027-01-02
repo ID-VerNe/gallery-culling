@@ -68,12 +68,14 @@ describe('键位目录（issue #51 / #61）', () => {
       'grid-extend-rows': 'Shift + ↑ / ↓',
       'grid-extend-steps': 'Shift + A / D',
       compare: 'C',
+      survey: 'N',
       'before-after': 'T',
       tone: 'E',
       'zoom-1to1': 'Z',
       'zoom-lock': 'Shift + Z',
       'hold-original': 'V（按住）',
       'clipping-overlay': 'J',
+      'focus-peaking': 'K',
       'pair-source': 'Shift + R',
       'base-left': 'Q',
       'base-right': 'Shift + Q',
@@ -169,6 +171,10 @@ describe('键位目录（issue #51 / #61）', () => {
     expect(findShortcut('grid-focus-move')?.keys).toBe('Ctrl/⌘ + ↑ / ↓ / ← / →');
     expect(findShortcut('grid-toggle-select')?.keys).toBe('空格');
     expect(findShortcut('help', 'lightroom_classic')?.keys).toBe('?');
+    expect(findShortcut('survey', 'left_hand')?.keys).toBe('N');
+    expect(findShortcut('survey', 'lightroom_classic')?.keys).toBe('N');
+    expect(findShortcut('focus-peaking', 'left_hand')?.keys).toBe('K');
+    expect(findShortcut('focus-peaking', 'lightroom_classic')?.keys).toBe('K');
 
     expect(formatShortcutKeys('prev', 'left_hand')).toBe('A');
     expect(formatShortcutKeys('prev', 'lightroom_classic')).toBe('← / A');
@@ -182,8 +188,8 @@ describe('键位目录（issue #51 / #61）', () => {
     expect(lrBarKeys).toEqual(['1 ~ 5', 'P', 'X', '6 ~ 9', 'T', '\\（按住）']);
   });
 
-  it('SEARCH_SYNTAX_GROUP 独立存放 17 条筛选语法，不混入 SHORTCUT_GROUPS，且 findShortcut 仍向后兼容', () => {
-    expect(SEARCH_SYNTAX_GROUP.items).toHaveLength(17);
+  it('SEARCH_SYNTAX_GROUP 独立存放 18 条筛选语法，不混入 SHORTCUT_GROUPS，且 findShortcut 仍向后兼容', () => {
+    expect(SEARCH_SYNTAX_GROUP.items).toHaveLength(18);
     expect(SHORTCUT_GROUPS.some((group) => group.title === SEARCH_SYNTAX_GROUP.title)).toBe(false);
     expect(
       getShortcutGroups('lightroom_classic').some((group) => group.title === SEARCH_SYNTAX_GROUP.title),

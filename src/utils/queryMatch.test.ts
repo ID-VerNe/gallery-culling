@@ -10,7 +10,7 @@
  * 就整屏清空，比不支持语法更糟。
  */
 import { describe, expect, it } from 'vitest';
-import { matchesParsedQuery, matchesQuery, parseQuery } from './queryMatch';
+import { matchesParsedQuery, matchesQuery, parseQuery, usesExifField } from './queryMatch';
 import { makeGroup } from '../test/factories';
 import type { PhotoGroupInfo } from '../types';
 
@@ -440,5 +440,24 @@ describe('性能：10k 组 × 3 词条', () => {
     expect(matchesQuery(untagged, parseQuery('kw:人像').terms)).toBe(false);
     expect(matchesQuery(untagged, parseQuery('caption:蓝调').terms)).toBe(false);
     expect(matchesQuery(untagged, parseQuery('-kw:人像 -caption:蓝调').terms)).toBe(true);
+  });
+
+  it('支持 date: 拍摄日期过滤与 | 分组 OR 语法', () => {
+    const g1 = group({
+      label: 'Red',
+      exif: { dateTime: '2024:06:15 09:30:00', iso: '100' },
+    });
+    const g2 = group({
+      label: 'Yellow',
+      exif: { dateTime: '2024:06:16 14:00:00', iso: '400' },
+    });
+
+    expect(matchesParsedQuery(g1, parseQuery('date:2024-06-15'))).toBe(true);
+    expect(matchesParsedQuery(g1, parseQuery('date:2024-06'))).toBe(true);
+    expect(matchesParsedQuery(g2, parseQuery('date:2024-06-15'))).toBe(false);
+    expect(matchesParsedQuery(g1, parseQuery('label:red|yellow'))).toBe(true);
+    expect(matchesParsedQuery(g2, parseQuery('label:red|yellow'))).toBe(true);
+    expect(matchesParsedQuery(g2, parseQuery('label:blue|purple'))).toBe(false);
+    expect(usesExifField(parseQuery('date:2024-06-15'))).toBe(true);
   });
 });

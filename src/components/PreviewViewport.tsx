@@ -1,7 +1,7 @@
 import React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Lock, Sparkles, Wand2 } from 'lucide-react';
-import { PhotoGroupInfo, RecentFolderEntry, ToneAdjustments, LumenStatus, PairSourceMode } from '../types';
+import { PhotoGroupInfo, RecentFolderEntry, ToneAdjustments, LumenStatus, PairSourceMode, LoupeOverlayMode } from '../types';
 import { getToneFilterString } from '../utils/autoTone';
 import { isFitScale } from '../utils/viewportZoom';
 import type { ZoomPoint } from '../utils/zoom';
@@ -13,6 +13,8 @@ import { ViewportEmptyStateView } from './ViewportEmptyState';
 import { ExifCapsule } from './ExifCapsule';
 import { RawRenderingBanner } from './RawRenderingBanner';
 import { ClippingOverlayCanvas } from './ClippingOverlayCanvas';
+import { FocusPeakingOverlayCanvas } from './FocusPeakingOverlayCanvas';
+import type { FocusPeakingColor, FocusPeakingSensitivity } from '../utils/imageAnalysis';
 import { rawOnlyEmptyState } from '../utils/viewportRawCopy';
 import { useShortcutPreset } from '../contexts/ShortcutPresetContext';
 import {
@@ -71,6 +73,12 @@ interface PreviewViewportProps {
   showHighlightClipping?: boolean;
   /** 是否显示暗部溢出警告（蓝色遮罩）。 */
   showShadowClipping?: boolean;
+  /** 是否开启实时峰值对焦叠加层（快捷键 K）。 */
+  focusPeakingEnabled?: boolean;
+  /** 峰值对焦灵敏度预设（默认 medium）。 */
+  focusPeakingSensitivity?: FocusPeakingSensitivity;
+  /** 峰值对焦高亮配色（默认 emerald）。 */
+  focusPeakingColor?: FocusPeakingColor;
   /** 图片 onLoad 完成时通知宿主，以便直方图立即重算。 */
   onImageLoaded?: () => void;
   /** 配对照片（RAW+JPG）的图像源模式（默认 jpg）。 */
@@ -79,6 +87,8 @@ interface PreviewViewportProps {
   onActiveSourceChange?: (source: PairSourceMode | null) => void;
   /** 视口右键 / 键盘上下文菜单回调。 */
   onPhotoContextMenu?: (point: ContextMenuPoint, group: PhotoGroupInfo) => void;
+  /** 信息浮层档位（off / compact / detailed），由宿主 `I` 键循环控制。 */
+  loupeOverlayMode?: LoupeOverlayMode;
 }
 
 export type ViewportEmptyStateKind =
@@ -118,10 +128,14 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
   zoomLockRef,
   showHighlightClipping = false,
   showShadowClipping = false,
+  focusPeakingEnabled = false,
+  focusPeakingSensitivity = 'medium',
+  focusPeakingColor = 'emerald',
   onImageLoaded,
   pairSourceMode = 'jpg',
   onActiveSourceChange,
   onPhotoContextMenu,
+  loupeOverlayMode = 'compact',
   emptyState = {
     title: '未加载照片',
     description: '请选择存放 JPG 的文件夹用于浏览与选片；RAW 文件夹可选。',
@@ -584,9 +598,27 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
         transition={zoom.transition}
       />
 
-      {/* 左上角状态角标：图像源（JPG / RAW）、缩放已锁定、已精修与「含成品」并排成竖列。
+      <FocusPeakingOverlayCanvas
+        imgRef={imgElRef}
+        src={displaySrc}
+        photoId={group.id}
+        imageLoadToken={imgLoadToken}
+        toneFilter={toneFilter}
+        isHoldOriginal={isHoldOriginal}
+        enabled={focusPeakingEnabled}
+        sensitivity={focusPeakingSensitivity}
+        color={focusPeakingColor}
+        transform={zoom.transform}
+        transition={zoom.transition}
+      />
+
+      {/* 左上角状态角标：图像源（JPG / RAW）、峰值对焦、缩放已锁定、已精修与「含成品」并排成竖列。
           共用一个定位容器，避免各自 absolute 抢同一个坐标。 */}
-      {(activeSource || group.retouched || group.edited || (zoom.zoomLocked && !isFitScale(zoom.scale))) && (
+      {(activeSource ||
+        focusPeakingEnabled ||
+        group.retouched ||
+        group.edited ||
+        (zoom.zoomLocked && !isFitScale(zoom.scale))) && (
         <div className="absolute top-3 left-3 flex flex-col items-start gap-1 pointer-events-none">
           {activeSource && (
             <div
@@ -615,6 +647,39 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
                     ? 'RAW · LUMEN · 1:1'
                     : 'RAW · LUMEN'
                   : 'JPG'}
+              </span>
+            </div>
+          )}
+          {focusPeakingEnabled && (
+            <div
+              data-testid="focus-peaking-badge"
+              role="status"
+              className={`bg-background-base/85 backdrop-blur-md px-2 py-0.5 rounded-md text-[11px] font-medium flex items-center gap-1.5 border ${
+                focusPeakingColor === 'magenta'
+                  ? 'border-fuchsia-400/50 text-fuchsia-300'
+                  : focusPeakingColor === 'yellow'
+                    ? 'border-yellow-400/50 text-yellow-300'
+                    : 'border-emerald-400/50 text-emerald-300'
+              }`}
+              title="峰值对焦已开启（快捷键 K）"
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-[9999px] ${
+                  focusPeakingColor === 'magenta'
+                    ? 'bg-fuchsia-400'
+                    : focusPeakingColor === 'yellow'
+                      ? 'bg-yellow-400'
+                      : 'bg-emerald-400'
+                }`}
+                aria-hidden="true"
+              />
+              <span>
+                峰值对焦 ·{' '}
+                {focusPeakingSensitivity === 'low'
+                  ? '低'
+                  : focusPeakingSensitivity === 'high'
+                    ? '高'
+                    : '中'}
               </span>
             </div>
           )}
@@ -662,7 +727,11 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
         </div>
       )}
 
-      <ExifCapsule exif={group.exif} relativeDir={group.relativeDir} />
+      <ExifCapsule
+        exif={group.exif}
+        relativeDir={group.relativeDir}
+        mode={loupeOverlayMode}
+      />
 
       {/* Navigation Overlay Buttons — opaque enough to read over any photo */}
       <button

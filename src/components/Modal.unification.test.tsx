@@ -47,7 +47,7 @@ function ToastModalHarness({
 }
 
 describe('Modal & Toast UX/A11y unification', () => {
-  it('renders top-right ToastRegion below TopBar with Esc hint on all toasts and dismisses newest error first then info on Escape when no modal is open', async () => {
+  it('renders bottom-left ToastRegion above BottomBar with Esc hint on all toasts and dismisses newest error first then info on Escape when no modal is open', async () => {
     const user = userEvent.setup();
     function TriggerOnly() {
       const toast = useToast();
@@ -75,9 +75,11 @@ describe('Modal & Toast UX/A11y unification', () => {
     const region = container.querySelector('[data-testid="toast-region"]') as HTMLElement | null;
     expect(region).not.toBeNull();
     expect(region?.className).toContain('fixed');
-    expect(region?.className).toContain('right-4');
+    expect(region?.className).toContain('bottom-12');
+    expect(region?.className).toContain('left-4');
     expect(region?.className).toContain('max-w-sm');
-    expect(region?.style.top).toBe('calc(var(--topbar-height, 4.5rem) + 0.5rem)');
+    expect(region?.className).not.toContain('right-4');
+    expect(region?.style.top).toBe('');
 
     await user.click(screen.getByRole('button', { name: 'Err1' }));
     await user.click(screen.getByRole('button', { name: 'Err2' }));

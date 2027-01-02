@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   SlidersHorizontal,
   Download,
@@ -13,9 +13,15 @@ import {
   ArrowUpNarrowWide,
   ArrowDownWideNarrow,
   X,
+  Filter,
+  Info,
+  RotateCcw,
+  LayoutGrid,
+  Focus,
+  ChevronDown,
 } from 'lucide-react';
-import type { FilterMode, PairSourceMode, SortDirection, SortOrder, ViewMode } from '../types';
-import { FILTER_OPTIONS } from '../utils/filterMatch';
+import type { PairSourceMode, SortDirection, SortOrder, ViewMode } from '../types';
+import type { FocusPeakingColor, FocusPeakingSensitivity } from '../utils/imageAnalysis';
 import { SORT_ORDER_OPTIONS, sortDirectionLabel } from '../utils/sortPhotoGroups';
 
 interface ViewModeOption {
@@ -45,6 +51,28 @@ const VIEW_MODES: ViewModeOption[] = [
     hint: '本张照片前后对照 (快捷键 T)',
     icon: <Split className="w-3.5 h-3.5" aria-hidden="true" />,
   },
+  {
+    mode: 'survey',
+    label: '多图',
+    hint: '多图筛选视图 (快捷键 N)',
+    icon: <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />,
+  },
+];
+
+const PEAKING_SENSITIVITY_OPTIONS: readonly { value: FocusPeakingSensitivity; label: string }[] = [
+  { value: 'low', label: '低' },
+  { value: 'medium', label: '中' },
+  { value: 'high', label: '高' },
+];
+
+const PEAKING_COLOR_OPTIONS: readonly {
+  value: FocusPeakingColor;
+  label: string;
+  dotClass: string;
+}[] = [
+  { value: 'emerald', label: '翡翠绿', dotClass: 'bg-emerald-400' },
+  { value: 'magenta', label: '洋红', dotClass: 'bg-fuchsia-400' },
+  { value: 'yellow', label: '明黄', dotClass: 'bg-yellow-400' },
 ];
 
 /**
@@ -53,19 +81,28 @@ const VIEW_MODES: ViewModeOption[] = [
  * 与 `SourceRow` 的边界见该文件的说明：按语义切分，两行不共享局部变量。
  */
 export interface ToolbarRowProps {
-  filterMode: FilterMode;
-  onFilterChange: (val: FilterMode) => void;
-  /**
-   * 各筛选档的计数（M-14）。缺省时**优雅降级**：只显示档位文案，不显示 `(N)`，
-   * 既不显示 0 也不崩溃 —— 让本行在宿主尚未接线时也可独立编译/测试。
-   */
-  filterCounts?: Record<FilterMode, number>;
+  /** 顶部 Library Filter Bar 展开态（快捷键 `\`）。 */
+  filterBarOpen?: boolean;
+  onToggleFilterBar?: () => void;
+  /** 当前生效的筛选维度数（属性胶囊 + EXIF 列 + 文本查询）。 */
+  activeFilterCount?: number;
+  /** 一键重置全部筛选条件。 */
+  onResetFilters?: () => void;
   sortOrder: SortOrder;
   sortDirection?: SortDirection;
   onSortChange: (val: SortOrder) => void;
   onToggleSortDirection?: () => void;
   viewMode: ViewMode;
   onViewModeChange: (val: ViewMode) => void;
+  /** 是否开启实时峰值对焦叠加层（快捷键 K）。 */
+  focusPeakingEnabled?: boolean;
+  /** 峰值对焦灵敏度预设（低 / 中 / 高）。 */
+  focusPeakingSensitivity?: FocusPeakingSensitivity;
+  /** 峰值对焦高亮配色（翡翠绿 / 洋红 / 明黄）。 */
+  focusPeakingColor?: FocusPeakingColor;
+  onToggleFocusPeaking?: () => void;
+  onFocusPeakingSensitivityChange?: (val: FocusPeakingSensitivity) => void;
+  onFocusPeakingColorChange?: (val: FocusPeakingColor) => void;
   /** 配对照片（RAW+JPG）的图像源模式（默认 jpg）。 */
   pairSourceMode?: PairSourceMode;
   onPairSourceModeChange?: (mode: PairSourceMode) => void;
@@ -86,6 +123,12 @@ export interface ToolbarRowProps {
   tonalPanelVisible: boolean;
   /** 当前筛选没有照片：按钮置灰并说明这是 no-op，而不是"按了没反应"。 */
   tonalToggleDisabled?: boolean;
+  /** 右侧栏 EXIF 信息检查面板开关（快捷键 Shift+I）。 */
+  onToggleExifInspector?: () => void;
+  /** EXIF 信息面板的派生真值（用户意图 && 当前有照片）。 */
+  exifPanelVisible?: boolean;
+  /** 当前无照片时置灰 EXIF 信息按钮。 */
+  exifToggleDisabled?: boolean;
   onOpenLuminar?: () => void;
   isLuminarRunning?: boolean;
   /**
@@ -127,15 +170,22 @@ export interface ToolbarRowProps {
 }
 
 export const ToolbarRow: React.FC<ToolbarRowProps> = ({
-  filterMode,
-  onFilterChange,
-  filterCounts,
+  filterBarOpen = false,
+  onToggleFilterBar,
+  activeFilterCount = 0,
+  onResetFilters,
   sortOrder,
   sortDirection = 'asc',
   onSortChange,
   onToggleSortDirection,
   viewMode,
   onViewModeChange,
+  focusPeakingEnabled = false,
+  focusPeakingSensitivity = 'medium',
+  focusPeakingColor = 'emerald',
+  onToggleFocusPeaking,
+  onFocusPeakingSensitivityChange,
+  onFocusPeakingColorChange,
   pairSourceMode = 'jpg',
   onPairSourceModeChange,
   pairSourceDisabled = false,
@@ -144,6 +194,9 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
   onToggleTonalAdjuster,
   tonalPanelVisible,
   tonalToggleDisabled,
+  onToggleExifInspector,
+  exifPanelVisible = false,
+  exifToggleDisabled,
   onOpenLuminar,
   isLuminarRunning,
   onRefreshXmp,
@@ -157,35 +210,96 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
   // M-10：按下态由宿主传入的派生真值决定（用户意图 && 当前有可调对象）。
   const tonalVisible = tonalPanelVisible;
   const tonalDisabled = !!tonalToggleDisabled;
+  const exifVisible = !!exifPanelVisible;
+  const exifDisabled = !!exifToggleDisabled;
+  const hasActiveFilters = activeFilterCount > 0;
   const currentSortDirLabel = sortDirectionLabel(sortOrder, sortDirection);
   const nextSortDirLabel = sortDirectionLabel(
     sortOrder,
     sortDirection === 'asc' ? 'desc' : 'asc',
   );
 
+  const [peakingPopoverOpen, setPeakingPopoverOpen] = useState(false);
+  const peakingContainerRef = useRef<HTMLDivElement | null>(null);
+  const peakingTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!peakingPopoverOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (
+        peakingContainerRef.current &&
+        !peakingContainerRef.current.contains(e.target as Node)
+      ) {
+        setPeakingPopoverOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setPeakingPopoverOpen(false);
+        peakingTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [peakingPopoverOpen]);
+
   return (
     <div className="flex items-center gap-2 flex-wrap min-w-0">
-      {/* Filter */}
-      <div className="flex items-center gap-1.5 bg-background-base border border-border-default rounded-md px-2 py-1 text-white/80">
-        <SlidersHorizontal className="w-3.5 h-3.5 text-white/60" aria-hidden="true" />
-        <select
-          value={filterMode}
-          onChange={(e) => onFilterChange(e.target.value as FilterMode)}
-          aria-label="照片筛选过滤"
-          title="按保留 / 淘汰 / 星级 / 色标筛选照片"
-          className="focus-ring bg-transparent border-none outline-none text-white cursor-pointer text-xs max-w-[12rem]"
+      {/* Library Filter Bar Toggle + One-click Reset (`\`) */}
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          data-testid="filter-bar-toggle"
+          onClick={onToggleFilterBar}
+          aria-label="切换筛选栏"
+          aria-pressed={filterBarOpen}
+          aria-expanded={filterBarOpen}
+          aria-controls="library-filter-bar"
+          aria-keyshortcuts={'\\'}
+          title="展开 / 收起图库筛选栏 (快捷键 \)"
+          className={`focus-ring flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-medium whitespace-nowrap active:scale-[0.96] press ${
+            filterBarOpen
+              ? 'bg-white text-black border-white shadow-sm'
+              : hasActiveFilters
+                ? 'bg-sky-500/15 border-sky-400/40 text-sky-100 hover:bg-sky-500/25'
+                : 'bg-background-base border-border-default text-white/85 hover:text-white hover:bg-white/10'
+          }`}
         >
-          {FILTER_OPTIONS.map(({ mode, label }) => {
-            // 计数缺省时不显示 `(N)`（优雅降级）；有计数时即使是 0 也显示，
-            // 因为「这一档有 0 张」本身就是用户决策要的信息。
-            const count = filterCounts?.[mode];
-            return (
-              <option key={mode} value={mode} className="bg-background-base">
-                {count === undefined ? label : `${label} (${count})`}
-              </option>
-            );
-          })}
-        </select>
+          <Filter className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span className="pb-[1px]">筛选</span>
+          {hasActiveFilters && (
+            <span
+              data-testid="filter-active-count"
+              className={`inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full text-[10px] font-mono font-semibold ${
+                filterBarOpen
+                  ? 'bg-black/15 text-black'
+                  : 'bg-sky-400/25 text-sky-100'
+              }`}
+            >
+              {activeFilterCount}
+            </span>
+          )}
+        </button>
+
+        {hasActiveFilters && onResetFilters && (
+          <button
+            type="button"
+            data-testid="toolbar-filter-reset"
+            onClick={onResetFilters}
+            aria-label="重置全部筛选"
+            title="一键清空所有筛选条件"
+            className="focus-ring flex items-center gap-1 px-2 py-1 rounded-md bg-background-base border border-border-default text-white/75 hover:text-white hover:bg-white/10 text-xs whitespace-nowrap active:scale-[0.96] press"
+          >
+            <RotateCcw className="w-3 h-3 shrink-0" aria-hidden="true" />
+            <span>重置</span>
+          </button>
+        )}
       </div>
 
       {/* Sort */}
@@ -257,21 +371,126 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
           {VIEW_MODES.map((v) => (
             <button
               key={v.mode}
+              type="button"
               onClick={() => onViewModeChange(v.mode)}
-              className={`focus-ring flex items-center gap-1 px-2 py-0.5 rounded text-[11px] whitespace-nowrap ${
+              className={`focus-ring press tap-target flex items-center gap-1 px-2 py-0.5 rounded text-[11px] whitespace-nowrap ${
                 viewMode === v.mode
                   ? 'bg-white text-black font-medium shadow-sm'
                   : 'text-white/60 hover:text-white hover:bg-white/10'
-              } active:scale-[0.96] transition-transform`}
+              } active:scale-[0.96]`}
               title={v.hint}
               aria-label={v.hint}
               aria-pressed={viewMode === v.mode}
+              aria-keyshortcuts={
+                v.mode === 'split'
+                  ? 'C'
+                  : v.mode === 'before_after'
+                    ? 'T'
+                    : v.mode === 'survey'
+                      ? 'N'
+                      : undefined
+              }
             >
               {v.icon}
               <span className="pb-[1px]">{v.label}</span>
             </button>
           ))}
         </div>
+
+        {/* Focus Peaking Toggle (K) + Compact Settings Popover */}
+        {onToggleFocusPeaking && (
+          <div ref={peakingContainerRef} className="relative flex items-center">
+            <div className="flex items-center bg-background-surface-hover rounded-md border border-border-default">
+              <button
+                type="button"
+                onClick={onToggleFocusPeaking}
+                className={`focus-ring press tap-target flex items-center gap-1.5 px-2.5 py-0.5 rounded-l-md text-[11px] font-medium whitespace-nowrap active:scale-[0.96] ${
+                  focusPeakingEnabled
+                    ? focusPeakingColor === 'magenta'
+                      ? 'bg-fuchsia-500/20 text-fuchsia-200'
+                      : focusPeakingColor === 'yellow'
+                        ? 'bg-yellow-500/20 text-yellow-200'
+                        : 'bg-emerald-500/20 text-emerald-200'
+                    : 'text-white/80 hover:text-white hover:bg-white/10'
+                }`}
+                title="切换实时峰值对焦叠加层 (快捷键 K)"
+                aria-label="峰值对焦"
+                aria-pressed={focusPeakingEnabled}
+                aria-keyshortcuts="K"
+              >
+                <Focus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="pb-[1px]">峰值对焦</span>
+              </button>
+              <button
+                ref={peakingTriggerRef}
+                type="button"
+                onClick={() => setPeakingPopoverOpen((prev) => !prev)}
+                className="focus-ring press tap-target flex items-center justify-center px-1.5 py-0.5 rounded-r-md border-l border-border-default text-white/70 hover:text-white hover:bg-white/10 active:scale-[0.96]"
+                title="峰值对焦灵敏度与颜色设置"
+                aria-label="峰值对焦设置"
+                aria-haspopup="true"
+                aria-expanded={peakingPopoverOpen}
+              >
+                <ChevronDown className="w-3 h-3" aria-hidden="true" />
+              </button>
+            </div>
+
+            {peakingPopoverOpen && (
+              <div
+                role="region"
+                aria-label="峰值对焦设置面板"
+                data-testid="focus-peaking-popover"
+                className="absolute right-0 top-full mt-1.5 z-50 w-56 rounded-md bg-background-panel border border-border-default shadow-xl p-2.5 flex flex-col gap-2.5 text-xs"
+              >
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11px] text-white/60 font-medium">灵敏度</span>
+                  <div className="grid grid-cols-3 gap-1" role="group" aria-label="峰值对焦灵敏度">
+                    {PEAKING_SENSITIVITY_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => onFocusPeakingSensitivityChange?.(opt.value)}
+                        aria-pressed={focusPeakingSensitivity === opt.value}
+                        className={`focus-ring press tap-target px-2 py-1 rounded text-[11px] font-medium active:scale-[0.96] ${
+                          focusPeakingSensitivity === opt.value
+                            ? 'bg-white text-black shadow-sm'
+                            : 'bg-background-surface-hover text-white/80 hover:text-white hover:bg-white/10'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11px] text-white/60 font-medium">高亮颜色</span>
+                  <div className="grid grid-cols-3 gap-1" role="group" aria-label="峰值对焦颜色">
+                    {PEAKING_COLOR_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => onFocusPeakingColorChange?.(opt.value)}
+                        aria-pressed={focusPeakingColor === opt.value}
+                        className={`focus-ring press tap-target flex items-center justify-center gap-1 px-1.5 py-1 rounded text-[11px] font-medium active:scale-[0.96] ${
+                          focusPeakingColor === opt.value
+                            ? 'bg-white text-black shadow-sm'
+                            : 'bg-background-surface-hover text-white/80 hover:text-white hover:bg-white/10'
+                        }`}
+                      >
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${opt.dotClass}`}
+                          aria-hidden="true"
+                        />
+                        <span>{opt.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Pair source segmented control (JPG | RAW, Shift+R) */}
         {(() => {
@@ -328,6 +547,32 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
             </div>
           );
         })()}
+
+        {/* EXIF Inspector Toggle (Shift+I) */}
+        {onToggleExifInspector && (
+          <button
+            type="button"
+            data-testid="exif-inspector-toggle"
+            onClick={onToggleExifInspector}
+            disabled={exifDisabled}
+            className={`focus-ring flex items-center gap-1.5 px-3 py-1 rounded-md active:scale-[0.96] press font-medium whitespace-nowrap ${
+              exifDisabled
+                ? 'bg-background-surface-hover text-white/40 cursor-not-allowed'
+                : exifVisible
+                  ? 'bg-white text-black shadow-sm'
+                  : 'bg-background-surface-hover hover:bg-white/10 text-white'
+            }`}
+            title={exifDisabled ? '当前筛选没有照片' : 'EXIF 信息面板 (快捷键 Shift+I)'}
+            aria-label="EXIF 信息面板"
+            aria-pressed={exifVisible}
+            aria-expanded={exifVisible}
+            aria-controls="exif-inspector-panel"
+            aria-keyshortcuts="Shift+I"
+          >
+            <Info className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="pb-[1px]">信息</span>
+          </button>
+        )}
 
         {/* Tonal Adjuster Toggle */}
         {onToggleTonalAdjuster && (

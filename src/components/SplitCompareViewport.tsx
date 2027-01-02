@@ -11,7 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
-import { PhotoGroupInfo, ToneAdjustments, LumenStatus, PairSourceMode } from '../types';
+import { PhotoGroupInfo, ToneAdjustments, LumenStatus, PairSourceMode, LoupeOverlayMode } from '../types';
 import { getToneFilterString } from '../utils/autoTone';
 import { useViewportImage, type ViewportImage } from '../hooks/useViewportImage';
 import { useDualZoomPan } from '../hooks/useDualZoomPan';
@@ -22,6 +22,8 @@ import { ViewportEmptyStateView } from './ViewportEmptyState';
 import { ViewportZoomBar } from './ViewportZoomBar';
 import { RawRenderingBanner } from './RawRenderingBanner';
 import { ClippingOverlayCanvas } from './ClippingOverlayCanvas';
+import { FocusPeakingOverlayCanvas } from './FocusPeakingOverlayCanvas';
+import type { FocusPeakingColor, FocusPeakingSensitivity } from '../utils/imageAnalysis';
 import { rawOnlyEmptyState } from '../utils/viewportRawCopy';
 import { useShortcutPreset } from '../contexts/ShortcutPresetContext';
 import { formatShortcutKeys } from '../utils/shortcutCatalog';
@@ -50,6 +52,12 @@ interface SplitCompareViewportProps {
   showHighlightClipping?: boolean;
   /** 是否显示暗部溢出警告（蓝色遮罩）。 */
   showShadowClipping?: boolean;
+  /** 是否开启实时峰值对焦叠加层（快捷键 K）。 */
+  focusPeakingEnabled?: boolean;
+  /** 峰值对焦灵敏度预设（默认 medium）。 */
+  focusPeakingSensitivity?: FocusPeakingSensitivity;
+  /** 峰值对焦高亮配色（默认 emerald）。 */
+  focusPeakingColor?: FocusPeakingColor;
   /** 上报当前激活窗格的直方图采样源（跟随左/右窗格聚焦与基准切换）。 */
   onHistogramSourceChange?: (source: ActiveHistogramSource | null) => void;
   /** 锁定缩放的触发通道：视口把 toggleZoomLock 注册进此 ref，供全局快捷键转发。 */
@@ -64,6 +72,8 @@ interface SplitCompareViewportProps {
   ) => void;
   /** 集合级空状态（未加载/筛空/搜空/组合为空时整幅呈现，保留有图时的窗格占位）。 */
   emptyState?: ViewportEmptyState;
+  /** 信息浮层档位（off / compact / detailed），双窗格同步响应 `I` 键循环。 */
+  loupeOverlayMode?: LoupeOverlayMode;
 }
 
 /** 窗格级 LUMEN 渲染宽边（与单图视图一致）。 */
@@ -86,11 +96,15 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
   onNext,
   showHighlightClipping = false,
   showShadowClipping = false,
+  focusPeakingEnabled = false,
+  focusPeakingSensitivity = 'medium',
+  focusPeakingColor = 'emerald',
   onHistogramSourceChange,
   zoomLockRef,
   pairSourceMode = 'jpg',
   onPhotoContextMenu,
   emptyState,
+  loupeOverlayMode = 'compact',
 }) => {
   // 缩放/平移机器（联动/独立、绝对系拖拽、命中光标缩放、夹紧、分栏换图复位/锁定缩放）。
   // 分栏传入 [leftId, rightId]：推进未钉住候选图时绝不冲掉已钉住基准栏的缩放与平移。
@@ -346,6 +360,21 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
           pane={pane}
         />
 
+        <FocusPeakingOverlayCanvas
+          imgRef={paneImgElRef}
+          src={image.src}
+          photoId={group.id}
+          imageLoadToken={paneLoadToken}
+          toneFilter={toneFilter}
+          isHoldOriginal={false}
+          enabled={focusPeakingEnabled}
+          sensitivity={focusPeakingSensitivity}
+          color={focusPeakingColor}
+          transform={transform}
+          transition={zoom.transition}
+          pane={pane}
+        />
+
         {/* RAW-only 首次进入时的轻提示（与单图视图一致，不弹窗） */}
         {image.loading && <RawRenderingBanner />}
 
@@ -376,16 +405,26 @@ export const SplitCompareViewport: React.FC<SplitCompareViewportProps> = ({
                   {group.relativeDir}
                 </span>
               )}
-              {group.exif && (
-                <span className="text-[11px] text-white/70 font-mono tabular-nums shrink-0">
+              {loupeOverlayMode !== 'off' && group.exif && (
+                <span
+                  data-testid={`split-exif-${pane}`}
+                  data-overlay-mode={loupeOverlayMode}
+                  className="text-[11px] text-white/70 font-mono tabular-nums shrink-0"
+                >
                   {[
+                    loupeOverlayMode === 'detailed'
+                      ? group.exif.cameraModel || group.exif.cameraMake
+                      : null,
+                    loupeOverlayMode === 'detailed' ? group.exif.lensModel : null,
                     group.exif.focalLength,
                     group.exif.aperture,
                     group.exif.shutterSpeed,
                     group.exif.iso ? `ISO${group.exif.iso}` : null,
+                    loupeOverlayMode === 'detailed' ? group.exif.exposureBias : null,
+                    loupeOverlayMode === 'detailed' ? group.exif.dateTime : null,
                   ]
                     .filter(Boolean)
-                    .join(' ')}
+                    .join(' · ')}
                 </span>
               )}
             </div>

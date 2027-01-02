@@ -504,6 +504,7 @@ mod tests {
             camera_model: Some("ILCE-7M4".into()),
             lens_model: Some("FE 85mm F1.8".into()),
             orientation: Some(1),
+            ..Default::default()
         }
     }
 

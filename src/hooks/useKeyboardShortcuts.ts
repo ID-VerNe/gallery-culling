@@ -70,6 +70,16 @@ interface KeyboardShortcutsProps {
   onToggleTonalPanel?: () => void;
   /** 切换高光/暗部溢出警告叠加层，绑定 `J`。 */
   onToggleClipping?: () => void;
+  /** 循环切换视口 EXIF 信息浮层（compact -> detailed -> off），绑定 `I`。 */
+  onCycleLoupeOverlay?: () => void;
+  /** 打开 / 关闭右侧 EXIF 信息检查面板，绑定 `Shift + I`。 */
+  onToggleExifInspector?: () => void;
+  /** 显示 / 隐藏顶部 Library Filter Bar，绑定 `\`。 */
+  onToggleFilterBar?: () => void;
+  /** 切换实时峰值对焦叠加层，绑定 `K`。 */
+  onToggleFocusPeaking?: () => void;
+  /** 切换多图筛选视图（Survey），绑定 `N`。 */
+  onToggleSurvey?: () => void;
   /** 切换配对照片图像源（JPG / RAW），绑定 `Shift + R`。 */
   onTogglePairSource?: () => void;
   /**
@@ -175,11 +185,13 @@ export function useKeyboardShortcuts(props: KeyboardShortcutsProps) {
 
       const el = e.target as Element | null;
 
-      // 3 `V`（以及 Lightroom 方案下的 `\`）按住查看原片：**必须早于通用守卫**，
+      // 3 `V`（以及 Lightroom 方案下未接线筛选栏时的 `\`）按住查看原片：**必须早于通用守卫**，
       //   否则 range/宫格聚焦时无法触发。文本/表单控件内让位，避免抢 `Ctrl+V` 粘贴
       //   或 SELECT 的首字母跳转。
       const isHoldOriginalKey =
-        (e.key === 'v' || e.key === 'V' || (isLightroom && e.key === '\\')) &&
+        (e.key === 'v' ||
+          e.key === 'V' ||
+          (isLightroom && !p.onToggleFilterBar && e.key === '\\')) &&
         !e.ctrlKey &&
         !e.metaKey &&
         !e.altKey;
@@ -384,13 +396,13 @@ export function useKeyboardShortcuts(props: KeyboardShortcutsProps) {
           p.onNext();
           break;
         case 'ArrowLeft':
-          if (isLightroom && !e.shiftKey) {
+          if (isLightroom && !e.shiftKey && !e.defaultPrevented) {
             e.preventDefault();
             p.onPrev();
           }
           break;
         case 'ArrowRight':
-          if (isLightroom && !e.shiftKey) {
+          if (isLightroom && !e.shiftKey && !e.defaultPrevented) {
             e.preventDefault();
             p.onNext();
           }
@@ -576,6 +588,50 @@ export function useKeyboardShortcuts(props: KeyboardShortcutsProps) {
           if (p.onToggleClipping) {
             e.preventDefault();
             p.onToggleClipping();
+          }
+          break;
+
+        // Loupe Info Overlay Cycle (I) & Right-Sidebar EXIF Inspector Toggle (Shift+I)
+        case 'i':
+        case 'I':
+          if (e.repeat) break;
+          if (e.shiftKey) {
+            if (p.onToggleExifInspector) {
+              e.preventDefault();
+              p.onToggleExifInspector();
+            }
+          } else if (p.onCycleLoupeOverlay) {
+            e.preventDefault();
+            p.onCycleLoupeOverlay();
+          }
+          break;
+
+        // Collapsible Library Filter Bar Toggle (\)
+        case '\\':
+          if (e.repeat || e.shiftKey) break;
+          if (p.onToggleFilterBar) {
+            e.preventDefault();
+            p.onToggleFilterBar();
+          }
+          break;
+
+        // Real-Time Focus Peaking Overlay Toggle (K)
+        case 'k':
+        case 'K':
+          if (e.repeat) break;
+          if (p.onToggleFocusPeaking) {
+            e.preventDefault();
+            p.onToggleFocusPeaking();
+          }
+          break;
+
+        // Multi-Photo Survey View Toggle (N)
+        case 'n':
+        case 'N':
+          if (e.repeat) break;
+          if (p.onToggleSurvey) {
+            e.preventDefault();
+            p.onToggleSurvey();
           }
           break;
 
