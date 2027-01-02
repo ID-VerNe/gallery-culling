@@ -4,7 +4,7 @@ use tauri::State;
 
 use crate::db::Database;
 use crate::lumen::LumenRuntime;
-use crate::models::{AppSettings, LensPreset};
+use crate::models::{AppSettings, IptcTemplate, LensPreset};
 
 use super::AppState;
 
@@ -47,12 +47,48 @@ pub async fn save_lens_presets_cmd(
     save_lens_presets_impl(presets, state.db.clone()).await
 }
 
+async fn get_iptc_templates_impl(db: Database) -> Result<Vec<IptcTemplate>, String> {
+    super::blocking("读取 IPTC 模板任务异常", move || {
+        db.load_iptc_templates()
+    })
+    .await
+}
+
+/// 读取用户自定义的 IPTC 元数据模板。
+#[tauri::command]
+pub async fn get_iptc_templates_cmd(
+    state: State<'_, AppState>,
+) -> Result<Vec<IptcTemplate>, String> {
+    get_iptc_templates_impl(state.db.clone()).await
+}
+
+async fn save_iptc_templates_impl(
+    templates: Vec<IptcTemplate>,
+    db: Database,
+) -> Result<bool, String> {
+    super::blocking("保存 IPTC 模板任务异常", move || {
+        db.save_iptc_templates(&templates)?;
+        Ok::<_, String>(true)
+    })
+    .await
+}
+
+/// 覆盖写入用户自定义的 IPTC 元数据模板。
+#[tauri::command]
+pub async fn save_iptc_templates_cmd(
+    templates: Vec<IptcTemplate>,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    save_iptc_templates_impl(templates, state.db.clone()).await
+}
+
 async fn save_settings_impl(
     settings: AppSettings,
     db: Database,
     lumen: LumenRuntime,
 ) -> Result<bool, String> {
     super::blocking("保存设置任务异常", move || {
+        settings.xmp_interop.color_labels.validate()?;
         // 换了 lumen-cli 路径 = 指向了另一个 catalog，旧的同步游标不再有意义
         // （否则冲突判定会拿旧引擎的值做基准）。清空是安全方向：最坏情况是
         // 下次同步时按"首次见到"处理，不会误覆盖。
@@ -372,6 +408,63 @@ mod tests {
             db.load_settings().expect("重读设置").lumen_cli_path,
             "C:/new/lumen-cli.exe"
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_settings_rejects_duplicate_or_empty_color_labels_and_iptc_templates_roundtrip() {
+        let dir = temp_dir("xmp_iptc");
+        let db = Database::open(&dir.join("test.db")).expect("开临时库");
+        let lumen = LumenRuntime::new();
+        let rt = current_thread_rt();
+
+        rt.block_on(async {
+            let mut bad = AppSettings::default();
+            bad.xmp_interop.color_labels.red = "   ".to_string();
+            assert!(
+                save_settings_impl(bad, db.clone(), lumen.clone())
+                    .await
+                    .is_err(),
+                "空色标槽位必须拒绝保存"
+            );
+
+            let mut dup = AppSettings::default();
+            dup.xmp_interop.color_labels.yellow = "red".to_string();
+            assert!(
+                save_settings_impl(dup, db.clone(), lumen.clone())
+                    .await
+                    .is_err(),
+                "重复色标槽位必须拒绝保存"
+            );
+
+            let mut zh = AppSettings::default();
+            zh.xmp_interop.color_labels = crate::models::XmpColorLabelSet::lightroom_zh_cn();
+            zh.xmp_interop.urgency_dual_sync = true;
+            assert!(save_settings_impl(zh, db.clone(), lumen.clone())
+                .await
+                .expect("中文色标集应可保存"));
+            let loaded = get_settings_impl(db.clone()).await.unwrap();
+            assert_eq!(loaded.xmp_interop.color_labels.red, "红色");
+            assert!(loaded.xmp_interop.urgency_dual_sync);
+
+            let templates = vec![IptcTemplate {
+                id: "t1".to_string(),
+                name: "商业人像".to_string(),
+                keywords: vec!["Portrait".to_string(), "Editorial".to_string()],
+                caption: "Studio shoot".to_string(),
+                headline: "Autumn 2026".to_string(),
+                creator: "Jane Doe".to_string(),
+                copyright: "© 2026 Jane Doe".to_string(),
+            }];
+            assert!(save_iptc_templates_impl(templates.clone(), db.clone())
+                .await
+                .expect("保存 IPTC 模板"));
+            let loaded_tpls = get_iptc_templates_impl(db.clone())
+                .await
+                .expect("读取 IPTC 模板");
+            assert_eq!(loaded_tpls, templates);
+        });
 
         let _ = std::fs::remove_dir_all(&dir);
     }

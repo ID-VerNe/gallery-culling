@@ -17,6 +17,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::models::XmpColorLabelSet;
 use crate::pathutil::normalize_dir_str;
 
 /// SQLite 绑定参数保守分片大小，避免大目录集触碰 `SQLITE_MAX_VARIABLE_NUMBER`。
@@ -53,10 +54,19 @@ pub struct LrcatRead {
 /// 传非空目录时，先在 Rust 侧通过 `HashSet` 解析命中的 `AgLibraryFolder.id_local`，
 /// 再把 `lf.folder IN (...)` 下推到 SQLite，避免扫描与构造整库历史照片路径。
 pub fn read_catalog(path: &Path, folders: &[String]) -> Result<LrcatRead, String> {
+    read_catalog_with_labels(path, folders, &XmpColorLabelSet::default())
+}
+
+/// 使用当前激活的 XMP 色标集只读导入 `.lrcat` 目录（支持简体中文、Bridge 与自定义色标名）。
+pub fn read_catalog_with_labels(
+    path: &Path,
+    folders: &[String],
+    label_set: &XmpColorLabelSet,
+) -> Result<LrcatRead, String> {
     if !path.is_file() {
         return Err(format!("Lightroom 目录不存在：{}", path.display()));
     }
-    match read_once(path, folders) {
+    match read_once(path, folders, label_set) {
         Ok(r) => Ok(r),
         Err(first) => {
             // LR 正在运行时原地读必失败，两种形态：
@@ -66,7 +76,7 @@ pub fn read_catalog(path: &Path, folders: &[String]) -> Result<LrcatRead, String
             // 两条都靠「连 -wal/-shm 一起复制一份再读」解决，且**绝不**对用户的
             // 目录文件做任何写操作 —— 那是 LR 的数据库，写坏一次就是整库。
             let (copy, dir) = copy_with_sidecars(path)?;
-            let result = read_once(&copy, folders);
+            let result = read_once(&copy, folders, label_set);
             let _ = fs::remove_dir_all(&dir);
             match result {
                 Ok(mut r) => {
@@ -109,13 +119,17 @@ fn copy_with_sidecars(path: &Path) -> Result<(PathBuf, PathBuf), String> {
     Ok((target, dir))
 }
 
-fn read_once(path: &Path, folders: &[String]) -> Result<LrcatRead, String> {
+fn read_once(
+    path: &Path,
+    folders: &[String],
+    label_set: &XmpColorLabelSet,
+) -> Result<LrcatRead, String> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| format!("打开 Lightroom 目录失败：{e}"))?;
     if folders.is_empty() {
-        read_all_photos(&conn)
+        read_all_photos(&conn, label_set)
     } else {
-        read_filtered_photos(&conn, folders)
+        read_filtered_photos(&conn, folders, label_set)
     }
 }
 
@@ -131,7 +145,10 @@ fn missing_tables_err(e: rusqlite::Error) -> String {
     format!("这不是 Lightroom 目录（缺 Adobe_images / AgLibraryFile 等表）：{e}")
 }
 
-fn photo_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LrcatPhoto> {
+fn photo_from_row(
+    row: &rusqlite::Row<'_>,
+    label_set: &XmpColorLabelSet,
+) -> rusqlite::Result<LrcatPhoto> {
     let root = row.get::<_, String>(0)?;
     let sub = row.get::<_, String>(1)?;
     let base = row.get::<_, String>(2)?;
@@ -145,11 +162,11 @@ fn photo_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LrcatPhoto> {
         path: join_photo_path(&root, &sub, &base, &ext),
         rating: rating_of(rating),
         flag: flag_of(pick, rating),
-        label: label_of(label.as_deref().unwrap_or("")),
+        label: label_of_with_set(label.as_deref().unwrap_or(""), label_set),
     })
 }
 
-fn read_all_photos(conn: &Connection) -> Result<LrcatRead, String> {
+fn read_all_photos(conn: &Connection, label_set: &XmpColorLabelSet) -> Result<LrcatRead, String> {
     // 四表联查：`Adobe_images` 是照片（评级/旗标/色标），`AgLibraryFile` 是文件名，
     // 后面两张拼目录。`masterImage` 非空即虚拟副本，在 Rust 侧跳过并计数。
     let sql = format!("SELECT {PHOTO_SELECT_COLUMNS}, i.masterImage {PHOTO_FROM_JOIN}");
@@ -165,7 +182,7 @@ fn read_all_photos(conn: &Connection) -> Result<LrcatRead, String> {
             if master.is_some() {
                 return Ok(None);
             }
-            Ok(Some(photo_from_row(row)?))
+            Ok(Some(photo_from_row(row, label_set)?))
         })
         .map_err(|e| format!("查询 Lightroom 目录失败：{e}"))?;
 
@@ -186,7 +203,11 @@ fn read_all_photos(conn: &Connection) -> Result<LrcatRead, String> {
     })
 }
 
-fn read_filtered_photos(conn: &Connection, folders: &[String]) -> Result<LrcatRead, String> {
+fn read_filtered_photos(
+    conn: &Connection,
+    folders: &[String],
+    label_set: &XmpColorLabelSet,
+) -> Result<LrcatRead, String> {
     // 先在 SQLite 内统计全库总数与虚拟副本数，同时校验四张核心表结构完整。
     let count_sql = format!("SELECT COUNT(*), COUNT(i.masterImage) {PHOTO_FROM_JOIN}");
     let (total, skipped_virtual) = conn
@@ -244,7 +265,9 @@ fn read_filtered_photos(conn: &Connection, folders: &[String]) -> Result<LrcatRe
             .prepare(&sql)
             .map_err(|e| format!("查询 Lightroom 目录失败：{e}"))?;
         let rows = stmt
-            .query_map(params_from_iter(chunk.iter()), photo_from_row)
+            .query_map(params_from_iter(chunk.iter()), |row| {
+                photo_from_row(row, label_set)
+            })
             .map_err(|e| format!("查询 Lightroom 目录失败：{e}"))?;
 
         for row in rows {
@@ -326,16 +349,13 @@ fn flag_of(pick: Option<f64>, rating: Option<f64>) -> String {
     "none".to_string()
 }
 
-/// 色标。`colorLabels` 是逗号分隔的字符串，取**第一个已知色**并规范化大小写；
-/// 未知色（LR 的色标名可被用户改名）忽略，不猜成某个已知色。
-fn label_of(raw: &str) -> String {
+/// 色标。`colorLabels` 是逗号分隔的字符串，按当前色标集（含英文回落）取**第一个已知色**
+/// 并归一到内部规范色名；未知色忽略，不猜成某个已知色。
+fn label_of_with_set(raw: &str, label_set: &XmpColorLabelSet) -> String {
     for part in raw.split(',') {
         let t = part.trim();
-        if let Some(v) = crate::xmp::LABEL_VALUES
-            .iter()
-            .find(|v| v.eq_ignore_ascii_case(t))
-        {
-            return (*v).to_string();
+        if let Some(canonical) = label_set.xmp_to_canonical(t) {
+            return canonical.to_string();
         }
     }
     String::new()
@@ -1099,5 +1119,39 @@ mod tests {
                 photo.flag
             );
         }
+    }
+
+    #[test]
+    fn read_catalog_with_labels_maps_chinese_color_labels() {
+        let dir = scratch("zh_cn_labels");
+        let cat = make_catalog(
+            &dir,
+            &[
+                Row::new("C:/shoot/", "IMG_01", "ARW")
+                    .rating(4.0)
+                    .label("红色"),
+                Row::new("C:/shoot/", "IMG_02", "ARW")
+                    .rating(5.0)
+                    .label("紫色"),
+                Row::new("C:/shoot/", "IMG_03", "ARW").label("未知标签"),
+            ],
+        );
+        let zh_set = crate::models::XmpColorLabelSet::lightroom_zh_cn();
+        let got = read_catalog_with_labels(&cat, &[], &zh_set).expect("中文色标导入应成功");
+        assert_eq!(got.photos.len(), 3);
+        let by_name: std::collections::HashMap<_, _> = got
+            .photos
+            .iter()
+            .map(|p| {
+                (
+                    p.path.rsplit('/').next().unwrap_or(&p.path),
+                    p.label.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(by_name.get("IMG_01.ARW"), Some(&"Red"));
+        assert_eq!(by_name.get("IMG_02.ARW"), Some(&"Purple"));
+        assert_eq!(by_name.get("IMG_03.ARW"), Some(&""));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

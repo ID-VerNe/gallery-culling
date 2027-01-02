@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use tauri::{Emitter, State};
 
 use crate::models::{FolderProbe, FolderScanResult};
-use crate::scanner::{probe_folder_with_options, scan_folders_with_options};
+use crate::scanner::{probe_folder_with_options, scan_folders_with_interop};
 
 use super::{blocking, AppState, ProgressThrottle};
 
@@ -80,12 +80,17 @@ pub async fn scan_folders_cmd(
     let db = state.db.clone();
     let result = blocking("扫描任务异常", move || {
         let mut throttle = ProgressThrottle::new();
-        let result = scan_folders_with_options(
+        let interop = db
+            .load_settings()
+            .map(|s| s.xmp_interop)
+            .unwrap_or_default();
+        let result = scan_folders_with_interop(
             &jpg_folder,
             raw_folder.as_deref(),
             &sort,
             recursive,
             &cancel,
+            &interop,
             |phase, processed, total| {
                 if throttle.should_emit(phase, processed, total) {
                     let _ = app_for_progress.emit(

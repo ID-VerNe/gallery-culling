@@ -274,3 +274,15 @@ export function resolveExportPreviewPath(args: {
   const fileName = `${stem}.${ext}`;
   return subdir ? `${subdir}/${fileName}` : fileName;
 }
+
+/** 计算原地批量重命名的目标文件名主干（复用导出令牌解析与非法字符清洗规则）。 */
+export function resolveRenameStem(
+  template: string,
+  group: PhotoGroupInfo,
+  seqNumber: number,
+  seqPadding: number,
+): string {
+  const trimmed = template.trim();
+  if (!trimmed) return group.baseName;
+  return sanitizeTokenValue(applyTokens(trimmed, group, seqNumber, seqPadding)) || group.baseName;
+}

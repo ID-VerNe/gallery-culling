@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::db::Database;
@@ -38,6 +38,8 @@ pub struct AppState {
     pub detail_busy: Arc<AtomicBool>,
     /// 引擎包下载/校验/缓存（issue #75）：单飞 + 状态机。
     pub engine: lumen::EngineManager,
+    /// 最近一次批量重命名的单步撤销记录。
+    pub last_rename: Arc<Mutex<Option<super::rename::RenameUndoRecord>>>,
 }
 
 impl AppState {
@@ -55,6 +57,7 @@ impl AppState {
             tasks: crate::taskgate::TaskGate::new(),
             detail_busy: Arc::new(AtomicBool::new(false)),
             engine: lumen::EngineManager::new(),
+            last_rename: Arc::new(Mutex::new(None)),
         }
     }
 }

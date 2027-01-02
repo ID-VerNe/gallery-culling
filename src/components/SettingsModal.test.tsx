@@ -410,3 +410,47 @@ describe('SettingsModal —— 多外部编辑器列表与迁移', () => {
     expect(saved.photoshopPath).toBe('C:/Program Files/Capture One/CaptureOne.exe');
   });
 });
+
+describe('SettingsModal —— XMP 与 Lightroom 互通配置', () => {
+  it('支持切换简体中文色标预设、校验重复色标并保存 Urgency 与留用交接设置', async () => {
+    const { user, onSettingsSaved } = setup();
+
+    // 切换到 Lightroom 简体中文预设
+    const presetSelect = await screen.findByLabelText('色标集预设（xmp:Label）');
+    await user.selectOptions(presetSelect, 'lightroom_zh_cn');
+    expect(screen.getByLabelText('红色标文字')).toHaveValue('红色');
+    expect(screen.getByLabelText('紫色标文字')).toHaveValue('紫色');
+
+    // 输入重复色标名时阻止保存并提示内联错误
+    const yellowInput = screen.getByLabelText('黄色标文字');
+    await user.clear(yellowInput);
+    await user.type(yellowInput, '红色');
+    expect(screen.getByText(/重复/)).toBeInTheDocument();
+    expect(saveButton()).toBeDisabled();
+
+    // 恢复为合法不重复值
+    await user.clear(yellowInput);
+    await user.type(yellowInput, '黄色');
+    expect(saveButton()).not.toBeDisabled();
+
+    // 开启 photoshop:Urgency 双向同步并切换留用交接为 XMP 关键词
+    await user.click(screen.getByLabelText(/同步写入 photoshop:Urgency/));
+    await user.selectOptions(screen.getByLabelText('保留旗标（Pick）XMP 交接方式'), 'xmp_keyword');
+
+    await user.click(saveButton());
+    await waitFor(() => expect(onSettingsSaved).toHaveBeenCalled());
+    const saved = onSettingsSaved.mock.calls[0][0] as AppSettings;
+    expect(saved.xmpInterop).toMatchObject({
+      labelSetPreset: 'custom',
+      colorLabels: {
+        red: '红色',
+        yellow: '黄色',
+        green: '绿色',
+        blue: '蓝色',
+        purple: '紫色',
+      },
+      urgencyDualSync: true,
+      pickHandoffMode: 'xmp_keyword',
+    });
+  });
+});

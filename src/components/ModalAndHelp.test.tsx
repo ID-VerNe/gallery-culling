@@ -287,7 +287,7 @@ describe('ShortcutHelpModal —— F1/? 关闭、方案切换器与双标签页'
     expect(onPresetChange).toHaveBeenCalledWith('lightroom_classic');
   });
 
-  it('默认展示「快捷键」标签页，支持鼠标与方向键切换到含 15 项的「筛选语法」标签页，并显示搜索匹配计数', () => {
+  it('默认展示「快捷键」标签页，支持鼠标与方向键切换到含 17 项的「筛选语法」标签页，并显示搜索匹配计数', () => {
     render(<ShortcutHelpModal isOpen onClose={vi.fn()} />);
 
     const shortcutsTab = screen.getByRole('tab', { name: /快捷键/ });
@@ -301,7 +301,7 @@ describe('ShortcutHelpModal —— F1/? 关闭、方案切换器与双标签页'
     fireEvent.keyDown(shortcutsTab, { key: 'ArrowRight' });
     expect(syntaxTab).toHaveAttribute('aria-selected', 'true');
     expect(syntaxTab).toHaveFocus();
-    expect(screen.getByText('共 15 项')).toBeTruthy();
+    expect(screen.getByText('共 17 项')).toBeTruthy();
     expect(screen.getByText('rating>=3')).toBeTruthy();
 
     // Search shows per-tab match counts

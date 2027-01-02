@@ -15,8 +15,10 @@ use crate::db::{Database, PendingWrite, XmpCursor};
 use crate::syncqueue::{Coalescer, Intent};
 use crate::taskgate::Activity;
 use crate::xmp;
+#[cfg(test)]
+use crate::xmprefresh::FsProbe;
 use crate::xmprefresh::{
-    refresh, CullState, FsProbe, RefreshItem, RefreshReport, RefreshTarget, SidecarProbe,
+    refresh, CullState, FsProbeWithConfig, RefreshItem, RefreshReport, RefreshTarget, SidecarProbe,
 };
 
 use super::{blocking, AppState};
@@ -79,7 +81,11 @@ pub async fn refresh_from_xmp_cmd(
         .map_err(|e| e.to_string())?;
     let db = state.db.clone();
     blocking("读取 XMP 任务异常", move || {
-        Ok::<_, String>(refresh(&db, &FsProbe, targets))
+        let interop = db
+            .load_settings()
+            .map(|s| s.xmp_interop)
+            .unwrap_or_default();
+        Ok::<_, String>(refresh(&db, &FsProbeWithConfig(interop), targets))
     })
     .await
 }
@@ -97,7 +103,16 @@ pub async fn resolve_xmp_conflicts_cmd(
     let db = state.db.clone();
     let queue = Arc::clone(&state.sync);
     blocking("裁决 XMP 冲突任务异常", move || {
-        Ok::<_, String>(resolve_conflicts(&db, &FsProbe, &queue, choices))
+        let interop = db
+            .load_settings()
+            .map(|s| s.xmp_interop)
+            .unwrap_or_default();
+        Ok::<_, String>(resolve_conflicts(
+            &db,
+            &FsProbeWithConfig(interop),
+            &queue,
+            choices,
+        ))
     })
     .await
 }

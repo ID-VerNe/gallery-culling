@@ -818,6 +818,7 @@ fn merge_xmp_metadata_into_exif(exif: &mut Option<ExifData>, xmp_meta: &XmpMetad
 /// hard constraints) and must not be unified.
 /// Returns `None` for `(None, None)` (caller skips, matching the old
 /// pairing `continue`).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn assemble_group(
     stem_lower: &str,
@@ -829,6 +830,34 @@ fn assemble_group(
     jpg_edited: &HashMap<String, PhotoFileInfo>,
     raw_edited: &HashMap<String, PhotoFileInfo>,
     sidecars: &SidecarIndex,
+) -> Option<PhotoGroupInfo> {
+    let default_interop = crate::models::XmpInteropConfig::default();
+    assemble_group_with_interop(
+        stem_lower,
+        rel_dir,
+        jpg_opt,
+        raw_opt,
+        is_viewer,
+        store_cache,
+        jpg_edited,
+        raw_edited,
+        sidecars,
+        &default_interop,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn assemble_group_with_interop(
+    stem_lower: &str,
+    rel_dir: &str,
+    jpg_opt: Option<PhotoFileInfo>,
+    raw_opt: Option<PhotoFileInfo>,
+    is_viewer: bool,
+    store_cache: &DirStoreCache,
+    jpg_edited: &HashMap<String, PhotoFileInfo>,
+    raw_edited: &HashMap<String, PhotoFileInfo>,
+    sidecars: &SidecarIndex,
+    interop: &crate::models::XmpInteropConfig,
 ) -> Option<PhotoGroupInfo> {
     let status = if is_viewer {
         if jpg_opt.is_none() {
@@ -856,7 +885,7 @@ fn assemble_group(
         has_xmp = jpg_has_xmp || sidecars.has_acr(path_obj);
         xmp_meta = if jpg_has_xmp {
             let xmp_path = get_xmp_path(path_obj);
-            read_xmp_full(&xmp_path)
+            crate::xmp::read_xmp_full_with_config(&xmp_path, interop)
         } else {
             None
         };
@@ -884,7 +913,9 @@ fn assemble_group(
             }
             *has_xmp = true;
             if file_has_xmp {
-                if let Some(m) = read_xmp_full(&get_xmp_path(p)) {
+                if let Some(m) =
+                    crate::xmp::read_xmp_full_with_config(&get_xmp_path(p), interop)
+                {
                     *rating = m.rating;
                     // 统一映射（Rating=-1 / Label 约定见 xmp::flag_from_xmp）
                     *flag = flag_from_xmp(&m);
@@ -1018,6 +1049,15 @@ fn assemble_group(
         Some(rel_dir.to_string())
     };
 
+    let keywords = xmp_meta
+        .as_ref()
+        .map(|m| m.keywords.clone())
+        .unwrap_or_default();
+    let caption = xmp_meta.as_ref().and_then(|m| m.caption.clone());
+    let headline = xmp_meta.as_ref().and_then(|m| m.headline.clone());
+    let creator = xmp_meta.as_ref().and_then(|m| m.creator.clone());
+    let copyright = xmp_meta.as_ref().and_then(|m| m.copyright.clone());
+
     Some(PhotoGroupInfo {
         id,
         base_name,
@@ -1035,6 +1075,11 @@ fn assemble_group(
         has_acr: group_has_acr,
         retouched,
         exif,
+        keywords,
+        caption,
+        headline,
+        creator,
+        copyright,
         relative_dir,
     })
 }
@@ -1067,6 +1112,7 @@ pub fn scan_folders_with_options(
     cancel: &AtomicBool,
     report: impl FnMut(&str, usize, usize) + Send,
 ) -> Result<FolderScanResult, String> {
+    let default_interop = crate::models::XmpInteropConfig::default();
     scan_folders_inner(
         jpg_folder,
         raw_folder,
@@ -1075,9 +1121,34 @@ pub fn scan_folders_with_options(
         cancel,
         report,
         true,
+        &default_interop,
     )
 }
 
+/// 带递归选项与 XMP 互通配置的扫描入口。
+#[allow(clippy::too_many_arguments)]
+pub fn scan_folders_with_interop(
+    jpg_folder: &str,
+    raw_folder: Option<&str>,
+    sort_order: &str,
+    recursive: bool,
+    cancel: &AtomicBool,
+    interop: &crate::models::XmpInteropConfig,
+    report: impl FnMut(&str, usize, usize) + Send,
+) -> Result<FolderScanResult, String> {
+    scan_folders_inner(
+        jpg_folder,
+        raw_folder,
+        sort_order,
+        recursive,
+        cancel,
+        report,
+        true,
+        interop,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn scan_folders_inner(
     jpg_folder: &str,
     raw_folder: Option<&str>,
@@ -1086,6 +1157,7 @@ fn scan_folders_inner(
     cancel: &AtomicBool,
     mut report: impl FnMut(&str, usize, usize) + Send,
     use_parallel: bool,
+    interop: &crate::models::XmpInteropConfig,
 ) -> Result<FolderScanResult, String> {
     let jpg_path = Path::new(jpg_folder.trim());
     if !jpg_path.is_dir() {
@@ -1167,7 +1239,7 @@ fn scan_folders_inner(
             if cancel.load(Ordering::Relaxed) {
                 return Err(TASK_CANCELLED.to_string());
             }
-            let group = assemble_group(
+            let group = assemble_group_with_interop(
                 &stem_lower,
                 &scanned_jpg.rel_dir,
                 Some(scanned_jpg.info),
@@ -1177,6 +1249,7 @@ fn scan_folders_inner(
                 &jpg_edited,
                 raw_edited_ref,
                 &sidecars,
+                interop,
             );
             if group.is_some() {
                 let mut cb = report_mutex.lock().unwrap_or_else(|e| e.into_inner());
@@ -1210,7 +1283,7 @@ fn scan_folders_inner(
                 .unwrap_or("");
             let jpg_opt = jpg_entry.map(|e| e.info.clone());
             let raw_opt = raw_entry.map(|e| e.info.clone());
-            let group = assemble_group(
+            let group = assemble_group_with_interop(
                 stem_lower,
                 rel_dir,
                 jpg_opt,
@@ -1220,6 +1293,7 @@ fn scan_folders_inner(
                 &jpg_edited,
                 raw_edited_ref,
                 &sidecars,
+                interop,
             );
             if group.is_some() {
                 let mut cb = report_mutex.lock().unwrap_or_else(|e| e.into_inner());
@@ -1824,6 +1898,7 @@ mod tests {
                 temperature: Some(8.0),
                 tint: Some(-3.0),
                 contrast: Some(12.0),
+                ..Default::default()
             },
         )
         .expect("写入调色侧边栏应成功");
@@ -2997,6 +3072,7 @@ mod tests {
         crate::cullstore::upsert(&jpg_sub, "IMG_0003", "reject").unwrap();
 
         let cancel = AtomicBool::new(false);
+        let default_interop = crate::models::XmpInteropConfig::default();
         for sort_order in ["filename", "rating", "time_filename"] {
             for recursive in [false, true] {
                 // Viewer mode (JPG only)
@@ -3008,6 +3084,7 @@ mod tests {
                     &cancel,
                     |_, _, _| {},
                     true,
+                    &default_interop,
                 )
                 .expect("parallel viewer scan");
                 let seq_v = scan_folders_inner(
@@ -3018,6 +3095,7 @@ mod tests {
                     &cancel,
                     |_, _, _| {},
                     false,
+                    &default_interop,
                 )
                 .expect("sequential viewer scan");
                 assert_eq!(
@@ -3035,6 +3113,7 @@ mod tests {
                     &cancel,
                     |_, _, _| {},
                     true,
+                    &default_interop,
                 )
                 .expect("parallel pairing scan");
                 let seq_p = scan_folders_inner(
@@ -3045,6 +3124,7 @@ mod tests {
                     &cancel,
                     |_, _, _| {},
                     false,
+                    &default_interop,
                 )
                 .expect("sequential pairing scan");
                 assert_eq!(

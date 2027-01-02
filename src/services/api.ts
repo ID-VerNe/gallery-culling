@@ -7,12 +7,15 @@ import type {
   AlbumSaveResult,
   AppSettings,
   BatchMetadataResult,
+  BatchRenameResult,
   CullFlag,
   ExportItem,
   ExportNamingOptions,
   ExportOutcome,
   FolderProbe,
   FolderScanResult,
+  IptcPatch,
+  IptcTemplate,
   LumenCapabilities,
   LumenDetailResult,
   LumenEngineStatus,
@@ -24,6 +27,7 @@ import type {
   LrcatReadResult,
   LensPreset,
   MaskAdjustments,
+  RenameGroupRequest,
   RenderFormat,
   ToneAdjustments,
   ToneState,
@@ -304,20 +308,36 @@ export const api = {
   },
 
   /**
-   * Batch update lens metadata (lens model, focal length, aperture) into XMP sidecars
+   * Batch update lens metadata and optional IPTC metadata into XMP sidecars
    */
   batchUpdateMetadata: async (
     filePaths: string[],
     lensModel?: string,
     focalLength?: string,
     aperture?: string,
+    iptc?: IptcPatch | null,
   ): Promise<BatchMetadataResult> => {
     return await invoke<BatchMetadataResult>('batch_update_metadata_cmd', {
       filePaths,
       lensModel: lensModel || null,
       focalLength: focalLength || null,
       aperture: aperture || null,
+      ...(iptc ? { iptc } : {}),
     });
+  },
+
+  /**
+   * 原地事务性批量重命名（含配对 RAW/JPG/编辑副本/XMP/ACR 与 SQLite 游标迁移）
+   */
+  batchRename: async (requests: RenameGroupRequest[]): Promise<BatchRenameResult> => {
+    return await invoke<BatchRenameResult>('batch_rename_cmd', { requests });
+  },
+
+  /**
+   * 单步撤销上一次批量重命名
+   */
+  undoBatchRename: async (): Promise<BatchRenameResult> => {
+    return await invoke<BatchRenameResult>('undo_batch_rename_cmd');
   },
 
   /**
@@ -349,6 +369,16 @@ export const api = {
    */
   saveLensPresets: async (presets: LensPreset[]): Promise<boolean> => {
     return await invoke<boolean>('save_lens_presets_cmd', { presets });
+  },
+
+  /** 读取用户自定义的 IPTC 元数据模板列表 */
+  getIptcTemplates: async (): Promise<IptcTemplate[]> => {
+    return await invoke<IptcTemplate[]>('get_iptc_templates_cmd');
+  },
+
+  /** 覆盖写入用户自定义的 IPTC 元数据模板列表 */
+  saveIptcTemplates: async (templates: IptcTemplate[]): Promise<boolean> => {
+    return await invoke<boolean>('save_iptc_templates_cmd', { templates });
   },
 
   /**

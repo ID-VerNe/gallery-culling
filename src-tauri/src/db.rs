@@ -1,5 +1,6 @@
 use crate::models::{
-    builtin_lens_presets, AppSettings, ExternalEditorProfile, LensPreset, RecentFolderEntry,
+    builtin_lens_presets, AppSettings, ExternalEditorProfile, IptcTemplate, LensPreset,
+    RecentFolderEntry, XmpInteropConfig,
 };
 use rusqlite::{params, params_from_iter, Connection};
 use std::collections::HashMap;
@@ -17,6 +18,35 @@ pub struct Database {
 /// 「设置页开着 → 去改预设 → 回来点保存 → 预设被旧值覆盖」的静默丢数据。
 /// 独立键 + 独立命令之后，`save_settings` 只写它自己那 10 个键，永远碰不到这里。
 pub const LENS_PRESETS_KEY: &str = "lens_presets";
+
+/// IPTC 元数据模板的存储键（与 `lens_presets` 独立存储，避免与设置页写回互相覆盖）。
+pub const IPTC_TEMPLATES_KEY: &str = "iptc_templates";
+
+/// 保存前的清洗：去首尾空白、关键词去重、丢掉空名字项。
+pub(crate) fn sanitize_iptc_templates(templates: &[IptcTemplate]) -> Vec<IptcTemplate> {
+    templates
+        .iter()
+        .map(|t| {
+            let mut seen = std::collections::HashSet::new();
+            let keywords = t
+                .keywords
+                .iter()
+                .map(|k| k.trim().to_string())
+                .filter(|k| !k.is_empty() && seen.insert(k.to_lowercase()))
+                .collect();
+            IptcTemplate {
+                id: t.id.trim().to_string(),
+                name: t.name.trim().to_string(),
+                keywords,
+                caption: t.caption.trim().to_string(),
+                headline: t.headline.trim().to_string(),
+                creator: t.creator.trim().to_string(),
+                copyright: t.copyright.trim().to_string(),
+            }
+        })
+        .filter(|t| !t.name.is_empty())
+        .collect()
+}
 
 /// 保存前的清洗（纯函数，save 与单测共用）：去首尾空白、丢掉没有名字的项。
 ///
@@ -59,6 +89,10 @@ pub(crate) fn settings_pairs(settings: &AppSettings) -> Vec<(&'static str, Strin
         (
             "external_editors",
             serde_json::to_string(&settings.external_editors).unwrap_or_else(|_| "[]".to_string()),
+        ),
+        (
+            "xmp_interop",
+            serde_json::to_string(&settings.xmp_interop).unwrap_or_else(|_| "{}".to_string()),
         ),
     ]
 }
@@ -110,6 +144,11 @@ pub(crate) fn apply_setting(settings: &mut AppSettings, key: &str, value: &str) 
         "external_editors" => {
             if let Ok(editors) = serde_json::from_str::<Vec<ExternalEditorProfile>>(value) {
                 settings.external_editors = editors;
+            }
+        }
+        "xmp_interop" => {
+            if let Ok(interop) = serde_json::from_str::<XmpInteropConfig>(value) {
+                settings.xmp_interop = interop;
             }
         }
         _ => {}
@@ -392,6 +431,108 @@ impl Database {
         )
         .map_err(|e| format!("保存镜头预设失败: {}", e))?;
 
+        Ok(())
+    }
+
+    /// 读取用户保存的 IPTC 元数据模板列表。缺键或损坏时返回空列表。
+    pub fn load_iptc_templates(&self) -> Result<Vec<IptcTemplate>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare("SELECT value FROM settings WHERE key = ?1")
+            .map_err(|e| e.to_string())?;
+        let raw = stmt
+            .query_row(params![IPTC_TEMPLATES_KEY], |row| row.get::<_, String>(0))
+            .ok();
+
+        Ok(match raw {
+            None => Vec::new(),
+            Some(json) => serde_json::from_str::<Vec<IptcTemplate>>(&json).unwrap_or_default(),
+        })
+    }
+
+    /// 覆盖写入 IPTC 元数据模板列表。
+    pub fn save_iptc_templates(&self, templates: &[IptcTemplate]) -> Result<(), String> {
+        let clean = sanitize_iptc_templates(templates);
+        let json = serde_json::to_string(&clean)
+            .map_err(|e| format!("序列化 IPTC 模板失败: {}", e))?;
+
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = ?2",
+            params![IPTC_TEMPLATES_KEY, json],
+        )
+        .map_err(|e| format!("保存 IPTC 模板失败: {}", e))?;
+
+        Ok(())
+    }
+
+    /// 在单个 SQLite 事务中原子更新 `rating_sync`、`pending_xmp`、`xmp_cursor` 中的文件路径。
+    ///
+    /// 采用两阶段临时键，避免 `A <-> B` 互换重命名触发主键唯一约束冲突。
+    pub fn remap_paths_in_transaction(&self, pairs: &[(String, String)]) -> Result<(), String> {
+        if pairs.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("开启路径更新事务失败: {}", e))?;
+
+        let tmp_prefix = format!("__gc_rename_tmp_{}__", now_secs());
+
+        // Phase 1: old -> tmp
+        for (idx, (old_path, _)) in pairs.iter().enumerate() {
+            let tmp_key = format!("{}{}_{}", tmp_prefix, idx, old_path);
+            tx.execute(
+                "UPDATE rating_sync SET photo_path = ?1 WHERE photo_path = ?2",
+                params![tmp_key, old_path],
+            )
+            .map_err(|e| format!("更新 rating_sync 暂存键失败: {}", e))?;
+            tx.execute(
+                "UPDATE pending_xmp SET photo_path = ?1 WHERE photo_path = ?2",
+                params![tmp_key, old_path],
+            )
+            .map_err(|e| format!("更新 pending_xmp 暂存键失败: {}", e))?;
+            tx.execute(
+                "UPDATE pending_xmp SET jpg_path = ?1 WHERE jpg_path = ?2",
+                params![tmp_key, old_path],
+            )
+            .map_err(|e| format!("更新 pending_xmp.jpg_path 暂存键失败: {}", e))?;
+            tx.execute(
+                "UPDATE xmp_cursor SET sidecar_path = ?1 WHERE sidecar_path = ?2",
+                params![tmp_key, old_path],
+            )
+            .map_err(|e| format!("更新 xmp_cursor 暂存键失败: {}", e))?;
+        }
+
+        // Phase 2: tmp -> new
+        for (idx, (old_path, new_path)) in pairs.iter().enumerate() {
+            let tmp_key = format!("{}{}_{}", tmp_prefix, idx, old_path);
+            tx.execute(
+                "UPDATE rating_sync SET photo_path = ?1 WHERE photo_path = ?2",
+                params![new_path, tmp_key],
+            )
+            .map_err(|e| format!("提交 rating_sync 路径失败: {}", e))?;
+            tx.execute(
+                "UPDATE pending_xmp SET photo_path = ?1 WHERE photo_path = ?2",
+                params![new_path, tmp_key],
+            )
+            .map_err(|e| format!("提交 pending_xmp 路径失败: {}", e))?;
+            tx.execute(
+                "UPDATE pending_xmp SET jpg_path = ?1 WHERE jpg_path = ?2",
+                params![new_path, tmp_key],
+            )
+            .map_err(|e| format!("提交 pending_xmp.jpg_path 路径失败: {}", e))?;
+            tx.execute(
+                "UPDATE xmp_cursor SET sidecar_path = ?1 WHERE sidecar_path = ?2",
+                params![new_path, tmp_key],
+            )
+            .map_err(|e| format!("提交 xmp_cursor 路径失败: {}", e))?;
+        }
+
+        tx.commit()
+            .map_err(|e| format!("提交路径更新事务失败: {}", e))?;
         Ok(())
     }
 
@@ -1474,7 +1615,8 @@ mod tests {
         assert_eq!(map.get("recent_folders").map(String::as_str), Some("[]"));
         assert_eq!(map.get("sort_direction").map(String::as_str), Some("asc"));
         assert_eq!(map.get("external_editors").map(String::as_str), Some("[]"));
-        assert_eq!(map.len(), 14);
+        assert!(map.contains_key("xmp_interop"));
+        assert_eq!(map.len(), 15);
     }
 
     #[test]
@@ -2079,7 +2221,7 @@ mod tests {
         s.sort_direction = "desc".to_string();
         let map: std::collections::HashMap<_, _> = settings_pairs(&s).into_iter().collect();
         assert_eq!(map.get("sort_direction").map(String::as_str), Some("desc"));
-        assert_eq!(map.len(), 14);
+        assert_eq!(map.len(), 15);
 
         let mut restored = AppSettings::default();
         for (k, v) in &map {
@@ -2096,7 +2238,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "gallery-sort-dir-test-{}-{}.db",
             std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         {
             let db = Database::open(&dir).unwrap();
@@ -2112,7 +2257,10 @@ mod tests {
 
             let loaded = db.load_settings().unwrap();
             assert_eq!(loaded.sort_order, "rating");
-            assert_eq!(loaded.sort_direction, "desc", "老库星级排序缺方向键必须回落降序");
+            assert_eq!(
+                loaded.sort_direction, "desc",
+                "老库星级排序缺方向键必须回落降序"
+            );
 
             db.save_settings(&AppSettings { sort_order: "filename".to_string(), ..AppSettings::default() }).unwrap();
             db.conn

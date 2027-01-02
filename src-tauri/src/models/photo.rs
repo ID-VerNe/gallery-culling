@@ -72,6 +72,21 @@ pub struct PhotoGroupInfo {
     #[serde(default)]
     pub retouched: bool,
     pub exif: Option<ExifData>,
+    /// IPTC 关键词（来自 XMP `dc:subject`）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<String>,
+    /// IPTC 说明/描述（来自 XMP `dc:description`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    /// IPTC 标题（来自 XMP `photoshop:Headline`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headline: Option<String>,
+    /// IPTC 作者（来自 XMP `dc:creator`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator: Option<String>,
+    /// IPTC 版权（来自 XMP `dc:rights`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copyright: Option<String>,
     /// 递归扫描时照片所在的相对子目录路径（如 `"Day1/CardA"`）；根目录平铺扫描时为 `None`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relative_dir: Option<String>,

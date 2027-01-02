@@ -419,4 +419,26 @@ describe('性能：10k 组 × 3 词条', () => {
       true,
     );
   });
+
+  it('supports kw:, keyword:, and caption: operators with negation and case-insensitivity', () => {
+    const tagged = group({
+      keywords: ['人像', 'SonyAlpha', '夜景'],
+      caption: '上海外滩蓝调时刻',
+    });
+    const untagged = group();
+
+    expect(matchesQuery(tagged, parseQuery('kw:人像').terms)).toBe(true);
+    expect(matchesQuery(tagged, parseQuery('keyword:sonyalpha').terms)).toBe(true);
+    expect(matchesQuery(tagged, parseQuery('kw:风光').terms)).toBe(false);
+    expect(matchesQuery(tagged, parseQuery('-kw:风光').terms)).toBe(true);
+    expect(matchesQuery(tagged, parseQuery('-kw:人像').terms)).toBe(false);
+
+    expect(matchesQuery(tagged, parseQuery('caption:蓝调').terms)).toBe(true);
+    expect(matchesQuery(tagged, parseQuery('caption:海边').terms)).toBe(false);
+    expect(matchesQuery(tagged, parseQuery('-caption:海边').terms)).toBe(true);
+
+    expect(matchesQuery(untagged, parseQuery('kw:人像').terms)).toBe(false);
+    expect(matchesQuery(untagged, parseQuery('caption:蓝调').terms)).toBe(false);
+    expect(matchesQuery(untagged, parseQuery('-kw:人像 -caption:蓝调').terms)).toBe(true);
+  });
 });
