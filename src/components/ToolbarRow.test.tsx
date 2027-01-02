@@ -254,3 +254,76 @@ describe('ToolbarRow —— 配对照片 JPG | RAW 图像源切换', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 });
+
+describe('ToolbarRow —— 多图筛选 (N) 与峰值对焦 (K) 控件', () => {
+  it('渲染第四个视图模式按钮「多图」(N) 并响应切换', () => {
+    const onViewModeChange = vi.fn();
+    render(
+      <ToolbarRow
+        filterMode="all"
+        onFilterChange={vi.fn()}
+        sortOrder="time_filename"
+        onSortChange={vi.fn()}
+        viewMode="survey"
+        onViewModeChange={onViewModeChange}
+        onOpenExportModal={vi.fn()}
+        tonalPanelVisible={false}
+      />,
+    );
+
+    const surveyBtn = screen.getByRole('button', { name: '多图筛选视图 (快捷键 N)' });
+    expect(surveyBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(surveyBtn).toHaveAttribute('aria-keyshortcuts', 'N');
+    expect(surveyBtn).toHaveTextContent('多图');
+
+    fireEvent.click(surveyBtn);
+    expect(onViewModeChange).toHaveBeenCalledWith('survey');
+  });
+
+  it('峰值对焦切换按钮 (K) 与设置弹层支持切换灵敏度、颜色及 Esc 关闭', () => {
+    const onToggle = vi.fn();
+    const onSensitivityChange = vi.fn();
+    const onColorChange = vi.fn();
+
+    render(
+      <ToolbarRow
+        filterMode="all"
+        onFilterChange={vi.fn()}
+        sortOrder="time_filename"
+        onSortChange={vi.fn()}
+        viewMode="single"
+        onViewModeChange={vi.fn()}
+        focusPeakingEnabled={true}
+        focusPeakingSensitivity="medium"
+        focusPeakingColor="emerald"
+        onToggleFocusPeaking={onToggle}
+        onFocusPeakingSensitivityChange={onSensitivityChange}
+        onFocusPeakingColorChange={onColorChange}
+        onOpenExportModal={vi.fn()}
+        tonalPanelVisible={false}
+      />,
+    );
+
+    const toggleBtn = screen.getByRole('button', { name: '峰值对焦' });
+    expect(toggleBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(toggleBtn).toHaveAttribute('aria-keyshortcuts', 'K');
+    fireEvent.click(toggleBtn);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+
+    const settingsBtn = screen.getByRole('button', { name: '峰值对焦设置' });
+    expect(settingsBtn).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(settingsBtn);
+
+    expect(screen.getByTestId('focus-peaking-popover')).toBeInTheDocument();
+    expect(settingsBtn).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: '高' }));
+    expect(onSensitivityChange).toHaveBeenCalledWith('high');
+
+    fireEvent.click(screen.getByRole('button', { name: '洋红' }));
+    expect(onColorChange).toHaveBeenCalledWith('magenta');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('focus-peaking-popover')).toBeNull();
+  });
+});

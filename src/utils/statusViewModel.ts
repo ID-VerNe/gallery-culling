@@ -44,6 +44,8 @@ export interface SelectStatusPanesInput {
   toneMap: Record<string, ToneAdjustments>;
   currentGroup: PhotoGroupInfo | undefined;
   currentTone: ToneAdjustments | undefined;
+  /** 多图筛选视图中当前聚焦的卡片（存在时底栏评级/旗标/色标仅作用于该张）。 */
+  surveyFocusedGroup?: PhotoGroupInfo;
   /** 单图窗格的动作分流（多选时批量确认）。 */
   applyRating: (rating: number) => void;
   applyFlag: (flag: 'pick' | 'reject' | 'none') => void;
@@ -68,6 +70,16 @@ export function selectStatusPanes(input: SelectStatusPanesInput): StatusPane[] {
       onLabel: (label) => group && void input.setLabel(label, group),
     });
     return [pane('L', input.leftCompareGroup), pane('R', input.rightCompareGroup)];
+  }
+  if (input.viewMode === 'survey') {
+    const group = input.surveyFocusedGroup;
+    return [{
+      group,
+      tone: group ? input.toneMap[group.id] || group.tone : undefined,
+      onRate: (rating) => group && input.handleRate(rating, group),
+      onFlag: (flag) => group && input.handleFlag(flag, group),
+      onLabel: (label) => group && void input.setLabel(label, group),
+    }];
   }
   return [{
     group: input.currentGroup,

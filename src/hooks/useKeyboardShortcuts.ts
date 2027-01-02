@@ -70,6 +70,10 @@ interface KeyboardShortcutsProps {
   onToggleTonalPanel?: () => void;
   /** 切换高光/暗部溢出警告叠加层，绑定 `J`。 */
   onToggleClipping?: () => void;
+  /** 切换实时峰值对焦叠加层，绑定 `K`。 */
+  onToggleFocusPeaking?: () => void;
+  /** 切换多图筛选视图（Survey），绑定 `N`。 */
+  onToggleSurvey?: () => void;
   /** 切换配对照片图像源（JPG / RAW），绑定 `Shift + R`。 */
   onTogglePairSource?: () => void;
   /**
@@ -359,13 +363,13 @@ export function useKeyboardShortcuts(props: KeyboardShortcutsProps) {
           p.onNext();
           break;
         case 'ArrowLeft':
-          if (isLightroom && !e.shiftKey) {
+          if (isLightroom && !e.shiftKey && !e.defaultPrevented) {
             e.preventDefault();
             p.onPrev();
           }
           break;
         case 'ArrowRight':
-          if (isLightroom && !e.shiftKey) {
+          if (isLightroom && !e.shiftKey && !e.defaultPrevented) {
             e.preventDefault();
             p.onNext();
           }
@@ -551,6 +555,26 @@ export function useKeyboardShortcuts(props: KeyboardShortcutsProps) {
           if (p.onToggleClipping) {
             e.preventDefault();
             p.onToggleClipping();
+          }
+          break;
+
+        // Real-Time Focus Peaking Overlay Toggle (K)
+        case 'k':
+        case 'K':
+          if (e.repeat) break;
+          if (p.onToggleFocusPeaking) {
+            e.preventDefault();
+            p.onToggleFocusPeaking();
+          }
+          break;
+
+        // Multi-Photo Survey View Toggle (N)
+        case 'n':
+        case 'N':
+          if (e.repeat) break;
+          if (p.onToggleSurvey) {
+            e.preventDefault();
+            p.onToggleSurvey();
           }
           break;
 
