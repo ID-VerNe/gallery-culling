@@ -27,7 +27,12 @@ import {
   type ExportFilterValue,
 } from '../components/export/exportFilters';
 import { matchesFilter } from '../utils/filterMatch';
-import { matchesQuery, type QueryParseResult } from '../utils/queryMatch';
+import { matchesQuery, matchesTermGroups, type QueryParseResult } from '../utils/queryMatch';
+import {
+  compileLibraryFilterToGroups,
+  isLibraryFilterActive,
+  type LibraryFilterState,
+} from '../utils/libraryFilter';
 import {
   DEFAULT_RENDER_QUALITY,
   DEFAULT_SEQ_PADDING,
@@ -86,6 +91,7 @@ export interface UseExportFormOptions {
    * 谓词，而不是在导出侧再实现一遍。缺省时该档等价于「全部非淘汰」。
    */
   filterMode?: FilterMode;
+  libraryFilter?: LibraryFilterState;
   queryParse?: QueryParseResult;
   /** 宫格当前多选的照片组 ID 集合；打开弹窗时若有有效多选则自动默认切到 `selected` 档。 */
   selectedIds?: ReadonlySet<string>;
@@ -253,6 +259,7 @@ export function useExportForm({
   lumenAvailable,
   lumenDetail,
   filterMode = 'all',
+  libraryFilter,
   queryParse,
   selectedIds,
   enabled = true,
@@ -375,13 +382,23 @@ export function useExportForm({
   const filterContext = useMemo<ExportFilterContext | null>(() => {
     if (!enabled) return null;
     const parsed = queryParse ?? EMPTY_QUERY;
+    const compiledVisual =
+      libraryFilter && isLibraryFilterActive(libraryFilter)
+        ? compileLibraryFilterToGroups(libraryFilter)
+        : null;
     return {
-      matchesChips: (g) => matchesFilter(g, filterMode),
-      matchesQuery: (g) => matchesQuery(g, parsed.terms),
+      matchesChips: (g) =>
+        matchesFilter(g, filterMode) &&
+        (!compiledVisual || matchesTermGroups(g, compiledVisual)),
+      matchesQuery: (g) =>
+        matchesQuery(g, parsed.terms) &&
+        (!parsed.termGroups ||
+          parsed.termGroups.length === 0 ||
+          matchesTermGroups(g, parsed.termGroups)),
       queryInvalid: parsed.errors.length > 0,
       selectedIds,
     };
-  }, [enabled, filterMode, queryParse, selectedIds]);
+  }, [enabled, filterMode, libraryFilter, queryParse, selectedIds]);
 
   // `resolveExportFilter` 返回配置表里的常量引用，所以下面这层 useMemo 依赖是稳定的。
   const activeFilter = resolveExportFilter(filter);

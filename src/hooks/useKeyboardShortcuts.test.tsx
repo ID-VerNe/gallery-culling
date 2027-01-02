@@ -1178,3 +1178,38 @@ describe('useKeyboardShortcuts —— Lightroom Classic 预设与切换', () => 
     expect(handlers.onHoldOriginalStart).not.toHaveBeenCalled();
   });
 });
+
+describe('useKeyboardShortcuts —— I / Shift+I / \\（Wave 3 检视叠加层、EXIF 面板与筛选栏）', () => {
+  it.each(['left_hand', 'lightroom_classic'] as const)(
+    '在 %s 方案下 I 循环叠加层、Shift+I 切换 EXIF 面板、\\ 切换筛选栏',
+    (preset) => {
+      const onCycleLoupeOverlay = vi.fn();
+      const onToggleExifInspector = vi.fn();
+      const onToggleFilterBar = vi.fn();
+      renderHook(() =>
+        useKeyboardShortcuts({
+          onPrev: vi.fn(),
+          onNext: vi.fn(),
+          onRate: vi.fn(),
+          onFlag: vi.fn(),
+          onOpenExternal: vi.fn(),
+          onToggleCompare: vi.fn(),
+          onCycleLoupeOverlay,
+          onToggleExifInspector,
+          onToggleFilterBar,
+          shortcutPreset: preset,
+        }),
+      );
+
+      fireEvent.keyDown(document.body, { key: 'i' });
+      expect(onCycleLoupeOverlay).toHaveBeenCalledTimes(1);
+      expect(onToggleExifInspector).not.toHaveBeenCalled();
+
+      fireEvent.keyDown(document.body, { key: 'I', shiftKey: true });
+      expect(onToggleExifInspector).toHaveBeenCalledTimes(1);
+
+      fireEvent.keyDown(document.body, { key: '\\' });
+      expect(onToggleFilterBar).toHaveBeenCalledTimes(1);
+    },
+  );
+});

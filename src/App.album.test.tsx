@@ -214,7 +214,9 @@ describe('App —— 选片集', () => {
 
     // 先切排序为星级（默认降序 5 → 0），并设置筛选为仅已保留 + 宫格搜索
     fireEvent.change(screen.getByLabelText('照片排序方式'), { target: { value: 'rating' } });
-    fireEvent.change(screen.getByLabelText('照片筛选过滤'), { target: { value: 'pick' } });
+    fireEvent.click(screen.getByRole('button', { name: '切换筛选栏' }));
+    const filterBar = screen.getByTestId('library-filter-bar');
+    fireEvent.click(within(filterBar).getByRole('button', { name: /保留 \(Pick\)/ }));
     fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
     fireEvent.change(await screen.findByLabelText('按查询条件筛选照片'), {
       target: { value: 'NO_MATCH' },
@@ -226,7 +228,7 @@ describe('App —— 选片集', () => {
     fireEvent.click(await screen.findByRole('button', { name: '打开选片集' }, LAZY_TIMEOUT));
 
     // 筛选已重置为全部、搜索已清空关闭、结果按星级降序排（A 5★ 在前，B 1★ 在后）
-    await waitFor(() => expect(screen.getByLabelText('照片筛选过滤')).toHaveValue('all'));
+    await waitFor(() => expect(screen.queryByTestId('filter-active-count')).toBeNull());
     expect(screen.queryByLabelText('按查询条件筛选照片')).toBeNull();
     const listbox = await screen.findByRole('listbox');
     const options = await within(listbox).findAllByRole('option');

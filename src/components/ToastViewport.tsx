@@ -39,12 +39,12 @@ const ToastRow: React.FC<{
 }> = ({ toast, onDismiss, exiting = false }) => {
   const style = VARIANT_STYLES[toast.variant];
   return (
-    /* 该行的过渡现在是活的：`opacity-0/100` + `-translate-y-1` 就是它自己的变体
+    /* 该行的过渡现在是活的：`opacity-0/100` + `translate-y-1` 就是它自己的变体
        （PB-11 曾把这里挂着的死 `transition-opacity` 删掉，issue #41 把它复活成
        真正参与退场淡出的属性对）。 */
     <div
       key={toast.id}
-      className={`w-full flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 shadow-2xl backdrop-blur-md transition-[opacity,transform] duration-150 ease-out ${exiting ? 'opacity-0 -translate-y-1 pointer-events-none' : 'opacity-100 translate-y-0 pointer-events-auto'} ${style.wrap}`}
+      className={`w-full flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 shadow-2xl backdrop-blur-md transition-[opacity,transform] duration-150 ease-out ${exiting ? 'opacity-0 translate-y-1 pointer-events-none' : 'opacity-100 translate-y-0 pointer-events-auto'} ${style.wrap}`}
       data-exiting={exiting ? 'true' : undefined}
       // 退场中的条目已从队列移除，读屏不该再把它当新内容播报
       aria-hidden={exiting ? 'true' : undefined}
@@ -153,8 +153,7 @@ export const ToastRegion: React.FC<{
   return (
     <div
       data-testid="toast-region"
-      style={{ top: 'calc(var(--topbar-height, 4.5rem) + 0.5rem)' }}
-      className="fixed right-4 z-[60] flex flex-col items-end gap-2 pointer-events-none w-full max-w-sm"
+      className="fixed bottom-12 left-4 z-[60] flex flex-col items-start gap-2 pointer-events-none w-full max-w-sm"
     >
       {/* 通知区：polite，可自动消失。常驻（空数组时也在 DOM 里）。
           E10：显式 aria-atomic="false" —— 否则隐式 atomic=true，任一通知更新会整区重播。 */}
@@ -162,7 +161,7 @@ export const ToastRegion: React.FC<{
         role="status"
         aria-live="polite"
         aria-atomic="false"
-        className="w-full flex flex-col items-end gap-2"
+        className="w-full flex flex-col items-start gap-2"
       >
         {rows(false)}
       </div>
@@ -171,7 +170,7 @@ export const ToastRegion: React.FC<{
         role="alert"
         aria-live="assertive"
         aria-atomic="false"
-        className="w-full flex flex-col items-end gap-2"
+        className="w-full flex flex-col items-start gap-2"
       >
         {rows(true)}
       </div>

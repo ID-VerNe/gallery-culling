@@ -135,10 +135,10 @@ describe('FR-06 —— chips 与语法叠加', () => {
     mockStartup();
     await scanFive();
 
-    // chips：Pick 有 A/D 两张
-    fireEvent.change(screen.getByRole('combobox', { name: '照片筛选过滤' }), {
-      target: { value: 'pick' },
-    });
+    // chips：打开筛选栏并选 Pick，有 A/D 两张
+    fireEvent.click(screen.getByRole('button', { name: '切换筛选栏' }));
+    const filterBar = screen.getByTestId('library-filter-bar');
+    fireEvent.click(within(filterBar).getByRole('button', { name: /保留 \(Pick\)/ }));
     await waitFor(() => expect(gridCount()).toBe(2));
 
     await waitFor(() => expect(gridCount()).toBe(2));

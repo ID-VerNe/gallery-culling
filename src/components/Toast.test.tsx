@@ -252,7 +252,7 @@ describe('issue #41 —— Toast 退场 presence', () => {
   });
 });
 
-describe('Toast —— 顶部避让、Esc 提示与非模态 Escape 关闭', () => {
+describe('Toast —— 底部避让、Esc 提示与非模态 Escape 关闭', () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -260,11 +260,15 @@ describe('Toast —— 顶部避让、Esc 提示与非模态 Escape 关闭', () 
     vi.useRealTimers();
   });
 
-  it('ToastRegion 避让顶栏高度并为 error/success/info 都展示 aria-hidden 的 Esc 键帽', () => {
+  it('ToastRegion 锚定左下角并避让底栏（不遮挡顶栏与右侧宫格格头），为三类提示展示 aria-hidden 的 Esc 键帽', () => {
     renderToasts();
     const region = screen.getByTestId('toast-region');
-    expect(region.className).toContain('right-4');
-    expect(region.style.top).toBe('calc(var(--topbar-height, 4.5rem) + 0.5rem)');
+    expect(region.className).toContain('fixed');
+    expect(region.className).toContain('bottom-12');
+    expect(region.className).toContain('left-4');
+    expect(region.className).toContain('pointer-events-none');
+    expect(region.className).not.toContain('right-4');
+    expect(region.style.top).toBe('');
 
     act(() => {
       api.error('错误提示');

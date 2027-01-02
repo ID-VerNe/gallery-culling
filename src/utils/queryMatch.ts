@@ -34,9 +34,10 @@ export type QueryField =
   | 'lens'
   | 'aperture'
   | 'shutter'
-  | 'focal';
+  | 'focal'
+  | 'date';
 
-export type QueryOp = '=' | '>=' | '<=' | '>' | '<' | 'contains' | 'glob';
+export type QueryOp = '=' | '>=' | '<=' | '>' | '<' | 'contains' | 'glob' | 'exact';
 
 /**
  * 依赖 EXIF 的字段。
@@ -53,11 +54,30 @@ export const EXIF_FIELDS: ReadonlySet<QueryField> = new Set<QueryField>([
   'aperture',
   'shutter',
   'focal',
+  'date',
 ]);
+
+/** 从 EXIF `dateTime`（如 `"2024:06:15 14:30:00"` 或 `"2024-06-15T14:30:00"`）提取归一化的 `YYYY-MM-DD`。 */
+export function normalizeExifDate(dateTime?: string): string | null {
+  if (!dateTime) return null;
+  const m = /^(\d{4})[:\-/](\d{2})[:\-/](\d{2})/.exec(dateTime.trim());
+  if (!m) return null;
+  return `${m[1]}-${m[2]}-${m[3]}`;
+}
+
+/** 相机显示名称（优先 cameraModel，缺省回落 cameraMake）。 */
+export function cameraDisplayName(g: PhotoGroupInfo): string | null {
+  const model = g.exif?.cameraModel?.trim();
+  if (model) return model;
+  const make = g.exif?.cameraMake?.trim();
+  return make || null;
+}
 
 /** 查询里是否用到了需要 EXIF 的条件。 */
 export function usesExifField(parse: QueryParseResult | undefined): boolean {
-  return (parse?.terms ?? []).some((t) => EXIF_FIELDS.has(t.field));
+  if (!parse) return false;
+  if (parse.terms.some((t) => EXIF_FIELDS.has(t.field))) return true;
+  return (parse.termGroups ?? []).some((grp) => grp.terms.some((t) => EXIF_FIELDS.has(t.field)));
 }
 
 export interface QueryTerm {
@@ -70,9 +90,16 @@ export interface QueryTerm {
   raw: string;
 }
 
+/** 同组内 OR（任一词条命中即通过），不同组之间 AND。 */
+export interface QueryTermGroup {
+  terms: readonly QueryTerm[];
+}
+
 export interface QueryParseResult {
   /** 有效词条；全部满足才通过（AND）。 */
   terms: QueryTerm[];
+  /** 分组 OR 词条（如 `label:red|yellow`）；与 `terms` 同为 AND 关系。 */
+  termGroups?: QueryTermGroup[];
   /** 人类可读的错误，已带示例。非空时 `matchesParsedQuery` 放行全部。 */
   errors: string[];
   /** 值还空着的词条原文（用户正在输入）。 */
@@ -112,6 +139,7 @@ const FIELDS: Record<QueryField, FieldSpec> = {
   aperture: { kind: 'number', example: 'aperture>=2.8' },
   shutter: { kind: 'number', example: 'shutter<=1/500' },
   focal: { kind: 'number', example: 'focal>=85' },
+  date: { kind: 'text', example: 'date:2024-06-15' },
 };
 
 /**
@@ -217,11 +245,68 @@ function cachedGlob(pattern: string): RegExp {
   return re;
 }
 
-/** 解析一条查询串。空串返回空词条（恒真）。 */
+/** 解析一条查询串。空串返回空词条（恒真）。支持字段内 `|` 或逻辑（如 `label:red|yellow`）。 */
 export function parseQuery(input: string): QueryParseResult {
   const terms: QueryTerm[] = [];
+  const termGroups: QueryTermGroup[] = [];
   const errors: string[] = [];
   const pending: string[] = [];
+
+  const parseSingleFieldValue = (
+    field: QueryField,
+    spec: FieldSpec,
+    opToken: string,
+    valStr: string,
+    negated: boolean,
+    raw: string,
+  ): QueryTerm | null => {
+    if (spec.kind === 'bool') {
+      const v = valStr.toLowerCase();
+      const asTrue = BOOL_VALUES.get(v);
+      if (asTrue === undefined) {
+        errors.push(`「${field}」只接受 yes / no（或直接写 ${field} / -${field}）。`);
+        return null;
+      }
+      return {
+        field,
+        op: '=',
+        value: true,
+        negated: asTrue ? negated : !negated,
+        raw,
+      };
+    }
+
+    if (spec.kind === 'number') {
+      const n = parseFieldNumber(field, valStr);
+      if (n === null) {
+        errors.push(`「${field}」需要一个数字，例如 ${spec.example}。`);
+        return null;
+      }
+      return {
+        field,
+        op: opToken === ':' || opToken === '=' ? '=' : (opToken as QueryOp),
+        value: n,
+        negated,
+        raw,
+      };
+    }
+
+    const value =
+      field === 'date'
+        ? valStr.toLowerCase().split(':').join('-').split('/').join('-')
+        : valStr.toLowerCase();
+    if (spec.kind === 'enum') {
+      if (spec.values && !spec.values.includes(value)) {
+        errors.push(`「${field}」只接受 ${spec.values.join(' / ')}。`);
+        return null;
+      }
+      return { field, op: '=', value, negated, raw };
+    }
+    if (field === 'name') {
+      return { field, op: 'glob', value, negated, raw };
+    }
+    return { field, op: 'contains', value, negated, raw };
+  };
 
   const tokens = input.trim().split(/\s+/).filter(Boolean);
   for (const raw of tokens) {
@@ -283,67 +368,39 @@ export function parseQuery(input: string): QueryParseResult {
       continue;
     }
 
-    if (spec.kind === 'bool') {
-      // `retouched:yes` / `retouched:no` 也要能用：issue #200 里就是这么写的，
-      // 用户照着试是最自然的路径。`no` 等价于给整条词条取反，
-      // 与 `-` 前缀叠加时按异或处理（`-retouched:no` = 修过）。
-      // 布尔字段没有大小关系，比较符一律按「等于」处理：`retouched>=yes` 与
-      // `retouched:yes` 等价。不为它单独报错，是因为语法错误的代价是整屏放行
-      // （见文件头原则 2），用户会以为筛选失效。
-      const v = rawValue.toLowerCase();
-      const asTrue = BOOL_VALUES.get(v);
-      if (asTrue === undefined) {
-        errors.push(`「${field}」只接受 yes / no（或直接写 ${field} / -${field}）。`);
+    // 支持同字段 `|` 或逻辑（如 `label:red|yellow`、`lens:85mm|35mm`）。
+    if (rawValue.includes('|')) {
+      const parts = rawValue
+        .split('|')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (parts.length === 0) {
+        pending.push(raw);
         continue;
       }
-      terms.push({
-        field,
-        op: '=',
-        value: true,
-        negated: asTrue ? negated : !negated,
-        raw,
-      });
+      const groupTerms: QueryTerm[] = [];
+      for (const part of parts) {
+        const parsed = parseSingleFieldValue(field, spec, opToken, part, negated, raw);
+        if (parsed) groupTerms.push(parsed);
+      }
+      if (groupTerms.length === 1) {
+        terms.push(groupTerms[0]);
+      } else if (groupTerms.length > 1) {
+        if (negated) {
+          // 德摩根律：`-label:red|yellow` 等价于 `-label:red AND -label:yellow`
+          terms.push(...groupTerms);
+        } else {
+          termGroups.push({ terms: groupTerms });
+        }
+      }
       continue;
     }
 
-    if (spec.kind === 'number') {
-      const n = parseFieldNumber(field, rawValue);
-      if (n === null) {
-        errors.push(`「${field}」需要一个数字，例如 ${spec.example}。`);
-        continue;
-      }
-      terms.push({
-        field,
-        op: opToken === ':' || opToken === '=' ? '=' : (opToken as QueryOp),
-        value: n,
-        negated,
-        raw,
-      });
-      continue;
-    }
-
-    // 文本与枚举：值一律小写归一。
-    const value = rawValue.toLowerCase();
-    if (spec.kind === 'enum') {
-      if (spec.values && !spec.values.includes(value)) {
-        errors.push(`「${field}」只接受 ${spec.values.join(' / ')}。`);
-        continue;
-      }
-      // 枚举是「等于」，不是「包含」：`flag:pick` 若用 contains 求值，
-      // 未来出现 `picked` 这类取值时会误命中。
-      terms.push({ field, op: '=', value, negated, raw });
-      continue;
-    }
-    if (field === 'name') {
-      // `name:` 一律走 glob（无通配符时等价于精确相等），与裸词的「子串」
-      // 语义分开：写 `name:DSC0` 的用户是在指定完整文件名。
-      terms.push({ field, op: 'glob', value, negated, raw });
-      continue;
-    }
-    terms.push({ field, op: 'contains', value, negated, raw });
+    const parsed = parseSingleFieldValue(field, spec, opToken, rawValue, negated, raw);
+    if (parsed) terms.push(parsed);
   }
 
-  return { terms, errors, pending };
+  return termGroups.length > 0 ? { terms, termGroups, errors, pending } : { terms, errors, pending };
 }
 
 /** 父目录：兼容 `/` 与 `\` 两种分隔符。 */
@@ -357,7 +414,9 @@ interface CachedQueryFields {
   labelLower?: string;
   cameraMakeLower?: string;
   cameraModelLower?: string;
+  cameraDisplayLower?: string;
   lensModelLower?: string;
+  dateNormalized?: string | null;
   extJpgLower?: string;
   extRawLower?: string;
   extEditedLower?: string;
@@ -528,6 +587,12 @@ function evalTerm(g: PhotoGroupInfo, term: QueryTerm): boolean {
     case 'camera': {
       const want = term.value as string;
       const cached = getCachedFields(g);
+      if (term.op === 'exact') {
+        if (cached.cameraDisplayLower === undefined) {
+          cached.cameraDisplayLower = (cameraDisplayName(g) || '').toLowerCase();
+        }
+        return cached.cameraDisplayLower === want;
+      }
       if (cached.cameraMakeLower === undefined) {
         cached.cameraMakeLower = (g.exif?.cameraMake || '').toLowerCase();
       }
@@ -544,7 +609,21 @@ function evalTerm(g: PhotoGroupInfo, term: QueryTerm): boolean {
       if (cached.lensModelLower === undefined) {
         cached.lensModelLower = (g.exif?.lensModel || '').toLowerCase();
       }
-      return cached.lensModelLower.includes(want);
+      return term.op === 'exact'
+        ? cached.lensModelLower === want
+        : cached.lensModelLower.includes(want);
+    }
+
+    case 'date': {
+      const want = term.value as string;
+      const cached = getCachedFields(g);
+      if (cached.dateNormalized === undefined) {
+        cached.dateNormalized = normalizeExifDate(g.exif?.dateTime);
+      }
+      if (!cached.dateNormalized) return false;
+      return term.op === 'exact'
+        ? cached.dateNormalized === want
+        : cached.dateNormalized.includes(want);
     }
 
     default:
@@ -567,6 +646,28 @@ export function matchesQuery(g: PhotoGroupInfo, terms: readonly QueryTerm[]): bo
 }
 
 /**
+ * 分组匹配：组内 OR（任一词条命中即满足），组间 AND（所有非空组必须同时满足）。
+ * 供视觉筛选栏与文本 `|` 或语法共用同一求值引擎。
+ */
+export function matchesTermGroups(
+  g: PhotoGroupInfo,
+  groups: readonly QueryTermGroup[],
+): boolean {
+  for (const grp of groups) {
+    if (grp.terms.length === 0) continue;
+    let groupHit = false;
+    for (const term of grp.terms) {
+      if (evalTerm(g, term) !== term.negated) {
+        groupHit = true;
+        break;
+      }
+    }
+    if (!groupHit) return false;
+  }
+  return true;
+}
+
+/**
  * 带错误处理的入口：解析出错时**放行全部**。
  *
  * 这是刻意的产品决策 —— 语法错误是提示，不是拒绝。否则用户少打一个字符，
@@ -574,5 +675,9 @@ export function matchesQuery(g: PhotoGroupInfo, terms: readonly QueryTerm[]): bo
  */
 export function matchesParsedQuery(g: PhotoGroupInfo, parsed: QueryParseResult): boolean {
   if (parsed.errors.length > 0) return true;
-  return matchesQuery(g, parsed.terms);
+  if (!matchesQuery(g, parsed.terms)) return false;
+  if (parsed.termGroups && parsed.termGroups.length > 0) {
+    return matchesTermGroups(g, parsed.termGroups);
+  }
+  return true;
 }

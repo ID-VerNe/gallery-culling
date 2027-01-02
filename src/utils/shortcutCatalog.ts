@@ -123,6 +123,9 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       },
       { id: 'hold-original', keys: 'V（按住）', label: '临时查看原片', barLabel: '看原片' },
       { id: 'clipping-overlay', keys: 'J', label: '切换高光 / 暗部溢出警告叠加层' },
+      { id: 'loupe-overlay', keys: 'I', label: '循环切换信息浮层（精简 / 详细 / 隐藏）' },
+      { id: 'exif-inspector', keys: 'Shift + I', label: '打开 / 关闭右侧 EXIF 信息面板' },
+      { id: 'filter-bar', keys: '\\', label: '显示 / 隐藏顶部筛选栏' },
       { id: 'focus-peaking', keys: 'K', label: '切换实时峰值对焦叠加层', barLabel: '峰值对焦' },
       {
         id: 'pair-source',
@@ -140,7 +143,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
         label: '顺时针旋转 90°（非破坏性写入 XMP 方向，支持多选与撤销）',
       },
       { id: 'help', keys: 'F1', label: '打开 / 关闭快捷键帮助' },
-      { id: 'escape', keys: 'Esc', label: '关闭弹窗 / 调色面板，或清空宫格搜索' },
+      { id: 'escape', keys: 'Esc', label: '关闭弹窗 / 调色或信息面板，或清空宫格搜索' },
     ],
   },
   {
@@ -177,6 +180,7 @@ export const SEARCH_SYNTAX_GROUP: ShortcutGroup = {
     { id: 'filter-focal', keys: 'focal>=85', label: '焦距（mm）' },
     { id: 'filter-camera', keys: 'camera:sony', label: '机身（厂商或型号包含）' },
     { id: 'filter-lens', keys: 'lens:85mm', label: '镜头型号包含' },
+    { id: 'filter-date', keys: 'date:2024-06-15', label: '拍摄日期（支持前缀与 | 或匹配）' },
     { id: 'filter-negate', keys: '-flag:reject', label: '任意条件前加 - 取反' },
     { id: 'filter-flag-short', keys: 'picked / rejected / unflagged', label: '旗标简写' },
   ],

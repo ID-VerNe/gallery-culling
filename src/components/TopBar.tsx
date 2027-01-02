@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React from 'react';
 import { SourceRow, type SourceRowProps } from './SourceRow';
 import { ToolbarRow, type ToolbarRowProps } from './ToolbarRow';
 
@@ -39,9 +39,10 @@ export const TopBar: React.FC<TopBarProps> = ({
   scanBlockedReason,
 
   // Row 2 — ToolbarRow
-  filterMode,
-  onFilterChange,
-  filterCounts,
+  filterBarOpen,
+  onToggleFilterBar,
+  activeFilterCount,
+  onResetFilters,
   sortOrder,
   sortDirection,
   onSortChange,
@@ -62,6 +63,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleTonalAdjuster,
   tonalPanelVisible,
   tonalToggleDisabled,
+  onToggleExifInspector,
+  exifPanelVisible,
+  exifToggleDisabled,
   onOpenLuminar,
   isLuminarRunning,
   onRefreshXmp,
@@ -73,39 +77,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onImportLrcat,
   rejectedCount,
   onOpenTrashModal,
-}) => {
-  const headerRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    const el = headerRef.current;
-    if (!el) return;
-
-    const syncHeight = () => {
-      const height = Math.round(el.getBoundingClientRect().height);
-      if (height > 0) {
-        document.documentElement.style.setProperty('--topbar-height', `${height}px`);
-      }
-    };
-
-    syncHeight();
-
-    if (typeof ResizeObserver === 'undefined') {
-      return () => {
-        document.documentElement.style.removeProperty('--topbar-height');
-      };
-    }
-
-    const observer = new ResizeObserver(syncHeight);
-    observer.observe(el);
-    return () => {
-      observer.disconnect();
-      document.documentElement.style.removeProperty('--topbar-height');
-    };
-  }, []);
-
-  return (
+}) => (
   <header
-    ref={headerRef}
     aria-label="Gallery Culling 应用工具栏"
     className="relative z-30 bg-background-base/80 backdrop-blur-md border-b border-border-default flex flex-col gap-1 px-3 py-1.5 shrink-0 text-xs"
   >
@@ -145,9 +118,10 @@ export const TopBar: React.FC<TopBarProps> = ({
         Wraps instead of clipping when the window is narrow.
         ----------------------------------------------------------- */}
     <ToolbarRow
-      filterMode={filterMode}
-      onFilterChange={onFilterChange}
-      filterCounts={filterCounts}
+      filterBarOpen={filterBarOpen}
+      onToggleFilterBar={onToggleFilterBar}
+      activeFilterCount={activeFilterCount}
+      onResetFilters={onResetFilters}
       sortOrder={sortOrder}
       sortDirection={sortDirection}
       onSortChange={onSortChange}
@@ -168,6 +142,9 @@ export const TopBar: React.FC<TopBarProps> = ({
       onToggleTonalAdjuster={onToggleTonalAdjuster}
       tonalPanelVisible={tonalPanelVisible}
       tonalToggleDisabled={tonalToggleDisabled}
+      onToggleExifInspector={onToggleExifInspector}
+      exifPanelVisible={exifPanelVisible}
+      exifToggleDisabled={exifToggleDisabled}
       onOpenLuminar={onOpenLuminar}
       isLuminarRunning={isLuminarRunning}
       onRefreshXmp={onRefreshXmp}
@@ -181,5 +158,4 @@ export const TopBar: React.FC<TopBarProps> = ({
       onOpenTrashModal={onOpenTrashModal}
     />
   </header>
-  );
-};
+);

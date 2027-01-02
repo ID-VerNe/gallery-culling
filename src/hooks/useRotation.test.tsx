@@ -132,8 +132,6 @@ describe('Non-destructive rotation & Trash Rejected UI wiring', () => {
     const onOpenTrashModal = vi.fn();
     const { rerender } = render(
       <ToolbarRow
-        filterMode="all"
-        onFilterChange={vi.fn()}
         sortOrder="time_filename"
         onSortChange={vi.fn()}
         viewMode="single"
@@ -150,8 +148,6 @@ describe('Non-destructive rotation & Trash Rejected UI wiring', () => {
 
     rerender(
       <ToolbarRow
-        filterMode="all"
-        onFilterChange={vi.fn()}
         sortOrder="time_filename"
         onSortChange={vi.fn()}
         viewMode="single"
