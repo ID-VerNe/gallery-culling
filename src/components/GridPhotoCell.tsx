@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Star, Check, X, Pin, Target, Wand2 } from 'lucide-react';
 import { PhotoGroupInfo } from '../types';
 import { LABEL_DOT_CLASS, LABEL_NAMES, isColorLabel } from '../utils/labels';
+import { effectiveOrientation, relativeOrientationTransform } from '../utils/orientation';
 import { GRID_THUMB_WIDTH, type ThumbnailLoader } from './thumbnailLoader';
 
 /** Stable, valid HTML id for a grid option, derived from the group id. */
@@ -58,6 +59,12 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = React.memo(({
   // 之前用 null 同时表示"加载中"和"失败"，两条路都失败时格子会永远显示加载中。
   const [thumbSrc, setThumbSrc] = useState<string | null | undefined>(null);
   const [retryToken, setRetryToken] = useState(0);
+  // 后端缩略图生成时会把加载时刻的生效方向烘焙进 JPEG；记录加载时的方向，
+  // 会话内继续旋转只施加相对差值，重新扫描加载新缩略图后差值归零，绝不二次旋转。
+  const currentOrientation = effectiveOrientation(group);
+  const [loadedOrientation, setLoadedOrientation] = useState<number>(currentOrientation);
+  const currentOrientationRef = React.useRef(currentOrientation);
+  currentOrientationRef.current = currentOrientation;
   // PB-3：按下即时反馈。原实现只有 onMouseDown preventDefault + onClick 选中，
   // 按住期间零响应（用户感知「点了没反应」）。onPointerDown 立即加 pressed 态，
   // pointerUp/Leave 复位 —— 选中态仍在 onClick 落定，避免与点击解耦。
@@ -72,6 +79,7 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = React.memo(({
       return;
     }
     setThumbSrc(null);
+    const requestOrientation = currentOrientationRef.current;
 
     const controller = new AbortController();
 
@@ -83,7 +91,10 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = React.memo(({
     loader
       .thumbnail(targetPath, GRID_THUMB_WIDTH, controller.signal)
       .then((url) => {
-        if (active) setThumbSrc(url);
+        if (active) {
+          setLoadedOrientation(requestOrientation);
+          setThumbSrc(url);
+        }
       })
       .catch(() => {
         if (active) setThumbSrc(undefined);
@@ -94,6 +105,8 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = React.memo(({
       controller.abort();
     };
   }, [targetPath, loader, retryToken]);
+
+  const orientationTransform = relativeOrientationTransform(loadedOrientation, currentOrientation);
 
   const flagBorder =
     group.flag === 'pick'
@@ -166,7 +179,12 @@ export const GridPhotoCell: React.FC<GridPhotoCellProps> = React.memo(({
             alt=""
             width={columns === 3 ? 128 : 88}
             height={columns === 3 ? 128 : 88}
-            style={{ imageOrientation: 'from-image' }}
+            style={{
+              imageOrientation: 'from-image',
+              ...(orientationTransform.cssTransform
+                ? { transform: orientationTransform.cssTransform }
+                : {}),
+            }}
             className="w-full h-full object-contain pointer-events-none"
             loading="lazy"
             onError={() => {

@@ -106,6 +106,10 @@ interface KeyboardShortcutsProps {
    * issue #61 删除了 `Ctrl+Y`：`Y` 在键盘右半区，不属于左手可达入口。
    */
   onRedo?: () => void;
+  /** 逆时针旋转 90°，绑定 `Ctrl/Cmd+[`（支持单张与多选）。 */
+  onRotateCcw?: () => void;
+  /** 顺时针旋转 90°，绑定 `Ctrl/Cmd+]`（支持单张与多选）。 */
+  onRotateCw?: () => void;
   /** 快捷键方案预设；缺省 `'left_hand'`，仅 `'lightroom_classic'` 启用 Lightroom 键位。 */
   shortcutPreset?: ShortcutPreset;
 }
@@ -245,6 +249,33 @@ export function useKeyboardShortcuts(props: KeyboardShortcutsProps) {
         if (p.onOpenExport) {
           e.preventDefault();
           p.onOpenExport();
+        }
+        return;
+      }
+
+      // 5.7 非破坏性 90° 旋转：Ctrl/Cmd+[（逆时针）与 Ctrl/Cmd+]（顺时针），两套预设共用。
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        (e.key === '[' || e.code === 'BracketLeft')
+      ) {
+        if (p.onRotateCcw) {
+          e.preventDefault();
+          p.onRotateCcw();
+        }
+        return;
+      }
+
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        (e.key === ']' || e.code === 'BracketRight')
+      ) {
+        if (p.onRotateCw) {
+          e.preventDefault();
+          p.onRotateCw();
         }
         return;
       }

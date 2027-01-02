@@ -19,6 +19,8 @@ import {
   Lock,
   Pin,
   Redo2,
+  RotateCcw,
+  RotateCw,
   Search,
   Sliders,
   Star,
@@ -153,6 +155,10 @@ interface BottomBarProps {
   showHighlightClipping?: boolean;
   /** 是否开启暗部溢出警告叠加层（J 快捷键持久化状态指示，不依赖调色面板打开）。 */
   showShadowClipping?: boolean;
+  /** 逆时针旋转 90°（支持单张与多选）。 */
+  onRotateCcw?: () => void;
+  /** 顺时针旋转 90°（支持单张与多选）。 */
+  onRotateCw?: () => void;
 }
 
 /**
@@ -198,6 +204,8 @@ export const BottomBar: React.FC<BottomBarProps> = ({
   shortcutPreset = DEFAULT_SHORTCUT_PRESET,
   showHighlightClipping = false,
   showShadowClipping = false,
+  onRotateCcw,
+  onRotateCw,
 }) => {
   const helpKeys = findShortcut('help', shortcutPreset)?.keys ?? 'F1';
   const lensMetaKeys = findShortcut('lens-meta', shortcutPreset)?.keys ?? 'G';
@@ -339,6 +347,51 @@ export const BottomBar: React.FC<BottomBarProps> = ({
           <HardDrive className="w-3.5 h-3.5 text-white/50" aria-hidden="true" />
           <span>{counterText}</span>
         </div>
+
+        {currentGroup && (onRotateCcw || onRotateCw) && (
+          <div className="flex items-center gap-0.5 shrink-0" role="group" aria-label="旋转照片">
+            {onRotateCcw && (
+              <button
+                type="button"
+                onClick={onRotateCcw}
+                className={STATUS_ICON_BUTTON}
+                title={
+                  selectedCount > 1
+                    ? `逆时针旋转 90°（当前多选 ${selectedCount} 张，Ctrl/⌘ + [）`
+                    : '逆时针旋转 90°（Ctrl/⌘ + [）'
+                }
+                aria-label={
+                  selectedCount > 1
+                    ? `逆时针旋转 90°（${selectedCount} 张）`
+                    : '逆时针旋转 90°'
+                }
+                aria-keyshortcuts="Control+BracketLeft"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+            {onRotateCw && (
+              <button
+                type="button"
+                onClick={onRotateCw}
+                className={STATUS_ICON_BUTTON}
+                title={
+                  selectedCount > 1
+                    ? `顺时针旋转 90°（当前多选 ${selectedCount} 张，Ctrl/⌘ + ]）`
+                    : '顺时针旋转 90°（Ctrl/⌘ + ]）'
+                }
+                aria-label={
+                  selectedCount > 1
+                    ? `顺时针旋转 90°（${selectedCount} 张）`
+                    : '顺时针旋转 90°'
+                }
+                aria-keyshortcuts="Control+BracketRight"
+              >
+                <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
 
         {currentGroup && onOpenMetadataModal && (
           <button

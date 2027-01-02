@@ -127,6 +127,16 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
         keys: 'Shift + R',
         label: '切换配对照片图像源（JPG / RAW，裸 R 是清除星级与标记）',
       },
+      {
+        id: 'rotate-ccw',
+        keys: 'Ctrl/⌘ + [',
+        label: '逆时针旋转 90°（非破坏性写入 XMP 方向，支持多选与撤销）',
+      },
+      {
+        id: 'rotate-cw',
+        keys: 'Ctrl/⌘ + ]',
+        label: '顺时针旋转 90°（非破坏性写入 XMP 方向，支持多选与撤销）',
+      },
       { id: 'help', keys: 'F1', label: '打开 / 关闭快捷键帮助' },
       { id: 'escape', keys: 'Esc', label: '关闭弹窗 / 调色面板，或清空宫格搜索' },
     ],

@@ -225,14 +225,15 @@ pub(super) fn cache_path_for(
 
 /* ------------------------------ 进程内间接索引 ------------------------------ */
 
-/// 间接索引键：(规范化路径, mtime 纳秒, 宽度)。**刻意不含 orientation** —— 缓存文件名
-/// 里仍带 orientation（旋转后会重存，不能从键里去掉），但在文件内容不变（mtime 不变）
-/// 时 orientation 是常量，所以用这个轻量键先查一次即可直接拿到上次算好的缓存路径。
+/// 间接索引键：(规范化路径, mtime 纳秒, 宽度, XMP 方向覆写)。
+/// `orientation` 取自 XMP `tiff:Orientation`（1..=8，无覆写时为 0）：
+/// 未旋转时索引命中仍跳过 EXIF 解析；旋转写入 XMP 后立即换键，绝不命中陈旧缓存。
 #[derive(PartialEq, Eq, Hash, Clone, Debug)]
 pub(super) struct ThumbIndexKey {
     pub(super) path: PathBuf,
     pub(super) mtime: u128,
     pub(super) width: u32,
+    pub(super) orientation: u32,
 }
 
 /// 进程内索引：`ThumbIndexKey -> 缓存文件路径`。

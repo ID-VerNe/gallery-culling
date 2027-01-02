@@ -65,6 +65,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   albumCount,
   onExitAlbum,
   onImportLrcat,
+  rejectedCount,
+  onOpenTrashModal,
 }) => {
   const headerRef = useRef<HTMLElement | null>(null);
 
@@ -163,6 +165,8 @@ export const TopBar: React.FC<TopBarProps> = ({
       albumCount={albumCount}
       onExitAlbum={onExitAlbum}
       onImportLrcat={onImportLrcat}
+      rejectedCount={rejectedCount}
+      onOpenTrashModal={onOpenTrashModal}
     />
   </header>
   );

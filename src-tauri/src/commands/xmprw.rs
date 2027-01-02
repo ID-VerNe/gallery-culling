@@ -425,6 +425,48 @@ pub async fn batch_update_metadata_cmd(
     .await
 }
 
+/// 单张照片的方向写入请求。
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrientationUpdateItem {
+    pub file_path: String,
+    pub orientation: u32,
+}
+
+/// 批量/单张写入 `tiff:Orientation` 的结构化结果。
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetOrientationResult {
+    pub succeeded: Vec<String>,
+    pub failed: Vec<MetadataFailure>,
+}
+
+fn set_photo_orientation_impl(items: Vec<OrientationUpdateItem>) -> SetOrientationResult {
+    let mut result = SetOrientationResult::default();
+    for item in items {
+        let path = Path::new(&item.file_path);
+        match xmp::write_orientation(path, item.orientation) {
+            Ok(_) => result.succeeded.push(item.file_path),
+            Err(reason) => result.failed.push(MetadataFailure {
+                path: item.file_path,
+                reason,
+            }),
+        }
+    }
+    result
+}
+
+/// 将一张或多张照片的非破坏性方向（`tiff:Orientation`，1..=8）写入 XMP 侧边栏。
+#[tauri::command]
+pub async fn set_photo_orientation_cmd(
+    items: Vec<OrientationUpdateItem>,
+) -> Result<SetOrientationResult, String> {
+    blocking("写入照片方向失败", move || {
+        Ok::<_, String>(set_photo_orientation_impl(items))
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1146,6 +1188,47 @@ mod tests {
         assert_eq!(loaded.len(), 500);
         assert_eq!(loaded[&all_sidecars[0]].rating, 4);
         assert_eq!(loaded[&all_sidecars[0]].label, "Blue");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_photo_orientation_writes_multiple_and_reports_invalid() {
+        let dir = temp_dir("set_ori");
+        let p1 = dir.join("DSC_0001.ARW");
+        let p2 = dir.join("DSC_0002.JPG");
+        let p3 = dir.join("DSC_0003.ARW");
+
+        let res = set_photo_orientation_impl(vec![
+            OrientationUpdateItem {
+                file_path: p1.to_string_lossy().to_string(),
+                orientation: 6,
+            },
+            OrientationUpdateItem {
+                file_path: p2.to_string_lossy().to_string(),
+                orientation: 8,
+            },
+            OrientationUpdateItem {
+                file_path: p3.to_string_lossy().to_string(),
+                orientation: 9,
+            },
+        ]);
+
+        assert_eq!(res.succeeded.len(), 2);
+        assert_eq!(res.failed.len(), 1);
+        assert_eq!(res.failed[0].path, p3.to_string_lossy());
+        assert_eq!(
+            crate::xmp::read_xmp_full(&crate::xmp::get_xmp_path(&p1))
+                .unwrap()
+                .orientation,
+            Some(6)
+        );
+        assert_eq!(
+            crate::xmp::read_xmp_full(&crate::xmp::get_xmp_path(&p2))
+                .unwrap()
+                .orientation,
+            Some(8)
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

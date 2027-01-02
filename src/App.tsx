@@ -23,6 +23,9 @@ const TonalAdjuster = lazy(() =>
 const BatchExportModal = lazy(() =>
   import('./components/BatchExportModal').then((m) => ({ default: m.BatchExportModal })),
 );
+const TrashRejectedModal = lazy(() =>
+  import('./components/TrashRejectedModal').then((m) => ({ default: m.TrashRejectedModal })),
+);
 const SettingsModal = lazy(() =>
   import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })),
 );
@@ -102,6 +105,7 @@ import {
   SortDirection,
   SortOrder,
   ToneAdjustments,
+  TrashOutcome,
 } from './types';
 import { DEFAULT_TONE } from './utils/autoTone';
 import { isToneAutoSaveEnabled } from './utils/toneAutoSave';
@@ -281,6 +285,7 @@ function AppShell() {
     pushCommand,
     retrySync: handleRetrySync,
     clearRatingFlag: handleClearRatingFlag,
+    rotatePhotos,
     undo: handleUndo,
     redo: handleRedo,
     pendingConflict,
@@ -288,6 +293,89 @@ function AppShell() {
     dismissConflict,
     clearCullUndo,
   } = rating;
+
+  const [isTrashModalOpen, setIsTrashModalOpen] = useState(false);
+  const [isTrashRunning, setIsTrashRunning] = useState(false);
+  useActivity('trash', isTrashRunning);
+
+  /** 废片移入回收站后，仅把后端确认移走的 trashedPaths 从当前集合中移除或降级，并清空撤销栈。 */
+  const handlePhotosTrashed = useCallback(
+    (outcome: TrashOutcome) => {
+      if (outcome.trashedPaths.length === 0) return;
+      const trashedSet = new Set(outcome.trashedPaths);
+
+      const removedIds = new Set<string>();
+      setGroups((prev) => {
+        const next: PhotoGroupInfo[] = [];
+        for (const g of prev) {
+          const rawRemoved = !!g.raw && trashedSet.has(g.raw.path);
+          const jpgRemoved = !!g.jpg && trashedSet.has(g.jpg.path);
+          if (!rawRemoved && !jpgRemoved) {
+            next.push(g);
+            continue;
+          }
+          const nextRaw = rawRemoved ? undefined : g.raw;
+          const nextJpg = jpgRemoved ? undefined : g.jpg;
+          if (!nextRaw && !nextJpg) {
+            removedIds.add(g.id);
+            continue;
+          }
+          next.push({
+            ...g,
+            raw: nextRaw,
+            jpg: nextJpg,
+            status: nextRaw && nextJpg ? 'COMPLETE' : nextRaw ? 'RAW_ONLY' : 'JPG_ONLY',
+            hasXmp: nextRaw ? g.hasXmp : false,
+            hasAcr: nextJpg ? g.hasAcr : false,
+          });
+        }
+        return next;
+      });
+
+      // 同步基于当前 groups 计算被完全移走的 ID，避免批处理延迟 updater
+      for (const g of groups) {
+        const rawRemoved = !!g.raw && trashedSet.has(g.raw.path);
+        const jpgRemoved = !!g.jpg && trashedSet.has(g.jpg.path);
+        if (!rawRemoved && !jpgRemoved) continue;
+        const nextRaw = rawRemoved ? undefined : g.raw;
+        const nextJpg = jpgRemoved ? undefined : g.jpg;
+        if (!nextRaw && !nextJpg) removedIds.add(g.id);
+      }
+
+      if (removedIds.size > 0) {
+        setSelectedIds((prev) => {
+          let changed = false;
+          const next = new Set<string>();
+          for (const id of prev) {
+            if (removedIds.has(id)) changed = true;
+            else next.add(id);
+          }
+          return changed ? next : prev;
+        });
+        setPinnedId((prev) => (prev && removedIds.has(prev) ? null : prev));
+      }
+
+      clearCullUndo();
+    },
+    [groups, setGroups, setSelectedIds, clearCullUndo],
+  );
+
+  /** 非破坏性 90° 旋转：多选时旋转所有可见选中照片，否则旋转当前照片。 */
+  const handleRotate = useCallback(
+    (direction: 'cw' | 'ccw') => {
+      const targets =
+        visibleSelectedIds.size > 1
+          ? visibleGroups.filter((g) => visibleSelectedIds.has(g.id))
+          : currentGroup
+            ? [currentGroup]
+            : [];
+      if (targets.length === 0) return;
+      void rotatePhotos(direction, targets);
+    },
+    [visibleSelectedIds, visibleGroups, currentGroup, rotatePhotos],
+  );
+  const handleRotateCcw = useCallback(() => handleRotate('ccw'), [handleRotate]);
+  const handleRotateCw = useCallback(() => handleRotate('cw'), [handleRotate]);
 
   /** 批量导出「原片移动」提交成功后，从当前网格集合中移除已移走的文件/照片组并清空失效撤销栈。 */
   const handleFilesMoved = useCallback(
@@ -1155,6 +1243,8 @@ function AppShell() {
     onOpenExport: () => setIsExportOpen(true),
     onUndo: () => void handleUndo(),
     onRedo: () => void handleRedo(),
+    onRotateCcw: handleRotateCcw,
+    onRotateCw: handleRotateCw,
     shortcutPreset,
   });
 
@@ -1200,6 +1290,7 @@ function AppShell() {
   }, [groups, queryParse]);
 
   const exportMounted = useHasOpened(isExportOpen);
+  const trashModalMounted = useHasOpened(isTrashModalOpen);
   const settingsMounted = useHasOpened(isSettingsOpen);
   const metadataMounted = useHasOpened(isMetadataOpen);
   const albumMounted = useHasOpened(isAlbumOpen);
@@ -1267,6 +1358,8 @@ function AppShell() {
         albumCount={album.path ? groups.length : undefined}
         onExitAlbum={album.path ? handleExitAlbum : undefined}
         onImportLrcat={() => setIsLrcatOpen(true)}
+        rejectedCount={filterCounts.reject}
+        onOpenTrashModal={() => setIsTrashModalOpen(true)}
       />
 
       {/* 引擎下载状态（issue #75）：进度/失败常驻在顶栏下方，不阻塞任何操作 */}
@@ -1531,6 +1624,8 @@ function AppShell() {
         shortcutPreset={shortcutPreset}
         showHighlightClipping={showHighlightClipping}
         showShadowClipping={showShadowClipping}
+        onRotateCcw={handleRotateCcw}
+        onRotateCw={handleRotateCw}
       />
 
       {/* Shared Photo Context Menu */}
@@ -1625,6 +1720,20 @@ function AppShell() {
             queryParse={queryParse}
             selectedIds={visibleSelectedIds}
             onFilesMoved={handleFilesMoved}
+          />
+        </Suspense>
+      )}
+
+      {/* Trash Rejected Photos Modal */}
+      {trashModalMounted && (
+        <Suspense fallback={null}>
+          <TrashRejectedModal
+            isOpen={isTrashModalOpen}
+            onClose={() => setIsTrashModalOpen(false)}
+            groups={groups}
+            onTrashed={handlePhotosTrashed}
+            blockedReason={isTrashRunning ? null : mutex.blockReason('trash')}
+            onRunningChange={setIsTrashRunning}
           />
         </Suspense>
       )}

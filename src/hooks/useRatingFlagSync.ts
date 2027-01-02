@@ -9,9 +9,16 @@ import {
   summarizeFlag,
   summarizeLabel,
   summarizeRating,
+  summarizeRotate,
   type CullCommand,
+  type CullItem,
   type MetaState,
 } from '../utils/cullCommand';
+import {
+  effectiveOrientation,
+  rotateOrientation,
+  type RotateDirection,
+} from '../utils/orientation';
 import { normalizeCullState, transitionCullState } from '../utils/cullTransition';
 import type { BatchAction } from './useBatchOps';
 import type { ColorLabel, CullFlag, PhotoGroupInfo } from '../types';
@@ -368,6 +375,75 @@ export function useRatingFlagSync(opts: {
   ]);
 
   /**
+   * 非破坏性 90° 旋转（支持单张或多选批量）：乐观更新 `orientation`，压入撤销栈，
+   * 后台批量写入 XMP `tiff:Orientation`（1..=8）。
+   */
+  const rotatePhotos = useCallback(
+    async (direction: RotateDirection, targets: PhotoGroupInfo[]) => {
+      const validTargets = targets
+        .map((g) => ({ group: g, path: groupPath(g) }))
+        .filter((x): x is { group: PhotoGroupInfo; path: string } => Boolean(x.path));
+      if (validTargets.length === 0) return;
+
+      const items: CullItem[] = [];
+      const payload: { filePath: string; orientation: number }[] = [];
+      const pathToId = new Map<string, string>();
+
+      for (const { group, path } of validTargets) {
+        const beforeOrientation = effectiveOrientation(group);
+        const afterOrientation = rotateOrientation(beforeOrientation, direction);
+        const baseMeta: MetaState = {
+          rating: group.rating,
+          flag: group.flag,
+          label: group.label,
+        };
+        items.push({
+          id: group.id,
+          path,
+          jpgPath: group.jpg?.path,
+          before: { ...baseMeta, orientation: beforeOrientation },
+          after: { ...baseMeta, orientation: afterOrientation },
+        });
+        payload.push({ filePath: path, orientation: afterOrientation });
+        pathToId.set(path, group.id);
+      }
+
+      pushCommand({
+        kind: 'orientation',
+        summary: summarizeRotate(direction, items.length),
+        items,
+      });
+
+      for (const item of items) {
+        onGroupPatched(item.id, {
+          orientation: item.after.orientation,
+          hasXmp: true,
+        });
+      }
+
+      try {
+        const result = await api.setPhotoOrientation(payload);
+        const failedPaths = new Set(result.failed.map((f) => f.path));
+        for (const item of items) {
+          if (failedPaths.has(item.path)) markUnsynced(item.id);
+          else markSynced(item.id);
+        }
+        if (result.failed.length > 0) {
+          const first = result.failed[0];
+          reportRatingFlagError(first.reason, pathToId.get(first.path));
+          if (result.failed.length > 1) {
+            toast.error(`另有 ${result.failed.length - 1} 张照片旋转方向未能写入 XMP。`);
+          }
+        }
+      } catch (err) {
+        for (const item of items) markUnsynced(item.id);
+        reportRatingFlagError(err, items[0]?.id);
+      }
+    },
+    [pushCommand, onGroupPatched, markSynced, markUnsynced, reportRatingFlagError, toast],
+  );
+
+  /**
    * 执行一条命令：逐条回填 UI + 写盘。`undo` 写 `before`，`redo` 写 `after`。
    *
    * 写盘必须 `coalesce=false`：撤销是一次确定的回填，用户不会再连按同一个键，
@@ -380,6 +456,38 @@ export function useRatingFlagSync(opts: {
   const applyCommand = useCallback(
     async (command: CullCommand, direction: 'undo' | 'redo'): Promise<number> => {
       const key = direction === 'undo' ? 'before' : 'after';
+
+      if (command.kind === 'orientation') {
+        const payload: { filePath: string; orientation: number }[] = [];
+        const pathToId = new Map<string, string>();
+        for (const item of command.items) {
+          const nextOrient = item[key].orientation ?? 1;
+          onGroupPatched(item.id, { orientation: nextOrient, hasXmp: true });
+          payload.push({ filePath: item.path, orientation: nextOrient });
+          pathToId.set(item.path, item.id);
+        }
+        try {
+          const result = await api.setPhotoOrientation(payload);
+          const failedPaths = new Set(result.failed.map((f) => f.path));
+          for (const item of command.items) {
+            if (failedPaths.has(item.path)) markUnsynced(item.id);
+            else markSynced(item.id);
+          }
+          if (result.failed.length > 0) {
+            const first = result.failed[0];
+            reportRatingFlagError(first.reason, pathToId.get(first.path));
+            if (result.failed.length > 1) {
+              toast.error(`另有 ${result.failed.length - 1} 张照片方向未能落盘。`);
+            }
+          }
+          return result.failed.length;
+        } catch (err) {
+          for (const item of command.items) markUnsynced(item.id);
+          reportRatingFlagError(err, command.items[0]?.id);
+          return command.items.length;
+        }
+      }
+
       let failed = 0;
       let firstError: unknown = null;
       let firstErrorId: string | undefined;
@@ -435,6 +543,7 @@ export function useRatingFlagSync(opts: {
       command: CullCommand,
       direction: 'undo' | 'redo',
     ): Promise<{ path: string; detail: string }[]> => {
+      if (command.kind === 'orientation') return [];
       const expected = direction === 'undo' ? 'after' : 'before';
       const items = command.items
         .filter((item) => !unsyncedIds.has(item.id))
@@ -575,6 +684,7 @@ export function useRatingFlagSync(opts: {
     applyLabel,
     retrySync,
     clearRatingFlag,
+    rotatePhotos,
     undo,
     redo,
     pendingConflict,

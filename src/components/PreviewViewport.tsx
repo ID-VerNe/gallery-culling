@@ -3,6 +3,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Lock, Sparkles, Wand2 } from 'lucide-react';
 import { PhotoGroupInfo, RecentFolderEntry, ToneAdjustments, LumenStatus, PairSourceMode } from '../types';
 import { getToneFilterString } from '../utils/autoTone';
+import {
+  applyOrientationToTransform,
+  computeRotatedFitScale,
+  effectiveOrientation,
+  relativeOrientationTransform,
+} from '../utils/orientation';
 import { isFitScale } from '../utils/viewportZoom';
 import type { ZoomPoint } from '../utils/zoom';
 import { useZoomPan } from '../hooks/useZoomPan';
@@ -422,6 +428,35 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
     [onActiveSourceChange],
   );
 
+  // 相对方向变换：浏览器已按原图内嵌 EXIF 渲染，只需施加 XMP 覆写相对于 EXIF 的差值。
+  const orientationTransform = useMemo(
+    () => relativeOrientationTransform(group?.exif?.orientation, effectiveOrientation(group)),
+    [group],
+  );
+  const rotatedFitScale = useMemo(() => {
+    if (!orientationTransform.isQuarterTurn) return 1;
+    const imgEl = imgElRef.current;
+    const containerEl = zoom.containerRef.current;
+    if (!imgEl || !containerEl) return 1;
+    return computeRotatedFitScale(
+      imgEl.naturalWidth || imgEl.offsetWidth,
+      imgEl.naturalHeight || imgEl.offsetHeight,
+      containerEl.clientWidth,
+      containerEl.clientHeight,
+      true,
+    );
+  }, [orientationTransform.isQuarterTurn, imgLoadToken, zoom.containerRef]);
+  const composedTransform = useMemo(
+    () => applyOrientationToTransform(zoom.transform, orientationTransform, rotatedFitScale),
+    [zoom.transform, orientationTransform, rotatedFitScale],
+  );
+
+  // 旋转切换横竖向时立即按新边界重夹紧平移量
+  const zoomReclamp = zoom.reclamp;
+  useEffect(() => {
+    zoomReclamp();
+  }, [orientationTransform.cssTransform, rotatedFitScale, zoomReclamp]);
+
   if (!group) {
     return <ViewportEmptyStateView emptyState={emptyState} />;
   }
@@ -561,8 +596,10 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
             if (usingDetail) detail.markBroken();
             else image.markBroken();
           }}
+          data-quarter-turn={orientationTransform.isQuarterTurn ? 'true' : undefined}
+          data-rotated-fit-scale={orientationTransform.isQuarterTurn ? String(rotatedFitScale) : undefined}
           style={{
-            transform: zoom.transform,
+            transform: composedTransform,
             transition: zoom.transition,
             imageOrientation: 'from-image',
             filter: toneFilter,
@@ -580,7 +617,7 @@ export const PreviewViewport: React.FC<PreviewViewportProps> = ({
         isHoldOriginal={isHoldOriginal}
         showHighlights={showHighlightClipping}
         showShadows={showShadowClipping}
-        transform={zoom.transform}
+        transform={composedTransform}
         transition={zoom.transition}
       />
 

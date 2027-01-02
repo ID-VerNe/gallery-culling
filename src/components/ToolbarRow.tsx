@@ -12,6 +12,7 @@ import {
   Database,
   ArrowUpNarrowWide,
   ArrowDownWideNarrow,
+  Trash2,
   X,
 } from 'lucide-react';
 import type { FilterMode, PairSourceMode, SortDirection, SortOrder, ViewMode } from '../types';
@@ -124,6 +125,10 @@ export interface ToolbarRowProps {
    * 搬过来」，两者的目标状态完全不同，合并进一个弹窗会让用户分不清。
    */
   onImportLrcat?: () => void;
+  /** 已标记为淘汰（reject）的照片组数；为 0 时禁用「清理废片」按钮。 */
+  rejectedCount?: number;
+  /** 打开废片回收站清理弹窗。 */
+  onOpenTrashModal?: () => void;
 }
 
 export const ToolbarRow: React.FC<ToolbarRowProps> = ({
@@ -153,6 +158,8 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
   albumCount,
   onExitAlbum,
   onImportLrcat,
+  rejectedCount = 0,
+  onOpenTrashModal,
 }) => {
   // M-10：按下态由宿主传入的派生真值决定（用户意图 && 当前有可调对象）。
   const tonalVisible = tonalPanelVisible;
@@ -411,6 +418,38 @@ export const ToolbarRow: React.FC<ToolbarRowProps> = ({
           >
             <Database className="w-3.5 h-3.5" aria-hidden="true" />
             <span className="pb-[1px]">导入 LR</span>
+          </button>
+        )}
+
+        {/* Trash Rejected Photos */}
+        {onOpenTrashModal && (
+          <button
+            type="button"
+            onClick={onOpenTrashModal}
+            disabled={rejectedCount <= 0}
+            className={`focus-ring flex items-center gap-1.5 px-3 py-1 rounded-md active:scale-[0.96] press font-medium whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
+              rejectedCount > 0
+                ? 'bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/30'
+                : 'bg-background-surface-hover text-white/60'
+            }`}
+            title={
+              rejectedCount > 0
+                ? `将 ${rejectedCount} 张已淘汰废片移入系统回收站`
+                : '当前没有已标记为淘汰的废片'
+            }
+            aria-label={
+              rejectedCount > 0
+                ? `清理废片（${rejectedCount} 张）`
+                : '清理废片（当前无淘汰照片）'
+            }
+          >
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="pb-[1px]">清理废片</span>
+            {rejectedCount > 0 && (
+              <span className="px-1 py-0.25 rounded bg-rose-500/30 text-[10px] tabular-nums text-rose-100">
+                {rejectedCount}
+              </span>
+            )}
           </button>
         )}
 

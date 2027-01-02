@@ -9,6 +9,12 @@ import {
 import { PhotoGroupInfo, ToneAdjustments, LumenStatus, PairSourceMode } from '../types';
 import { api } from '../services/api';
 import { DEFAULT_TONE, getToneFilterString, toneEquals } from '../utils/autoTone';
+import {
+  applyOrientationToTransform,
+  computeRotatedFitScale,
+  effectiveOrientation,
+  relativeOrientationTransform,
+} from '../utils/orientation';
 import { useViewportImage } from '../hooks/useViewportImage';
 import { useDualZoomPan } from '../hooks/useDualZoomPan';
 import { LUMEN_UNAVAILABLE } from '../hooks/useLumenStatus';
@@ -231,6 +237,41 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
   const beforeBind = zoom.bindPane('before');
   const afterBind = zoom.bindPane('after');
 
+  const orientationTransform = relativeOrientationTransform(
+    group.exif?.orientation,
+    effectiveOrientation(group),
+  );
+  const beforeFitScale =
+    orientationTransform.isQuarterTurn && beforeImgElRef.current?.parentElement
+      ? computeRotatedFitScale(
+          beforeImgElRef.current.naturalWidth || beforeImgElRef.current.offsetWidth,
+          beforeImgElRef.current.naturalHeight || beforeImgElRef.current.offsetHeight,
+          beforeImgElRef.current.parentElement.clientWidth,
+          beforeImgElRef.current.parentElement.clientHeight,
+          true,
+        )
+      : 1;
+  const afterFitScale =
+    orientationTransform.isQuarterTurn && afterImgElRef.current?.parentElement
+      ? computeRotatedFitScale(
+          afterImgElRef.current.naturalWidth || afterImgElRef.current.offsetWidth,
+          afterImgElRef.current.naturalHeight || afterImgElRef.current.offsetHeight,
+          afterImgElRef.current.parentElement.clientWidth,
+          afterImgElRef.current.parentElement.clientHeight,
+          true,
+        )
+      : 1;
+  const beforeTransform = applyOrientationToTransform(
+    zoom.transformOf('before'),
+    orientationTransform,
+    beforeFitScale,
+  );
+  const afterTransform = applyOrientationToTransform(
+    zoom.transformOf('after'),
+    orientationTransform,
+    afterFitScale,
+  );
+
   return (
     <div className="flex-1 flex flex-col h-full w-full bg-background-base relative select-none">
       {/* Top Header Control Bar */}
@@ -371,10 +412,12 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
               draggable={false}
               crossOrigin="anonymous"
               data-lumen-active={beforeImage.lumenActive ? 'true' : undefined}
+              data-quarter-turn={orientationTransform.isQuarterTurn ? 'true' : undefined}
+              data-rotated-fit-scale={orientationTransform.isQuarterTurn ? String(beforeFitScale) : undefined}
               onLoad={() => setBeforeLoadToken((t) => t + 1)}
               onError={beforeImage.markBroken}
               style={{
-                transform: zoom.transformOf('before'),
+                transform: beforeTransform,
                 transition: zoom.transition,
                 imageOrientation: 'from-image',
               }}
@@ -391,7 +434,7 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
             isHoldOriginal={false}
             showHighlights={showHighlightClipping}
             showShadows={showShadowClipping}
-            transform={zoom.transformOf('before')}
+            transform={beforeTransform}
             transition={zoom.transition}
             pane="before"
           />
@@ -499,10 +542,12 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
                   draggable={false}
                   crossOrigin="anonymous"
                   data-lumen-active={hasLuminarEdit || afterLumenActive ? 'true' : undefined}
+                  data-quarter-turn={orientationTransform.isQuarterTurn ? 'true' : undefined}
+                  data-rotated-fit-scale={orientationTransform.isQuarterTurn ? String(afterFitScale) : undefined}
                   onLoad={() => setAfterLoadToken((t) => t + 1)}
                   onError={() => setAfterBroken(true)}
                   style={{
-                    transform: zoom.transformOf('after'),
+                    transform: afterTransform,
                     transition: zoom.transition,
                     filter: toneFilter,
                     imageOrientation: 'from-image',
@@ -518,7 +563,7 @@ export const BeforeAfterViewport: React.FC<BeforeAfterViewportProps> = ({
                   isHoldOriginal={isHoldOriginal}
                   showHighlights={showHighlightClipping}
                   showShadows={showShadowClipping}
-                  transform={zoom.transformOf('after')}
+                  transform={afterTransform}
                   transition={zoom.transition}
                   pane="after"
                 />
